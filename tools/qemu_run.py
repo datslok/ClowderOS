@@ -1,0 +1,198 @@
+"""Boots the kernel in QEMU, hidden, for seconds, and reports how it ended (docs/architecture/qemu-runner.md).
+
+    python -I tools/qemu_run.py <name> [--timeout <seconds>] [--screendump]
+Boots build/boot/ (make boot first) as QEMU named claude-<name>, the serial log in build/<name>.log; with
+--screendump, the screen in build/<name>.png at the time limit. Exit code: 0 the kernel passed, 2 the time limit, 1
+anything else. QEMU is closed before it returns, whatever happens.
+"""
+
+import argparse
+import json
+import re
+import socket
+import subprocess
+import sys
+import time
+from dataclasses import dataclass
+from pathlib import Path
+
+# python -I leaves the script's folder off the path; the MSYS2 finder lives beside it.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import msys  # noqa: E402
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+
+# The runner's settings, each in one place.
+TIMEOUT_S = 10.0
+QUIT_GRACE_S = 2.0
+# One try at QMP's port. Windows answers a port nobody listens on only after retrying, up to the whole timeout, so
+# tries are short and repeated.
+CONNECT_TRY_S = 0.1
+MEMORY = "256M"
+
+# isa-debug-exit's port: QEMU's default (0x501, two bytes). A value v the kernel writes there ends QEMU with status
+# (v << 1) | 1. The kernel's pass and fail values are Asterinas's; QEMU's own errors give 1, so 0 is never written.
+EXIT_PORT = 0x501
+KERNEL_PASSED = 0x10
+KERNEL_FAILED = 0x20
+
+# A run's name is part of QEMU's arguments and of file names.
+NAME = re.compile(r"[a-z0-9][a-z0-9-]*")
+
+# OVMF, the UEFI firmware, in the share folder beside QEMU's program folder.
+FIRMWARE = Path("share/qemu/edk2-x86_64-code.fd")
+
+
+# How a run ended: kind is "passed", "failed", "kernel code" (with the kernel's value), "QEMU failed" (with its
+# status), "QEMU closed" (status 0, no code) or "timed out".
+@dataclass(frozen=True)
+class Outcome:
+    kind: str
+    code: int | None = None
+
+    def exit_code(self):
+        return {"passed": 0, "timed out": 2}.get(self.kind, 1)
+
+    def __str__(self):
+        return self.kind if self.code is None else f"{self.kind} {self.code:#x}"
+
+
+def outcome_of(status):
+    if status == 0:
+        return Outcome("QEMU closed")
+    if status == 1 or status % 2 == 0:
+        return Outcome("QEMU failed", status)
+    value = status >> 1
+    return {KERNEL_PASSED: Outcome("passed"), KERNEL_FAILED: Outcome("failed")}.get(value,
+                                                                                   Outcome("kernel code", value))
+
+
+# QEMU's arguments (its program comes first): hidden and named as Claude's (CLAUDE.md rule 2), the boot folder as a read-only virtio disk (q35's
+# IDE disk refuses a read-only backing), the serial port to a file, QMP on this machine only.
+def qemu_arguments(name, boot, log, qmp_port, firmware):
+    if NAME.fullmatch(name) is None:
+        raise ValueError(f"a run's name is lowercase letters, digits and dashes: {name!r}")
+    return ["-name", f"claude-{name}", "-display", "none", "-machine", "q35", "-m", MEMORY, "-no-reboot",
+            "-drive", f"if=pflash,format=raw,readonly=on,file={firmware.as_posix()}",
+            "-drive", f"if=none,id=boot,format=raw,file=fat:{boot.as_posix()},readonly=on",
+            "-device", "virtio-blk-pci,drive=boot",
+            "-device", f"isa-debug-exit,iobase={EXIT_PORT:#x}",
+            "-serial", f"file:{log.as_posix()}",
+            "-qmp", f"tcp:127.0.0.1:{qmp_port},server=on,wait=off"]
+
+
+# A free port on this machine for QMP. Another program could take it before QEMU does; the run would then fail
+# loudly, never quietly.
+def free_port():
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        return probe.getsockname()[1]
+
+
+# QEMU's control channel: one JSON object a line each way; events may come between replies and are skipped.
+class Qmp:
+    def __init__(self, connection):
+        self.connection = connection
+        self.lines = connection.makefile("rb")
+
+    # Connects once QEMU listens, while alive() and before the deadline; None when it never does. Then the handshake.
+    @classmethod
+    def connect(cls, port, deadline, alive):
+        while time.monotonic() < deadline and alive():
+            try:
+                connection = socket.create_connection(("127.0.0.1", port), timeout=CONNECT_TRY_S)
+            except OSError:
+                continue
+            connection.settimeout(QUIT_GRACE_S)
+            qmp = cls(connection)
+            qmp.read()
+            qmp.execute("qmp_capabilities")
+            return qmp
+        return None
+
+    def read(self):
+        line = self.lines.readline()
+        if not line:
+            raise ConnectionError("QMP closed")
+        return json.loads(line)
+
+    # Runs a command and returns its reply. quit may close the connection before replying, as QMP's spec warns.
+    def execute(self, command, arguments=None):
+        message = {"execute": command} | ({"arguments": arguments} if arguments else {})
+        self.connection.sendall(json.dumps(message).encode() + b"\n")
+        while True:
+            try:
+                reply = self.read()
+            except (ConnectionError, OSError):
+                if command == "quit":
+                    return None
+                raise
+            if "error" in reply:
+                raise RuntimeError(f"QMP {command}: {reply['error'].get('desc')}")
+            if "return" in reply:
+                return reply["return"]
+
+    def close(self):
+        self.lines.close()
+        self.connection.close()
+
+
+# Runs QEMU until the kernel exits or the time limit: then the screen is saved when asked, and QMP's quit closes it,
+# else a kill. Whatever happens, QEMU is closed before this returns. program: QEMU's command, as a list; folder: where
+# it runs, which relative paths start from.
+def run(program, name, boot, log, firmware, timeout_s=TIMEOUT_S, screendump=None, folder=None):
+    port = free_port()
+    process = subprocess.Popen(program + qemu_arguments(name, boot, log, port, firmware), cwd=folder,
+                               stdin=subprocess.DEVNULL)
+    qmp = None
+    try:
+        deadline = time.monotonic() + timeout_s
+        qmp = Qmp.connect(port, deadline, lambda: process.poll() is None)
+        try:
+            process.wait(timeout=max(0.0, deadline - time.monotonic()))
+            return outcome_of(process.returncode)
+        except subprocess.TimeoutExpired:
+            pass
+        if qmp is not None:
+            try:
+                if screendump is not None:
+                    qmp.execute("screendump", {"filename": str(screendump), "format": "png"})
+                qmp.execute("quit")
+                process.wait(timeout=QUIT_GRACE_S)
+            except (OSError, RuntimeError, subprocess.TimeoutExpired):
+                pass
+        return Outcome("timed out")
+    finally:
+        if qmp is not None:
+            qmp.close()
+        if process.poll() is None:
+            process.kill()
+            process.wait()
+
+
+def main(arguments):
+    parser = argparse.ArgumentParser(description="Boots build/boot/ in a hidden QEMU.")
+    parser.add_argument("name")
+    parser.add_argument("--timeout", type=float, default=TIMEOUT_S)
+    parser.add_argument("--screendump", action="store_true")
+    options = parser.parse_args(arguments)
+    qemu = msys.program("qemu-system-x86_64")
+    if qemu is None:
+        print("qemu: qemu-system-x86_64 was not found: install it with MSYS2 (pacman)")
+        return 1
+    boot = Path("build/boot")
+    if not (REPO_ROOT / boot / "EFI/BOOT/BOOTX64.EFI").is_file():
+        print("qemu: build/boot/ is missing: run make boot")
+        return 1
+    log = Path(f"build/{options.name}.log")
+    screendump = REPO_ROOT / f"build/{options.name}.png" if options.screendump else None
+    firmware = Path(qemu).resolve().parents[1] / FIRMWARE
+    # QEMU runs from the repo root with relative paths: in fat:<folder>, a drive letter's colon would end the path.
+    outcome = run([qemu], options.name, boot, log, firmware, options.timeout, screendump, REPO_ROOT)
+    print(f"qemu: {outcome}; serial log {log.as_posix()}" + (f"; screen {screendump}" if screendump else ""))
+    return outcome.exit_code()
+
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

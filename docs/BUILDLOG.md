@@ -118,3 +118,12 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 - `3RDPARTY.md` carries five authors' emails in their licence notices; the privacy check now looks in `external/` for the private list only (the user's choice).
 - QEMU booting `fat:build/boot` failed twice with "Block node is read-only": q35's IDE disk refuses a read-only backing (QEMU's qemu-block list, 2021). A virtio-blk disk takes it: OVMF starts Limine, Limine loads `whisker.elf`; with a planted bad path Limine panics in the serial log instead, so the quiet run is the kernel halting.
 - Seen to fail: five planted bugs in the fetch script (archive hash unchecked, writes before checking, extra files allowed, line endings changed, file hash unchecked) and two in the privacy check's `external/` rule, each failed its test.
+
+### `qemu-runner` (Nov 25, 2026)
+
+- `isa-debug-exit` at QEMU's default port `0x501`, two bytes (QEMU 11.1.2's `-device isa-debug-exit,help` agrees with the source). Pass `0x10` and fail `0x20` follow Asterinas's OSDK, which also never decodes QEMU's own status 1; the plan's `0x11` for fail was dropped for that precedent.
+- Managarm's `virt-test` turned out to test its own hypervisor, not run QEMU, so it gave no precedent here.
+- Connecting to QMP before QEMU listened took 2 s on Windows: a port nobody listens on is answered only after retries, up to the connect timeout. Tries of 0.1 s fixed it (a kernel exit is now reported at once).
+- The format check's "on PATH, else MSYS2" finder moved to `tools/msys.py`, shared with the runner (rule 10).
+- Checked on the real QEMU: the stub kernel booted through the runner, timed out at 5 s (5.2 s in all), the screendump gave a black 1280x800 PNG with `-display none`, the serial log showed Limine loading `whisker.elf`, and no QEMU was left.
+- Seen to fail: nine planted bugs (no kill, no screendump, wrong decoding, quit's closed connection, events not skipped, shown QEMU, writable folder, status 1 decoded, odd names), each failed its test.

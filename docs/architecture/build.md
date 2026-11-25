@@ -1,10 +1,10 @@
 # Build
 
-Covers: `Makefile`, `src/arch/kernel.ld`, `src/init/main.c` (the stub kernel), the toolchain.
+Covers: `Makefile`, `src/arch/kernel.ld`, `src/init/main.c` (the stub kernel), `tools/msys.py`, the toolchain.
 
 ## The tools
 
-All from MSYS2's UCRT64 packages, installed with `pacman -S`; MSYS2 is not on the permanent `PATH`, so build commands get the prefix in root `CLAUDE.md`.
+All from MSYS2's UCRT64 packages, installed with `pacman -S`; MSYS2 is not on the permanent `PATH`, so build commands get the prefix in root `CLAUDE.md`, and the tools find its programs with `tools/msys.py` (on `PATH`, else `C:\msys64\ucrt64\bin`).
 
 | Tool | Version | Package | For |
 |---|---|---|---|

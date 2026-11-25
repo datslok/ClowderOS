@@ -38,7 +38,7 @@ Milestone: a test kernel boots hidden in QEMU, logs over serial, and exits with 
 - [x] Privacy check before each commit: words from a private list outside the repo, emails, home folders, serial numbers (`privacy-check`)
 - [x] Docs hooks: facts gone from every doc; the reminder naming code whose architecture doc did not change (`docs-hooks`)
 - [x] Limine fetched by a script, pinned and hash-checked into `external/`; the UEFI boot folder built by make (`limine`)
-- [ ] The QEMU runner: hidden, serial log, `isa-debug-exit` codes, QMP for `screendump` and `quit`
+- [x] The QEMU runner: hidden, serial log, `isa-debug-exit` codes, QMP for `screendump` and `quit` (`qemu-runner`)
 - [ ] The `drive-qemu` skill; a boot test that runs in seconds
 
 ## Phase 1: Boot and screen
