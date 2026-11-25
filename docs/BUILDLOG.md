@@ -81,3 +81,7 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 - Its first run on the repo found 13 real problems, fixed without dropping a fact: two rule lines past 400 characters (split), the guide doc named but missing (`docs/OS_GUIDE.md` created with its purpose), system headers and the OVMF path written as if in the repo, the stub kernel and the check on no `Covers:` line, an INDEX line repeating CLAUDE.md, and a no-op `make` timing kept both in `build.md` and here (now only here).
 - Seen to fail: ten planted bugs, one per check, each failed its test.
 - Escapes in shell-fed Python edit scripts failed twice (`\n` arrived as a real newline); text edits now go through the Edit tool, plant scripts through a written file.
+
+### `whisker-name` (Nov 25, 2026)
+
+- The kernel is named Whisker (the user's choice): README and CLAUDE.md name it, and the boot file is `build/whisker.elf`, as Linux's is `vmlinuz`. Code names (`kernelMain`, `KERNEL_CFLAGS`, `make kernel`) stay generic, where "kernel" reads clearer.

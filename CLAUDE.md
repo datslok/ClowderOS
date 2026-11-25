@@ -10,7 +10,7 @@ From PowerShell, prefix build commands with `$env:PATH = "C:\msys64\ucrt64\bin;C
 
 | Command | Does |
 |---|---|
-| `make` | The kernel `build/kernel.elf` and the Windows test program `build/tests.exe` |
+| `make` | The kernel `build/whisker.elf` and the Windows test program `build/tests.exe` |
 | `make test` | Builds and runs the unit tests, the format and docs checks, and the tools' tests |
 | `powershell -File tools/visible_tests.ps1` | The same suite in a window the user sees: the routine run before committing (`-Arguments "--times page"`) |
 
@@ -41,6 +41,7 @@ Tools, versions, flags: `docs/architecture/build.md`.
 ## Decisions
 
 - **Own kernel, from scratch, in C** (the user's choice, Nov 25, 2026). Not a Linux distribution; no Linux code.
+- **The kernel is called Whisker** (the user's choice, Nov 25, 2026): docs name it, and its boot file is `build/whisker.elf`; inside the code it stays "the kernel" (`kernelMain`, `make kernel`).
 - **Monolithic kernel** (the user's choice, Nov 25, 2026): drivers, files and memory inside the kernel; for speed (one trip into the kernel per driver call, not message hops) and because NVIDIA's module expects to live there. Clean interfaces between parts, so each stays testable.
 - **Limine boots it first; our own UEFI loader later** (the user's choice, Nov 25, 2026): the kernel depends only on the Limine protocol's hand-over, so the loader can be swapped.
 - **uACPI for ACPI's bytecode** (the user's go, Nov 25, 2026; MIT): only `src/acpi/` includes it, behind our own small interface, so it can be replaced. Plain ACPI tables (cores, interrupt controllers) are parsed by our own code.

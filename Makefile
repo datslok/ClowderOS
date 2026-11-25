@@ -25,7 +25,7 @@ KERNEL_OBJECTS := $(KERNEL_SOURCES:%.c=$(BUILD)/kernel/%.o)
 TEST_SOURCES := $(call findFiles,tests,*.c)
 TEST_OBJECTS := $(TEST_SOURCES:%.c=$(BUILD)/tests/%.o)
 
-KERNEL := $(BUILD)/kernel.elf
+KERNEL := $(BUILD)/whisker.elf
 TESTS := $(BUILD)/tests.exe
 COMPILE_COMMANDS := compile_commands.json
 
