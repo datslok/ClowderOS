@@ -41,3 +41,9 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 ### `compact-claude-md` (Nov 25, 2026)
 
 - CLAUDE.md was at 8,179 of its 8,192 bytes. The code style moved, word for word, to `.claude/rules/code-style.md`, which loads only when code is touched; CLAUDE.md keeps the one-line rule and a link (6,731 bytes now).
+
+### `compile-commands` (Nov 25, 2026)
+
+- `-MJ` fragments joined by one `sed` in make (no script): `[` before the first line, the last line's trailing comma swapped for `]`. Checked: the result parses as JSON; keeping the last comma fails to parse.
+- One file for both outputs, so each file gets its own flags (the kernel's freestanding ones, the tests' Windows ones).
+- VS Code's Microsoft C/C++ extension reads it only when told: `.vscode/settings.json` (committed, `${workspaceFolder}` only, no local paths).

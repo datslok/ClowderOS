@@ -27,10 +27,11 @@ TEST_OBJECTS := $(TEST_SOURCES:%.c=$(BUILD)/tests/%.o)
 
 KERNEL := $(BUILD)/kernel.elf
 TESTS := $(BUILD)/tests.exe
+COMPILE_COMMANDS := compile_commands.json
 
 .PHONY: all kernel tests test clean
 
-all: kernel tests
+all: kernel tests $(COMPILE_COMMANDS)
 
 kernel: $(KERNEL)
 
@@ -40,20 +41,25 @@ test: $(TESTS)
 	$(TESTS)
 
 clean:
-	rm -rf $(BUILD)
+	rm -rf $(BUILD) $(COMPILE_COMMANDS)
 
 $(KERNEL): $(KERNEL_OBJECTS) src/arch/kernel.ld
 	$(LD) $(KERNEL_LDFLAGS) -o $@ $(KERNEL_OBJECTS)
 
 $(BUILD)/kernel/%.o: %.c
 	@mkdir -p $(dir $@)
-	$(CC) $(KERNEL_CFLAGS) -c $< -o $@
+	$(CC) $(KERNEL_CFLAGS) -MJ $@.json -c $< -o $@
 
 $(TESTS): $(TEST_OBJECTS)
 	$(CC) $(TEST_LDFLAGS) -o $@ $(TEST_OBJECTS)
 
 $(BUILD)/tests/%.o: %.c
 	@mkdir -p $(dir $@)
-	$(CC) $(TEST_CFLAGS) -c $< -o $@
+	$(CC) $(TEST_CFLAGS) -MJ $@.json -c $< -o $@
+
+# For editors: Clang's -MJ writes one JSON entry per object, each ending in a comma; joined into an array, with the
+# last comma dropped. Built from the current objects only, so a deleted source file leaves no stale entry.
+$(COMPILE_COMMANDS): $(KERNEL_OBJECTS) $(TEST_OBJECTS)
+	sed -e '1i [' -e '$$s/,$$/\n]/' $(addsuffix .json,$^) > $@
 
 -include $(KERNEL_OBJECTS:.o=.d) $(TEST_OBJECTS:.o=.d)
