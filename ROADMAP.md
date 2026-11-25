@@ -34,7 +34,7 @@ Milestone: a test kernel boots hidden in QEMU, logs over serial, and exits with 
 - [x] Our own C test framework: tests register themselves, `CHECK` and `REQUIRE` print both values; `add-test` skill (`test-framework`)
 - [x] The visible test runner (`tools/visible_tests.ps1`, the progress bar), from Ocelot (`visible-tests`)
 - [x] `tools/docs_check.py` from Ocelot: budgets, paths, index, layers, repeats, roadmap lines (`docs-check`)
-- [ ] Claude Code hooks: forbidden flags, commits on `main`, slow runs, leftover QEMU
+- [x] Claude Code hooks: forbidden flags, commits on `main`, slow runs, leftover QEMU (`claude-hooks`)
 - [ ] Privacy check before each commit: words from a git-ignored list, emails, local paths, serial numbers
 - [ ] Docs hooks: facts gone from every doc; the reminder naming code whose architecture doc did not change
 - [ ] Limine fetched by a script, pinned and hash-checked into `external/`; the boot image built by make
