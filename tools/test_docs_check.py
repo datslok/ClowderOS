@@ -172,11 +172,6 @@ class Paths(RepoTest):
         })
         self.assertOneProblem(docs_check.check_paths(root), "CLAUDE.md:1", "`acpi/tables.h`")
 
-    # Folders the rules name before a phase 0 step creates them.
-    def test_a_planned_root_folder_may_be_named(self):
-        root = self.repo({"CLAUDE.md": "Vendored into `external/`, as `external/limine/limine.h`.\n"})
-        self.assertOneProblem(docs_check.check_paths(root), "CLAUDE.md:1", "`external/limine/limine.h`")
-
 
 class Index(RepoTest):
     def test_every_doc_listed_passes(self):

@@ -20,8 +20,9 @@ All from MSYS2's UCRT64 packages, installed with `pacman -S`; MSYS2 is not on th
 | Target | Output | From |
 |---|---|---|
 | `make kernel` | `build/whisker.elf`, the kernel Whisker | Every `.c` under `src/` |
+| `make boot` | `build/boot/`, the UEFI boot folder: Limine, its settings and the kernel (`docs/architecture/external.md`) | |
 | `make tests` | `build/tests.exe` | Every `.c` under `tests/` |
-| `make` | Both, and `compile_commands.json` | |
+| `make` | All three, and `compile_commands.json` | |
 | `make test` | Builds and runs `build/tests.exe` (`TEST_ARGUMENTS=` passes it a filter or `--times`), the format and docs checks, then each `tools/**/test_*.py` | |
 | `make clean` | Deletes `build/` and `compile_commands.json` | |
 

@@ -9,3 +9,6 @@
 *.iso binary
 *.efi binary
 *.fd binary
+
+# Others' files, vendored unmodified: git never converts them, so their pinned hashes hold (tools/fetch_external.py).
+external/** -text
