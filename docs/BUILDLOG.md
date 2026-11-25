@@ -93,3 +93,10 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 - New: a `qemu-system-*` started by hand without `-display none`, or without Claude's name, is blocked (rule 2).
 - The docs reminders before a commit (vanished facts, code whose doc did not change) stay for the docs-hooks step.
 - Checked on a real QEMU: started hidden with `-name claude-hooktest`, the Stop check blocked with its process id; after closing it, it passed. Ten planted bugs, one per check, each failed its test.
+
+### `privacy-check` (Nov 25, 2026)
+
+- Ocelot's `personal_check.py`, its tests and its two git hooks ported almost as they are; the private list is `~/.clowderos-private.txt`, outside the repo.
+- Git hooks, not Claude Code hooks: they guard every commit, the user's too. Each clone turns them on once with `git config core.hooksPath tools/githooks`.
+- Serial numbers go on the private list, not a pattern: a serial looks like many harmless hex names and hashes.
+- Seen to fail: four planted bugs (emails unfiltered, the private list ignored, line numbers frozen, message comments checked), each failed its test.

@@ -11,4 +11,6 @@ Inside, the design is its own. At its edges it speaks Linux's language: programs
 
 ## Requirements
 
+After cloning, turn on the privacy check's git hooks once: `git config core.hooksPath tools/githooks` ([docs/architecture/personal-check.md](docs/architecture/personal-check.md)).
+
 Windows with **MSYS2** (UCRT64): Clang, lld, make and QEMU (with OVMF, its UEFI firmware). Versions: [docs/architecture/build.md](docs/architecture/build.md). It runs in QEMU, or on a real PC from a USB stick; it is never installed.
