@@ -16,8 +16,11 @@ static constexpr uint8_t QEMU_EXIT_PASSED = 0x10;
 // Static, not on the stack: about 14 KB, and Limine's stack is only promised 64 KB.
 static struct BootInfo bootInfo;
 
+// The boot test passes when the hand-over passed its checks and kept its screen: QEMU always has one, hidden or not, so
+// a lost screen there is a check refusing a good one.
 [[noreturn]] void kernelMain(void) {
-    if (bootReadHandOver(&bootInfo) == 0 && commandLineHas(bootInfo.commandLine, TEST_EXIT_SETTING)) {
+    if (bootReadHandOver(&bootInfo) == 0 && bootInfo.hasFramebuffer &&
+        commandLineHas(bootInfo.commandLine, TEST_EXIT_SETTING)) {
         portWriteByte(QEMU_EXIT_PORT, QEMU_EXIT_PASSED);
     }
     for (;;) {

@@ -58,7 +58,7 @@ static void copyFramebuffer(const struct limine_framebuffer_response *framebuffe
         .height = framebuffer->height,
         .pitch = framebuffer->pitch,
         .bitsPerPixel = framebuffer->bpp,
-        .memoryModel = framebuffer->memory_model,
+        .pixels = framebuffer->memory_model == LIMINE_FRAMEBUFFER_RGB ? BOOT_PIXELS_RGB : BOOT_PIXELS_OTHER,
         .redSize = framebuffer->red_mask_size,
         .redShift = framebuffer->red_mask_shift,
         .greenSize = framebuffer->green_mask_size,

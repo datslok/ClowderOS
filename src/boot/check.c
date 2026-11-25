@@ -80,6 +80,40 @@ int bootCheckDirectMap(const struct BootInfo *info) {
     return 0;
 }
 
+// The pixels the console draws: 32 bits, so 4 bytes.
+static constexpr uint16_t BITS_PER_PIXEL = 32;
+static constexpr uint64_t BYTES_PER_PIXEL = BITS_PER_PIXEL / 8;
+static constexpr uint8_t MOST_BITS_PER_COLOUR = 8;
+
+// A colour the console can place: 1 to 8 bits, inside the pixel.
+static bool colourFits(uint8_t size, uint8_t shift) {
+    return size >= 1 && size <= MOST_BITS_PER_COLOUR && shift <= BITS_PER_PIXEL - size;
+}
+
+// Every product and end checked before it is computed, so none wraps.
+static bool canDrawOn(const struct BootFramebuffer *screen) {
+    uint64_t address = (uint64_t)(uintptr_t)screen->address;
+    if (screen->address == nullptr || screen->pixels != BOOT_PIXELS_RGB || screen->bitsPerPixel != BITS_PER_PIXEL ||
+        screen->width == 0 || screen->height == 0) {
+        return false;
+    }
+    if (!colourFits(screen->redSize, screen->redShift) || !colourFits(screen->greenSize, screen->greenShift) ||
+        !colourFits(screen->blueSize, screen->blueShift)) {
+        return false;
+    }
+    if (screen->width > UINT64_MAX / BYTES_PER_PIXEL || screen->pitch < screen->width * BYTES_PER_PIXEL) {
+        return false;
+    }
+    if (screen->height > UINT64_MAX / screen->pitch) {
+        return false;
+    }
+    return screen->pitch * screen->height <= UINT64_MAX - address;
+}
+
+void bootCheckFramebuffer(struct BootInfo *info) {
+    info->hasFramebuffer = info->hasFramebuffer && canDrawOn(&info->framebuffer);
+}
+
 int bootCheck(struct BootInfo *info) {
     int error = bootCheckMemoryMap(info);
     if (error != 0) {
@@ -89,5 +123,10 @@ int bootCheck(struct BootInfo *info) {
     if (error != 0) {
         return error;
     }
-    return bootCheckDirectMap(info);
+    error = bootCheckDirectMap(info);
+    if (error != 0) {
+        return error;
+    }
+    bootCheckFramebuffer(info);
+    return 0;
 }

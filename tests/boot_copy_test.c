@@ -94,7 +94,7 @@ TEST(theHandOverIsCopied) {
     CHECK_EQUAL(info.framebuffer.height, 800u);
     CHECK_EQUAL(info.framebuffer.pitch, 5120u);
     CHECK_EQUAL(info.framebuffer.bitsPerPixel, 32u);
-    CHECK_EQUAL(info.framebuffer.memoryModel, LIMINE_FRAMEBUFFER_RGB);
+    CHECK_EQUAL(info.framebuffer.pixels, BOOT_PIXELS_RGB);
     CHECK_EQUAL(info.framebuffer.redSize, 8u);
     CHECK_EQUAL(info.framebuffer.redShift, 24u);
     CHECK_EQUAL(info.framebuffer.greenSize, 8u);
@@ -225,4 +225,12 @@ TEST(theCopyIsChecked) {
     struct LimineAnswers *answers = fakeHandOver();
     fake.entries[0].base = 0x1800;
     CHECK_EQUAL(limineCopy(answers, &info), -EINVAL);
+}
+
+// Only Limine's RGB layout has a name of ours; any other it adds later is "other", which the checks refuse.
+TEST(anUnknownPixelLayoutIsOther) {
+    struct LimineAnswers *answers = fakeHandOver();
+    fake.framebuffer.memory_model = 2;
+    REQUIRE_EQUAL(limineCopy(answers, &info), 0);
+    CHECK_EQUAL(info.framebuffer.pixels, BOOT_PIXELS_OTHER);
 }

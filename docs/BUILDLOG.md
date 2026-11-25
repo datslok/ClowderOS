@@ -217,3 +217,10 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 
 - The roadmap laid out as GameEngine's, at the user's ask: each phase's `**Milestone:**` at its end, ticked with ✔ once met (what was built in brackets after it), the current phase marked `← current`, finished phases keeping every ticked step. The docs-review skill says the same.
 - The phase 0 review had misread the skill's old "cut the finished phase to its milestone and its branch names" as dropping the steps; GameEngine's roadmap shows the steps stay.
+
+### `boot-check-framebuffer` (Nov 25, 2026)
+
+- Hand-over stage 4, the last: a screen the console cannot draw on is dropped, not a stop. RGB at 32 bits, an address, a width and height, each colour 1 to 8 bits inside the pixel, rows at least `width * 4`; sized `pitch * height`, each product and its end checked before computed. The step is done.
+- The copy now names the pixel layout ours (`BOOT_PIXELS_RGB` or `_OTHER`), so no Limine number leaves `boot/`.
+- The boot test now passes only if the screen was kept: with the screen optional, it could not tell a check refusing QEMU's good screen. A too-strict check planted (7 bits a colour) made it time out; restored, it passes.
+- Seen to fail: the tests against a stub, then eighteen planted bugs. Two were missed at first: the wrapped size test's product (height 2^52) was still too big to fit, so the end check caught it (now 2^54, which wraps to 0); and no test had padded rows near the top of memory, so sizing by width passed (one does now).

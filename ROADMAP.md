@@ -48,11 +48,11 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
   - [x] 2. Every `make <target>` a doc names is a target of the makefile (`docs-check-make-targets`)
   - [x] 3. Every Markdown link to a repo file points to one that exists (`docs-check-links`)
   - [x] 4. No "(phase N)" or "once built" about a phase that is done (`docs-check-done-phases`)
-- [ ] Limine's hand-over read and checked: memory map, framebuffer, the kernel's addresses ([plan](docs/research/BOOT.md))
+- [x] Limine's hand-over read and checked: memory map, framebuffer, the kernel's addresses ([plan](docs/research/BOOT.md))
   - [x] 1. The four answers asked for and copied into our own types behind `src/boot/boot.h` (`boot-handover-copy`)
   - [x] 2. The memory map checked: sorted, no wrap, usable entries aligned and apart, some usable memory (`boot-check-memory-map`)
   - [x] 3. The kernel's address and the direct map's offset checked (`boot-check-addresses`)
-  - [ ] 4. The framebuffer checked, sized by its pitch; a bad one means no screen, not a stop
+  - [x] 4. The framebuffer checked, sized by its pitch; a bad one means no screen, not a stop (`boot-check-framebuffer`)
 - [ ] Serial logging with levels; a panic screen with the message and the call stack
 - [ ] A framebuffer console with our own bitmap font
 - [ ] Kernel settings in one named place each, set from the kernel's command line
