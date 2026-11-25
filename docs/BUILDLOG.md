@@ -73,3 +73,11 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 - Seen to fail: seven planted bugs (no mean for new tests, pace ignored, share not clamped, infinite times trusted, ties not stable, reals printed short, reals never equal integers) each failed its test. Two first broke the build (`-Werror`, an unused variable) and were replanted so they compile.
 - A stale `tests.exe` cost a detour: `make | grep -m5 error` stopped grep at 5 lines (every compile line holds `-Werror`), which killed make before it linked. Build output is now read whole.
 - The window opened, ran the suite (22 C tests, the format check, 11 Python tests) and closed with code 0. The failure path (window held 60 s) was not run.
+
+### `docs-check` (Nov 25, 2026)
+
+- `tools/docs_check.py` and its tests ported from Ocelot for C (`.c`, `.S`, `.ld`; `Makefile`; `external/` skipped). Ocelot's OS-headers check became the vendored-headers check: Limine's header only in `src/boot/`, uACPI's only in `src/acpi/`, two CLAUDE.md rules nothing checked before.
+- Three changes for an OS, each with a test seen to fail first: a leading `/` is the system's path (`/proc`), not the repo's; LAYOUT's planned folders count with `src/` in front too; `external/` is planned until the Limine step.
+- Its first run on the repo found 13 real problems, fixed without dropping a fact: two rule lines past 400 characters (split), the guide doc named but missing (`docs/OS_GUIDE.md` created with its purpose), system headers and the OVMF path written as if in the repo, the stub kernel and the check on no `Covers:` line, an INDEX line repeating CLAUDE.md, and a no-op `make` timing kept both in `build.md` and here (now only here).
+- Seen to fail: ten planted bugs, one per check, each failed its test.
+- Escapes in shell-fed Python edit scripts failed twice (`\n` arrived as a real newline); text edits now go through the Edit tool, plant scripts through a written file.

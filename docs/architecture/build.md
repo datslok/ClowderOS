@@ -1,6 +1,6 @@
 # Build
 
-Covers: `Makefile`, `src/arch/kernel.ld`, the toolchain.
+Covers: `Makefile`, `src/arch/kernel.ld`, `src/init/main.c` (the stub kernel), the toolchain.
 
 ## The tools
 
@@ -12,7 +12,7 @@ All from MSYS2's UCRT64 packages, installed with `pacman -S`; MSYS2 is not on th
 | lld | 23.1.3 | `mingw-w64-ucrt-x86_64-lld` | Linking both |
 | GNU make | 4.4.1 | `make` | The build |
 | QEMU | 11.1.2 | `mingw-w64-ucrt-x86_64-qemu` | The fake PC the kernel boots in |
-| OVMF (EDK2) | QEMU's | in QEMU's package | UEFI firmware for QEMU: `share/qemu/edk2-x86_64-code.fd`, with `edk2-i386-vars.fd` as its settings store |
+| OVMF (EDK2) | QEMU's | in QEMU's package | UEFI firmware for QEMU: `C:\msys64\ucrt64\share\qemu\edk2-x86_64-code.fd`, with `edk2-i386-vars.fd` as its settings store |
 | Python | 3.14.8 | `mingw-w64-ucrt-x86_64-python` | `tools/` scripts |
 
 ## Two outputs, two rules
@@ -22,10 +22,10 @@ All from MSYS2's UCRT64 packages, installed with `pacman -S`; MSYS2 is not on th
 | `make kernel` | `build/kernel.elf` | Every `.c` under `src/` |
 | `make tests` | `build/tests.exe` | Every `.c` under `tests/` |
 | `make` | Both, and `compile_commands.json` | |
-| `make test` | Builds and runs `build/tests.exe` (`TEST_ARGUMENTS=` passes it a filter or `--times`), the format check, then each `tools/**/test_*.py` | |
+| `make test` | Builds and runs `build/tests.exe` (`TEST_ARGUMENTS=` passes it a filter or `--times`), the format and docs checks, then each `tools/**/test_*.py` | |
 | `make clean` | Deletes `build/` and `compile_commands.json` | |
 
-Source files are found by the makefile, so a new file needs no makefile line. Each object writes a dependency file (`-MMD -MP`), so a changed header rebuilds what includes it. A no-op `make` takes about 30 ms (Nov 25, 2026, 2 files).
+Source files are found by the makefile, so a new file needs no makefile line. Each object writes a dependency file (`-MMD -MP`), so a changed header rebuilds what includes it.
 
 ## `compile_commands.json`, for the editor
 
@@ -34,7 +34,7 @@ Each compile also writes its exact command with Clang's `-MJ` (`build/**/*.o.jso
 ## Kernel flags, and why
 
 - `-target x86_64-unknown-none-elf`: an ELF file for a bare machine; Clang makes it with no cross-compiler built.
-- `-ffreestanding -nostdlibinc -fno-builtin`: no C library exists under a kernel. Only Clang's own freestanding headers (`stdint.h`, `stddef.h`, `stdbool.h`, `stdarg.h`) are seen, never Windows' or MinGW's, and Clang does not turn loops into `memcpy` calls behind our back.
+- `-ffreestanding -nostdlibinc -fno-builtin`: no C library exists under a kernel. Only Clang's own freestanding headers (`<stdint.h>`, `<stddef.h>`, `<stdbool.h>`, `<stdarg.h>`) are seen, never Windows' or MinGW's, and Clang does not turn loops into `memcpy` calls behind our back.
 - `-mno-red-zone`: an interrupt arriving in kernel code would overwrite the 128 bytes below the stack pointer that the System V ABI lets functions use.
 - `-mcmodel=kernel` with the link address `0xffffffff80000000`: code and data sit in the top 2 GB of the address space, where 32-bit signed addresses reach them; Limine's template does the same.
 - `-mno-80387 -mno-mmx -mno-sse -mno-sse2`: the kernel never touches floating-point or vector registers, so switching between programs need not save them on every trip into the kernel.
@@ -48,3 +48,5 @@ Each compile also writes its exact command with Clang's `-MJ` (`build/**/*.o.jso
 `ld.lld -m elf_x86_64 -nostdlib -static -z max-page-size=0x1000 --gc-sections -T src/arch/kernel.ld`. The linker script puts code, read-only data and writable data in three program headers, each starting on a 4 KB page, so each gets its own page protection (execute, read, read-write). `.eh_frame` and notes are discarded.
 
 The test program is linked with `-fuse-ld=lld`, the same linker as the kernel, against MinGW's C library.
+
+The stub kernel, `src/init/main.c`, only halts with interrupts off; phase 1 reads Limine's hand-over there.
