@@ -38,7 +38,7 @@ Each compile also writes its exact command with Clang's `-MJ` (`build/**/*.o.jso
 - `-target x86_64-unknown-none-elf`: an ELF file for a bare machine; Clang makes it with no cross-compiler built.
 - `-ffreestanding -nostdlibinc -fno-builtin`: no C library exists under a kernel. Only Clang's own freestanding headers (`<stdint.h>`, `<stddef.h>`, `<stdbool.h>`, `<stdarg.h>`) are seen, never Windows' or MinGW's, and Clang does not turn loops into `memcpy` calls behind our back.
 - `-mno-red-zone`: an interrupt arriving in kernel code would overwrite the 128 bytes below the stack pointer that the System V ABI lets functions use.
-- `-mcmodel=kernel` with the link address `0xffffffff80000000`: code and data sit in the top 2 GB of the address space, where 32-bit signed addresses reach them; Limine's template does the same.
+- `-mcmodel=kernel` with the link address `0xffffffff80000000`, the Makefile's `KERNEL_VIRTUAL_BASE`, its one home: given to the linker script by `--defsym` and to both builds' code by `-D`, so the hand-over check compares against the same number: code and data sit in the top 2 GB of the address space, where 32-bit signed addresses reach them; Limine's template does the same.
 - `-mno-80387 -mno-mmx -mno-sse -mno-sse2`: the kernel never touches floating-point or vector registers, so switching between programs need not save them on every trip into the kernel.
 - `-fno-stack-protector -fno-stack-check -fno-PIC`: no runtime behind them yet; the kernel is linked at one fixed address.
 - `-ffunction-sections -fdata-sections` with `--gc-sections`: unused functions are dropped from the kernel.

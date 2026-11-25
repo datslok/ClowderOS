@@ -13,14 +13,20 @@ copyFile = @mkdir -p $(dir $@) && cp $< $@
 
 WARNINGS := -Wall -Wextra -Werror
 
+# Where the kernel is linked, the top 2 GB (-mcmodel=kernel); its one home, given to the linker script and to the code
+# that checks Limine put it there (both builds, so the tests check it too).
+KERNEL_VIRTUAL_BASE := 0xffffffff80000000
+
 KERNEL_CFLAGS := -target x86_64-unknown-none-elf -std=c23 $(WARNINGS) -O2 -g \
     -ffreestanding -nostdlibinc -fno-stack-protector -fno-stack-check -fno-PIC -fno-builtin \
     -ffunction-sections -fdata-sections \
     -mno-red-zone -mcmodel=kernel -mno-80387 -mno-mmx -mno-sse -mno-sse2 \
-    -Isrc -isystem external/limine-protocol/include -MMD -MP
-KERNEL_LDFLAGS := -m elf_x86_64 -nostdlib -static -z max-page-size=0x1000 --gc-sections -T src/arch/kernel.ld
+    -Isrc -isystem external/limine-protocol/include -DKERNEL_VIRTUAL_BASE=$(KERNEL_VIRTUAL_BASE) -MMD -MP
+KERNEL_LDFLAGS := -m elf_x86_64 -nostdlib -static -z max-page-size=0x1000 --gc-sections \
+    --defsym=KERNEL_VIRTUAL_BASE=$(KERNEL_VIRTUAL_BASE) -T src/arch/kernel.ld
 
-TEST_CFLAGS := -std=c23 $(WARNINGS) -O2 -g -Isrc -isystem external/limine-protocol/include -MMD -MP
+TEST_CFLAGS := -std=c23 $(WARNINGS) -O2 -g -Isrc -isystem external/limine-protocol/include \
+    -DKERNEL_VIRTUAL_BASE=$(KERNEL_VIRTUAL_BASE) -MMD -MP
 TEST_LDFLAGS := -fuse-ld=lld
 
 KERNEL_SOURCES := $(call findFiles,src,*.c)

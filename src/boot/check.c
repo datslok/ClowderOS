@@ -51,7 +51,43 @@ static int checkMemoryMap(const struct BootInfo *info) {
     return hasUsable ? 0 : -ENOMEM;
 }
 
-int bootCheck(struct BootInfo *info) {
+int bootCheckMemoryMap(struct BootInfo *info) {
     dropEmptyRegions(info);
     return checkMemoryMap(info);
+}
+
+// The kernel is not relocatable, so it must be where it was linked; and its pages must be in a kernel region, or
+// they could be handed out as free memory.
+int bootCheckKernel(const struct BootInfo *info) {
+    uint64_t base = info->kernelPhysicalBase;
+    if (info->kernelVirtualBase != KERNEL_VIRTUAL_BASE || base % PAGE_SIZE != 0) {
+        return -EFAULT;
+    }
+    for (size_t index = 0; index < info->memoryRegionCount; index++) {
+        const struct BootMemoryRegion *region = &info->memoryRegions[index];
+        if (region->type == BOOT_MEMORY_KERNEL_AND_MODULES && base >= region->base &&
+            base - region->base < region->length) {
+            return 0;
+        }
+    }
+    return -EFAULT;
+}
+
+int bootCheckDirectMap(const struct BootInfo *info) {
+    if (info->directMapOffset < TOP_HALF_START || info->directMapOffset % PAGE_SIZE != 0) {
+        return -EFAULT;
+    }
+    return 0;
+}
+
+int bootCheck(struct BootInfo *info) {
+    int error = bootCheckMemoryMap(info);
+    if (error != 0) {
+        return error;
+    }
+    error = bootCheckKernel(info);
+    if (error != 0) {
+        return error;
+    }
+    return bootCheckDirectMap(info);
 }

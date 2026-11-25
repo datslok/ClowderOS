@@ -23,7 +23,7 @@ It returns 0, or a negative Linux error code (`src/lib/errno.h`, Linux's numbers
 | `-EOPNOTSUPP` | Limine does not comply with the base revision asked for |
 | `-ENODATA` | No memory map, direct map offset or kernel address: Limine leaves a response null when it cannot answer |
 | `-E2BIG` | More than 512 memory map entries, or a longer command line: stopping beats losing its last settings |
-| `-EINVAL`, `-ENOMEM` | The checks below fail |
+| `-EINVAL`, `-ENOMEM`, `-EFAULT` | The checks below fail |
 
 Limine's memory types map one to one onto ours (`BootMemoryType`); a type Limine adds later becomes reserved, as Linux, FreeBSD and Managarm treat unknown types.
 
@@ -31,7 +31,7 @@ Limine's memory types map one to one onto ours (`BootMemoryType`); a type Limine
 
 ## The checks
 
-The copy ends by calling `bootCheck(info)` (`src/boot/check.h`), so no caller gets an unchecked hand-over. It checks Limine's promises on our own types, so the checks hold for any loader; a broken promise is a loader bug, cheap to find at boot (`docs/research/BOOT.md`). Tested in `tests/boot_check_test.c`.
+The copy ends by calling `bootCheck(info)` (`src/boot/check.h`), so no caller gets an unchecked hand-over. It runs three checks, each its own function, the memory map's first, and returns the first error. It checks Limine's promises on our own types, so the checks hold for any loader; a broken promise is a loader bug, cheap to find at boot (`docs/research/BOOT.md`). Tested in `tests/boot_check_test.c`.
 
 | Memory map | On failure |
 |---|---|
@@ -42,6 +42,12 @@ The copy ends by calling `bootCheck(info)` (`src/boot/check.h`), so no caller ge
 | Some usable memory | `-ENOMEM` |
 
 One pass: in a sorted map an entry overlaps an earlier one exactly when it starts before the furthest end so far; usable entries never overlap each other, so the last one's end is theirs.
+
+| Addresses | On failure |
+|---|---|
+| The kernel at its link address, `KERNEL_VIRTUAL_BASE`: it is not relocatable | `-EFAULT` |
+| Its physical base on a page and inside a kernel region (`BOOT_MEMORY_KERNEL_AND_MODULES`): anywhere else its pages could be handed out as free memory | `-EFAULT` |
+| The direct map's offset in the top half (`TOP_HALF_START`, `0xffff800000000000` with 4-level paging, `src/arch/page.h`) and on a page | `-EFAULT` |
 
 **Requests:** the kernel leaves structures in its image that Limine finds and answers before jumping in (`external/limine-protocol/PROTOCOL.md`). They sit in the sections `.limine_requests`, between a start marker (`.limine_requests_start`) and an end marker (`.limine_requests_end`); `src/arch/kernel.ld` keeps all three (`KEEP`), as nothing in the kernel refers to them and `--gc-sections` would drop them. Each is `volatile`, since Limine writes the responses behind the compiler's back.
 

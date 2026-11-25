@@ -147,6 +147,8 @@ TEST(eachMemoryTypeHasOurs) {
             (struct limine_memmap_entry){.base = index * 0x1000, .length = 0x1000, .type = limineTypes[index]};
     }
     fake.memoryMap.entry_count = count;
+    // The kernel in its region, the seventh entry, so the hand-over passes the checks.
+    fake.kernelAddress.physical_base = 6 * 0x1000;
     REQUIRE_EQUAL(limineCopy(answers, &info), 0);
     for (size_t index = 0; index < count; index++) {
         CHECK_EQUAL(info.memoryRegions[index].type, ours[index]);
@@ -174,11 +176,13 @@ TEST(aMissingAnswerStops) {
 
 TEST(theMemoryMapHasARoof) {
     struct LimineAnswers *answers = fakeHandOver();
-    // A page each, one after another, so the map passes the checks.
+    // A page each, one after another, the kernel's among them, so the hand-over passes the checks.
     for (size_t index = 0; index <= BOOT_MAX_MEMORY_REGIONS; index++) {
         fake.entries[index] =
             (struct limine_memmap_entry){.base = index * 0x1000, .length = 0x1000, .type = LIMINE_MEMMAP_USABLE};
     }
+    fake.entries[0x100].type = LIMINE_MEMMAP_EXECUTABLE_AND_MODULES;
+    fake.kernelAddress.physical_base = 0x100000;
     fake.memoryMap.entry_count = BOOT_MAX_MEMORY_REGIONS;
     CHECK_EQUAL(limineCopy(answers, &info), 0);
     CHECK_EQUAL(info.memoryRegionCount, BOOT_MAX_MEMORY_REGIONS);

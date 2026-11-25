@@ -7,4 +7,13 @@
 // Drops empty memory map entries, then checks what is left: 0, -EINVAL for a malformed map (unsorted, wrapping past
 // the top of the address space, a usable or loader-reclaimable entry not whole pages or overlapping another entry),
 // -ENOMEM for no usable memory.
+int bootCheckMemoryMap(struct BootInfo *info);
+
+// 0, or -EFAULT when the kernel is not at its link address, its physical base not on a page or not in a kernel region.
+int bootCheckKernel(const struct BootInfo *info);
+
+// 0, or -EFAULT when the direct map's offset is not in the top half or not on a page.
+int bootCheckDirectMap(const struct BootInfo *info);
+
+// Every check, the memory map's first: 0 or the first one's error.
 int bootCheck(struct BootInfo *info);
