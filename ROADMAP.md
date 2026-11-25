@@ -18,11 +18,11 @@ Each step is one short line: what it builds, its branch names and the doc holdin
 
 **Order of work:** as the phases sit in this file.
 
-**Status:** phase 0 built, its guide chapter written (Nov 25, 2026); the user's check remains. Phase 1 next.
+**Status:** phase 0 done, checked by the user (Nov 25, 2026); phase 1 in progress.
 
 ---
 
-## Phase 0: Foundations (built)
+## Phase 0: Foundations (done)
 
 Milestone: a test kernel boots hidden in QEMU, logs over serial, and exits with a code. Built: `make boot-test` boots it and passes; the serial log holds the firmware's and Limine's lines, and the kernel's own logging is phase 1's.
 
@@ -32,6 +32,11 @@ Branches, each in `docs/BUILDLOG.md`: `repo-setup`, `docs-skeleton`, `toolchain`
 
 Milestone: "Hello" on screen in QEMU, then on the real PC from a USB stick.
 
+- [ ] Docs checks for what slipped in phase 0: claims kept true, not only paths (`tools/docs_check.py`)
+  - [ ] 1. README's status names the same phase as the roadmap's
+  - [ ] 2. Every `make <target>` a doc names is a target of the makefile
+  - [ ] 3. Every Markdown link to a repo file points to one that exists
+  - [ ] 4. No "(phase N)" or "once built" about a phase that is done
 - [ ] Limine's hand-over read and checked: memory map, framebuffer, the kernel's addresses
 - [ ] Serial logging with levels; a panic screen with the message and the call stack
 - [ ] A framebuffer console with our own bitmap font

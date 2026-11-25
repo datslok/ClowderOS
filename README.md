@@ -8,7 +8,7 @@ Inside, the design is its own. At its edges it speaks Linux's language: programs
 - [docs/OS_GUIDE.md](docs/OS_GUIDE.md): how it works, a chapter per phase, for a reader who is not a programmer
 - [docs/research/OS_PLAN.md](docs/research/OS_PLAN.md): how it is designed and why
 
-**Status:** phase 0, foundations, is built: the toolchain, the tests and checks, and a stub kernel that Limine boots in QEMU. It closes once the owner has checked it. Next, phase 1: "Hello" on screen.
+**Status:** phase 0, foundations, is done: the toolchain, the tests and checks, and a stub kernel that Limine boots in QEMU. Now phase 1: "Hello" on screen.
 
 ## Requirements
 
