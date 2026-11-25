@@ -3,5 +3,7 @@
 #pragma once
 
 #define E2BIG 7
+#define ENOMEM 12
+#define EINVAL 22
 #define ENODATA 61
 #define EOPNOTSUPP 95

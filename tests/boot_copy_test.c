@@ -174,6 +174,11 @@ TEST(aMissingAnswerStops) {
 
 TEST(theMemoryMapHasARoof) {
     struct LimineAnswers *answers = fakeHandOver();
+    // A page each, one after another, so the map passes the checks.
+    for (size_t index = 0; index <= BOOT_MAX_MEMORY_REGIONS; index++) {
+        fake.entries[index] =
+            (struct limine_memmap_entry){.base = index * 0x1000, .length = 0x1000, .type = LIMINE_MEMMAP_USABLE};
+    }
     fake.memoryMap.entry_count = BOOT_MAX_MEMORY_REGIONS;
     CHECK_EQUAL(limineCopy(answers, &info), 0);
     CHECK_EQUAL(info.memoryRegionCount, BOOT_MAX_MEMORY_REGIONS);
@@ -209,4 +214,11 @@ TEST(theCommandLineHasARoof) {
     CHECK_EQUAL(info.commandLine[BOOT_COMMAND_LINE_SIZE - 1], '\0');
     fakeCommandLineOfLength(BOOT_COMMAND_LINE_SIZE);
     CHECK_EQUAL(limineCopy(answers, &info), -E2BIG);
+}
+
+// The copy ends with the checks (tests/boot_check_test.c), so no caller gets an unchecked hand-over.
+TEST(theCopyIsChecked) {
+    struct LimineAnswers *answers = fakeHandOver();
+    fake.entries[0].base = 0x1800;
+    CHECK_EQUAL(limineCopy(answers, &info), -EINVAL);
 }

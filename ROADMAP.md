@@ -52,7 +52,7 @@ Milestone: "Hello" on screen in QEMU, then on the real PC from a USB stick.
   - [x] 4. No "(phase N)" or "once built" about a phase that is done (`docs-check-done-phases`)
 - [ ] Limine's hand-over read and checked: memory map, framebuffer, the kernel's addresses ([plan](docs/research/BOOT.md))
   - [x] 1. The four answers asked for and copied into our own types behind `src/boot/boot.h` (`boot-handover-copy`)
-  - [ ] 2. The memory map checked: sorted, no wrap, usable entries aligned and apart, some usable memory
+  - [x] 2. The memory map checked: sorted, no wrap, usable entries aligned and apart, some usable memory (`boot-check-memory-map`)
   - [ ] 3. The kernel's address and the direct map's offset checked
   - [ ] 4. The framebuffer checked, sized by its pitch; a bad one means no screen, not a stop
 - [ ] Serial logging with levels; a panic screen with the message and the call stack

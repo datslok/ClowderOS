@@ -1,6 +1,6 @@
 # The boot hand-over and the boot test
 
-Covers: `src/boot/`, `src/arch/io.h`, `src/lib/command_line.c`, `src/lib/command_line.h`, `src/lib/errno.h`
+Covers: `src/boot/`, `src/arch/io.h`, `src/lib/command_line.c`, `src/lib/command_line.h`, `src/lib/errno.h`, `src/arch/page.h`
 
 What the kernel gets from Limine, and the switch that lets a boot in QEMU end with a pass code. What is checked in the hand-over, and why: `docs/research/BOOT.md`.
 
@@ -23,10 +23,25 @@ It returns 0, or a negative Linux error code (`src/lib/errno.h`, Linux's numbers
 | `-EOPNOTSUPP` | Limine does not comply with the base revision asked for |
 | `-ENODATA` | No memory map, direct map offset or kernel address: Limine leaves a response null when it cannot answer |
 | `-E2BIG` | More than 512 memory map entries, or a longer command line: stopping beats losing its last settings |
+| `-EINVAL`, `-ENOMEM` | The checks below fail |
 
 Limine's memory types map one to one onto ours (`BootMemoryType`); a type Limine adds later becomes reserved, as Linux, FreeBSD and Managarm treat unknown types.
 
 **Two files:** `src/boot/limine.c` holds the requests a real Limine answers and gathers the responses into a `struct LimineAnswers` (`src/boot/limine_copy.h`); `src/boot/limine_copy.c` copies them into `BootInfo`. The copy is built into the Windows test program too, where `tests/boot_copy_test.c` feeds it made-up answers. Only `src/boot/` and that test include Limine's header (the docs check enforces it for `src/`, `docs/architecture/docs-check.md`).
+
+## The checks
+
+The copy ends by calling `bootCheck(info)` (`src/boot/check.h`), so no caller gets an unchecked hand-over. It checks Limine's promises on our own types, so the checks hold for any loader; a broken promise is a loader bug, cheap to find at boot (`docs/research/BOOT.md`). Tested in `tests/boot_check_test.c`.
+
+| Memory map | On failure |
+|---|---|
+| Empty entries dropped first, as Linux and FreeBSD skip them | |
+| Sorted by base; entries may share one | `-EINVAL` |
+| No `base + length` past the top of the address space, as Linux | `-EINVAL` |
+| Usable and loader-reclaimable entries whole pages (`PAGE_SIZE`, 4096, `src/arch/page.h`) and overlapping no other entry; other types may overlap each other | `-EINVAL` |
+| Some usable memory | `-ENOMEM` |
+
+One pass: in a sorted map an entry overlaps an earlier one exactly when it starts before the furthest end so far; usable entries never overlap each other, so the last one's end is theirs.
 
 **Requests:** the kernel leaves structures in its image that Limine finds and answers before jumping in (`external/limine-protocol/PROTOCOL.md`). They sit in the sections `.limine_requests`, between a start marker (`.limine_requests_start`) and an end marker (`.limine_requests_end`); `src/arch/kernel.ld` keeps all three (`KEEP`), as nothing in the kernel refers to them and `--gc-sections` would drop them. Each is `volatile`, since Limine writes the responses behind the compiler's back.
 
