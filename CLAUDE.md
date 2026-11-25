@@ -55,4 +55,4 @@ Nothing to build yet: the commands arrive with phase 0 (toolchain, make, the QEM
 ## Docs
 
 - **`ROADMAP.md` is the truth for unbuilt work** (the user's rule, Nov 25, 2026). When a step is split into stages, they go on it at once as indented numbered lines under the step (`  - [ ] 1. ...`), so a stopped session can pick up from the roadmap. Each stage's commit ticks or rewrites its line and names the branch.
-- Where each fact goes, how docs are written, budgets: `.claude/rules/docs.md` (phase 0, step 2).
+- Every doc: `docs/INDEX.md`. Where each fact goes, how docs are written, budgets: `.claude/rules/docs.md`.

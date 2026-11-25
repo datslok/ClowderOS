@@ -1,0 +1,30 @@
+# Build log
+
+When each roadmap item was built, why, what was measured, and what was tried and dropped, grouped by phase. Numbers are as measured then.
+
+When a roadmap item is ticked off, add its story here in the same branch (at most 10 bullets a branch).
+
+---
+
+## Planning (Nov 25, 2026)
+
+- Chose our own kernel in C over a Linux distribution, speaking Linux's language at both edges (toward programs, toward NVIDIA's module), so Steam, Proton and NVIDIA's own driver run unchanged; Managarm and Asterinas speak Linux the same way (`docs/research/OS_PLAN.md`). Every choice and its reason: root `CLAUDE.md`, Decisions.
+- Monolithic over a microkernel when the user asked which is faster: one trip into the kernel per driver call, and NVIDIA's module expects to live in the kernel.
+- The GPU path found to be possible: FreeBSD runs NVIDIA's unmodified Linux Vulkan libraries, version-locked to the kernel module; Haiku ported the module at its `os_*`/`nv_*` seam, but lacks RTX 40 and 50 (`docs/research/NVIDIA.md`).
+- Overwatch can work (its anti-cheat is not in the kernel); Riot's Vanguard never will, so it is not pursued (`docs/research/STEAM.md`).
+- Runs in QEMU, or on the real PC from a USB stick; never installed. Not a daily driver for a long time, so no dual boot or Secure Boot keys planned yet.
+- The workflow is GameEngine's in Ocelot's newer form; gaps found and put on phase 0: the hard rules, the docs rules and skills, CI on GitHub with a QEMU boot test, `compile_commands.json` for VS Code, the docs reminder hook; later the `add-syscall` (phase 4) and `add-driver` (phase 6) skills and a guide chapter per phase.
+- The research was split into three files (`OS_PLAN.md`, `NVIDIA.md`, `STEAM.md`) to stay under the 20 KB budget.
+
+## Phase 0: Foundations
+
+### `repo-setup` (Nov 25, 2026)
+
+- The private repo; its first commit is the plan alone, with `.gitignore` already in it so `CLAUDE.local.md` never enters the history.
+- `CLAUDE.md` in GameEngine's sections with 14 hard rules. New for an OS: closing every QEMU run in the same step, writing only to allow-listed disks, booting the real PC only when asked; "Linux's interface to the letter" replaces Ocelot's spec rule. 7.9 KB of its 8 KB budget.
+
+### `docs-skeleton` (Nov 25, 2026)
+
+- `docs/LAYOUT.md` written with the planned layers before any code (the user's choice), so the first code lands in the right place; changed as code shows a better order.
+- Device cores (`block/`, `input/`, `netdev/`, `sound/`, `drm/`) sit below `drivers/`, so a driver registers with its core through a table of functions and no core includes a driver.
+- `.claude/rules/docs.md` and the skills `compact-docs` and `docs-review` from Ocelot; added a home for personal details (never committed), the guide chapter per phase, and layout and privacy checks to the review.
