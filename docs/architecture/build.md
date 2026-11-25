@@ -1,0 +1,46 @@
+# Build
+
+Covers: `Makefile`, `src/arch/kernel.ld`, the toolchain.
+
+## The tools
+
+All from MSYS2's UCRT64 packages, installed with `pacman -S`; MSYS2 is not on the permanent `PATH`, so build commands get the prefix in root `CLAUDE.md`.
+
+| Tool | Version | Package | For |
+|---|---|---|---|
+| Clang | 23.1.3 | `mingw-w64-ucrt-x86_64-clang` | Both outputs: ELF for the kernel, Windows programs for the tests |
+| lld | 23.1.3 | `mingw-w64-ucrt-x86_64-lld` | Linking both |
+| GNU make | 4.4.1 | `make` | The build |
+| QEMU | 11.1.2 | `mingw-w64-ucrt-x86_64-qemu` | The fake PC the kernel boots in |
+| OVMF (EDK2) | QEMU's | in QEMU's package | UEFI firmware for QEMU: `share/qemu/edk2-x86_64-code.fd`, with `edk2-i386-vars.fd` as its settings store |
+| Python | 3.14.8 | `mingw-w64-ucrt-x86_64-python` | `tools/` scripts |
+
+## Two outputs, two rules
+
+| Target | Output | From |
+|---|---|---|
+| `make kernel` | `build/kernel.elf` | Every `.c` under `src/` |
+| `make tests` | `build/tests.exe` | Every `.c` under `tests/` |
+| `make` | Both | |
+| `make test` | Builds and runs `build/tests.exe` | |
+| `make clean` | Deletes `build/` | |
+
+Source files are found by the makefile, so a new file needs no makefile line. Each object writes a dependency file (`-MMD -MP`), so a changed header rebuilds what includes it. A no-op `make` takes about 30 ms (Nov 25, 2026, 2 files).
+
+## Kernel flags, and why
+
+- `-target x86_64-unknown-none-elf`: an ELF file for a bare machine; Clang makes it with no cross-compiler built.
+- `-ffreestanding -nostdlibinc -fno-builtin`: no C library exists under a kernel. Only Clang's own freestanding headers (`stdint.h`, `stddef.h`, `stdbool.h`, `stdarg.h`) are seen, never Windows' or MinGW's, and Clang does not turn loops into `memcpy` calls behind our back.
+- `-mno-red-zone`: an interrupt arriving in kernel code would overwrite the 128 bytes below the stack pointer that the System V ABI lets functions use.
+- `-mcmodel=kernel` with the link address `0xffffffff80000000`: code and data sit in the top 2 GB of the address space, where 32-bit signed addresses reach them; Limine's template does the same.
+- `-mno-80387 -mno-mmx -mno-sse -mno-sse2`: the kernel never touches floating-point or vector registers, so switching between programs need not save them on every trip into the kernel.
+- `-fno-stack-protector -fno-stack-check -fno-PIC`: no runtime behind them yet; the kernel is linked at one fixed address.
+- `-ffunction-sections -fdata-sections` with `--gc-sections`: unused functions are dropped from the kernel.
+- `-O2 -g`: one build, optimised, with debug information for QEMU's GDB stub. Never `-DNDEBUG` or `-ffast-math`.
+- `-Wall -Wextra -Werror`, both outputs: a warning stops the build.
+
+## Linking
+
+`ld.lld -m elf_x86_64 -nostdlib -static -z max-page-size=0x1000 --gc-sections -T src/arch/kernel.ld`. The linker script puts code, read-only data and writable data in three program headers, each starting on a 4 KB page, so each gets its own page protection (execute, read, read-write). `.eh_frame` and notes are discarded.
+
+The test program is linked with `-fuse-ld=lld`, the same linker as the kernel, against MinGW's C library.
