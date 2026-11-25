@@ -1,6 +1,6 @@
 # ClowderOS
 
-ClowderOS is an operating system written from scratch, its kernel included, in C. It is made for games, productivity and media, and it may be techy: it is not meant for everyone.
+ClowderOS is an operating system written from scratch in C, its kernel, Whisker, included. It is made for games, productivity and media, and it may be techy: it is not meant for everyone.
 
 Inside, the design is its own. At its edges it speaks Linux's language: programs see Linux's system calls, `/dev`, `/proc` and `/sys`, and NVIDIA's open kernel module sees the Linux kernel functions it expects. So Steam, Proton and NVIDIA's own driver can run on it unchanged.
 

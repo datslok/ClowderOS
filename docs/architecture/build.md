@@ -19,7 +19,7 @@ All from MSYS2's UCRT64 packages, installed with `pacman -S`; MSYS2 is not on th
 
 | Target | Output | From |
 |---|---|---|
-| `make kernel` | `build/kernel.elf` | Every `.c` under `src/` |
+| `make kernel` | `build/whisker.elf`, the kernel Whisker | Every `.c` under `src/` |
 | `make tests` | `build/tests.exe` | Every `.c` under `tests/` |
 | `make` | Both, and `compile_commands.json` | |
 | `make test` | Builds and runs `build/tests.exe` (`TEST_ARGUMENTS=` passes it a filter or `--times`), the format and docs checks, then each `tools/**/test_*.py` | |
