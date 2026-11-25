@@ -147,6 +147,47 @@ class Status(RepoTest):
         self.assertEqual(docs_check.check_status(root), [])
 
 
+class MakeTargets(RepoTest):
+    MAKEFILE = ".PHONY: all test boot-test\nall: $(KERNEL)\n$(KERNEL): src/a.c\nclean:\nbuild/x.o: src/x.c\n"
+
+    def check(self, files):
+        return docs_check.check_make_targets(self.repo({"Makefile": self.MAKEFILE, **files}))
+
+    def test_targets_that_exist_pass(self):
+        readme = "Run `make`, `make test`, `make -B boot-test`, `make V=1 all` or `make -j 8 clean`.\n"
+        self.assertEqual(self.check({"README.md": readme}), [])
+
+    def test_a_missing_target_is_named_with_its_line(self):
+        problems = self.check({"README.md": "# OS\n\nRun `make boot-tests`.\n"})
+        self.assertOneProblem(problems, "README.md:3", "`make boot-tests`")
+
+    def test_a_target_after_a_separator_is_checked(self):
+        problems = self.check({"README.md": "`make test | tail` then `make test && make tset`\n"})
+        self.assertOneProblem(problems, "tset")
+
+    def test_commands_in_code_blocks_are_checked(self):
+        skill = "Run:\n\n```\n$env:PATH = \"x\"; make tset > log\n```\n"
+        problems = self.check({".claude/skills/drive/SKILL.md": skill})
+        self.assertOneProblem(problems, ".claude/skills/drive/SKILL.md:4", "tset")
+
+    def test_prose_and_placeholders_pass(self):
+        readme = "Make sure to make tests. `make <target>` builds one; `remake test` is another tool.\n"
+        self.assertEqual(self.check({"README.md": readme}), [])
+
+    def test_history_docs_may_name_old_targets(self):
+        self.assertEqual(self.check({"docs/BUILDLOG.md": "`make old`\n", "ROADMAP.md": "`make planned`\n"}), [])
+
+    def test_only_rules_and_phony_names_are_targets(self):
+        makefile = self.MAKEFILE + "X := a:b\n-include $(OBJECTS:.o=.d)\n# note: c\n\t@echo d: e\n%.o: %.c\n"
+        root = self.repo({"Makefile": makefile})
+        targets = docs_check.makefile_targets(root / "Makefile")
+        self.assertEqual(targets, {"all", "test", "boot-test", "clean", "build/x.o"})
+
+    def test_without_a_makefile_there_is_nothing_to_check(self):
+        root = self.repo({"README.md": "`make anything`\n"})
+        self.assertEqual(docs_check.check_make_targets(root), [])
+
+
 class Paths(RepoTest):
     def test_paths_that_exist_pass(self):
         root = self.repo({
@@ -461,10 +502,11 @@ class WholeRun(RepoTest):
     def test_problems_from_every_check_are_gathered(self):
         root = self.repo({
             "CLAUDE.md": "short line\n" * 900,
-            "README.md": "**Status:** phase 2.\n",
+            "Makefile": "all:\n",
+            "README.md": "**Status:** phase 2. Run `make tset`.\n",
             "ROADMAP.md": "**Status:** phase 1.\n\n- [ ] " + "x" * 200 + "\n",
         })
-        self.assertEqual(len(docs_check.all_problems(root)), 3)
+        self.assertEqual(len(docs_check.all_problems(root)), 4)
 
 
 if __name__ == "__main__":

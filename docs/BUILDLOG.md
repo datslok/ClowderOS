@@ -163,3 +163,9 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 
 - Docs checks stage 1: README's `**Status:**` line names the same phase as the roadmap's. Each line names the phase done and the one begun, so the highest phase number counts; either file without a status line naming a phase is a problem too.
 - Seen to fail: four planted bugs (the first phase taken, never a mismatch, a missing status passing, the check left out of the whole run), each failed a test.
+
+### `docs-check-make-targets` (Nov 25, 2026)
+
+- Docs checks stage 2: every `make` command in a current doc's code spans and fenced blocks names a target of the makefile (its rule lines and `.PHONY` line). Fenced blocks are read here, unlike the other checks: a command written in a skill's block must still run. The real repo passed on the first run.
+- The first version read the makefile's `-include` line as a rule and missed the `.PHONY` names; a test now checks the parsed target list directly.
+- Seen to fail: eight planted bugs, one per part (`-include` as a rule, `.PHONY` ignored, variable targets kept, fenced blocks skipped, flags as targets, never a problem, left out of the whole run, history docs read), each failed a test.
