@@ -61,3 +61,7 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 - Integers held as sign and magnitude rather than converted to one type: any mix of signs and widths compares by value, `INT64_MIN` included.
 - Seen to fail: five planted bugs in the framework (sign ignored, text compared as addresses, no escapes, filter ignored, `REQUIRE` not stopping) each failed its test. A count in a test was wrong at first (5 failures, not 4): the test was fixed, not the framework.
 - The planted-bug script first ran `make` from Windows' Python, crashed and left a bug in place; caught and undone by hand, then redone from bash with each file restored whatever happens.
+
+### `drop-ci` (Nov 25, 2026)
+
+- CI on GitHub dropped from phase 0 (the user's choice): the suite, the checks and the QEMU boot test run locally, before each commit.

@@ -37,7 +37,6 @@ Milestone: a test kernel boots hidden in QEMU, logs over serial, and exits with 
 - [ ] Claude Code hooks: forbidden flags, commits on `main`, slow runs, leftover QEMU
 - [ ] Privacy check before each commit: words from a git-ignored list, emails, local paths, serial numbers
 - [ ] Docs hooks: facts gone from every doc; the reminder naming code whose architecture doc did not change
-- [ ] CI on GitHub (a Linux runner): build, unit tests, docs and format checks, the QEMU boot test
 - [ ] Limine fetched by a script, pinned and hash-checked into `external/`; the boot image built by make
 - [ ] The QEMU runner: hidden, serial log, `isa-debug-exit` codes, QMP for `screendump` and `quit`
 - [ ] The `drive-qemu` skill; a boot test that runs in seconds
