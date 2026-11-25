@@ -1,14 +1,37 @@
 // Limine's hand-over (external/limine-protocol/PROTOCOL.md): the kernel leaves requests in its image, between a
-// start and an end marker, and Limine fills in each one's response before jumping in. The only file including
-// Limine's header.
+// start and an end marker, and Limine fills in each one's response before jumping in. The copy into our own boot
+// information is limine_copy.c's, tested on Windows; this file only holds the requests a real Limine answers.
 #include "boot/boot.h"
-
-#include <limine.h>
+#include "boot/limine_copy.h"
 
 // Base revision 6, the newest: Limine sets the tag's last value to 0 when it complies. Revisions 0 to 5 are
 // deprecated.
 [[gnu::used, gnu::section(".limine_requests")]]
 static volatile uint64_t baseRevision[] = LIMINE_BASE_REVISION(6);
+
+[[gnu::used, gnu::section(".limine_requests")]]
+static volatile struct limine_memmap_request memoryMapRequest = {
+    .id = LIMINE_MEMMAP_REQUEST_ID,
+    .revision = 0,
+};
+
+[[gnu::used, gnu::section(".limine_requests")]]
+static volatile struct limine_hhdm_request directMapRequest = {
+    .id = LIMINE_HHDM_REQUEST_ID,
+    .revision = 0,
+};
+
+[[gnu::used, gnu::section(".limine_requests")]]
+static volatile struct limine_executable_address_request kernelAddressRequest = {
+    .id = LIMINE_EXECUTABLE_ADDRESS_REQUEST_ID,
+    .revision = 0,
+};
+
+[[gnu::used, gnu::section(".limine_requests")]]
+static volatile struct limine_framebuffer_request framebufferRequest = {
+    .id = LIMINE_FRAMEBUFFER_REQUEST_ID,
+    .revision = 0,
+};
 
 [[gnu::used, gnu::section(".limine_requests")]]
 static volatile struct limine_executable_cmdline_request commandLineRequest = {
@@ -22,11 +45,14 @@ static volatile uint64_t requestsStart[] = LIMINE_REQUESTS_START_MARKER;
 [[gnu::used, gnu::section(".limine_requests_end")]]
 static volatile uint64_t requestsEnd[] = LIMINE_REQUESTS_END_MARKER;
 
-bool bootRevisionSupported(void) {
-    return LIMINE_BASE_REVISION_SUPPORTED(baseRevision);
-}
-
-const char *bootCommandLine(void) {
-    struct limine_executable_cmdline_response *response = commandLineRequest.response;
-    return response == nullptr ? nullptr : response->cmdline;
+int bootReadHandOver(struct BootInfo *info) {
+    const struct LimineAnswers answers = {
+        .revisionSupported = LIMINE_BASE_REVISION_SUPPORTED(baseRevision),
+        .memoryMap = memoryMapRequest.response,
+        .directMap = directMapRequest.response,
+        .kernelAddress = kernelAddressRequest.response,
+        .framebuffers = framebufferRequest.response,
+        .commandLine = commandLineRequest.response,
+    };
+    return limineCopy(&answers, info);
 }

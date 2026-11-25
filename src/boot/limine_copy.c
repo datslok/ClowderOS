@@ -1,0 +1,105 @@
+// Limine's answers copied into our own boot information (docs/architecture/boot.md): they live in memory the kernel
+// reuses later, and the rest of the kernel never sees Limine's types.
+#include "boot/limine_copy.h"
+
+#include "lib/errno.h"
+
+// A type Limine adds later is kept away from, as Linux, FreeBSD and Managarm treat unknown types.
+static enum BootMemoryType memoryType(uint64_t limineType) {
+    switch (limineType) {
+    case LIMINE_MEMMAP_USABLE:
+        return BOOT_MEMORY_USABLE;
+    case LIMINE_MEMMAP_ACPI_RECLAIMABLE:
+        return BOOT_MEMORY_ACPI_RECLAIMABLE;
+    case LIMINE_MEMMAP_ACPI_NVS:
+        return BOOT_MEMORY_ACPI_NVS;
+    case LIMINE_MEMMAP_BAD_MEMORY:
+        return BOOT_MEMORY_BAD;
+    case LIMINE_MEMMAP_BOOTLOADER_RECLAIMABLE:
+        return BOOT_MEMORY_LOADER_RECLAIMABLE;
+    case LIMINE_MEMMAP_EXECUTABLE_AND_MODULES:
+        return BOOT_MEMORY_KERNEL_AND_MODULES;
+    case LIMINE_MEMMAP_FRAMEBUFFER:
+        return BOOT_MEMORY_FRAMEBUFFER;
+    case LIMINE_MEMMAP_RESERVED_MAPPED:
+        return BOOT_MEMORY_RESERVED_MAPPED;
+    default:
+        return BOOT_MEMORY_RESERVED;
+    }
+}
+
+static int copyMemoryMap(const struct limine_memmap_response *memoryMap, struct BootInfo *info) {
+    if (memoryMap->entry_count > BOOT_MAX_MEMORY_REGIONS) {
+        return -E2BIG;
+    }
+    for (uint64_t index = 0; index < memoryMap->entry_count; index++) {
+        const struct limine_memmap_entry *entry = memoryMap->entries[index];
+        info->memoryRegions[index] = (struct BootMemoryRegion){
+            .base = entry->base,
+            .length = entry->length,
+            .type = memoryType(entry->type),
+        };
+    }
+    info->memoryRegionCount = memoryMap->entry_count;
+    return 0;
+}
+
+// The first framebuffer, the one the firmware set up: the screen Limine itself drew on.
+static void copyFramebuffer(const struct limine_framebuffer_response *framebuffers, struct BootInfo *info) {
+    info->hasFramebuffer = framebuffers != nullptr && framebuffers->framebuffer_count > 0;
+    if (!info->hasFramebuffer) {
+        return;
+    }
+    const struct limine_framebuffer *framebuffer = framebuffers->framebuffers[0];
+    info->framebuffer = (struct BootFramebuffer){
+        .address = framebuffer->address,
+        .width = framebuffer->width,
+        .height = framebuffer->height,
+        .pitch = framebuffer->pitch,
+        .bitsPerPixel = framebuffer->bpp,
+        .memoryModel = framebuffer->memory_model,
+        .redSize = framebuffer->red_mask_size,
+        .redShift = framebuffer->red_mask_shift,
+        .greenSize = framebuffer->green_mask_size,
+        .greenShift = framebuffer->green_mask_shift,
+        .blueSize = framebuffer->blue_mask_size,
+        .blueShift = framebuffer->blue_mask_shift,
+    };
+}
+
+// A line past the roof stops the boot rather than losing the settings at its end.
+static int copyCommandLine(const struct limine_executable_cmdline_response *commandLine, struct BootInfo *info) {
+    const char *line = commandLine == nullptr ? "" : commandLine->cmdline;
+    size_t length = 0;
+    while (line[length] != '\0') {
+        if (length == BOOT_COMMAND_LINE_SIZE - 1) {
+            return -E2BIG;
+        }
+        info->commandLine[length] = line[length];
+        length++;
+    }
+    info->commandLine[length] = '\0';
+    return 0;
+}
+
+int limineCopy(const struct LimineAnswers *answers, struct BootInfo *info) {
+    if (!answers->revisionSupported) {
+        return -EOPNOTSUPP;
+    }
+    if (answers->memoryMap == nullptr || answers->directMap == nullptr || answers->kernelAddress == nullptr) {
+        return -ENODATA;
+    }
+    int error = copyMemoryMap(answers->memoryMap, info);
+    if (error != 0) {
+        return error;
+    }
+    error = copyCommandLine(answers->commandLine, info);
+    if (error != 0) {
+        return error;
+    }
+    info->directMapOffset = answers->directMap->offset;
+    info->kernelPhysicalBase = answers->kernelAddress->physical_base;
+    info->kernelVirtualBase = answers->kernelAddress->virtual_base;
+    copyFramebuffer(answers->framebuffers, info);
+    return 0;
+}

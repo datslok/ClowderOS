@@ -188,3 +188,12 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 
 - The user wants to see what was checked off: phase 0's fourteen ticked lines are back on the roadmap (from `d1cb986`'s parent), and the docs-review skill now keeps a finished phase's ticked lines instead of cutting them to the branch names.
 - The heading now carries its dates, as GameEngine's do (`(done, Nov 25 2026)`); the done-phases check found a done phase only by `(done)` exactly, so a dated heading was added to its test (seen to fail) and the pattern widened.
+
+### `boot-handover-copy` (Nov 25, 2026)
+
+- Hand-over stage 1 (`docs/research/BOOT.md`): the memory map, the direct map's offset, the kernel's addresses, the first framebuffer and the command line are copied into our own `struct BootInfo` at once, since Limine's answers sit in memory the kernel reuses later. The command line was a pointer into that memory before.
+- Split in two so the copy is tested on Windows: `limine.c` holds the requests, `limine_copy.c` copies made-up or real answers. The test build now includes `src/boot/` but `limine.c`, and sees Limine's header.
+- A memory map past 512 entries or a command line past 2048 bytes (Linux's on x86) stops the boot rather than losing entries or settings; no framebuffer is no error. `src/lib/errno.h` holds Linux's error numbers, three so far.
+- `BootInfo` is about 14 KB, kept static: Limine promises only a 64 KB stack. The kernel still links with no `memcpy`, so Clang turned none of the copies into a call.
+- Seen to fail: the tests against a stub, then twelve planted bugs. One was missed at first: a colour shift left uncopied, as the fake screen's blue shift was 0; the fake's colours now sit at bits 24, 16 and 8, so no field is 0 by chance.
+- The boot test passes: a real Limine 12 hand-over in QEMU copies whole.

@@ -1,8 +1,63 @@
 // What the boot loader hands the kernel, behind our own interface so the loader can be swapped (docs/LAYOUT.md).
 #pragma once
 
-// Whether the loader speaks the protocol revision the kernel asks for; nothing else here holds if not.
-bool bootRevisionSupported(void);
+#include <stddef.h>
+#include <stdint.h>
 
-// The kernel's command line, or nullptr when the loader gave none.
-const char *bootCommandLine(void);
+// The most memory map entries kept: a UEFI PC has 100-200; Asterinas allows 512 (docs/research/BOOT.md).
+static constexpr size_t BOOT_MAX_MEMORY_REGIONS = 512;
+
+// Linux's limit on x86 (COMMAND_LINE_SIZE), the end byte included.
+static constexpr size_t BOOT_COMMAND_LINE_SIZE = 2048;
+
+enum BootMemoryType : uint8_t {
+    BOOT_MEMORY_USABLE,
+    BOOT_MEMORY_RESERVED,
+    BOOT_MEMORY_ACPI_RECLAIMABLE,
+    BOOT_MEMORY_ACPI_NVS,
+    BOOT_MEMORY_BAD,
+    // The loader's own data, the hand-over included: reusable once the kernel has copied what it needs.
+    BOOT_MEMORY_LOADER_RECLAIMABLE,
+    BOOT_MEMORY_KERNEL_AND_MODULES,
+    BOOT_MEMORY_FRAMEBUFFER,
+    // Reserved, but mapped by the loader: ACPI and SMBIOS tables, UEFI's runtime services.
+    BOOT_MEMORY_RESERVED_MAPPED,
+};
+
+struct BootMemoryRegion {
+    uint64_t base;
+    uint64_t length;
+    enum BootMemoryType type;
+};
+
+// A screen's pixels in memory: row y starts pitch bytes after row y - 1; each colour is size bits at shift.
+struct BootFramebuffer {
+    void *address;
+    uint64_t width;
+    uint64_t height;
+    uint64_t pitch;
+    uint16_t bitsPerPixel;
+    uint8_t memoryModel;
+    uint8_t redSize;
+    uint8_t redShift;
+    uint8_t greenSize;
+    uint8_t greenShift;
+    uint8_t blueSize;
+    uint8_t blueShift;
+};
+
+// The hand-over, copied out of the loader's memory, which the kernel reuses later.
+struct BootInfo {
+    size_t memoryRegionCount;
+    struct BootMemoryRegion memoryRegions[BOOT_MAX_MEMORY_REGIONS];
+    // Where all of physical memory is mapped: physical address p is at virtual directMapOffset + p.
+    uint64_t directMapOffset;
+    uint64_t kernelPhysicalBase;
+    uint64_t kernelVirtualBase;
+    bool hasFramebuffer;
+    struct BootFramebuffer framebuffer;
+    char commandLine[BOOT_COMMAND_LINE_SIZE];
+};
+
+// Copies the hand-over into info: 0, or a negative Linux error code when the kernel cannot run on it.
+int bootReadHandOver(struct BootInfo *info);
