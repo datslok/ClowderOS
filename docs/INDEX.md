@@ -20,6 +20,7 @@ Every doc, one line each.
 | `docs/architecture/tests.md` | The unit test framework: checks, how values print, registration, `REQUIRE`'s stop; the progress bar and the visible run |
 | `docs/research/OS_PLAN.md` | How the OS is designed and why: boot, toolchain and testing, memory, the scheduler, speaking Linux, files, drivers, the phase plan |
 | `docs/research/NVIDIA.md` | The GPU path: NVIDIA's open module behind our glue, its user-space driver unchanged, NVK as the fallback |
+| `docs/research/BOOT.md` | What to check in Limine's hand-over, from its protocol and how Linux, FreeBSD, Managarm, Asterinas and Haiku do it |
 | `docs/research/STEAM.md` | What Steam, Proton and Overwatch's anti-cheat need from the kernel |
 | `.claude/rules/docs.md` | The docs rules: a home for each kind of fact, the writing style, size budgets |
 | `.claude/rules/code-style.md` | Code style: 1TBS, names, C23, errors, modular folders |

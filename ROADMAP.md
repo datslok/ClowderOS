@@ -50,7 +50,11 @@ Milestone: "Hello" on screen in QEMU, then on the real PC from a USB stick.
   - [x] 2. Every `make <target>` a doc names is a target of the makefile (`docs-check-make-targets`)
   - [x] 3. Every Markdown link to a repo file points to one that exists (`docs-check-links`)
   - [x] 4. No "(phase N)" or "once built" about a phase that is done (`docs-check-done-phases`)
-- [ ] Limine's hand-over read and checked: memory map, framebuffer, the kernel's addresses
+- [ ] Limine's hand-over read and checked: memory map, framebuffer, the kernel's addresses ([plan](docs/research/BOOT.md))
+  - [ ] 1. The four answers asked for and copied into our own types behind `src/boot/boot.h`
+  - [ ] 2. The memory map checked: sorted, no wrap, usable entries aligned and apart, some usable memory
+  - [ ] 3. The kernel's address and the direct map's offset checked
+  - [ ] 4. The framebuffer checked, sized by its pitch; a bad one means no screen, not a stop
 - [ ] Serial logging with levels; a panic screen with the message and the call stack
 - [ ] A framebuffer console with our own bitmap font
 - [ ] Kernel settings in one named place each, set from the kernel's command line
@@ -61,7 +65,7 @@ Milestone: "Hello" on screen in QEMU, then on the real PC from a USB stick.
 
 Milestone: memory stats on screen; stress tests pass.
 
-- [ ] Physical memory: the buddy allocator, per-core caches
+- [ ] Physical memory: the buddy allocator, per-core caches; the first 1 MiB never handed out (`docs/research/BOOT.md`)
 - [ ] Paging: 4-level page tables, the kernel in the top half, a direct map of all RAM
 - [ ] A slab allocator and the kernel heap
 - [ ] Stress tests on Windows (allocator logic) and in QEMU (real pages)
