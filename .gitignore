@@ -4,7 +4,7 @@ build/
 # Written by make from Clang's -MJ fragments, for editors.
 compile_commands.json
 
-# Personal and machine-specific (CLAUDE.md, Privacy): local notes, the disk allow list, the privacy word list.
+# Personal and machine-specific (CLAUDE.md, Privacy): local notes, the disk allow list. The privacy word list lives outside the repo (docs/architecture/personal-check.md).
 CLAUDE.local.md
 *.local.*
 
