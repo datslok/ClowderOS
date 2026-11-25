@@ -127,3 +127,12 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 - The format check's "on PATH, else MSYS2" finder moved to `tools/msys.py`, shared with the runner (rule 10).
 - Checked on the real QEMU: the stub kernel booted through the runner, timed out at 5 s (5.2 s in all), the screendump gave a black 1280x800 PNG with `-display none`, the serial log showed Limine loading `whisker.elf`, and no QEMU was left.
 - Seen to fail: nine planted bugs (no kill, no screendump, wrong decoding, quit's closed connection, events not skipped, shown QEMU, writable folder, status 1 decoded, odd names), each failed its test.
+
+### `boot-test` (Nov 25, 2026)
+
+- The pass code is written only with `test-exit` on the kernel's command line, which only `build/boot-test/`'s `limine.conf` sets: on a real PC, port `0x501` may be another device's (the user's yes). One kernel for both, so the test boots the file we ship.
+- Limine's requests needed `KEEP` in the linker script: with `--gc-sections` and nothing referring to them, they would be dropped and Limine would answer nothing.
+- The test program now builds `src/lib/` too, so the kernel's hardware-free functions are unit-tested on Windows; `commandLineHas` is the first.
+- `make boot-test` takes about 2.0 s, build included, so it runs in every `make test`.
+- Seen to fail: three planted bugs in `commandLineHas` (one hung in an endless loop, killed), and in the kernel: `KEEP` dropped and the response ignored (both timed out), the wrong code (`kernel code 0x11`), a port outside the device (timed out). A write to `0x502` still passed: the device's default range is two bytes, `0x501` and `0x502`.
+- The normal boot folder, without the switch, still times out: nothing is written there.

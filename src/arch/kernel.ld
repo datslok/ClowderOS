@@ -24,7 +24,11 @@ SECTIONS {
 
     . = ALIGN(CONSTANT(MAXPAGESIZE));
 
+    /* Limine's requests, kept though nothing refers to them (Limine reads them), its markers around them. */
     .data : {
+        KEEP(*(.limine_requests_start))
+        KEEP(*(.limine_requests))
+        KEEP(*(.limine_requests_end))
         *(.data .data.*)
     } :data
 

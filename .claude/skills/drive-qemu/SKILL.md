@@ -1,0 +1,17 @@
+---
+name: drive-qemu
+description: Use before booting the kernel in QEMU for any reason (a check, a screenshot, a test, debugging a boot), to run it hidden, seconds long, read what it did, and leave none running.
+---
+
+# Drive QEMU
+
+How the runner works: `docs/architecture/qemu-runner.md`. CLAUDE.md rule 2 in short: hidden, a serial log, seconds long, closed in the same step.
+
+1. **Build first:** `make boot` (the normal boot folder, `build/boot/`) or `make boot-test` (builds and runs the boot test). From PowerShell, with the MSYS2 prefix in CLAUDE.md.
+2. **Run through the runner, never QEMU by hand:** `python -I tools/qemu_run.py <name> [--boot <folder>] [--timeout <seconds>] [--screendump]`. The name says what the run is for (`hello-check`); lowercase, digits, dashes. Keep the time limit at seconds; never above a minute unless the user asks.
+3. **Read the outcome line:** `passed` (exit 0); `timed out` (2): normal for a kernel that only halts, a hang otherwise; `failed`, `kernel code`, `QEMU failed` or `QEMU closed` (1).
+4. **Read the serial log** `build/<name>.log`. Limine and the firmware write escape codes; strip them: `cat -v build/<name>.log | sed 's/\^\[\[[0-9;?]*[A-Za-z]//g' | tr '\r' '\n'`. A Limine `PANIC` names what it could not do.
+5. **Look at the screen** when it matters: `--screendump` saves `build/<name>.png` at the time limit; open it with Read. Black means nothing was drawn (Limine clears the screen).
+6. **Check none is left:** `tasklist | grep -i qemu` (or `Get-Process qemu-system-*`) prints nothing. The runner kills QEMU whatever happens, and the Stop hook blocks the turn's end while one of Claude's runs. If one is left, stop it by its process id and say so.
+7. **Never** boot the real PC, write to a disk, or use a shown window unless the user asks (CLAUDE.md rules 2 and 3); a QEMU of the user's (not named `claude-...`) is never touched.
+8. **Two failed boots, then stop** (rule 14): say what the log shows and what might explain it, and suggest research.

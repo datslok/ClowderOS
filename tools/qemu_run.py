@@ -1,8 +1,8 @@
 """Boots the kernel in QEMU, hidden, for seconds, and reports how it ended (docs/architecture/qemu-runner.md).
 
-    python -I tools/qemu_run.py <name> [--timeout <seconds>] [--screendump]
-Boots build/boot/ (make boot first) as QEMU named claude-<name>, the serial log in build/<name>.log; with
---screendump, the screen in build/<name>.png at the time limit. Exit code: 0 the kernel passed, 2 the time limit, 1
+    python -I tools/qemu_run.py <name> [--boot <folder>] [--timeout <seconds>] [--screendump]
+Boots build/boot/ (make boot first), or the folder --boot names, as QEMU named claude-<name>, the serial log in
+build/<name>.log; with --screendump, the screen in build/<name>.png at the time limit. Exit code: 0 the kernel passed, 2 the time limit, 1
 anything else. QEMU is closed before it returns, whatever happens.
 """
 
@@ -171,8 +171,9 @@ def run(program, name, boot, log, firmware, timeout_s=TIMEOUT_S, screendump=None
 
 
 def main(arguments):
-    parser = argparse.ArgumentParser(description="Boots build/boot/ in a hidden QEMU.")
+    parser = argparse.ArgumentParser(description="Boots a boot folder in a hidden QEMU.")
     parser.add_argument("name")
+    parser.add_argument("--boot", type=Path, default=Path("build/boot"))
     parser.add_argument("--timeout", type=float, default=TIMEOUT_S)
     parser.add_argument("--screendump", action="store_true")
     options = parser.parse_args(arguments)
@@ -180,9 +181,9 @@ def main(arguments):
     if qemu is None:
         print("qemu: qemu-system-x86_64 was not found: install it with MSYS2 (pacman)")
         return 1
-    boot = Path("build/boot")
+    boot = options.boot
     if not (REPO_ROOT / boot / "EFI/BOOT/BOOTX64.EFI").is_file():
-        print("qemu: build/boot/ is missing: run make boot")
+        print(f"qemu: {boot.as_posix()}/ is missing: run make boot")
         return 1
     log = Path(f"build/{options.name}.log")
     screendump = REPO_ROOT / f"build/{options.name}.png" if options.screendump else None

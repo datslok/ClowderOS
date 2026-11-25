@@ -1,5 +1,22 @@
-// The kernel's entry, called by the boot loader. For now it only halts: phase 1 reads Limine's hand-over here.
+// The kernel's entry, called by the boot loader. For now it only checks the hand-over and halts; phase 1 brings
+// each system up here.
+#include <stdint.h>
+
+#include "arch/io.h"
+#include "boot/boot.h"
+#include "lib/command_line.h"
+
+// The boot test's switch: with it on the command line, the kernel ends QEMU through its isa-debug-exit device with
+// the pass code (tools/qemu_run.py: EXIT_PORT, KERNEL_PASSED). Only then, as on a real PC the port may be another
+// device's.
+static constexpr char TEST_EXIT_SETTING[] = "test-exit";
+static constexpr uint16_t QEMU_EXIT_PORT = 0x501;
+static constexpr uint8_t QEMU_EXIT_PASSED = 0x10;
+
 [[noreturn]] void kernelMain(void) {
+    if (bootRevisionSupported() && commandLineHas(bootCommandLine(), TEST_EXIT_SETTING)) {
+        portWriteByte(QEMU_EXIT_PORT, QEMU_EXIT_PASSED);
+    }
     for (;;) {
         __asm__ volatile("cli; hlt");
     }

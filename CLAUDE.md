@@ -11,7 +11,7 @@ From PowerShell, prefix build commands with `$env:PATH = "C:\msys64\ucrt64\bin;C
 | Command | Does |
 |---|---|
 | `make` | The kernel `build/whisker.elf` and the Windows test program `build/tests.exe` |
-| `make test` | Builds and runs the unit tests, the format and docs checks, and the tools' tests |
+| `make test` | Builds and runs the unit tests, the format and docs checks, the tools' tests and the boot test |
 | `powershell -File tools/visible_tests.ps1` | The same suite in a window the user sees: the routine run before committing (`-Arguments "--times page"`) |
 
 Tools, versions, flags: `docs/architecture/build.md`.
@@ -20,7 +20,7 @@ Tools, versions, flags: `docs/architecture/build.md`.
 
 1. **IMPORTANT: never any personal information in the repo, so it can go public** (the user's rule, Nov 25, 2026). No names, emails, usernames, local paths (`C:\Users\...`), serial numbers, keys or details of the user's own devices, in files or commit messages.
    - Machine-specific values (the disk allow list's serials) live in git-ignored local files beside a committed example template; local notes go in `CLAUDE.local.md`. Grep the staged diff before each commit.
-2. **IMPORTANT: close every QEMU you start, in the same step:** hidden (`-display none`), a serial log, seconds long; never end a turn with one running. Slow runs (Linux's test suites) only when the user asks. How: `drive-qemu` skill (phase 0).
+2. **IMPORTANT: close every QEMU you start, in the same step:** hidden (`-display none`), a serial log, seconds long; never end a turn with one running. Slow runs (Linux's test suites) only when the user asks. How: `drive-qemu` skill.
 3. **IMPORTANT: the dev PC's disks hold Windows and every project.** The kernel writes only to disks named in the allow list by serial number; everything else is read-only in code, not by convention. The real PC boots only when the user asks, from a USB stick.
 4. **IMPORTANT: research before building anything new:** how Linux, the BSDs, Managarm, Asterinas, Haiku and the specs do it, with sources and numbers, saved in `docs/research/` when substantial; explain the plan; build after the user's go. New work goes on `ROADMAP.md` before any code.
 5. **Tests first, and each seen to fail:** plant a bug in the code it guards, watch the test catch it, undo the bug (`add-test` skill). Run the suite only before committing finished work. Never `-DNDEBUG` or `-ffast-math`.
