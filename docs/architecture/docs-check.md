@@ -20,6 +20,7 @@ Every limit is a named constant at the top of the script.
 | Rule lines | A prose line past 400 characters in a file Claude reads as rules (`CLAUDE.md` files, rules, skills); tables and code blocks exempt |
 | Roadmap steps | A `ROADMAP.md` step or substep past 120 characters of prose; code spans and link targets do not count |
 | Status | `README.md`'s `**Status:**` line names another phase than `ROADMAP.md`'s (the highest each names), or either has no status line naming a phase |
+| Make targets | A `make` command in a current doc's code (a code span or a fenced block) names a target the `Makefile` lacks (below) |
 | Paths | A path in backticks in a current doc does not exist (below) |
 | Index | A doc under `docs/` is missing from `docs/INDEX.md` |
 | Coverage | A code file (`.c`, `.h`, `.S`, `.ld`, `.py`, `.ps1`) in `src/`, `tests/` or `tools/` is on no architecture file's `Covers:` line |
@@ -27,7 +28,7 @@ Every limit is a named constant at the top of the script.
 | Vendored headers | Limine's header (`<limine.h>`) is included outside `src/boot/`, or uACPI's (`<uacpi/...>`) outside `src/acpi/`, in either kind of include, any case: each sits behind our own interface so it can be swapped. Standard C headers in `src/` are stopped by the kernel build itself (`-nostdlibinc`) |
 | Repeats | Twelve identical words in a row in two current docs (one fact with two homes) |
 
-**Current docs** are the ones saying how things are now: `CLAUDE.md` files, rules, skills, `README.md`, `docs/INDEX.md`, `docs/LAYOUT.md` and architecture files. The roadmap, build log, research and the guide name what is planned or gone, so paths, repeats and the report skip them. Fenced code blocks are skipped everywhere: they hold examples, not claims. `build/`, `.git/` and `external/` (others' code) are never read.
+**Current docs** are the ones saying how things are now: `CLAUDE.md` files, rules, skills, `README.md`, `docs/INDEX.md`, `docs/LAYOUT.md` and architecture files. The roadmap, build log, research and the guide name what is planned or gone, so paths, repeats and the report skip them. Fenced code blocks are skipped everywhere but by the make targets check: they hold examples, not claims, but a command written there must still run. `build/`, `.git/` and `external/` (others' code) are never read.
 
 ## What counts as a path
 
@@ -35,6 +36,10 @@ A code span is a path when it names a repo file or folder: it has a `/`, or it i
 
 - **Found** from the repo root, `src/` or the doc's own folder, with or without `.h` or `.c` (a module by its stem: `tests/progress`); a bare name anywhere in the repo.
 - **Planned folders:** a folder in `docs/LAYOUT.md`'s table may be named before it exists, as `acpi/` or `src/acpi/`, as the layout is the plan for `src/`; a file inside it may not.
+
+## Make targets
+
+The makefile's targets are the names on its rule lines and its `.PHONY` line; a rule named by a variable (`$(KERNEL)`) or a pattern (`%`) does not count, nor do recipes, comments, assignments or `-include`. A command is `make` as a word in code, then its words up to `|`, `;`, `&`, `)` or `>`; flags (`-B`), settings (`V=1`), numbers (`-j 8`) and placeholders (`<target>`) are not targets. Plain prose ("make sure") is never read.
 
 ## Repeats
 

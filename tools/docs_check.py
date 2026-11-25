@@ -188,6 +188,65 @@ def check_status(root):
     return [f"README.md:{number}: the status is at phase {readme_phase}, the roadmap's at phase {roadmap_phase}"]
 
 
+# ---- Make targets ----
+
+
+# A make command in code: `make` as a word, then its words up to a shell separator or a redirect.
+MAKE_COMMAND = re.compile(r"(?:^|[\s;&|(])make(?=[\s;&|)>]|$)((?:[ \t]+[^\s;&|()>]+)*)")
+
+
+# The makefile's targets: the names on its rule lines and its .PHONY line. Targets named by a variable ($(KERNEL)) or
+# a pattern (%) are left out: a doc names the phony ones.
+def makefile_targets(makefile):
+    names = []
+    for line in makefile.read_text(encoding="utf-8").split("\n"):
+        # A rule line, not a recipe (a tab), a comment, an assignment (:=) or an -include.
+        rule = re.match(r"([^\s:=#-][^:=]*)::?(?!=)(.*)", line)
+        if rule is None:
+            continue
+        names.extend(rule.group(2).split() if rule.group(1).strip() == ".PHONY" else rule.group(1).split())
+    return {name for name in names if "$" not in name and "%" not in name}
+
+
+# A doc's code with line numbers: its code spans, and whole lines in fenced blocks, where commands are written.
+def code_pieces(text):
+    pieces = []
+    in_code = False
+    for number, line in enumerate(text.split("\n"), start=1):
+        if line.lstrip().startswith("```"):
+            in_code = not in_code
+        elif in_code:
+            pieces.append((number, line))
+        else:
+            pieces.extend((number, span) for span in backticked(line))
+    return pieces
+
+
+# The targets a make command names: not flags (-B), settings (V=1), numbers (-j 8) or placeholders (<target>).
+def named_targets(arguments):
+    return [word for word in arguments.split()
+            if not (word.startswith("-") or word.isdigit() or any(character in word for character in "=<$`'\""))]
+
+
+# Every `make <target>` in a current doc is a target of the makefile, so a renamed target cannot leave a doc behind.
+def check_make_targets(root):
+    makefile = root / "Makefile"
+    if not makefile.exists():
+        return []
+    targets = makefile_targets(makefile)
+    problems = []
+    for file in markdown_files(root):
+        path = relative(root, file)
+        if not is_current_doc(path):
+            continue
+        for number, piece in code_pieces(file.read_text(encoding="utf-8")):
+            for command in MAKE_COMMAND.finditer(piece):
+                for target in named_targets(command.group(1)):
+                    if target not in targets:
+                        problems.append(f"{path}:{number}: `make {target}`: the makefile has no such target")
+    return problems
+
+
 # ---- Paths named in docs ----
 
 
@@ -404,7 +463,7 @@ def check_repeats(root):
 
 def all_problems(root):
     return (check_budgets(root) + check_rule_lines(root) + check_roadmap_steps(root) + check_status(root)
-            + check_paths(root)
+            + check_make_targets(root) + check_paths(root)
             + check_index(root) + check_coverage(root) + check_layers(root) + check_vendored_headers(root)
             + check_repeats(root))
 
