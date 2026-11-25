@@ -108,3 +108,13 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 - New: a test that only a commit is reminded, with `commit_reminders` stubbed, since the real one reads this repo's state.
 - Seen to fail: six planted bugs (records keeping current facts, bare digits as facts, the shortest prefix, every doc stale, no limit, the wrong git command), each failed its test.
 - Its first live run, on this branch, named `docs/architecture/hooks.md` as not yet changed: true until this entry's doc edits.
+
+### `limine` (Nov 25, 2026)
+
+- Limine moved back to GitHub (Codeberg's copy archived Apr 2026); since v12 its ready-built files come as a release download, `limine-binary.tar.xz`, not a `-binary` branch. Pinned: 12.11.1, the latest (Nov 21, 2026).
+- `limine.h` taken from the same release's source archive, not the protocol repo (no tags there), so header and loader match.
+- Both archives' signatures checked good with key `05D29860D0A0668AAEFB9D691F3C021BECA23821`. `gpg --verify` hung on Windows waiting for its agent; `gpgv` with an exported key file needs none and worked.
+- UEFI only (the user's yes): `BOOTX64.EFI` alone, no BIOS files, `limine bios-install` or `xorriso`. Files committed, not fetched per build (the user's yes).
+- `3RDPARTY.md` carries five authors' emails in their licence notices; the privacy check now looks in `external/` for the private list only (the user's choice).
+- QEMU booting `fat:build/boot` failed twice with "Block node is read-only": q35's IDE disk refuses a read-only backing (QEMU's qemu-block list, 2021). A virtio-blk disk takes it: OVMF starts Limine, Limine loads `whisker.elf`; with a planted bad path Limine panics in the serial log instead, so the quiet run is the kernel halting.
+- Seen to fail: five planted bugs in the fetch script (archive hash unchecked, writes before checking, extra files allowed, line endings changed, file hash unchecked) and two in the privacy check's `external/` rule, each failed its test.

@@ -32,10 +32,6 @@ CODE_EXTENSIONS = (".md", ".h", ".c", ".S", ".ld", ".py", ".ps1")
 # Build outputs a doc may name: they need not exist.
 UNVERSIONED_PREFIXES = ("build/",)
 
-# Folders at the root the rules name before a phase 0 step creates them: external/ gets Limine (the Limine step drops
-# it from here).
-PLANNED_ROOT_FOLDERS = {"external/"}
-
 # Characters no repo path holds: placeholders (<name>), wildcards, commands, Windows paths, links, assignments, home
 # folders (~/).
 NOT_IN_PATHS = set(' <>*{}\\:$="~')
@@ -200,7 +196,6 @@ def check_paths(root):
     # name acpi/ and src/acpi/).
     layers = layout_layers(root)
     planned_folders = {f"{folder}/" for folder in layers} | {f"src/{folder}/" for folder in layers}
-    planned_folders |= PLANNED_ROOT_FOLDERS
     problems = []
     for file in markdown_files(root):
         path = relative(root, file)

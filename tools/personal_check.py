@@ -22,6 +22,10 @@ HOME_FOLDER = re.compile(r"\b[a-z]:[\\/]+users[\\/]+[a-z0-9_.-]+|(?<![\w.])/home
 # An email address: <user>@<domain> with a dot in the domain.
 EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+")
 
+# Others' code, vendored unmodified (docs/architecture/external.md): its licences carry their authors' published
+# notices, emails included, which must ship with it. Only the private list's words are looked for there.
+VENDORED_FOLDER = "external/"
+
 # Addresses that are no one's: GitHub's noreply addresses (what commits use), the placeholder domains (RFC 2606), and
 # git@ in a remote's address.
 NOREPLY_DOMAIN = "users.noreply.github.com"
@@ -35,9 +39,12 @@ def is_someones_email(address):
 
 
 # The personal details in a line of text: home folders, email addresses, and the private list's words.
-def personal_details(text, private):
-    found = [match.group(0) for match in HOME_FOLDER.finditer(text)]
-    found += [match.group(0) for match in EMAIL.finditer(text) if is_someones_email(match.group(0))]
+# vendored: others' code in VENDORED_FOLDER, checked for the private list only.
+def personal_details(text, private, vendored=False):
+    found = []
+    if not vendored:
+        found += [match.group(0) for match in HOME_FOLDER.finditer(text)]
+        found += [match.group(0) for match in EMAIL.finditer(text) if is_someones_email(match.group(0))]
     lowered = text.lower()
     found += [word for word in private if word in lowered]
     return found
@@ -80,7 +87,7 @@ def problem(where, detail):
 
 def diff_problems(diff, private):
     return [problem(f"{path}:{number}", detail) for path, number, text in added_lines(diff)
-            for detail in personal_details(text, private)]
+            for detail in personal_details(text, private, path.startswith(VENDORED_FOLDER))]
 
 
 # Lines starting with # are git's notes in the message editor, never committed.

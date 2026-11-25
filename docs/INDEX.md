@@ -11,6 +11,7 @@ Every doc, one line each.
 | `docs/architecture/build.md` | The toolchain and its versions, the makefile's two rules, the kernel's flags and why, the linker script |
 | `docs/architecture/docs-check.md` | The docs check: budgets, paths, index, coverage, layers, vendored headers, repeats; the report |
 | `docs/OS_GUIDE.md` | Learning the OS: a chapter per phase, in prose, for a reader with a physics background |
+| `docs/architecture/external.md` | Others' code in `external/`: Limine, pinned and hash-checked; the fetch script; the boot folder |
 | `docs/architecture/format-check.md` | The check that every C file matches `.clang-format` |
 | `docs/architecture/personal-check.md` | The git hooks refusing a commit with personal details: home folders, emails, the private list |
 | `docs/architecture/hooks.md` | The Claude Code hooks: what each checks, how it is registered and tested |

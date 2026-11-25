@@ -100,6 +100,15 @@ class Problems(unittest.TestCase):
         self.assertEqual(len(problems), 1, problems)
         self.assertIn("docs/a.md:8", problems[0])
 
+    # Others' code vendored unmodified keeps its authors' published notices (their emails), so external/ is checked only
+    # for the private list's words.
+    def test_external_is_checked_only_for_the_private_list(self):
+        text = diff(("external/limine/3RDPARTY.md", 1, ["by " + EMAIL, "at " + LINUX_HOME, "SecretName"]))
+        problems = personal_check.diff_problems(text, ["secretname"])
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("external/limine/3RDPARTY.md:3", problems[0])
+        self.assertEqual(len(personal_check.diff_problems(text.replace("external/", "docs/"), [])), 2)
+
     def test_a_message_problem_names_its_line(self):
         problems = personal_check.message_problems("Subject\n\nmailed " + EMAIL + "\n", [])
         self.assertEqual(len(problems), 1, problems)

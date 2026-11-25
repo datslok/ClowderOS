@@ -17,6 +17,7 @@ Each find prints as `personal: file:line: detail` and fails the commit. Lines a 
 
 - **Home folders that name someone:** `C:\Users\<name>`, with either slash and in any case, and `/home/<name>`. Placeholders and variables (`%USERPROFILE%`, `$HOME`) name no one, so they pass.
 - **Email addresses,** except the ones that are no one's: GitHub's noreply addresses (what commits use), the placeholder domains `example.com`, `.org` and `.net` (RFC 2606), and `git@` in a remote's address.
+- **Not in `external/`:** others' code, vendored unmodified, keeps its licences' notices, emails included; only one's own list is looked for there (`docs/architecture/external.md`).
 - **One's own list** in `~/.clowderos-private.txt`, outside the repo so it is never published: a word or phrase per line (names, usernames, the serial numbers of one's own devices), matched ignoring case; `#` starts a comment. Without the file, only the patterns above run.
 
 The author's name on a commit is not checked: commits carry it by design.

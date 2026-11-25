@@ -33,7 +33,7 @@ Every limit is a named constant at the top of the script.
 A code span is a path when it names a repo file or folder: it has a `/`, or it is a bare name ending in one of the code extensions above or `.md`. Not paths: placeholders (`<name>`, so system headers are written `<stdint.h>`), wildcards, commands (spaces, leading `-`), the system's own paths (a leading `/`: `/proc`, `/dev/null`), Windows paths, home folders (`~/`), links and build outputs under `build/`.
 
 - **Found** from the repo root, `src/` or the doc's own folder, with or without `.h` or `.c` (a module by its stem: `tests/progress`); a bare name anywhere in the repo.
-- **Planned folders:** a folder in `docs/LAYOUT.md`'s table may be named before it exists, as `acpi/` or `src/acpi/`, as the layout is the plan for `src/`; a file inside it may not. `external/` likewise until the Limine step creates it (`PLANNED_ROOT_FOLDERS`).
+- **Planned folders:** a folder in `docs/LAYOUT.md`'s table may be named before it exists, as `acpi/` or `src/acpi/`, as the layout is the plan for `src/`; a file inside it may not.
 
 ## Repeats
 

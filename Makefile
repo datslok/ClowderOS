@@ -8,6 +8,9 @@ BUILD := build
 # Every file matching $(2) under folder $(1), at any depth.
 findFiles = $(foreach entry,$(wildcard $(1)/*),$(call findFiles,$(entry),$(2)) $(filter $(subst *,%,$(2)),$(entry)))
 
+# A recipe copying the first prerequisite to the target, its folder made first.
+copyFile = @mkdir -p $(dir $@) && cp $< $@
+
 WARNINGS := -Wall -Wextra -Werror
 
 KERNEL_CFLAGS := -target x86_64-unknown-none-elf -std=c23 $(WARNINGS) -O2 -g \
@@ -26,14 +29,19 @@ TEST_SOURCES := $(call findFiles,tests,*.c)
 TEST_OBJECTS := $(TEST_SOURCES:%.c=$(BUILD)/tests/%.o)
 
 KERNEL := $(BUILD)/whisker.elf
+# The boot folder: what a UEFI disk holds, Limine at the path firmware looks for (docs/architecture/external.md).
+BOOT_FOLDER := $(BUILD)/boot
+BOOT_FILES := $(BOOT_FOLDER)/EFI/BOOT/BOOTX64.EFI $(BOOT_FOLDER)/limine.conf $(BOOT_FOLDER)/whisker.elf
 TESTS := $(BUILD)/tests.exe
 COMPILE_COMMANDS := compile_commands.json
 
-.PHONY: all kernel tests test clean
+.PHONY: all kernel boot tests test clean
 
-all: kernel tests $(COMPILE_COMMANDS)
+all: kernel boot tests $(COMPILE_COMMANDS)
 
 kernel: $(KERNEL)
+
+boot: $(BOOT_FILES)
 
 tests: $(TESTS)
 
@@ -52,6 +60,15 @@ clean:
 
 $(KERNEL): $(KERNEL_OBJECTS) src/arch/kernel.ld
 	$(LD) $(KERNEL_LDFLAGS) -o $@ $(KERNEL_OBJECTS)
+
+$(BOOT_FOLDER)/EFI/BOOT/BOOTX64.EFI: external/limine/BOOTX64.EFI
+	$(copyFile)
+
+$(BOOT_FOLDER)/limine.conf: src/boot/limine.conf
+	$(copyFile)
+
+$(BOOT_FOLDER)/whisker.elf: $(KERNEL)
+	$(copyFile)
 
 $(BUILD)/kernel/%.o: %.c
 	@mkdir -p $(dir $@)
