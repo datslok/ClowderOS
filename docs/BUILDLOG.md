@@ -136,3 +136,11 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 - `make boot-test` takes about 2.0 s, build included, so it runs in every `make test`.
 - Seen to fail: three planted bugs in `commandLineHas` (one hung in an endless loop, killed), and in the kernel: `KEEP` dropped and the response ignored (both timed out), the wrong code (`kernel code 0x11`), a port outside the device (timed out). A write to `0x502` still passed: the device's default range is two bytes, `0x501` and `0x502`.
 - The normal boot folder, without the switch, still times out: nothing is written there.
+
+### `phase0-docs-review` (Nov 25, 2026)
+
+- Phase 0 cut on the roadmap to its milestone and its 14 branch names; status: built, the user's check and the guide chapter remain.
+- Stale "once built" and "(phase 0)" wording removed from the docs rules, the compact-docs skill and `docs/LAYOUT.md`; README's status ("no code yet") rewritten; CLAUDE.md's `make` row names the boot folder, and rule 1 names the privacy hooks.
+- The hooks doc's "about 50 ms" per hook call was never measured (copied from Ocelot); measured here: 111 to 123 ms over five runs of the `commands` check (one Python start). The doc now says "one Python start", the number lives here.
+- The report's 26 warnings: dates on the user's recorded choices (allowed), and names it takes for code but are not ours: style words (`camelCase`, `PascalCase`, `UPPER_CASE`), examples (`pageCount`, `timeout_ms`), C's `INT64_MIN` and Limine's `PANIC`. Left as they are.
+- Privacy: no personal detail in tracked files or commit messages; the target hardware (the 7800X3D, the RTL8125) is named as what the project targets.

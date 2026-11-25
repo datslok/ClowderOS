@@ -7,7 +7,7 @@ Inside, the design is its own. At its edges it speaks Linux's language: programs
 - [ROADMAP.md](ROADMAP.md): what is built and what comes next
 - [docs/research/OS_PLAN.md](docs/research/OS_PLAN.md): how it is designed and why
 
-**Status:** phase 0, foundations; no code yet.
+**Status:** phase 0, foundations, done: the toolchain, the tests and checks, and a stub kernel that Limine boots in QEMU. Next, phase 1: "Hello" on screen.
 
 ## Requirements
 

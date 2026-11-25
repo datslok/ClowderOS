@@ -47,7 +47,7 @@ A check sees each program a line runs, never text that only names one. Heredoc b
 
 ## Cost
 
-About 50 ms per shell command or file edit (one Python start); before a commit, a few git calls and one read of every doc, since a fact may have moved to any of them; at the end of a turn, one `tasklist`, and PowerShell only when a QEMU runs. Nothing for the user's machine otherwise, nothing in the kernel.
+One Python start per shell command or file edit; before a commit, a few git calls and one read of every doc, since a fact may have moved to any of them; at the end of a turn, one `tasklist`, and PowerShell only when a QEMU runs. Nothing for the user's machine otherwise, nothing in the kernel.
 
 ## Tests
 
