@@ -21,11 +21,15 @@ All from MSYS2's UCRT64 packages, installed with `pacman -S`; MSYS2 is not on th
 |---|---|---|
 | `make kernel` | `build/kernel.elf` | Every `.c` under `src/` |
 | `make tests` | `build/tests.exe` | Every `.c` under `tests/` |
-| `make` | Both | |
+| `make` | Both, and `compile_commands.json` | |
 | `make test` | Builds and runs `build/tests.exe` | |
-| `make clean` | Deletes `build/` | |
+| `make clean` | Deletes `build/` and `compile_commands.json` | |
 
 Source files are found by the makefile, so a new file needs no makefile line. Each object writes a dependency file (`-MMD -MP`), so a changed header rebuilds what includes it. A no-op `make` takes about 30 ms (Nov 25, 2026, 2 files).
+
+## `compile_commands.json`, for the editor
+
+Each compile also writes its exact command with Clang's `-MJ` (`build/**/*.o.json`); `make` joins them into `compile_commands.json` at the root (git-ignored), so VS Code's C/C++ extension (pointed at it by `.vscode/settings.json`) sees the kernel's and the tests' own flags per file. Only the current objects' fragments are joined, so a deleted file leaves no stale entry. Clang records its full path, so the editor finds it without MSYS2 on `PATH`.
 
 ## Kernel flags, and why
 
