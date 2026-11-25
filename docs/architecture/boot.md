@@ -13,7 +13,7 @@ What the kernel gets from Limine, and the switch that lets a boot in QEMU end wi
 | `memoryRegions`, `memoryRegionCount` | The memory map, at most `BOOT_MAX_MEMORY_REGIONS` (512) entries, each a base, a length and our own type |
 | `directMapOffset` | Where all physical memory is mapped: physical `p` is at `directMapOffset + p` |
 | `kernelPhysicalBase`, `kernelVirtualBase` | Where the kernel's image is, in physical and virtual memory |
-| `framebuffer`, `hasFramebuffer` | The first screen: its address (a direct-map address), size, pitch (bytes a row) and colour layout; none is no error |
+| `framebuffer`, `hasFramebuffer` | The first screen: its address (a direct-map address), size, pitch (bytes a row) and colour layout (`pixels`: `BOOT_PIXELS_RGB` for Limine's RGB, else `BOOT_PIXELS_OTHER`); none, or one the checks refuse, is no error |
 | `commandLine` | The `cmdline:` of its `limine.conf` entry, at most `BOOT_COMMAND_LINE_SIZE` (2048, Linux's on x86) with its end byte; empty when there is none |
 
 It returns 0, or a negative Linux error code (`src/lib/errno.h`, Linux's numbers) when the kernel cannot run on the hand-over, and `kernelMain` then halts:
@@ -49,6 +49,12 @@ One pass: in a sorted map an entry overlaps an earlier one exactly when it start
 | Its physical base on a page and inside a kernel region (`BOOT_MEMORY_KERNEL_AND_MODULES`): anywhere else its pages could be handed out as free memory | `-EFAULT` |
 | The direct map's offset in the top half (`TOP_HALF_START`, `0xffff800000000000` with 4-level paging, `src/arch/page.h`) and on a page | `-EFAULT` |
 
+| Screen (`bootCheckFramebuffer`) | On failure |
+|---|---|
+| RGB at 32 bits a pixel, a non-null address, a width and a height | `hasFramebuffer` cleared: the kernel runs on without a screen, as Managarm does |
+| Each colour 1 to 8 bits, inside the pixel: the console builds pixels from them | Cleared |
+| Rows at least `width * 4` bytes; the size `pitch * height`, not `width * height * 4` (Asterinas's slip with padded rows), and its end, each checked before it is computed, so nothing wraps | Cleared |
+
 **Requests:** the kernel leaves structures in its image that Limine finds and answers before jumping in (`external/limine-protocol/PROTOCOL.md`). They sit in the sections `.limine_requests`, between a start marker (`.limine_requests_start`) and an end marker (`.limine_requests_end`); `src/arch/kernel.ld` keeps all three (`KEEP`), as nothing in the kernel refers to them and `--gc-sections` would drop them. Each is `volatile`, since Limine writes the responses behind the compiler's back.
 
 **Base revision 6**, the newest; 0 to 5 are deprecated. Limine 12 refuses a revision it does not know, and sets the tag's last value to 0 when it complies.
@@ -61,7 +67,7 @@ The kernel's settings come to the command line in phase 1, each in one named pla
 
 ## The boot test's switch
 
-With `test-exit` on the command line, `kernelMain` writes the pass code `0x10` to port `0x501`, QEMU's `isa-debug-exit`, which ends QEMU with status `0x21`; the runner reports `passed` (`docs/architecture/qemu-runner.md`). Without it, nothing is written: on a real PC, port `0x501` may belong to another device. Only `build/boot-test/`'s `limine.conf` has the switch (`docs/architecture/external.md`).
+With `test-exit` on the command line, `kernelMain` writes the pass code `0x10` to port `0x501`, QEMU's `isa-debug-exit`, which ends QEMU with status `0x21`, once the hand-over passed its checks and kept its screen (QEMU always has one, hidden or not, so a lost screen there is a check refusing a good one); the runner reports `passed` (`docs/architecture/qemu-runner.md`). Without it, nothing is written: on a real PC, port `0x501` may belong to another device. Only `build/boot-test/`'s `limine.conf` has the switch (`docs/architecture/external.md`).
 
 Port I/O is `portWriteByte` in `src/arch/io.h`: x86's `outb`, inline.
 

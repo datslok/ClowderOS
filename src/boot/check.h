@@ -15,5 +15,10 @@ int bootCheckKernel(const struct BootInfo *info);
 // 0, or -EFAULT when the direct map's offset is not in the top half or not on a page.
 int bootCheckDirectMap(const struct BootInfo *info);
 
+// Clears hasFramebuffer when the screen cannot be drawn on: not RGB at 32 bits a pixel, no address, rows narrower
+// than the picture, a colour outside its pixel, or a size (pitch * height) or end that wraps. No screen is no
+// reason to stop.
+void bootCheckFramebuffer(struct BootInfo *info);
+
 // Every check, the memory map's first: 0 or the first one's error.
 int bootCheck(struct BootInfo *info);

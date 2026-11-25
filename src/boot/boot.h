@@ -30,6 +30,12 @@ struct BootMemoryRegion {
     enum BootMemoryType type;
 };
 
+// How a pixel's colours are laid out: only RGB, each colour some bits at some shift, is drawn on.
+enum BootPixels : uint8_t {
+    BOOT_PIXELS_OTHER,
+    BOOT_PIXELS_RGB,
+};
+
 // A screen's pixels in memory: row y starts pitch bytes after row y - 1; each colour is size bits at shift.
 struct BootFramebuffer {
     void *address;
@@ -37,7 +43,7 @@ struct BootFramebuffer {
     uint64_t height;
     uint64_t pitch;
     uint16_t bitsPerPixel;
-    uint8_t memoryModel;
+    enum BootPixels pixels;
     uint8_t redSize;
     uint8_t redShift;
     uint8_t greenSize;

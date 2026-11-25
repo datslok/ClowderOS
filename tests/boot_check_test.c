@@ -160,3 +160,122 @@ TEST(bootCheckRunsEveryCheck) {
     handOver->directMapOffset = 0;
     CHECK_EQUAL(bootCheck(handOver), -EFAULT);
 }
+
+// QEMU's screen: 1280x800, 32 bits a pixel, red, green and blue at bits 16, 8 and 0.
+static struct BootInfo *validScreen(void) {
+    info.hasFramebuffer = true;
+    info.framebuffer = (struct BootFramebuffer){
+        .address = (void *)0xffff8000fd000000,
+        .width = 1280,
+        .height = 800,
+        .pitch = 5120,
+        .bitsPerPixel = 32,
+        .pixels = BOOT_PIXELS_RGB,
+        .redSize = 8,
+        .redShift = 16,
+        .greenSize = 8,
+        .greenShift = 8,
+        .blueSize = 8,
+        .blueShift = 0,
+    };
+    return &info;
+}
+
+TEST(aValidScreenIsKept) {
+    struct BootInfo *screen = validScreen();
+    bootCheckFramebuffer(screen);
+    CHECK_EQUAL(screen->hasFramebuffer, true);
+    // Rows padded past the picture, as firmware does for alignment.
+    screen = validScreen();
+    screen->framebuffer.pitch = 5376;
+    bootCheckFramebuffer(screen);
+    CHECK_EQUAL(screen->hasFramebuffer, true);
+}
+
+// Each way a screen cannot be drawn on: the kernel runs on without one, as Managarm does.
+TEST(aScreenWeCannotDrawOnIsDropped) {
+    struct BootInfo *screen = validScreen();
+    screen->framebuffer.address = nullptr;
+    bootCheckFramebuffer(screen);
+    CHECK_EQUAL(screen->hasFramebuffer, false);
+    screen = validScreen();
+    screen->framebuffer.pixels = BOOT_PIXELS_OTHER;
+    bootCheckFramebuffer(screen);
+    CHECK_EQUAL(screen->hasFramebuffer, false);
+    screen = validScreen();
+    screen->framebuffer.bitsPerPixel = 24;
+    bootCheckFramebuffer(screen);
+    CHECK_EQUAL(screen->hasFramebuffer, false);
+    screen = validScreen();
+    screen->framebuffer.width = 0;
+    bootCheckFramebuffer(screen);
+    CHECK_EQUAL(screen->hasFramebuffer, false);
+    screen = validScreen();
+    screen->framebuffer.height = 0;
+    bootCheckFramebuffer(screen);
+    CHECK_EQUAL(screen->hasFramebuffer, false);
+}
+
+// A row must hold the picture's width: 4 bytes a pixel.
+TEST(rowsNarrowerThanThePictureAreDropped) {
+    struct BootInfo *screen = validScreen();
+    screen->framebuffer.pitch = 5116;
+    bootCheckFramebuffer(screen);
+    CHECK_EQUAL(screen->hasFramebuffer, false);
+}
+
+// The size is pitch * height, not width * height * 4 (Asterinas's slip), and no product or end may wrap.
+TEST(aScreenWhoseSizeWrapsIsDropped) {
+    struct BootInfo *screen = validScreen();
+    screen->framebuffer.width = 1ull << 62;
+    screen->framebuffer.pitch = 5120;
+    bootCheckFramebuffer(screen);
+    CHECK_EQUAL(screen->hasFramebuffer, false);
+    // 5120 * 2^54 is 5 * 2^64: wrapped, the size would be 0 and fit anywhere.
+    screen = validScreen();
+    screen->framebuffer.height = 1ull << 54;
+    bootCheckFramebuffer(screen);
+    CHECK_EQUAL(screen->hasFramebuffer, false);
+    screen = validScreen();
+    screen->framebuffer.address = (void *)(UINT64_MAX - 5120 * 799);
+    bootCheckFramebuffer(screen);
+    CHECK_EQUAL(screen->hasFramebuffer, false);
+    screen = validScreen();
+    screen->framebuffer.address = (void *)(UINT64_MAX - 5120 * 800);
+    bootCheckFramebuffer(screen);
+    CHECK_EQUAL(screen->hasFramebuffer, true);
+    // Padded rows there: it fits only when sized by width, which it is not.
+    screen = validScreen();
+    screen->framebuffer.address = (void *)(UINT64_MAX - 5120 * 800);
+    screen->framebuffer.pitch = 5376;
+    bootCheckFramebuffer(screen);
+    CHECK_EQUAL(screen->hasFramebuffer, false);
+}
+
+// The console builds a pixel from these: each colour at most 8 bits, inside the 32.
+TEST(aColourOutsideThePixelIsDropped) {
+    struct BootInfo *screen = validScreen();
+    screen->framebuffer.redShift = 28;
+    bootCheckFramebuffer(screen);
+    CHECK_EQUAL(screen->hasFramebuffer, false);
+    screen = validScreen();
+    screen->framebuffer.greenSize = 9;
+    bootCheckFramebuffer(screen);
+    CHECK_EQUAL(screen->hasFramebuffer, false);
+    screen = validScreen();
+    screen->framebuffer.blueSize = 0;
+    bootCheckFramebuffer(screen);
+    CHECK_EQUAL(screen->hasFramebuffer, false);
+    screen = validScreen();
+    screen->framebuffer.redShift = 24;
+    bootCheckFramebuffer(screen);
+    CHECK_EQUAL(screen->hasFramebuffer, true);
+}
+
+// A bad screen is no reason to stop: bootCheck drops it and passes.
+TEST(bootCheckDropsABadScreenAndPasses) {
+    struct BootInfo *handOver = validHandOver();
+    validScreen()->framebuffer.bitsPerPixel = 16;
+    CHECK_EQUAL(bootCheck(handOver), 0);
+    CHECK_EQUAL(handOver->hasFramebuffer, false);
+}
