@@ -234,7 +234,7 @@ class Links(RepoTest):
 
 
 class DonePhases(RepoTest):
-    ROADMAP = "# Roadmap\n\n## Phase 0: Foundations (done)\n\n## Phase 1: Boot\n\n## Phase 2: Memory (done)\n"
+    ROADMAP = "# Roadmap\n\n## Phase 0: Foundations (done)\n\n## Phase 1: Boot\n\n## Phase 2: Memory (done, Nov 25-27 2026)\n"
 
     def check(self, files):
         return docs_check.check_done_phases(self.repo({"ROADMAP.md": self.ROADMAP, **files}))

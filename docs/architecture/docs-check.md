@@ -49,7 +49,7 @@ Inline links and images (`[text](target)`, the target in `<>` when it has spaces
 
 ## Done phases
 
-A phase is done when its `ROADMAP.md` heading ends in `(done)`. In current docs and the code in `src/`, `tests/` and `tools/` (not this check's own tests), a line outside code spans fails, once, when:
+A phase is done when its `ROADMAP.md` heading ends in `(done)` or `(done, <dates>)`. In current docs and the code in `src/`, `tests/` and `tools/` (not this check's own tests), a line outside code spans fails, once, when:
 
 - a bracket names a done phase, in any case: `(phase 0)`, `(from phase 0 on)`; a plain mention (`phase 0 is done`) passes;
 - future wording (`once built`, `not yet built`, `until it is built`, `until it exists`) names no phase, or only done ones. Naming the phase it waits for lets this check find it when that phase is done.
