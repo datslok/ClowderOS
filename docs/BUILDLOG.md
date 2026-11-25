@@ -100,3 +100,11 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 - Git hooks, not Claude Code hooks: they guard every commit, the user's too. Each clone turns them on once with `git config core.hooksPath tools/githooks`.
 - Serial numbers go on the private list, not a pattern: a serial looks like many harmless hex names and hashes.
 - Seen to fail: four planted bugs (emails unfiltered, the private list ignored, line numbers frozen, message comments checked), each failed its test.
+
+### `docs-hooks` (Nov 25, 2026)
+
+- Ocelot's two commit reminders ported into the `commands` check unchanged: facts gone from every doc, and changed code whose architecture file did not change. Its `Hz` unit already fits the monitors' 240 Hz.
+- Reminders, never blocks: a number retuned on purpose vanishes too, and most commits change nothing a doc describes.
+- New: a test that only a commit is reminded, with `commit_reminders` stubbed, since the real one reads this repo's state.
+- Seen to fail: six planted bugs (records keeping current facts, bare digits as facts, the shortest prefix, every doc stale, no limit, the wrong git command), each failed its test.
+- Its first live run, on this branch, named `docs/architecture/hooks.md` as not yet changed: true until this entry's doc edits.
