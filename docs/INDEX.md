@@ -11,6 +11,7 @@ Every doc, one line each.
 | `docs/architecture/build.md` | The toolchain and its versions, the makefile's two rules, the kernel's flags and why, the linker script |
 | `docs/architecture/format-check.md` | The check that every C file matches `.clang-format` |
 | `docs/architecture/hooks.md` | The Claude Code hooks: what each checks, how it is registered and tested |
+| `docs/architecture/tests.md` | The unit test framework: checks, how values print, registration, `REQUIRE`'s stop |
 | `docs/research/OS_PLAN.md` | How the OS is designed and why: boot, toolchain and testing, memory, the scheduler, speaking Linux, files, drivers, the phase plan |
 | `docs/research/NVIDIA.md` | The GPU path: NVIDIA's open module behind our glue, its user-space driver unchanged, NVK as the fallback |
 | `docs/research/STEAM.md` | What Steam, Proton and Overwatch's anti-cheat need from the kernel |
@@ -18,3 +19,4 @@ Every doc, one line each.
 | `.claude/rules/code-style.md` | Code style: 1TBS, names, C23, errors, modular folders |
 | `.claude/skills/compact-docs/SKILL.md` | Shrinking a doc under its budget without losing a fact |
 | `.claude/skills/docs-review/SKILL.md` | The docs review at the end of a phase |
+| `.claude/skills/add-test/SKILL.md` | Writing a unit test: checks, naming, seeing it fail |
