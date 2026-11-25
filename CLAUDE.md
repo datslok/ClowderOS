@@ -11,7 +11,8 @@ From PowerShell, prefix build commands with `$env:PATH = "C:\msys64\ucrt64\bin;C
 | Command | Does |
 |---|---|
 | `make` | The kernel `build/kernel.elf` and the Windows test program `build/tests.exe` |
-| `make test` | Builds and runs the unit tests |
+| `make test` | Builds and runs the unit tests, the format check and the tools' tests |
+| `powershell -File tools/visible_tests.ps1` | The same suite in a window the user sees: the routine run before committing (`-Arguments "--times page"`) |
 
 Tools, versions, flags: `docs/architecture/build.md`.
 

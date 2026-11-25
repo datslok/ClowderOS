@@ -17,7 +17,7 @@ static struct TestOutcome *currentOutcome = nullptr;
 static jmp_buf *currentStop = nullptr;
 
 // Out of memory in the test program is not a test failure to report: stop at once.
-static void *grow(void *memory, size_t size) {
+void *testGrow(void *memory, size_t size) {
     void *grown = realloc(memory, size);
     if (grown == nullptr) {
         fputs("tests: out of memory\n", stderr);
@@ -26,23 +26,33 @@ static void *grow(void *memory, size_t size) {
     return grown;
 }
 
-[[gnu::format(printf, 2, 3)]] static void textAppend(struct TestText *text, const char *format, ...) {
+void testTextAppend(struct TestText *text, const char *format, ...) {
     va_list arguments;
     va_start(arguments, format);
     va_list measuring;
     va_copy(measuring, arguments);
     int added = vsnprintf(nullptr, 0, format, measuring);
     va_end(measuring);
-    text->characters = grow(text->characters, text->length + (size_t)added + 1);
+    text->characters = testGrow(text->characters, text->length + (size_t)added + 1);
     vsnprintf(text->characters + text->length, (size_t)added + 1, format, arguments);
     text->length += (size_t)added;
     va_end(arguments);
 }
 
+void testTextFree(struct TestText *text) {
+    free(text->characters);
+    *text = (struct TestText){};
+}
+
+struct Test *testAll(int *count) {
+    *count = testCount;
+    return tests;
+}
+
 void testRegister(const char *name, TestFunction function, const char *file, int line) {
     if (testCount == testCapacity) {
         testCapacity = testCapacity == 0 ? 64 : testCapacity * 2;
-        tests = grow(tests, (size_t)testCapacity * sizeof(*tests));
+        tests = testGrow(tests, (size_t)testCapacity * sizeof(*tests));
     }
     tests[testCount++] = (struct Test){.name = name, .function = function, .file = file, .line = line};
 }
@@ -62,7 +72,7 @@ void testRun(const struct Test *test, struct TestOutcome *outcome) {
 }
 
 void testOutcomeFree(struct TestOutcome *outcome) {
-    free(outcome->messages.characters);
+    testTextFree(&outcome->messages);
     *outcome = (struct TestOutcome){};
 }
 
@@ -93,7 +103,7 @@ bool testIsWanted(const char *name, int wantedCount, char **wanted) {
     vsnprintf(message, sizeof(message), format, arguments);
     va_end(arguments);
     currentOutcome->failureCount++;
-    textAppend(&currentOutcome->messages, "%s:%d: %s\n", file, line, message);
+    testTextAppend(&currentOutcome->messages, "%s:%d: %s\n", file, line, message);
 }
 
 bool testCheck(bool condition, const char *expression, const char *file, int line) {
@@ -122,6 +132,10 @@ struct TestValue testCharacter(char value) {
         .kind = TEST_VALUE_INTEGER, .look = TEST_LOOK_CHARACTER, .magnitude = (unsigned char)value};
 }
 
+struct TestValue testReal(double value) {
+    return (struct TestValue){.kind = TEST_VALUE_REAL, .real = value};
+}
+
 struct TestValue testText(const char *value) {
     return (struct TestValue){.kind = TEST_VALUE_TEXT, .text = value};
 }
@@ -130,7 +144,21 @@ struct TestValue testPointer(const void *value) {
     return (struct TestValue){.kind = TEST_VALUE_POINTER, .pointer = value};
 }
 
+// An integer as a real, so 2.0 equals 2. Exact for every integer up to 2^53, which is all a test compares.
+static double asReal(struct TestValue value) {
+    if (value.kind == TEST_VALUE_REAL) {
+        return value.real;
+    }
+    return value.negative ? -(double)value.magnitude : (double)value.magnitude;
+}
+
 static bool valuesEqual(struct TestValue actual, struct TestValue expected) {
+    bool anyReal = actual.kind == TEST_VALUE_REAL || expected.kind == TEST_VALUE_REAL;
+    bool bothNumbers = (actual.kind == TEST_VALUE_REAL || actual.kind == TEST_VALUE_INTEGER) &&
+                       (expected.kind == TEST_VALUE_REAL || expected.kind == TEST_VALUE_INTEGER);
+    if (anyReal && bothNumbers) {
+        return asReal(actual) == asReal(expected);
+    }
     if (actual.kind != expected.kind) {
         return false;
     }
@@ -144,6 +172,8 @@ static bool valuesEqual(struct TestValue actual, struct TestValue expected) {
         return strcmp(actual.text, expected.text) == 0;
     case TEST_VALUE_POINTER:
         return actual.pointer == expected.pointer;
+    case TEST_VALUE_REAL:
+        return actual.real == expected.real;
     }
     return false;
 }
@@ -151,37 +181,40 @@ static bool valuesEqual(struct TestValue actual, struct TestValue expected) {
 // One character inside quotes, escaped so a stray space, newline or control byte is visible.
 static void appendEscaped(struct TestText *text, unsigned char character, char quote) {
     if (character == '\n') {
-        textAppend(text, "\\n");
+        testTextAppend(text, "\\n");
     } else if (character == '\t') {
-        textAppend(text, "\\t");
+        testTextAppend(text, "\\t");
     } else if (character == '\\' || character == quote) {
-        textAppend(text, "\\%c", character);
+        testTextAppend(text, "\\%c", character);
     } else if (character < 0x20 || character >= 0x7f) {
-        textAppend(text, "\\x%02x", character);
+        testTextAppend(text, "\\x%02x", character);
     } else {
-        textAppend(text, "%c", character);
+        testTextAppend(text, "%c", character);
     }
 }
 
 static void appendValue(struct TestText *text, struct TestValue value) {
-    if (value.kind == TEST_VALUE_POINTER) {
-        textAppend(text, "0x%" PRIxPTR, (uintptr_t)value.pointer);
+    if (value.kind == TEST_VALUE_REAL) {
+        // 17 significant digits tell any two doubles apart: 0.1 + 0.2 prints as 0.30000000000000004, not 0.3.
+        testTextAppend(text, "%.17g", value.real);
+    } else if (value.kind == TEST_VALUE_POINTER) {
+        testTextAppend(text, "0x%" PRIxPTR, (uintptr_t)value.pointer);
     } else if (value.kind == TEST_VALUE_TEXT && value.text == nullptr) {
-        textAppend(text, "(null text)");
+        testTextAppend(text, "(null text)");
     } else if (value.kind == TEST_VALUE_TEXT) {
-        textAppend(text, "\"");
+        testTextAppend(text, "\"");
         for (const char *character = value.text; *character != '\0'; character++) {
             appendEscaped(text, (unsigned char)*character, '"');
         }
-        textAppend(text, "\"");
+        testTextAppend(text, "\"");
     } else if (value.look == TEST_LOOK_BOOL) {
-        textAppend(text, "%s", value.magnitude != 0 ? "true" : "false");
+        testTextAppend(text, "%s", value.magnitude != 0 ? "true" : "false");
     } else if (value.look == TEST_LOOK_CHARACTER) {
-        textAppend(text, "'");
+        testTextAppend(text, "'");
         appendEscaped(text, (unsigned char)value.magnitude, '\'');
-        textAppend(text, "'");
+        testTextAppend(text, "'");
     } else {
-        textAppend(text, "%s%" PRIuMAX, value.negative ? "-" : "", value.magnitude);
+        testTextAppend(text, "%s%" PRIuMAX, value.negative ? "-" : "", value.magnitude);
     }
 }
 
@@ -192,50 +225,9 @@ bool testCheckEqual(struct TestValue actual, struct TestValue expected, const ch
     }
     struct TestText values = {};
     appendValue(&values, actual);
-    textAppend(&values, " != ");
+    testTextAppend(&values, " != ");
     appendValue(&values, expected);
     recordFailure(file, line, "%s failed: %s", expression, values.characters);
-    free(values.characters);
+    testTextFree(&values);
     return false;
-}
-
-// Files register in no fixed order, so tests run sorted by file and line: the same order every run.
-static int compareTests(const void *left, const void *right) {
-    const struct Test *a = left;
-    const struct Test *b = right;
-    int byFile = strcmp(a->file, b->file);
-    return byFile != 0 ? byFile : a->line - b->line;
-}
-
-// tests.exe [name...]: runs every test, or those whose names contain one of the given parts. Exit code 1 on a failure,
-// or when nothing matches (a typo, not a pass).
-int main(int argumentCount, char **arguments) {
-    int wantedCount = argumentCount - 1;
-    char **wanted = arguments + 1;
-    qsort(tests, (size_t)testCount, sizeof(*tests), compareTests);
-    int ranCount = 0;
-    int failedCount = 0;
-    for (int index = 0; index < testCount; index++) {
-        if (!testIsWanted(tests[index].name, wantedCount, wanted)) {
-            continue;
-        }
-        struct TestOutcome outcome = {};
-        testRun(&tests[index], &outcome);
-        ranCount++;
-        if (outcome.failureCount > 0) {
-            failedCount++;
-            printf("FAILED %s\n%s", tests[index].name, outcome.messages.characters);
-        }
-        testOutcomeFree(&outcome);
-    }
-    if (ranCount == 0) {
-        puts("No test matches.");
-        return 1;
-    }
-    if (failedCount > 0) {
-        printf("%d of %d tests failed\n", failedCount, ranCount);
-        return 1;
-    }
-    printf("%d tests passed\n", ranCount);
-    return 0;
 }

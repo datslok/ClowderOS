@@ -40,8 +40,10 @@ tests: $(TESTS)
 # The tools' Python tests run with the C ones, so a broken check or hook fails the suite too.
 TOOL_TESTS := $(foreach file,$(call findFiles,tools,*.py),$(if $(filter test_%,$(notdir $(file))),$(file)))
 
+# make test TEST_ARGUMENTS="--times page": arguments for tests.exe (a name filter, --times).
 test: $(TESTS)
-	$(TESTS)
+	$(TESTS) $(TEST_ARGUMENTS)
+	python -I tools/format_check.py
 	$(foreach script,$(TOOL_TESTS),python -I $(script) &&) true
 
 clean:
