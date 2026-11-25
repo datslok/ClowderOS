@@ -1,0 +1,17 @@
+# The code style (.claude/rules/code-style.md): the one true brace style, 4 spaces, 120 columns.
+BasedOnStyle: LLVM
+IndentWidth: 4
+ColumnLimit: 120
+
+# 1TBS: every opening brace on the same line, braces on every branch, even one line.
+BreakBeforeBraces: Attach
+InsertBraces: true
+AllowShortIfStatementsOnASingleLine: Never
+AllowShortLoopsOnASingleLine: false
+AllowShortFunctionsOnASingleLine: Empty
+
+# `char *name`: in C the star belongs to the name, so `char *a, b` shows that only a is a pointer.
+PointerAlignment: Right
+
+# "\xE2\x82" "a" stays on one line: a literal split so the next character is not read into a hex escape.
+BreakAdjacentStringLiterals: false

@@ -1,0 +1,16 @@
+{
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "Edit|Write",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python -I \"$CLAUDE_PROJECT_DIR/tools/hooks/claude_hooks.py\" format",
+            "timeout": 30
+          }
+        ]
+      }
+    ]
+  }
+}

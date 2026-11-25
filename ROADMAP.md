@@ -30,7 +30,7 @@ Milestone: a test kernel boots hidden in QEMU, logs over serial, and exits with 
 - [x] Docs skeleton: `docs/INDEX.md`, `LAYOUT.md`, `BUILDLOG.md`, `.claude/rules/docs.md`; skills `compact-docs`, `docs-review` (`docs-skeleton`)
 - [x] Toolchain: Clang, lld, QEMU and OVMF installed, versions recorded; make with the kernel and test rules (`toolchain`)
 - [x] `compile_commands.json` from Clang's `-MJ`, so VS Code shows errors while editing (`compile-commands`)
-- [ ] `.clang-format` for C (1TBS), a hook formatting each edited file
+- [x] `.clang-format` for C (1TBS), a hook formatting each edited file (`clang-format`)
 - [ ] Our own C test framework: tests register themselves, `CHECK` and `REQUIRE` print both values; `add-test` skill
 - [ ] The visible test runner (`tools/visible_tests.ps1`, the progress bar), from Ocelot
 - [ ] `tools/docs_check.py` from Ocelot: budgets, paths, index, layers, repeats, roadmap lines
