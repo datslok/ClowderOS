@@ -8,6 +8,7 @@ Checks Claude Code runs around Claude's own tool calls, from Ocelot, so the hard
 
 - **Block:** exit code 2 with the reason on stderr. Claude Code cancels the call (or, for Stop, the end of the turn) and shows the reason to Claude.
 - **Ask:** a PreToolUse permission question (`permissionDecision` `ask`) shown to the user, who decides.
+- **Remind:** a PreToolUse message (`systemMessage` for the user, `additionalContext` for Claude); the call runs.
 - **Pass:** exit code 0, nothing printed.
 
 The event is read as UTF-8 with an optional byte-order mark, which a PowerShell pipe puts first. A check that crashed would let the call through, so the tests feed it one.
@@ -16,7 +17,7 @@ The event is read as UTF-8 with an optional byte-order mark, which a PowerShell 
 
 | Check | Event | Does |
 |---|---|---|
-| `commands` | PreToolUse, Bash and PowerShell | Blocks forbidden flags in a build, breaks of the branch flow, and QEMU started shown or unnamed; asks before slow runs |
+| `commands` | PreToolUse, Bash and PowerShell | Blocks forbidden flags in a build, breaks of the branch flow, and QEMU started shown or unnamed; asks before slow runs; reminds of the docs before a commit |
 | `build-files` | PreToolUse, Edit and Write | Blocks a forbidden flag written into the `Makefile` (or a `.mk` file) outside a `#` comment |
 | `format` | PostToolUse, Edit and Write | Formats the C file just written with `.clang-format` |
 | `qemu` | Stop | Keeps the turn going while one of Claude's QEMUs runs |
@@ -33,13 +34,20 @@ The event is read as UTF-8 with an optional byte-order mark, which a PowerShell 
 
 **Formatting** (`.claude/rules/code-style.md`): a C file Claude wrote that is ours to format (`wants_format`, from `docs/architecture/format-check.md`) is formatted in place with the project's `.clang-format`. The project is found from `CLAUDE_PROJECT_DIR`, not the event's `cwd`, which a `cd` moves. A missing or failing `clang-format` is shown to Claude, never silent.
 
+## Before a commit
+
+Two reminders, never blocks: a number retuned on purpose vanishes too, and most commits (fixes, tuning) change nothing a doc describes. Changes are measured against `HEAD`, new files included, since `git add -A && git commit` stages in the same command.
+
+- **Vanished facts** (`.claude/rules/docs.md`, "Compact, never lose meaning"): each fact a changed doc had at `HEAD` that no doc has now, by the doc it was in, at most 30. Facts are backticked names, link targets, and numbers that say something: a decimal, two digits or more, or a unit. A current doc's fact (`is_current_doc` in the docs check) is kept only by a current doc, so the build log naming it does not stand in for its description dropped from an architecture file. The roadmap's, build log's and research's facts may move anywhere.
+- **Docs reminder:** changed code whose architecture file did not change, by that file. Code is anything in `src/`, `tests/` or `tools/`, the root build files, and whatever a `Covers:` line claims; never a doc. Its file is the one with the longest covering prefix (`covering_docs` in the docs check); code no line claims is named too, so it gets a home.
+
 ## Reading a command line
 
 A check sees each program a line runs, never text that only names one. Heredoc bodies are dropped. Quoted text is masked while the line is split at `;`, `|`, `&&`, `||` and line breaks, so a `;` in a commit message starts no command. Each command's program is its first word after PowerShell's `&` and bash's `VAR=value`, by bare name (`C:\msys64\usr\bin\Make.EXE` is `make`). Its words have quoted text emptied, for the program and target checks; its text keeps the quotes, where a flag may hide (`KERNEL_CFLAGS="-O2 -DNDEBUG"`).
 
 ## Cost
 
-About 50 ms per shell command or file edit (one Python start); at the end of a turn, one `tasklist`, and PowerShell only when a QEMU runs. Nothing for the user's machine otherwise, nothing in the kernel.
+About 50 ms per shell command or file edit (one Python start); before a commit, a few git calls and one read of every doc, since a fact may have moved to any of them; at the end of a turn, one `tasklist`, and PowerShell only when a QEMU runs. Nothing for the user's machine otherwise, nothing in the kernel.
 
 ## Tests
 

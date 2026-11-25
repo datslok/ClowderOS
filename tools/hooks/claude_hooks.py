@@ -16,9 +16,21 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
-# The format check's notion of our C files and where clang-format is: one home for each (CLAUDE.md rule 10).
+# The docs check's notion of docs and Covers: lines, the format check's of our C files and where clang-format is:
+# one home for each (CLAUDE.md rule 10).
 sys.path.insert(0, str(REPO_ROOT / "tools"))
+import docs_check  # noqa: E402
 from format_check import clang_format, wants_format  # noqa: E402
+
+# A doc's facts a script can see (.claude/rules/docs.md, "Compact, never lose meaning"): backticked names, links, and
+# numbers that say something (a decimal, two digits or more, or a unit), each with its unit. Bare one-digit numbers
+# are left out: they are in every doc, so one vanishing says nothing.
+BACKTICKED = re.compile(r"`([^`\n]+)`")
+LINK = re.compile(r"\]\(([^)\s]+)\)|https?://[^\s)>\]]+")
+NUMBER = re.compile(r"(?<![\w.])(\d+(?:\.\d+)?)\s?(%|[kKMG]?B\b|ms\b|us\b|min\b|s\b|Hz\b|px\b|fps\b|pt\b|em\b)?")
+
+# The most vanished facts or uncovered paths a reminder names, so a big rewrite stays readable.
+MOST_NAMED = 30
 
 # Flags that break the tests (CLAUDE.md rule 5): -DNDEBUG removes the asserts, -ffast-math changes floating-point
 # results, and -Ofast turns -ffast-math on.
@@ -196,6 +208,126 @@ def ask(reason):
                                              "permissionDecisionReason": reason}}))
 
 
+# Tells Claude something before a PreToolUse call runs, and shows it to the user too; never blocks.
+def remind(text):
+    print(json.dumps({"systemMessage": text,
+                      "hookSpecificOutput": {"hookEventName": "PreToolUse", "additionalContext": text}}))
+
+
+# The facts in a doc's text (BACKTICKED, LINK, NUMBER), each once, in the order first met; code blocks count too.
+def doc_facts(text):
+    facts = {}
+    for match in BACKTICKED.finditer(text):
+        facts.setdefault("`" + match.group(1) + "`", None)
+    for match in LINK.finditer(text):
+        # A bare URL ends before its sentence's punctuation.
+        facts.setdefault(match.group(1) or match.group(0).rstrip(".,;:"), None)
+    for match in NUMBER.finditer(BACKTICKED.sub(" ", text)):
+        number, unit = match.group(1), match.group(2) or ""
+        if unit or "." in number or len(number) >= 2:
+            facts.setdefault(number + (" " + unit if unit else ""), None)
+    return list(facts)
+
+
+# What vanished: (path, fact) for each fact a changed doc had (old_docs: path to its last committed text) that no doc
+# has now (new_docs: every doc's text now, by path). A fact moved to another doc, or kept in the same one, is not
+# named. A current doc's fact is kept only by a current doc: the build log naming it does not stand in for its
+# description dropped from an architecture file (moving one there on purpose is named, a cheap false alarm).
+def vanished_facts(old_docs, new_docs):
+    in_current = set()
+    in_records = set()
+    for path, text in new_docs.items():
+        (in_current if docs_check.is_current_doc(path) else in_records).update(doc_facts(text))
+    vanished = []
+    for path, text in old_docs.items():
+        kept = in_current if docs_check.is_current_doc(path) else in_current | in_records
+        vanished.extend((path, fact) for fact in doc_facts(text) if fact not in kept)
+    return vanished
+
+
+# The reminder for what vanished, or None when nothing did.
+def vanished_reminder(vanished):
+    if not vanished:
+        return None
+    named = "; ".join(f"{path}: {fact}" for path, fact in vanished[:MOST_NAMED])
+    more = f" (and {len(vanished) - MOST_NAMED} more)" if len(vanished) > MOST_NAMED else ""
+    return (f"Gone from every doc since HEAD: {named}{more}. Compact, never lose meaning: put back or move to its home "
+            f"what still holds; tell the user what was dropped and why.")
+
+
+# Whether a changed file is code an architecture file should describe: anything in a covered folder, the root build
+# files, and anything a Covers: line claims (.claude/settings.json); never a doc.
+def is_described_code(path, prefixes):
+    if path.endswith(".md"):
+        return False
+    in_code_folder = path.split("/", 1)[0] in docs_check.COVERED_FOLDERS or path in docs_check.ROOT_CODE_FILES
+    return in_code_folder or path.startswith(prefixes)
+
+
+# The doc describing a path: the one with its longest covering prefix, or None.
+def describing_doc(path, covering):
+    prefixes = [prefix for prefix in covering if path.startswith(prefix)]
+    return covering[max(prefixes, key=len)] if prefixes else None
+
+
+# The reminder for changed code whose doc did not change (covering: prefix to doc), or None. A reminder, never a
+# block: most commits (fixes, tuning) change nothing a doc describes.
+def docs_reminder(changed, covering):
+    stale = {}
+    for path in changed:
+        if not is_described_code(path, tuple(covering)):
+            continue
+        doc = describing_doc(path, covering)
+        if doc not in changed:
+            stale.setdefault(doc, []).append(path)
+    if not stale:
+        return None
+    parts = []
+    for doc, paths in stale.items():
+        named = ", ".join(paths[:MOST_NAMED]) + (f" (and {len(paths) - MOST_NAMED} more)" if len(paths) > MOST_NAMED
+                                                 else "")
+        whose = f"{doc} did not" if doc else "no docs/architecture file's Covers: line claims it"
+        parts.append(f"{named} changed; {whose}")
+    return (f"Docs reminder: {'. '.join(parts)}. If behaviour changed, rewrite its section (do not append) and commit "
+            f"that too.")
+
+
+# The paths changed since HEAD, staged or not, and new files: `git add -A && git commit` stages in the same command.
+def changed_paths():
+    tracked = git("diff", "HEAD", "--name-only").splitlines()
+    untracked = git("ls-files", "--others", "--exclude-standard").splitlines()
+    return [line for line in tracked + untracked if line]
+
+
+# Every doc's text now (tracked or new Markdown), by path from the repo's root; unreadable files left out.
+def docs_now():
+    docs = {}
+    for path in git("ls-files", "--cached", "--others", "--exclude-standard", "*.md").splitlines():
+        try:
+            docs[path] = (REPO_ROOT / path).read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            pass
+    return docs
+
+
+# The changed docs' last committed text, by path (none on a first commit).
+def docs_at_head():
+    docs = {}
+    for path in git("diff", "HEAD", "--name-only", "--", "*.md").splitlines():
+        text = git("show", f"HEAD:{path}")
+        if text:
+            docs[path] = text
+    return docs
+
+
+# The reminders before a commit, joined, or None when there are none.
+def commit_reminders():
+    reminders = [vanished_reminder(vanished_facts(docs_at_head(), docs_now())),
+                 docs_reminder(changed_paths(), docs_check.covering_docs(REPO_ROOT))]
+    reminders = [reminder for reminder in reminders if reminder is not None]
+    return " ".join(reminders) if reminders else None
+
+
 # The process ids among (pid, command line) pairs that are Claude's own QEMUs.
 def claudes_qemus(processes):
     return [pid for pid, command_line in processes if CLAUDE_QEMU_NAME.search(command_line or "")]
@@ -229,7 +361,7 @@ def check_qemu(event):
 
 
 # The commands check (PreToolUse, Bash and PowerShell): blocks forbidden flags, breaks of the branch flow and QEMU
-# shown or unnamed; asks before slow runs.
+# shown or unnamed; asks before slow runs; reminds of the docs before a commit.
 def check_commands(event):
     command_line = event.get("tool_input", {}).get("command", "")
     problem = forbidden_flags(command_line) or qemu_problem(command_line)
@@ -242,6 +374,10 @@ def check_commands(event):
     question = slow_run(command_line)
     if question is not None:
         ask(question)
+    elif any(name == "commit" for name, _ in git_subcommands(command_line)):
+        reminder = commit_reminders()
+        if reminder is not None:
+            remind(reminder)
 
 
 # The build-files check (PreToolUse, Edit and Write): the text an edit would put in a build file.

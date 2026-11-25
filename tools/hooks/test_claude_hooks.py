@@ -59,6 +59,13 @@ class Answers(unittest.TestCase):
         self.assertEqual((decision["hookEventName"], decision["permissionDecision"],
                           decision["permissionDecisionReason"]), ("PreToolUse", "ask", "slow"))
 
+    # A reminder reaches both Claude (additionalContext) and the user (systemMessage).
+    def test_remind_reaches_both(self):
+        with unittest.mock.patch("sys.stdout", new_callable=io.StringIO) as stdout:
+            claude_hooks.remind("docs")
+        answer = json.loads(stdout.getvalue())
+        self.assertEqual((answer["systemMessage"], answer["hookSpecificOutput"]["additionalContext"]), ("docs", "docs"))
+
 
 class SplittingCommands(unittest.TestCase):
     # Each program a line runs, by its bare name, after PowerShell's & and bash's VAR=value.
@@ -143,6 +150,67 @@ class MainBranch(unittest.TestCase):
         self.assertIsNone(claude_hooks.main_branch_problem("git merge main", "claude-hooks", False))
 
 
+class VanishedFacts(unittest.TestCase):
+    # A doc's facts: backticked names, link targets, numbers with a decimal, two digits or a unit (with it); not bare
+    # one-digit counts, and a number inside backticks only as the name it is part of.
+    def test_facts(self):
+        text = ("Budgets of 8 KB and 120 characters (`MOST_NAMED`, `-name claude-boot`), timers at 1 s, 3 tabs, "
+                "0.5 of a frame, [the plan](docs/research/OS_PLAN.md), https://example.com/a, 16 ms.")
+        self.assertEqual(claude_hooks.doc_facts(text),
+                         ["`MOST_NAMED`", "`-name claude-boot`", "docs/research/OS_PLAN.md",
+                          "https://example.com/a", "8 KB", "120", "1 s", "0.5", "16 ms"])
+
+    # A fact moved to another doc, or kept reworded around it, is kept; one gone from every doc is named, by the doc
+    # it was in. A doc deleted whole loses what no other doc holds.
+    def test_vanished(self):
+        old = {"docs/architecture/a.md": "Cut at `ROADMAP_STEP` 0.1, 240 Hz before, 48 B.",
+               "docs/architecture/gone.md": "Only here: 17 ms."}
+        new = {"docs/architecture/a.md": "Cut at 0.1 (`ROADMAP_STEP`).", "README.md": "It was 240 Hz."}
+        self.assertEqual(claude_hooks.vanished_facts(old, new),
+                         [("docs/architecture/a.md", "48 B"), ("docs/architecture/gone.md", "17 ms")])
+        self.assertEqual(claude_hooks.vanished_facts(old, {**new, "docs/architecture/c.md": "48 B, 17 ms"}), [])
+
+    # A current doc's fact is kept only by a current doc, while the roadmap's, build log's and research's facts may
+    # move anywhere.
+    def test_records_keep_only_records(self):
+        old = {"docs/architecture/a.md": "Records are 48 B.", "docs/BUILDLOG.md": "Measured 17 ms.",
+               "docs/research/X.md": "Linux uses 64 KB."}
+        new = {"docs/architecture/a.md": "Records.", "docs/BUILDLOG.md": "Records went to 48 B.",
+               "ROADMAP.md": "17 ms", "docs/architecture/b.md": "64 KB"}
+        self.assertEqual(claude_hooks.vanished_facts(old, new), [("docs/architecture/a.md", "48 B")])
+
+    # The reminder names each vanished fact up to a limit, and none when nothing vanished.
+    def test_reminder(self):
+        self.assertIsNone(claude_hooks.vanished_reminder([]))
+        self.assertIn("docs/a.md: 48 B", claude_hooks.vanished_reminder([("docs/a.md", "48 B")]))
+        many = claude_hooks.vanished_reminder([("docs/a.md", f"{n} ms") for n in range(10, 50)])
+        self.assertIn("(and 10 more)", many)
+        self.assertNotIn("45 ms", many)
+
+
+class DocsReminder(unittest.TestCase):
+    COVERING = {"src/mm/": "docs/architecture/memory.md", "src/mm/slab/": "docs/architecture/slab.md",
+                "tools/hooks/": "docs/architecture/hooks.md", ".claude/settings.json": "docs/architecture/hooks.md",
+                "Makefile": "docs/architecture/build.md"}
+
+    # Changed code whose architecture file did not change is named with that file; the longest prefix wins.
+    def test_stale_doc_is_named(self):
+        reminder = claude_hooks.docs_reminder(["src/mm/slab/cache.c", "Makefile"], self.COVERING)
+        self.assertIn("src/mm/slab/cache.c changed; docs/architecture/slab.md did not", reminder)
+        self.assertIn("Makefile changed; docs/architecture/build.md did not", reminder)
+
+    # Changed code whose doc changed too, docs themselves and files outside the code pass.
+    def test_described_changes_pass(self):
+        self.assertIsNone(claude_hooks.docs_reminder(
+            [".claude/settings.json", "tools/hooks/claude_hooks.py", "docs/architecture/hooks.md", "ROADMAP.md",
+             ".gitignore", "src/mm/CLAUDE.md"], self.COVERING))
+
+    # Code no Covers: line claims is named, so it gets a home.
+    def test_uncovered_code_is_named(self):
+        reminder = claude_hooks.docs_reminder(["src/net/tcp.c"], self.COVERING)
+        self.assertIn("src/net/tcp.c changed; no docs/architecture file's Covers: line claims it", reminder)
+
+
 class QemuStarts(unittest.TestCase):
     # QEMU started by hand runs hidden and named as Claude's, so the end-of-turn check can find it (CLAUDE.md rule 2).
     def test_hidden_and_named_passes(self):
@@ -183,6 +251,22 @@ class LeftoverQemu(unittest.TestCase):
         self.assertIn("10", stderr.getvalue())
         with unittest.mock.patch.object(claude_hooks, "qemu_processes", return_value=[(13, "x -m 4G")]):
             claude_hooks.check_qemu({})
+
+
+class CommitReminders(unittest.TestCase):
+    def check(self, command, reminders):
+        event = {"tool_name": "Bash", "tool_input": {"command": command}}
+        with unittest.mock.patch.object(claude_hooks, "commit_reminders", return_value=reminders):
+            with unittest.mock.patch("sys.stdout", new_callable=io.StringIO) as stdout:
+                claude_hooks.check_commands(event)
+        return stdout.getvalue()
+
+    # A commit gets the reminders; other commands, and a commit with nothing to remind of, print nothing.
+    def test_only_a_commit_is_reminded(self):
+        self.assertIn("Docs reminder", json.loads(self.check("git add -A && git commit -m x", "Docs reminder"))
+                      ["systemMessage"])
+        self.assertEqual(self.check("git status", "Docs reminder"), "")
+        self.assertEqual(self.check("git commit -m x", None), "")
 
 
 class EndToEnd(unittest.TestCase):
