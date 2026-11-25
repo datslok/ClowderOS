@@ -44,6 +44,7 @@ TOOL_TESTS := $(foreach file,$(call findFiles,tools,*.py),$(if $(filter test_%,$
 test: $(TESTS)
 	$(TESTS) $(TEST_ARGUMENTS)
 	python -I tools/format_check.py
+	python -I tools/docs_check.py
 	$(foreach script,$(TOOL_TESTS),python -I $(script) &&) true
 
 clean:
