@@ -197,3 +197,11 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 - `BootInfo` is about 14 KB, kept static: Limine promises only a 64 KB stack. The kernel still links with no `memcpy`, so Clang turned none of the copies into a call.
 - Seen to fail: the tests against a stub, then twelve planted bugs. One was missed at first: a colour shift left uncopied, as the fake screen's blue shift was 0; the fake's colours now sit at bits 24, 16 and 8, so no field is 0 by chance.
 - The boot test passes: a real Limine 12 hand-over in QEMU copies whole.
+
+### `boot-check-memory-map` (Nov 25, 2026)
+
+- Hand-over stage 2: `bootCheck` drops empty memory map entries, then checks Limine's promises: sorted, nothing past the top of the address space, usable and loader-reclaimable entries whole pages and overlapping nothing, some usable memory. One pass, keeping the furthest end so far. QEMU's real map passes.
+- The copy calls it last, so no caller gets an unchecked hand-over, and a made-up hand-over tests the wiring.
+- `PAGE_SIZE` got its one home, `src/arch/page.h`; `-EINVAL` and `-ENOMEM` joined `src/lib/errno.h`.
+- Stage 1's map-roof test handed over 512 entries with only 3 set, the rest zeros or other tests' leftovers, which the checks refused; it now fills all 512 with valid pages.
+- Seen to fail: the tests against a stub, then sixteen planted bugs. One was missed at first: the unsorted test's map also overlapped, so the overlap check caught it; an out-of-order map with no overlap now tests the order alone. Three plants first left a variable unused, which `-Werror` refused; rewritten to keep it used.

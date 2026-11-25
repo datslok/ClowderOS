@@ -2,6 +2,7 @@
 // reuses later, and the rest of the kernel never sees Limine's types.
 #include "boot/limine_copy.h"
 
+#include "boot/check.h"
 #include "lib/errno.h"
 
 // A type Limine adds later is kept away from, as Linux, FreeBSD and Managarm treat unknown types.
@@ -101,5 +102,6 @@ int limineCopy(const struct LimineAnswers *answers, struct BootInfo *info) {
     info->kernelPhysicalBase = answers->kernelAddress->physical_base;
     info->kernelVirtualBase = answers->kernelAddress->virtual_base;
     copyFramebuffer(answers->framebuffers, info);
-    return 0;
+    // Checked here, so no caller gets an unchecked hand-over.
+    return bootCheck(info);
 }
