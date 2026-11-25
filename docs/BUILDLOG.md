@@ -212,3 +212,8 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 - The link address had one home, the linker script; the check needed it too. Now the Makefile's `KERNEL_VIRTUAL_BASE` feeds the linker (`--defsym`) and both builds (`-D`); the kernel's load addresses were checked unchanged with `readelf`.
 - Two stage 1 tests' made-up maps had no kernel region at the kernel's address; each now has one.
 - Seen to fail: the tests against stubs, then eleven planted bugs, all caught at once. QEMU's real hand-over passes.
+
+### `roadmap-like-gameengine` (Nov 25, 2026)
+
+- The roadmap laid out as GameEngine's, at the user's ask: each phase's `**Milestone:**` at its end, ticked with ✔ once met (what was built in brackets after it), the current phase marked `← current`, finished phases keeping every ticked step. The docs-review skill says the same.
+- The phase 0 review had misread the skill's old "cut the finished phase to its milestone and its branch names" as dropping the steps; GameEngine's roadmap shows the steps stay.
