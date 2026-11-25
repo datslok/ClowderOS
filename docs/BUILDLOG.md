@@ -54,3 +54,10 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 - `PointerAlignment: Right` (`char *name`), the user's choice, against GameEngine's and Ocelot's `Left`: those are C++, where `Type* p` matches `Type& r` and Stroustrup's style; in C the star binds to the name (`char *a, b`), as Linux and the BSDs write it.
 - Seen to fail: matching only `.c` failed 2 format-check tests and the hook test; `Left` failed the hook test.
 - `make test` now also runs each `tools/**/test_*.py`, so a broken check or hook fails the suite.
+
+### `test-framework` (Nov 25, 2026)
+
+- Ocelot's C++ framework rebuilt in C: a `[[gnu::constructor]]` registers each test (C has no self-constructing globals), `setjmp`/`longjmp` stops a test on `REQUIRE` (no exceptions), `_Generic` picks how a value compares and prints (no templates).
+- Integers held as sign and magnitude rather than converted to one type: any mix of signs and widths compares by value, `INT64_MIN` included.
+- Seen to fail: five planted bugs in the framework (sign ignored, text compared as addresses, no escapes, filter ignored, `REQUIRE` not stopping) each failed its test. A count in a test was wrong at first (5 failures, not 4): the test was fixed, not the framework.
+- The planted-bug script first ran `make` from Windows' Python, crashed and left a bug in place; caught and undone by hand, then redone from bash with each file restored whatever happens.
