@@ -37,3 +37,7 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 - Files are found by a recursive `wildcard` in make, not `find`, which from PowerShell can resolve to Windows' own `find.exe`.
 - One `-O2 -g` build for now; a separate debug build waits until the debugger needs it.
 - CLAUDE.md's make decision now links to `OS_PLAN.md` for why not CMake and when Ninja (the reasons already live there), making room for the build commands under the 8 KB budget.
+
+### `compact-claude-md` (Nov 25, 2026)
+
+- CLAUDE.md was at 8,179 of its 8,192 bytes. The code style moved, word for word, to `.claude/rules/code-style.md`, which loads only when code is touched; CLAUDE.md keeps the one-line rule and a link (6,731 bytes now).
