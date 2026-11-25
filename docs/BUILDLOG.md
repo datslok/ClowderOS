@@ -175,3 +175,11 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 - Docs checks stage 3: every Markdown link to a repo file, in every doc, points to one that exists, found as GitHub finds it (from the doc's folder, `/` for the root) and in the exact case, since Windows forgives `os_guide.md` and GitHub does not. A link out of the repo is a problem too. The repo's nine links all passed.
 - Seen to fail: ten planted bugs (anchors kept, `%20` not decoded, found from the root, case ignored, out of the repo allowed, web links (`https:`, `ftp:`) checked, code read, references skipped, `<>` kept, left out of the whole run), each failed a test.
 - The plant script now restores the file in a `finally`: a plant that did not apply had stopped it with a plant still in.
+
+### `docs-check-done-phases` (Nov 25, 2026)
+
+- Docs checks stage 4, the last: current docs and code name no done phase (its roadmap heading ends in `(done)`) in brackets, and future wording ("once built", "until it exists") must name a phase still ahead, so this check finds it when that phase is done. Code is read too: a stub's comment once said "(phase 0)". The repo passed on the first run.
+- Its first run flagged its own doc's examples; code spans are now skipped, as in the other checks.
+- The list of code files became one function, shared with the report's list of names.
+- Seen to fail: twelve planted bugs. Two were missed at first (a capital "Phase", future wording about a done phase out of brackets), which showed gaps in the tests; a test for each now catches them.
+- The plant script is now a written file with raw strings: generated through the shell, its escapes broke.

@@ -306,6 +306,69 @@ def check_links(root):
     return problems
 
 
+# ---- Done phases ----
+
+
+# This check's own tests hold made-up names and stale wording as data: read as code, they would count.
+CHECKS_OWN_TESTS = "tools/test_docs_check.py"
+
+# A phase the roadmap marks done: "## Phase 0: Foundations (done)".
+DONE_HEADING = re.compile(r"## Phase (\d+):.*\(done\)\s*$")
+PHASE = re.compile(r"\bphase (\d+)\b", re.IGNORECASE)
+BRACKETED_PHASE = re.compile(r"\([^()]*\bphase (\d+)\b[^()]*\)", re.IGNORECASE)
+
+# Wording that waits for something to be built. \s+ between the words, so this file does not match itself.
+FUTURE_WORDING = re.compile(r"\bonce\s+built\b|\bnot\s+yet\s+built\b|\buntil\s+(it|they|this)\s+(is\s+|are\s+)?"
+                            r"(built|exists?)\b", re.IGNORECASE)
+
+
+# The code files in src/, tests/ and tools/, without this check's own tests.
+def code_files(root):
+    files = []
+    for folder in COVERED_FOLDERS:
+        files.extend(file for file in sorted((root / folder).rglob("*"))
+                     if file.is_file() and not is_skipped(root, file) and relative(root, file) != CHECKS_OWN_TESTS)
+    return files
+
+
+def done_phases(root):
+    roadmap = root / "ROADMAP.md"
+    if not roadmap.exists():
+        return set()
+    return {int(heading.group(1)) for line in roadmap.read_text(encoding="utf-8").split("\n")
+            if (heading := DONE_HEADING.match(line)) is not None}
+
+
+# What is stale on a line, or None: future wording names a phase still ahead, so it can be found once that phase is
+# done; a bracketed phase that is done was a promise kept.
+def done_phase_problem(line, done):
+    future = FUTURE_WORDING.search(line)
+    if future is not None:
+        phases = {int(phase) for phase in PHASE.findall(line)}
+        if not phases:
+            return f'"{future.group()}" names no phase: name the one it waits for'
+        if phases <= done:
+            return f'"{future.group()}" is about phase {min(phases)}, which is done'
+    for bracket in BRACKETED_PHASE.finditer(line):
+        if int(bracket.group(1)) in done:
+            return f'"{bracket.group()}": phase {bracket.group(1)} is done'
+    return None
+
+
+# Current docs and code comments name no done phase as to come, so finishing a phase cannot leave a promise behind.
+def check_done_phases(root):
+    done = done_phases(root)
+    files = [file for file in markdown_files(root) if is_current_doc(relative(root, file))] + code_files(root)
+    problems = []
+    for file in files:
+        for number, line in prose_lines(file.read_text(encoding="utf-8", errors="replace")):
+            # Code spans are examples, as in this check's own doc.
+            problem = done_phase_problem(without_code(line), done)
+            if problem is not None:
+                problems.append(f"{relative(root, file)}:{number}: {problem}")
+    return problems
+
+
 # ---- Paths named in docs ----
 
 
@@ -522,7 +585,7 @@ def check_repeats(root):
 
 def all_problems(root):
     return (check_budgets(root) + check_rule_lines(root) + check_roadmap_steps(root) + check_status(root)
-            + check_make_targets(root) + check_links(root) + check_paths(root)
+            + check_make_targets(root) + check_links(root) + check_done_phases(root) + check_paths(root)
             + check_index(root) + check_coverage(root) + check_layers(root) + check_vendored_headers(root)
             + check_repeats(root))
 
@@ -537,11 +600,7 @@ def without_code(line):
 
 # Every name in the code, its build files and its tools, in lowercase: the names a doc may put in backticks.
 def code_identifiers(root):
-    files = [root / name for name in ROOT_CODE_FILES if (root / name).exists()]
-    for folder in COVERED_FOLDERS:
-        files.extend(file for file in (root / folder).rglob("*") if file.is_file() and not is_skipped(root, file))
-    # This check's own tests hold made-up names as data (`OldDecoder`): counted, every name would seem to exist.
-    files = [file for file in files if relative(root, file) != "tools/test_docs_check.py"]
+    files = [root / name for name in ROOT_CODE_FILES if (root / name).exists()] + code_files(root)
     names = set()
     for file in files:
         names.add(file.stem.lower())

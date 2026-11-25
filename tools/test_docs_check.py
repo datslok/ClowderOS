@@ -233,6 +233,57 @@ class Links(RepoTest):
         self.assertOneProblem(problems, "docs/BUILDLOG.md:1")
 
 
+class DonePhases(RepoTest):
+    ROADMAP = "# Roadmap\n\n## Phase 0: Foundations (done)\n\n## Phase 1: Boot\n\n## Phase 2: Memory (done)\n"
+
+    def check(self, files):
+        return docs_check.check_done_phases(self.repo({"ROADMAP.md": self.ROADMAP, **files}))
+
+    def test_done_phases_are_the_roadmaps_headings_marked_done(self):
+        root = self.repo({"ROADMAP.md": self.ROADMAP})
+        self.assertEqual(docs_check.done_phases(root), {0, 2})
+
+    def test_a_done_phase_in_brackets_is_named_with_its_line(self):
+        problems = self.check({"CLAUDE.md": "# Rules\n\nA hook (phase 0) checks it.\n"})
+        self.assertOneProblem(problems, "CLAUDE.md:3", "phase 0", "done")
+
+    def test_any_bracket_naming_a_done_phase_counts(self):
+        self.assertOneProblem(self.check({"README.md": "Logs (from phase 2 on) go to serial.\n"}), "phase 2")
+        self.assertOneProblem(self.check({"README.md": "Logs (Phase 2) go to serial.\n"}), "phase 2")
+
+    def test_phases_ahead_and_plain_mentions_pass(self):
+        readme = "**Status:** phase 0 is done; now phase 1. A console (phase 1) and a heap (phase 3).\n"
+        self.assertEqual(self.check({"README.md": readme}), [])
+
+    def test_future_wording_must_name_a_phase(self):
+        problems = self.check({".claude/rules/docs.md": "The check fails, once built.\nUntil it is built, count.\n"})
+        self.assertEqual(len(problems), 2, problems)
+        self.assertIn("no phase", problems[0])
+
+    def test_future_wording_about_a_phase_ahead_passes(self):
+        self.assertEqual(self.check({"CLAUDE.md": "The panic screen, once built (phase 1), shows it.\n"}), [])
+
+    def test_future_wording_about_a_done_phase_is_one_problem(self):
+        problems = self.check({"CLAUDE.md": "The hook, once built (phase 0), checks it.\n"})
+        self.assertOneProblem(problems, "CLAUDE.md:1", "phase 0")
+
+    def test_future_wording_about_a_done_phase_out_of_brackets_fails(self):
+        problems = self.check({"CLAUDE.md": "The hook, once built in phase 0, checks it.\n"})
+        self.assertOneProblem(problems, "CLAUDE.md:1", "once built", "phase 0")
+
+    def test_code_comments_are_checked(self):
+        problems = self.check({"src/kernel/main.c": "// A stand-in until the console (phase 2).\nint x;\n"})
+        self.assertOneProblem(problems, "src/kernel/main.c:1")
+
+    def test_history_docs_and_code_examples_pass(self):
+        old = "The hook (phase 0), once built.\n"
+        self.assertEqual(self.check({
+            "docs/BUILDLOG.md": old, "docs/research/PLAN.md": old, "docs/OS_GUIDE.md": old,
+            "README.md": "Example:\n\n```\n" + old + "```\n", "tools/test_docs_check.py": old,
+            "docs/architecture/docs-check.md": "Fails on `(phase 0)` and `once built`.\n",
+        }), [])
+
+
 class Paths(RepoTest):
     def test_paths_that_exist_pass(self):
         root = self.repo({
@@ -548,10 +599,10 @@ class WholeRun(RepoTest):
         root = self.repo({
             "CLAUDE.md": "short line\n" * 900,
             "Makefile": "all:\n",
-            "README.md": "**Status:** phase 2. Run `make tset`. [Gone](GONE.md).\n",
+            "README.md": "**Status:** phase 2. Run `make tset`. [Gone](GONE.md).\nOnce built, it runs.\n",
             "ROADMAP.md": "**Status:** phase 1.\n\n- [ ] " + "x" * 200 + "\n",
         })
-        self.assertEqual(len(docs_check.all_problems(root)), 5)
+        self.assertEqual(len(docs_check.all_problems(root)), 6)
 
 
 if __name__ == "__main__":
