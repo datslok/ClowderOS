@@ -37,8 +37,12 @@ kernel: $(KERNEL)
 
 tests: $(TESTS)
 
+# The tools' Python tests run with the C ones, so a broken check or hook fails the suite too.
+TOOL_TESTS := $(foreach file,$(call findFiles,tools,*.py),$(if $(filter test_%,$(notdir $(file))),$(file)))
+
 test: $(TESTS)
 	$(TESTS)
+	$(foreach script,$(TOOL_TESTS),python -I $(script) &&) true
 
 clean:
 	rm -rf $(BUILD) $(COMPILE_COMMANDS)

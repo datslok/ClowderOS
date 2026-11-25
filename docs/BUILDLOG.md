@@ -47,3 +47,10 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 - `-MJ` fragments joined by one `sed` in make (no script): `[` before the first line, the last line's trailing comma swapped for `]`. Checked: the result parses as JSON; keeping the last comma fails to parse.
 - One file for both outputs, so each file gets its own flags (the kernel's freestanding ones, the tests' Windows ones).
 - VS Code's Microsoft C/C++ extension reads it only when told: `.vscode/settings.json` (committed, `${workspaceFolder}` only, no local paths).
+
+### `clang-format` (Nov 25, 2026)
+
+- `.clang-format`, `tools/format_check.py` and the format hook ported from Ocelot, for `.c`/`.h` instead of C++; Ocelot's template and `public:` lines dropped.
+- `PointerAlignment: Right` (`char *name`), the user's choice, against GameEngine's and Ocelot's `Left`: those are C++, where `Type* p` matches `Type& r` and Stroustrup's style; in C the star binds to the name (`char *a, b`), as Linux and the BSDs write it.
+- Seen to fail: matching only `.c` failed 2 format-check tests and the hook test; `Left` failed the hook test.
+- `make test` now also runs each `tools/**/test_*.py`, so a broken check or hook fails the suite.
