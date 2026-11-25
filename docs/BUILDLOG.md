@@ -152,3 +152,7 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 ### `readme-update` (Nov 25, 2026)
 
 - README: Python added to the requirements (every tool needs it), the status no longer says "done" before the owner's check, the USB stick marked as later, the OS guide linked, and a "Build and run" table with the four commands a reader needs.
+
+### `fix-reminder-test` (Nov 25, 2026)
+
+- The user's `make test` on `main` failed: `test_only_a_commit_is_reminded` fed `check_commands` a real `git commit`, and on `main` the branch check (rule 12) blocked it before the reminder. Every suite run of Claude's had been on a feature branch. The test now stands in for `git` (a feature branch, no merge); set to `main`, it fails as the user's run did. Afterwards `make test` passed on `main`.
