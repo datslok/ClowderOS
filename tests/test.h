@@ -21,6 +21,12 @@ struct TestText {
     size_t length;
 };
 
+// realloc that stops the test program when memory runs out.
+void *testGrow(void *memory, size_t size);
+
+[[gnu::format(printf, 2, 3)]] void testTextAppend(struct TestText *text, const char *format, ...);
+void testTextFree(struct TestText *text);
+
 // What one test run produced: its failures, one "file:line: message" line each.
 struct TestOutcome {
     int failureCount;
@@ -28,8 +34,9 @@ struct TestOutcome {
 };
 
 // A value a check compares, whatever its C type. Integers of every width and sign are held as sign and magnitude, so
-// -1 never equals 4294967295; text is compared as text, not as an address.
-enum TestValueKind { TEST_VALUE_INTEGER, TEST_VALUE_TEXT, TEST_VALUE_POINTER };
+// -1 never equals 4294967295; reals compare exactly, with an integer by its value; text is compared as text, not as
+// an address.
+enum TestValueKind { TEST_VALUE_INTEGER, TEST_VALUE_REAL, TEST_VALUE_TEXT, TEST_VALUE_POINTER };
 enum TestIntegerLook { TEST_LOOK_NUMBER, TEST_LOOK_BOOL, TEST_LOOK_CHARACTER };
 
 struct TestValue {
@@ -37,11 +44,15 @@ struct TestValue {
     enum TestIntegerLook look;
     bool negative;
     uintmax_t magnitude;
+    double real;
     const char *text;
     const void *pointer;
 };
 
 void testRegister(const char *name, TestFunction function, const char *file, int line);
+
+// Every registered test, in the order registered (no fixed order across files).
+struct Test *testAll(int *count);
 
 // Runs one test and fills its outcome. Tests of the framework call it too, on bodies meant to fail.
 void testRun(const struct Test *test, struct TestOutcome *outcome);
@@ -61,6 +72,7 @@ struct TestValue testSigned(intmax_t value);
 struct TestValue testUnsigned(uintmax_t value);
 struct TestValue testBool(bool value);
 struct TestValue testCharacter(char value);
+struct TestValue testReal(double value);
 struct TestValue testText(const char *value);
 struct TestValue testPointer(const void *value);
 
@@ -79,6 +91,8 @@ struct TestValue testPointer(const void *value);
         unsigned int: testUnsigned,                                                                                    \
         unsigned long: testUnsigned,                                                                                   \
         unsigned long long: testUnsigned,                                                                              \
+        float: testReal,                                                                                               \
+        double: testReal,                                                                                              \
         char *: testText,                                                                                              \
         const char *: testText,                                                                                        \
         default: testPointer)(value)

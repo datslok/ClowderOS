@@ -32,7 +32,7 @@ Milestone: a test kernel boots hidden in QEMU, logs over serial, and exits with 
 - [x] `compile_commands.json` from Clang's `-MJ`, so VS Code shows errors while editing (`compile-commands`)
 - [x] `.clang-format` for C (1TBS), a hook formatting each edited file (`clang-format`)
 - [x] Our own C test framework: tests register themselves, `CHECK` and `REQUIRE` print both values; `add-test` skill (`test-framework`)
-- [ ] The visible test runner (`tools/visible_tests.ps1`, the progress bar), from Ocelot
+- [x] The visible test runner (`tools/visible_tests.ps1`, the progress bar), from Ocelot (`visible-tests`)
 - [ ] `tools/docs_check.py` from Ocelot: budgets, paths, index, layers, repeats, roadmap lines
 - [ ] Claude Code hooks: forbidden flags, commits on `main`, slow runs, leftover QEMU
 - [ ] Privacy check before each commit: words from a git-ignored list, emails, local paths, serial numbers

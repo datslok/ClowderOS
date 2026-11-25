@@ -65,3 +65,11 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 ### `drop-ci` (Nov 25, 2026)
 
 - CI on GitHub dropped from phase 0 (the user's choice): the suite, the checks and the QEMU boot test run locally, before each commit.
+
+### `visible-tests` (Nov 25, 2026)
+
+- `tools/visible_tests.ps1` and the progress bar ported from Ocelot: the bar in C (`tests/progress.c`), `main` moved to `tests/runner.c`; the window runs `make test`, so the suite's list lives only in the makefile (Ocelot's script lists its Python checks itself); one build, so no `-Build`. The format check joined `make test`.
+- `CHECK_EQUAL` gained `float` and `double` (the bar's tests compare times): exact, an integer by value, 17 digits printed.
+- Seen to fail: seven planted bugs (no mean for new tests, pace ignored, share not clamped, infinite times trusted, ties not stable, reals printed short, reals never equal integers) each failed its test. Two first broke the build (`-Werror`, an unused variable) and were replanted so they compile.
+- A stale `tests.exe` cost a detour: `make | grep -m5 error` stopped grep at 5 lines (every compile line holds `-Werror`), which killed make before it linked. Build output is now read whole.
+- The window opened, ran the suite (22 C tests, the format check, 11 Python tests) and closed with code 0. The failure path (window held 60 s) was not run.

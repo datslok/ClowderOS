@@ -141,6 +141,24 @@ TEST(boolsCharactersAndPointersPrintReadably) {
     testOutcomeFree(&outcome);
 }
 
+static void realsBody(void) {
+    CHECK_EQUAL(0.5, 0.5);
+    CHECK_EQUAL(2.0, 2);
+    CHECK_EQUAL(0.1 + 0.2, 0.3);
+    CHECK_EQUAL(1.5, 2);
+    CHECK_EQUAL(-0.25f, 0.25);
+}
+
+// Reals compare exactly, an integer by its value, and print every digit that tells two apart.
+TEST(realsCompareExactly) {
+    struct TestOutcome outcome = runBody(realsBody);
+    CHECK_EQUAL(outcome.failureCount, 3);
+    CHECK(said(&outcome, "failed: 0.30000000000000004 != 0.29999999999999999"));
+    CHECK(said(&outcome, "failed: 1.5 != 2"));
+    CHECK(said(&outcome, "failed: -0.25 != 0.25"));
+    testOutcomeFree(&outcome);
+}
+
 TEST(namesFilterTests) {
     char *wanted[] = {"page", "slab"};
     CHECK(testIsWanted("anything", 0, wanted));

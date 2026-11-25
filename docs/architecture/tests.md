@@ -1,13 +1,15 @@
 # The unit test framework
 
-Covers: `tests/test.h`, `tests/test.c`, `tests/framework_test.c`, `.claude/skills/add-test/SKILL.md`
+Covers: `tests/`, `tools/visible_tests.ps1`, `.claude/skills/add-test/SKILL.md`
 
 Our own small C framework, after Ocelot's C++ one, built into `build/tests.exe` by `make tests`. How to write a test: the `add-test` skill.
 
 | Command | Does |
 |---|---|
 | `build/tests.exe` | Runs every test; prints each failed test with its messages, then `N tests passed` or `F of N tests failed` |
-| `build/tests.exe page slab` | Runs the tests whose names contain `page` or `slab` |
+| `build/tests.exe page slab` | Runs the tests whose names contain `page` or `slab` (case matters) |
+| `build/tests.exe --times` | Then lists the 30 slowest tests of this run, with their share of it |
+| `powershell -File tools/visible_tests.ps1` | The whole suite (`make test`) in a window the user sees, with the progress bar (`-Arguments "--times page"`) |
 
 Exit code 1 on any failure, and when no test matches the names given (a typo, not a pass); 2 when the test program itself breaks (out of memory, a check outside a test).
 
@@ -23,6 +25,7 @@ Linux's KUnit makes the same split: `EXPECT` goes on, `ASSERT` stops.
 
 **Values** (`TEST_VALUE`, C's `_Generic` picking by type, as C has no templates):
 - Integers of any width and sign are held as sign and magnitude, so `-1` never equals `4294967295` and `INT64_MIN` fits.
+- `float` and `double` compare exactly, an integer by its value (`2.0` equals `2`), and print 17 significant digits, enough to tell any two doubles apart (`0.30000000000000004`).
 - `bool` prints `true`/`false`; `char` prints quoted (`'\n'`). A bare `'a'` or `1 > 2` is an `int` in C and prints as a number.
 - `char *` and `const char *` compare as text (`strcmp`) and print quoted with `\n`, `\t`, `\"`, `\` and `\xHH` escapes, so a stray space shows; a null text prints `(null text)`.
 - Anything else that converts to a pointer compares and prints as an address (`0x...`); a type that does not (a struct) does not compile.
@@ -33,8 +36,19 @@ Linux's KUnit makes the same split: `EXPECT` goes on, `ASSERT` stops.
 - **Order:** constructors across files run in no fixed order, so `main` sorts by file and line: the same order every run.
 - **Stopping:** `testRun` calls `setjmp`; a failed `REQUIRE` calls `testStop`, which `longjmp`s back (C has no exceptions; the Unity C framework does the same). The outcome lives in the caller's frame, so what was written before the jump survives it. Runs nest, so framework tests can run bodies meant to fail.
 - **Messages** collect per test in a growing text, printed only when the test fails.
+- **Files:** `test.h`/`test.c` the framework, `runner.c` the program's `main`, `progress.h`/`progress.c` the bar.
 - **Cost:** grows with the tests run; none of it is in the kernel.
 
 ## Tests of the framework
 
 `tests/framework_test.c` runs bodies meant to fail through `testRun` and checks what was recorded: passing checks record nothing; a failed `CHECK` goes on, `REQUIRE` stops (also from a helper); integers across signs and widths; text against a copy, with escapes and null; `bool`, `char` and pointers; the name filter.
+
+## The progress bar and the visible run
+
+- **The bar:** a line as each test starts, scrolling: `[######----]  60%  12/20  ~3 s left  pageCountRoundsUp`. Filled by the share of the expected time done; each test is expected to take as long as last run, a new one the mean of the known ones (1 s with none known). The time left is scaled by this run's pace, so a busy machine shows.
+- **The times file:** `test_times.txt` beside `tests.exe` (`build/`), a line per test (`0.012 name`), rewritten each run; tests not run keep their times, so a filtered run loses nothing. A bad line (cut short, edited) is skipped. Names are found by a linear search: a few thousand tests cost milliseconds, so no hash table.
+- **Where it draws:** on `CONOUT$`, the window's own screen, not stdout, so the results stay clean in the log. With no window it draws nothing.
+- **Its clock:** the C library's (`timespec_get`): timing the run is not the kernel, so rule 8's clock interface does not apply.
+- **`tools/visible_tests.ps1`** (Ocelot's): builds `tests.exe`, starts itself in a new window titled "ClowderOS tests" (`-InWindow`), which runs `make test` into `%TEMP%\clowderos_tests.log`. The window closes when all passes; on a failure it shows the log and stays open 60 s or until closed (no key closes it: the window takes the keyboard, so typing elsewhere would). The caller then prints the log and exits with the suite's code; a window closed before the end is a failure.
+
+`tests/progress_test.c` covers reading and writing the times file, bad lines, the expected times, the bar's line at the start, mid-run and past full, the last line, the file's path, and the slowest list with ties.
