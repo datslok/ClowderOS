@@ -21,6 +21,7 @@ Every limit is a named constant at the top of the script.
 | Roadmap steps | A `ROADMAP.md` step or substep past 120 characters of prose; code spans and link targets do not count |
 | Status | `README.md`'s `**Status:**` line names another phase than `ROADMAP.md`'s (the highest each names), or either has no status line naming a phase |
 | Make targets | A `make` command in a current doc's code (a code span or a fenced block) names a target the `Makefile` lacks (below) |
+| Links | A Markdown link in any doc points to a repo file or folder that does not exist, in that exact case, or out of the repo (below) |
 | Paths | A path in backticks in a current doc does not exist (below) |
 | Index | A doc under `docs/` is missing from `docs/INDEX.md` |
 | Coverage | A code file (`.c`, `.h`, `.S`, `.ld`, `.py`, `.ps1`) in `src/`, `tests/` or `tools/` is on no architecture file's `Covers:` line |
@@ -40,6 +41,10 @@ A code span is a path when it names a repo file or folder: it has a `/`, or it i
 ## Make targets
 
 The makefile's targets are the names on its rule lines and its `.PHONY` line; a rule named by a variable (`$(KERNEL)`) or a pattern (`%`) does not count, nor do recipes, comments, assignments or `-include`. A command is `make` as a word in code, then its words up to `|`, `;`, `&`, `)` or `>`; flags (`-B`), settings (`V=1`), numbers (`-j 8`) and placeholders (`<target>`) are not targets. Plain prose ("make sure") is never read.
+
+## Links
+
+Inline links and images (`[text](target)`, the target in `<>` when it has spaces) and reference definitions (`[name]: target`), outside code. A target is found as GitHub finds it: from the doc's own folder, or from the repo root with a leading `/`; its `#anchor` and `?query` dropped, `%20` decoded. The case must match, as GitHub's does, though Windows ignores it. Web links (any `scheme:`) and anchors within the doc are not checked. Every doc is read, history too: a broken link is broken anywhere.
 
 ## Repeats
 

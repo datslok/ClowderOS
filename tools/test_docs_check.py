@@ -188,6 +188,51 @@ class MakeTargets(RepoTest):
         self.assertEqual(docs_check.check_make_targets(root), [])
 
 
+class Links(RepoTest):
+    FILES = {"ROADMAP.md": "x\n", "docs/OS_GUIDE.md": "x\n", "docs/architecture/build.md": "x\n",
+             "docs/my notes.md": "x\n", "docs/pic.png": "x"}
+
+    def check(self, files):
+        return docs_check.check_links(self.repo({**self.FILES, **files}))
+
+    def test_links_that_exist_pass(self):
+        readme = ("[road](ROADMAP.md) [guide](docs/OS_GUIDE.md#chapter-0) [docs](docs/) [root](/ROADMAP.md)\n"
+                  '![pic](docs/pic.png "a title") [notes](<docs/my notes.md>) [notes](docs/my%20notes.md)\n')
+        build = "[guide](../OS_GUIDE.md) [road](../../ROADMAP.md) [self](build.md)\n"
+        self.assertEqual(self.check({"README.md": readme, "docs/architecture/build.md": build}), [])
+
+    def test_a_missing_file_is_named_with_its_line(self):
+        problems = self.check({"README.md": "# OS\n\n[plan](docs/PLAN.md)\n"})
+        self.assertOneProblem(problems, "README.md:3", "docs/PLAN.md")
+
+    def test_links_are_found_from_the_docs_own_folder(self):
+        problems = self.check({"docs/architecture/build.md": "[guide](docs/OS_GUIDE.md)\n"})
+        self.assertOneProblem(problems, "docs/architecture/build.md:1", "docs/OS_GUIDE.md")
+
+    def test_the_case_must_match_as_on_github(self):
+        problems = self.check({"README.md": "[guide](docs/os_guide.md) [road](roadmap.md)\n"})
+        self.assertEqual(len(problems), 2, problems)
+
+    def test_a_link_out_of_the_repo_is_a_problem(self):
+        self.assertOneProblem(self.check({"README.md": "[up](../other/README.md)\n"}), "outside the repo")
+
+    def test_web_links_and_anchors_pass(self):
+        readme = "[web](https://example.com/x.md) [files](ftp://example.com/x.md) [here](#status)\n"
+        self.assertEqual(self.check({"README.md": readme}), [])
+
+    def test_links_in_code_are_examples(self):
+        readme = "Write `[a](missing.md)`.\n\n```\n[b](missing.md)\n```\n"
+        self.assertEqual(self.check({"README.md": readme}), [])
+
+    def test_reference_definitions_are_checked(self):
+        problems = self.check({"README.md": "See [the plan][plan].\n\n[plan]: docs/PLAN.md\n"})
+        self.assertOneProblem(problems, "README.md:3", "docs/PLAN.md")
+
+    def test_history_docs_are_checked_too(self):
+        problems = self.check({"docs/BUILDLOG.md": "[gone](docs/GONE.md)\n"})
+        self.assertOneProblem(problems, "docs/BUILDLOG.md:1")
+
+
 class Paths(RepoTest):
     def test_paths_that_exist_pass(self):
         root = self.repo({
@@ -503,10 +548,10 @@ class WholeRun(RepoTest):
         root = self.repo({
             "CLAUDE.md": "short line\n" * 900,
             "Makefile": "all:\n",
-            "README.md": "**Status:** phase 2. Run `make tset`.\n",
+            "README.md": "**Status:** phase 2. Run `make tset`. [Gone](GONE.md).\n",
             "ROADMAP.md": "**Status:** phase 1.\n\n- [ ] " + "x" * 200 + "\n",
         })
-        self.assertEqual(len(docs_check.all_problems(root)), 4)
+        self.assertEqual(len(docs_check.all_problems(root)), 5)
 
 
 if __name__ == "__main__":

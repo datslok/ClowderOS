@@ -169,3 +169,9 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 - Docs checks stage 2: every `make` command in a current doc's code spans and fenced blocks names a target of the makefile (its rule lines and `.PHONY` line). Fenced blocks are read here, unlike the other checks: a command written in a skill's block must still run. The real repo passed on the first run.
 - The first version read the makefile's `-include` line as a rule and missed the `.PHONY` names; a test now checks the parsed target list directly.
 - Seen to fail: eight planted bugs, one per part (`-include` as a rule, `.PHONY` ignored, variable targets kept, fenced blocks skipped, flags as targets, never a problem, left out of the whole run, history docs read), each failed a test.
+
+### `docs-check-links` (Nov 25, 2026)
+
+- Docs checks stage 3: every Markdown link to a repo file, in every doc, points to one that exists, found as GitHub finds it (from the doc's folder, `/` for the root) and in the exact case, since Windows forgives `os_guide.md` and GitHub does not. A link out of the repo is a problem too. The repo's nine links all passed.
+- Seen to fail: ten planted bugs (anchors kept, `%20` not decoded, found from the root, case ignored, out of the repo allowed, web links (`https:`, `ftp:`) checked, code read, references skipped, `<>` kept, left out of the whole run), each failed a test.
+- The plant script now restores the file in a `finally`: a plant that did not apply had stopped it with a plant still in.

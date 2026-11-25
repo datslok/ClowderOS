@@ -4,9 +4,11 @@ Run from the repo root: python -I tools/docs_check.py. Prints each problem and e
 The limits are the ones .claude/rules/docs.md states; each is named once, here.
 """
 
+import os
 import re
 import sys
 from pathlib import Path
+from urllib.parse import unquote
 
 KILOBYTE = 1024
 
@@ -247,6 +249,63 @@ def check_make_targets(root):
     return problems
 
 
+# ---- Links ----
+
+
+# An inline link or image, [text](target "title"), its target in <> when it holds spaces; and a reference
+# definition, [name]: target.
+INLINE_LINK = re.compile(r"\[[^\]]*\]\(\s*(<[^>]*>|[^)\s]+)")
+REFERENCE_LINK = re.compile(r"^ {0,3}\[[^\]]+\]:\s*(<[^>]*>|\S+)")
+
+# A scheme (https:, mailto:): a link out of the repo, not checked.
+SCHEME = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*:")
+
+
+def link_targets(line):
+    prose = without_code(line)
+    targets = INLINE_LINK.findall(prose)
+    reference = REFERENCE_LINK.match(prose)
+    if reference is not None:
+        targets.append(reference.group(1))
+    return [target.strip("<>") for target in targets]
+
+
+# Whether a path below the root exists with exactly this case: Windows ignores case, GitHub does not.
+def exists_exactly(root, relative_path):
+    folder = root
+    for part in Path(relative_path).parts:
+        if not folder.is_dir() or part not in os.listdir(folder):
+            return False
+        folder = folder / part
+    return True
+
+
+# What is wrong with a link from a doc, or None: found from the doc's own folder, or from the root with a leading /,
+# as GitHub does.
+def link_problem(root, doc, target):
+    if target.startswith("#") or SCHEME.match(target):
+        return None
+    file_part = unquote(re.split(r"[#?]", target)[0])
+    base = root if file_part.startswith("/") else doc.parent
+    relative_path = os.path.relpath(os.path.normpath(base / file_part.lstrip("/")), root)
+    if relative_path == ".." or relative_path.startswith(".." + os.sep):
+        return "is outside the repo"
+    return None if exists_exactly(root, relative_path) else "does not exist (the case counts)"
+
+
+# Every Markdown link to a repo file points to one that exists, in every doc: a broken link is broken anywhere.
+def check_links(root):
+    problems = []
+    for file in markdown_files(root):
+        path = relative(root, file)
+        for number, line in prose_lines(file.read_text(encoding="utf-8")):
+            for target in link_targets(line):
+                problem = link_problem(root, file, target)
+                if problem is not None:
+                    problems.append(f"{path}:{number}: the link to {target} {problem}")
+    return problems
+
+
 # ---- Paths named in docs ----
 
 
@@ -463,7 +522,7 @@ def check_repeats(root):
 
 def all_problems(root):
     return (check_budgets(root) + check_rule_lines(root) + check_roadmap_steps(root) + check_status(root)
-            + check_make_targets(root) + check_paths(root)
+            + check_make_targets(root) + check_links(root) + check_paths(root)
             + check_index(root) + check_coverage(root) + check_layers(root) + check_vendored_headers(root)
             + check_repeats(root))
 
