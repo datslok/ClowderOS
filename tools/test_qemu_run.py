@@ -1,0 +1,178 @@
+"""Tests of tools/qemu_run.py, the QEMU runner. A stand-in for QEMU speaks QMP, so no real QEMU starts.
+
+Run from the repo root: python -I tools/test_qemu_run.py (docs/architecture/qemu-runner.md)
+"""
+
+import os
+import socket
+import sys
+import tempfile
+import threading
+import time
+import unittest
+import unittest.mock
+from pathlib import Path
+
+TOOLS_FOLDER = Path(__file__).resolve().parent
+sys.path.insert(0, str(TOOLS_FOLDER))
+
+import qemu_run  # noqa: E402
+
+# The stand-in: started with QEMU's arguments, it serves QMP on the -qmp port and behaves as FAKE_QEMU says:
+# "exit:N" exits with N at once; "serve" answers QMP and quits on quit; "deaf" answers QMP but ignores quit.
+STAND_IN = r'''
+import json, os, re, socket, sys, time
+mode = os.environ["FAKE_QEMU"]
+if mode.startswith("exit:"):
+    sys.exit(int(mode[5:]))
+port = int(re.search(r"tcp:127\.0\.0\.1:(\d+),server=on,wait=off", " ".join(sys.argv)).group(1))
+server = socket.create_server(("127.0.0.1", port))
+connection, _ = server.accept()
+stream = connection.makefile("rwb")
+def send(message):
+    stream.write(json.dumps(message).encode() + b"\r\n")
+    stream.flush()
+send({"QMP": {"version": {}, "capabilities": []}})
+for line in stream:
+    command = json.loads(line)
+    name = command["execute"]
+    if name != "qmp_capabilities":
+        # An event before the reply, as QEMU may send one: the runner must skip it.
+        send({"event": "RESUME", "data": {}, "timestamp": {"seconds": 0, "microseconds": 0}})
+    if name == "screendump":
+        open(command["arguments"]["filename"], "wb").write(command["arguments"]["format"].encode())
+    send({"return": {}})
+    if name == "quit" and mode == "serve":
+        sys.exit(0)
+time.sleep(60)
+'''
+
+
+class Command(unittest.TestCase):
+    def setUp(self):
+        self.command = qemu_run.qemu_arguments("boot", Path("build/boot"), Path("build/boot.log"), 4444, Path("fw.fd"))
+        self.line = " ".join(self.command)
+
+    # Rule 2: hidden, named as Claude's, so the hooks and the user can tell its QEMUs apart.
+    def test_hidden_and_named(self):
+        self.assertIn("-display none", self.line)
+        self.assertIn("-name claude-boot", self.line)
+
+    # The boot folder as a read-only virtio disk: q35's IDE disk refuses a read-only folder.
+    def test_boot_folder_is_a_read_only_virtio_disk(self):
+        self.assertIn("file=fat:build/boot,readonly=on", self.line)
+        self.assertIn("-device virtio-blk-pci,drive=boot", self.line)
+
+    def test_serial_qmp_firmware_and_exit_device(self):
+        self.assertIn("-serial file:build/boot.log", self.line)
+        self.assertIn("-qmp tcp:127.0.0.1:4444,server=on,wait=off", self.line)
+        self.assertIn("if=pflash,format=raw,readonly=on,file=fw.fd", self.line)
+        self.assertIn(f"-device isa-debug-exit,iobase={qemu_run.EXIT_PORT:#x}", self.line)
+        self.assertIn("-no-reboot", self.line)
+
+    # A name becomes part of QEMU's arguments and file names: letters, digits and dashes only.
+    def test_odd_names_are_refused(self):
+        for name in ["", "a b", "x,guest=y", "../up"]:
+            with self.assertRaises(ValueError, msg=name):
+                qemu_run.qemu_arguments(name, Path("b"), Path("l"), 1, Path("f"))
+
+
+class Decoding(unittest.TestCase):
+    # isa-debug-exit turns the kernel's value v into QEMU's status (v << 1) | 1; QEMU's own errors are 1.
+    def test_statuses(self):
+        self.assertEqual(qemu_run.outcome_of(0x21), qemu_run.Outcome("passed"))
+        self.assertEqual(qemu_run.outcome_of(0x41), qemu_run.Outcome("failed"))
+        self.assertEqual(qemu_run.outcome_of(0x0b), qemu_run.Outcome("kernel code", 5))
+        self.assertEqual(qemu_run.outcome_of(1), qemu_run.Outcome("QEMU failed", 1))
+        self.assertEqual(qemu_run.outcome_of(0), qemu_run.Outcome("QEMU closed"))
+        self.assertEqual(qemu_run.outcome_of(4), qemu_run.Outcome("QEMU failed", 4))
+
+    # The runner's own exit code: 0 only when the kernel passed, 2 for the time limit, 1 for the rest.
+    def test_exit_codes(self):
+        self.assertEqual(qemu_run.Outcome("passed").exit_code(), 0)
+        self.assertEqual(qemu_run.Outcome("timed out").exit_code(), 2)
+        for kind in ["failed", "kernel code", "QEMU failed", "QEMU closed"]:
+            self.assertEqual(qemu_run.Outcome(kind).exit_code(), 1, kind)
+
+
+class Running(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.folder = Path(folder.name)
+        self.stand_in = self.folder / "stand_in.py"
+        self.stand_in.write_text(STAND_IN, encoding="utf-8")
+        self.addCleanup(os.environ.pop, "FAKE_QEMU", None)
+
+    def run_stand_in(self, mode, timeout_s=1.0, screendump=None):
+        os.environ["FAKE_QEMU"] = mode
+        start = time.monotonic()
+        outcome = qemu_run.run([sys.executable, "-I", str(self.stand_in)], "test", self.folder, self.folder / "log",
+                               Path("fw.fd"), timeout_s, screendump)
+        return outcome, time.monotonic() - start
+
+    # The kernel's code, through QEMU's exit status, before the time limit.
+    def test_a_kernel_exit_is_decoded(self):
+        outcome, took = self.run_stand_in(f"exit:{0x21}")
+        self.assertEqual(outcome, qemu_run.Outcome("passed"))
+        self.assertLess(took, 1.0)
+
+    # At the time limit, QMP's quit closes it, the screen saved first when asked.
+    def test_the_time_limit_quits_with_a_screendump(self):
+        picture = self.folder / "screen.png"
+        outcome, took = self.run_stand_in("serve", screendump=picture)
+        self.assertEqual(outcome, qemu_run.Outcome("timed out"))
+        self.assertEqual(picture.read_bytes(), b"png")
+        self.assertLess(took, 1.0 + qemu_run.QUIT_GRACE_S)
+
+    # A QEMU deaf to quit is killed, never left running.
+    def test_a_deaf_qemu_is_killed(self):
+        outcome, took = self.run_stand_in("deaf", timeout_s=0.5)
+        self.assertEqual(outcome, qemu_run.Outcome("timed out"))
+        self.assertLess(took, 0.5 + qemu_run.QUIT_GRACE_S + 1.0)
+
+    # An error inside the runner after QEMU started still leaves no QEMU behind.
+    def test_an_error_still_kills(self):
+        started = []
+        real_popen = qemu_run.subprocess.Popen
+
+        def popen(*arguments, **options):
+            started.append(real_popen(*arguments, **options))
+            return started[-1]
+
+        def connect(*arguments):
+            raise RuntimeError("planted")
+
+        with unittest.mock.patch.object(qemu_run.subprocess, "Popen", popen), \
+                unittest.mock.patch.object(qemu_run.Qmp, "connect", connect):
+            with self.assertRaises(RuntimeError):
+                self.run_stand_in("deaf")
+        self.assertEqual(len(started), 1)
+        self.assertIsNotNone(started[0].poll())
+
+
+class Qmp(unittest.TestCase):
+    # quit may close the connection before its reply: QMP's spec says to expect that.
+    def test_quit_accepts_a_closed_connection(self):
+        server = socket.create_server(("127.0.0.1", 0))
+        port = server.getsockname()[1]
+
+        def serve():
+            connection, _ = server.accept()
+            connection.sendall(b'{"QMP": {"version": {}, "capabilities": []}}\r\n')
+            connection.recv(1000)
+            connection.sendall(b'{"return": {}}\r\n')
+            connection.recv(1000)
+            connection.close()
+
+        thread = threading.Thread(target=serve)
+        thread.start()
+        qmp = qemu_run.Qmp.connect(port, time.monotonic() + 5, lambda: True)
+        qmp.execute("quit")
+        thread.join()
+        server.close()
+
+
+if __name__ == "__main__":
+    # The report on stdout: PowerShell 5.1 wraps a program's stderr in error records, which clutter the suite's log.
+    unittest.main(testRunner=unittest.TextTestRunner(stream=sys.stdout))

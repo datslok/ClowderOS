@@ -6,10 +6,13 @@ The hook formats each file Claude writes; this catches files edited by hand.
 
 import os
 import re
-import shutil
 import subprocess
 import sys
 from pathlib import Path
+
+# python -I leaves the script's folder off the path; the MSYS2 finder lives beside it.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import msys  # noqa: E402
 
 # C files we format, outside the folders that hold what we did not write (Limine, uACPI) or what is built.
 FORMATTED_FILE = re.compile(r"\.(c|h)$")
@@ -17,9 +20,6 @@ UNFORMATTED_FOLDERS = ("build/", "external/")
 
 # Folders never walked: git's own, besides the unformatted ones.
 SKIPPED_FOLDERS = {".git", "build", "external"}
-
-# Where MSYS2 puts clang-format when it is not on PATH (CLAUDE.md, Build and test).
-MSYS_CLANG_FORMAT = Path("C:/msys64/ucrt64/bin/clang-format.exe")
 
 # Files per clang-format run: one run for all files is fastest, but a Windows command line holds 32767 characters.
 FILES_PER_RUN = 200
@@ -39,10 +39,7 @@ def wants_format(path, root):
 
 # The clang-format program: on PATH, else MSYS2's; None when neither exists.
 def clang_format():
-    found = shutil.which("clang-format")
-    if found is not None:
-        return found
-    return str(MSYS_CLANG_FORMAT) if MSYS_CLANG_FORMAT.is_file() else None
+    return msys.program("clang-format")
 
 
 # Every file of ours to format, as sorted repo paths; skipped folders are never entered, so build/ costs nothing.
