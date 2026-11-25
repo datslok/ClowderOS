@@ -157,6 +157,37 @@ def check_roadmap_steps(root):
     return problems
 
 
+# ---- Status ----
+
+
+# A doc's status line and the phase it is at: the highest it names, as a status names the phase done and the one
+# begun. None when it has no status line naming a phase.
+def status_phase(file):
+    for number, line in prose_lines(file.read_text(encoding="utf-8")):
+        if line.startswith("**Status:**"):
+            phases = [int(phase) for phase in re.findall(r"\bphase (\d+)", line, re.IGNORECASE)]
+            if phases:
+                return number, max(phases)
+    return None
+
+
+# README's status names the phase the roadmap's does, so finishing a phase cannot leave the README behind.
+def check_status(root):
+    readme, roadmap = root / "README.md", root / "ROADMAP.md"
+    if not (readme.exists() and roadmap.exists()):
+        return []
+    statuses = {}
+    for file in (readme, roadmap):
+        statuses[file.name] = status_phase(file)
+        if statuses[file.name] is None:
+            return [f"{file.name}: no **Status:** line naming a phase"]
+    number, readme_phase = statuses["README.md"]
+    roadmap_phase = statuses["ROADMAP.md"][1]
+    if readme_phase == roadmap_phase:
+        return []
+    return [f"README.md:{number}: the status is at phase {readme_phase}, the roadmap's at phase {roadmap_phase}"]
+
+
 # ---- Paths named in docs ----
 
 
@@ -372,7 +403,8 @@ def check_repeats(root):
 
 
 def all_problems(root):
-    return (check_budgets(root) + check_rule_lines(root) + check_roadmap_steps(root) + check_paths(root)
+    return (check_budgets(root) + check_rule_lines(root) + check_roadmap_steps(root) + check_status(root)
+            + check_paths(root)
             + check_index(root) + check_coverage(root) + check_layers(root) + check_vendored_headers(root)
             + check_repeats(root))
 

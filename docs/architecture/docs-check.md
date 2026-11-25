@@ -19,6 +19,7 @@ Every limit is a named constant at the top of the script.
 | Budgets | Root `CLAUDE.md` past 8 KB; a folder `CLAUDE.md`, rule or skill past 4 KB; `README.md`, an architecture or research file past 20 KB; the build log past 30 KB |
 | Rule lines | A prose line past 400 characters in a file Claude reads as rules (`CLAUDE.md` files, rules, skills); tables and code blocks exempt |
 | Roadmap steps | A `ROADMAP.md` step or substep past 120 characters of prose; code spans and link targets do not count |
+| Status | `README.md`'s `**Status:**` line names another phase than `ROADMAP.md`'s (the highest each names), or either has no status line naming a phase |
 | Paths | A path in backticks in a current doc does not exist (below) |
 | Index | A doc under `docs/` is missing from `docs/INDEX.md` |
 | Coverage | A code file (`.c`, `.h`, `.S`, `.ld`, `.py`, `.ps1`) in `src/`, `tests/` or `tools/` is on no architecture file's `Covers:` line |

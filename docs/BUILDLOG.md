@@ -156,3 +156,10 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 ### `fix-reminder-test` (Nov 25, 2026)
 
 - The user's `make test` on `main` failed: `test_only_a_commit_is_reminded` fed `check_commands` a real `git commit`, and on `main` the branch check (rule 12) blocked it before the reminder. Every suite run of Claude's had been on a feature branch. The test now stands in for `git` (a feature branch, no merge); set to `main`, it fails as the user's run did. Afterwards `make test` passed on `main`.
+
+## Phase 1: Boot and screen
+
+### `docs-check-status` (Nov 25, 2026)
+
+- Docs checks stage 1: README's `**Status:**` line names the same phase as the roadmap's. Each line names the phase done and the one begun, so the highest phase number counts; either file without a status line naming a phase is a problem too.
+- Seen to fail: four planted bugs (the first phase taken, never a mismatch, a missing status passing, the check left out of the whole run), each failed a test.
