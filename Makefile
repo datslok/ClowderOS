@@ -33,7 +33,7 @@ KERNEL := $(BUILD)/whisker.elf
 # The boot folder: what a UEFI disk holds, Limine at the path firmware looks for (docs/architecture/external.md).
 BOOT_FOLDER := $(BUILD)/boot
 BOOT_FILES := $(BOOT_FOLDER)/EFI/BOOT/BOOTX64.EFI $(BOOT_FOLDER)/limine.conf $(BOOT_FOLDER)/whisker.elf
-# The boot test's folder: the same, with the test-exit switch on the kernel's command line (docs/architecture/tests.md).
+# The boot test's folder: the same, with the test-exit switch on the kernel's command line (docs/architecture/boot.md).
 BOOT_TEST_FOLDER := $(BUILD)/boot-test
 BOOT_TEST_FILES := $(BOOT_FILES:$(BOOT_FOLDER)/%=$(BOOT_TEST_FOLDER)/%)
 TESTS := $(BUILD)/tests.exe

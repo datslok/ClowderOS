@@ -29,6 +29,6 @@ It loads into every session in full, so each byte costs context on every task; n
 
 ## Check and report
 
-- `python -I tools/docs_check.py` passes (budgets, paths, index, layers, repeated text). Until it is built (phase 0), check sizes with `wc -c`.
-- Before the commit the docs hook (phase 0) lists facts (backticked names, links, numbers with units) gone from every doc. For each one: moved (say where), stale (say why), or restore it. Until it exists, diff the files by hand for lost names and numbers.
+- `python -I tools/docs_check.py` passes (budgets, paths, index, layers, repeated text).
+- Before the commit the docs hook lists facts (backticked names, links, numbers with units) gone from every doc. For each one: moved (say where), stale (say why), or restore it.
 - Tell the user in the reply what was dropped and why. Never compact and change meaning in the same commit.

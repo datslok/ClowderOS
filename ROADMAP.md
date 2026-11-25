@@ -18,28 +18,15 @@ Each step is one short line: what it builds, its branch names and the doc holdin
 
 **Order of work:** as the phases sit in this file.
 
-**Status:** phase 0 in progress (Nov 25, 2026).
+**Status:** phase 0 built (Nov 25, 2026); the user's check and its guide chapter remain. Phase 1 next.
 
 ---
 
-## Phase 0: Foundations
+## Phase 0: Foundations (built)
 
-Milestone: a test kernel boots hidden in QEMU, logs over serial, and exits with a code.
+Milestone: a test kernel boots hidden in QEMU, logs over serial, and exits with a code. Built: `make boot-test` boots it and passes; the serial log holds the firmware's and Limine's lines, and the kernel's own logging is phase 1's.
 
-- [x] Repo (private), `.gitattributes` (LF), `.gitignore`, `README.md`; `CLAUDE.md` in GameEngine's sections, hard rules (`repo-setup`)
-- [x] Docs skeleton: `docs/INDEX.md`, `LAYOUT.md`, `BUILDLOG.md`, `.claude/rules/docs.md`; skills `compact-docs`, `docs-review` (`docs-skeleton`)
-- [x] Toolchain: Clang, lld, QEMU and OVMF installed, versions recorded; make with the kernel and test rules (`toolchain`)
-- [x] `compile_commands.json` from Clang's `-MJ`, so VS Code shows errors while editing (`compile-commands`)
-- [x] `.clang-format` for C (1TBS), a hook formatting each edited file (`clang-format`)
-- [x] Our own C test framework: tests register themselves, `CHECK` and `REQUIRE` print both values; `add-test` skill (`test-framework`)
-- [x] The visible test runner (`tools/visible_tests.ps1`, the progress bar), from Ocelot (`visible-tests`)
-- [x] `tools/docs_check.py` from Ocelot: budgets, paths, index, layers, repeats, roadmap lines (`docs-check`)
-- [x] Claude Code hooks: forbidden flags, commits on `main`, slow runs, leftover QEMU (`claude-hooks`)
-- [x] Privacy check before each commit: words from a private list outside the repo, emails, home folders, serial numbers (`privacy-check`)
-- [x] Docs hooks: facts gone from every doc; the reminder naming code whose architecture doc did not change (`docs-hooks`)
-- [x] Limine fetched by a script, pinned and hash-checked into `external/`; the UEFI boot folder built by make (`limine`)
-- [x] The QEMU runner: hidden, serial log, `isa-debug-exit` codes, QMP for `screendump` and `quit` (`qemu-runner`)
-- [x] The `drive-qemu` skill; a boot test that runs in seconds (`boot-test`)
+Branches, each in `docs/BUILDLOG.md`: `repo-setup`, `docs-skeleton`, `toolchain`, `compile-commands`, `clang-format`, `test-framework`, `visible-tests`, `docs-check`, `claude-hooks`, `privacy-check`, `docs-hooks`, `limine`, `qemu-runner`, `boot-test`.
 
 ## Phase 1: Boot and screen
 

@@ -24,7 +24,7 @@ All from MSYS2's UCRT64 packages, installed with `pacman -S`; MSYS2 is not on th
 | `make tests` | `build/tests.exe` | Every `.c` under `tests/` |
 | `make` | All three, and `compile_commands.json` | |
 | `make test` | Builds and runs `build/tests.exe` (`TEST_ARGUMENTS=` passes it a filter or `--times`), the format and docs checks, each `tools/**/test_*.py`, then the boot test | |
-| `make boot-test` | Builds `build/boot-test/` and boots it in a hidden QEMU, passing when the kernel writes its pass code (about 2 s; `docs/architecture/boot.md`) | |
+| `make boot-test` | Builds `build/boot-test/` and boots it in a hidden QEMU, passing when the kernel writes its pass code, in seconds (`docs/architecture/boot.md`) | |
 | `make clean` | Deletes `build/` and `compile_commands.json` | |
 
 Source files are found by the makefile, so a new file needs no makefile line. Each object writes a dependency file (`-MMD -MP`), so a changed header rebuilds what includes it.
