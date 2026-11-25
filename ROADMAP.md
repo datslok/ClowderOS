@@ -32,11 +32,11 @@ Branches, each in `docs/BUILDLOG.md`: `repo-setup`, `docs-skeleton`, `toolchain`
 
 Milestone: "Hello" on screen in QEMU, then on the real PC from a USB stick.
 
-- [ ] Docs checks for what slipped in phase 0: claims kept true, not only paths (`tools/docs_check.py`)
+- [x] Docs checks for what slipped in phase 0: claims kept true, not only paths (`tools/docs_check.py`)
   - [x] 1. README's status names the same phase as the roadmap's (`docs-check-status`)
   - [x] 2. Every `make <target>` a doc names is a target of the makefile (`docs-check-make-targets`)
   - [x] 3. Every Markdown link to a repo file points to one that exists (`docs-check-links`)
-  - [ ] 4. No "(phase N)" or "once built" about a phase that is done
+  - [x] 4. No "(phase N)" or "once built" about a phase that is done (`docs-check-done-phases`)
 - [ ] Limine's hand-over read and checked: memory map, framebuffer, the kernel's addresses
 - [ ] Serial logging with levels; a panic screen with the message and the call stack
 - [ ] A framebuffer console with our own bitmap font
