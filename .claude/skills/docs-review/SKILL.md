@@ -10,7 +10,7 @@ Homes and budgets: `.claude/rules/docs.md`. Shrinking: `compact-docs` skill.
 1. **Placement:** read every `CLAUDE.md`, `.claude/rules/*`, skill and `docs/INDEX.md`. Move each item to its narrowest home; merge duplicates into one with links to it.
 2. **Truth:** check each rule and named file or function against the code; fix or delete what is stale (deletions listed for the user first). Start from `python -I tools/docs_check.py --report`: a date or measurement moves to the build log, a name the code lacks is fixed.
 3. **Layout:** `docs/LAYOUT.md` matches the folders that exist; planned folders whose place changed are moved, with the reason in the build log.
-4. **Roadmap:** cut the finished phase to its milestone and its branch names; mark the current phase.
+4. **Roadmap:** mark the finished phase `(done, <dates>)`, as GameEngine does, and say after its milestone what was built; keep its ticked lines, so the user sees what was checked off (the user's rule, Nov 25, 2026). Mark the current phase.
 5. **Architecture:** each file describes the code as it is now; history and measurements belong in `docs/BUILDLOG.md`. Split any file over its budget into narrower topics.
 6. **Guide:** the finished phase's chapter in `docs/OS_GUIDE.md`, for a reader with a physics background.
 7. **`README.md`:** status and requirements current, within its budget.

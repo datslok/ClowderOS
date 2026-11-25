@@ -183,3 +183,8 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 - The list of code files became one function, shared with the report's list of names.
 - Seen to fail: twelve planted bugs. Two were missed at first (a capital "Phase", future wording about a done phase out of brackets), which showed gaps in the tests; a test for each now catches them.
 - The plant script is now a written file with raw strings: generated through the shell, its escapes broke.
+
+### `roadmap-keep-ticks` (Nov 25, 2026)
+
+- The user wants to see what was checked off: phase 0's fourteen ticked lines are back on the roadmap (from `d1cb986`'s parent), and the docs-review skill now keeps a finished phase's ticked lines instead of cutting them to the branch names.
+- The heading now carries its dates, as GameEngine's do (`(done, Nov 25 2026)`); the done-phases check found a done phase only by `(done)` exactly, so a dated heading was added to its test (seen to fail) and the pattern widened.

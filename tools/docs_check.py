@@ -312,8 +312,8 @@ def check_links(root):
 # This check's own tests hold made-up names and stale wording as data: read as code, they would count.
 CHECKS_OWN_TESTS = "tools/test_docs_check.py"
 
-# A phase the roadmap marks done: "## Phase 0: Foundations (done)".
-DONE_HEADING = re.compile(r"## Phase (\d+):.*\(done\)\s*$")
+# A phase the roadmap marks done, with its dates or without: "## Phase 0: Foundations (done, Nov 25 2026)".
+DONE_HEADING = re.compile(r"## Phase (\d+):.*\(done\b[^()]*\)\s*$")
 PHASE = re.compile(r"\bphase (\d+)\b", re.IGNORECASE)
 BRACKETED_PHASE = re.compile(r"\([^()]*\bphase (\d+)\b[^()]*\)", re.IGNORECASE)
 
