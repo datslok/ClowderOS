@@ -148,3 +148,7 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 ### `os-guide-phase0` (Nov 25, 2026)
 
 - `docs/OS_GUIDE.md`'s chapter 0, in the user's voice (essence first, "why" down to the hardware, reason before label, origins of jargon): what an OS and a kernel are, building freestanding on Windows, firmware to Limine to Whisker, Limine's requests and the linker that would drop them, QEMU as the laboratory, `isa-debug-exit`'s 2v + 1, tests calibrated by planted faults, fingerprints and signatures.
+
+### `readme-update` (Nov 25, 2026)
+
+- README: Python added to the requirements (every tool needs it), the status no longer says "done" before the owner's check, the USB stick marked as later, the OS guide linked, and a "Build and run" table with the four commands a reader needs.
