@@ -28,3 +28,12 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 - `docs/LAYOUT.md` written with the planned layers before any code (the user's choice), so the first code lands in the right place; changed as code shows a better order.
 - Device cores (`block/`, `input/`, `netdev/`, `sound/`, `drm/`) sit below `drivers/`, so a driver registers with its core through a table of functions and no core includes a driver.
 - `.claude/rules/docs.md` and the skills `compact-docs` and `docs-review` from Ocelot; added a home for personal details (never committed), the guide chapter per phase, and layout and privacy checks to the review.
+
+### `toolchain` (Nov 25, 2026)
+
+- Clang 23.1.3 and make 4.4.1 were already in MSYS2; lld 23.1.3 and QEMU 11.1.2 added from MSYS2 (the user's choice over QEMU's Windows installer, itself built with MSYS2). QEMU ships OVMF, so no separate firmware download.
+- `-nostdlibinc` keeps the kernel to Clang's own freestanding headers: checked with `-v`, the only include path left is Clang's `lib/clang/23/include`.
+- The stub kernel links into a 64-bit ELF with its entry at `0xffffffff80000000` and one read-execute program header (`readelf`); a no-op `make` takes about 30 ms.
+- Files are found by a recursive `wildcard` in make, not `find`, which from PowerShell can resolve to Windows' own `find.exe`.
+- One `-O2 -g` build for now; a separate debug build waits until the debugger needs it.
+- CLAUDE.md's make decision now links to `OS_PLAN.md` for why not CMake and when Ninja (the reasons already live there), making room for the build commands under the 8 KB budget.

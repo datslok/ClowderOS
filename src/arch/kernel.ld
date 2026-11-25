@@ -1,0 +1,40 @@
+/* Where the kernel's pieces go in memory. The top 2 GB of the address space, as Limine's template and
+   -mcmodel=kernel expect; one program header per kind of permission, so pages get the right protection. */
+OUTPUT_FORMAT(elf64-x86-64)
+ENTRY(kernelMain)
+
+PHDRS {
+    text   PT_LOAD;
+    rodata PT_LOAD;
+    data   PT_LOAD;
+}
+
+SECTIONS {
+    . = 0xffffffff80000000;
+
+    .text : {
+        *(.text .text.*)
+    } :text
+
+    . = ALIGN(CONSTANT(MAXPAGESIZE));
+
+    .rodata : {
+        *(.rodata .rodata.*)
+    } :rodata
+
+    . = ALIGN(CONSTANT(MAXPAGESIZE));
+
+    .data : {
+        *(.data .data.*)
+    } :data
+
+    .bss : {
+        *(.bss .bss.*)
+        *(COMMON)
+    } :data
+
+    /DISCARD/ : {
+        *(.eh_frame*)
+        *(.note .note.*)
+    }
+}

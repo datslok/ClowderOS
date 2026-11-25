@@ -11,4 +11,4 @@ Inside, the design is its own. At its edges it speaks Linux's language: programs
 
 ## Requirements
 
-Windows with Clang, lld, make and QEMU (with OVMF, its UEFI firmware). The exact versions are recorded when phase 0 installs them. It runs in QEMU, or on a real PC from a USB stick; it is never installed.
+Windows with **MSYS2** (UCRT64): Clang, lld, make and QEMU (with OVMF, its UEFI firmware). Versions: [docs/architecture/build.md](docs/architecture/build.md). It runs in QEMU, or on a real PC from a USB stick; it is never installed.

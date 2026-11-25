@@ -1,0 +1,59 @@
+# Two kinds of output, two rules: the freestanding kernel (an ELF file) and the Windows test program.
+# Why each flag is here: docs/architecture/build.md.
+
+CC := clang
+LD := ld.lld
+BUILD := build
+
+# Every file matching $(2) under folder $(1), at any depth.
+findFiles = $(foreach entry,$(wildcard $(1)/*),$(call findFiles,$(entry),$(2)) $(filter $(subst *,%,$(2)),$(entry)))
+
+WARNINGS := -Wall -Wextra -Werror
+
+KERNEL_CFLAGS := -target x86_64-unknown-none-elf -std=c23 $(WARNINGS) -O2 -g \
+    -ffreestanding -nostdlibinc -fno-stack-protector -fno-stack-check -fno-PIC -fno-builtin \
+    -ffunction-sections -fdata-sections \
+    -mno-red-zone -mcmodel=kernel -mno-80387 -mno-mmx -mno-sse -mno-sse2 \
+    -Isrc -MMD -MP
+KERNEL_LDFLAGS := -m elf_x86_64 -nostdlib -static -z max-page-size=0x1000 --gc-sections -T src/arch/kernel.ld
+
+TEST_CFLAGS := -std=c23 $(WARNINGS) -O2 -g -Isrc -MMD -MP
+TEST_LDFLAGS := -fuse-ld=lld
+
+KERNEL_SOURCES := $(call findFiles,src,*.c)
+KERNEL_OBJECTS := $(KERNEL_SOURCES:%.c=$(BUILD)/kernel/%.o)
+TEST_SOURCES := $(call findFiles,tests,*.c)
+TEST_OBJECTS := $(TEST_SOURCES:%.c=$(BUILD)/tests/%.o)
+
+KERNEL := $(BUILD)/kernel.elf
+TESTS := $(BUILD)/tests.exe
+
+.PHONY: all kernel tests test clean
+
+all: kernel tests
+
+kernel: $(KERNEL)
+
+tests: $(TESTS)
+
+test: $(TESTS)
+	$(TESTS)
+
+clean:
+	rm -rf $(BUILD)
+
+$(KERNEL): $(KERNEL_OBJECTS) src/arch/kernel.ld
+	$(LD) $(KERNEL_LDFLAGS) -o $@ $(KERNEL_OBJECTS)
+
+$(BUILD)/kernel/%.o: %.c
+	@mkdir -p $(dir $@)
+	$(CC) $(KERNEL_CFLAGS) -c $< -o $@
+
+$(TESTS): $(TEST_OBJECTS)
+	$(CC) $(TEST_LDFLAGS) -o $@ $(TEST_OBJECTS)
+
+$(BUILD)/tests/%.o: %.c
+	@mkdir -p $(dir $@)
+	$(CC) $(TEST_CFLAGS) -c $< -o $@
+
+-include $(KERNEL_OBJECTS:.o=.d) $(TEST_OBJECTS:.o=.d)
