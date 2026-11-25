@@ -144,3 +144,7 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 - The hooks doc's "about 50 ms" per hook call was never measured (copied from Ocelot); measured here: 111 to 123 ms over five runs of the `commands` check (one Python start). The doc now says "one Python start", the number lives here.
 - The report's 26 warnings: dates on the user's recorded choices (allowed), and names it takes for code but are not ours: style words (`camelCase`, `PascalCase`, `UPPER_CASE`), examples (`pageCount`, `timeout_ms`), C's `INT64_MIN` and Limine's `PANIC`. Left as they are.
 - Privacy: no personal detail in tracked files or commit messages; the target hardware (the 7800X3D, the RTL8125) is named as what the project targets.
+
+### `os-guide-phase0` (Nov 25, 2026)
+
+- `docs/OS_GUIDE.md`'s chapter 0, in the user's voice (essence first, "why" down to the hardware, reason before label, origins of jargon): what an OS and a kernel are, building freestanding on Windows, firmware to Limine to Whisker, Limine's requests and the linker that would drop them, QEMU as the laboratory, `isa-debug-exit`'s 2v + 1, tests calibrated by planted faults, fingerprints and signatures.

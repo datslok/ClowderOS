@@ -18,7 +18,7 @@ Each step is one short line: what it builds, its branch names and the doc holdin
 
 **Order of work:** as the phases sit in this file.
 
-**Status:** phase 0 built (Nov 25, 2026); the user's check and its guide chapter remain. Phase 1 next.
+**Status:** phase 0 built, its guide chapter written (Nov 25, 2026); the user's check remains. Phase 1 next.
 
 ---
 
