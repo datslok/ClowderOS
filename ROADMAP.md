@@ -33,7 +33,7 @@ Branches, each in `docs/BUILDLOG.md`: `repo-setup`, `docs-skeleton`, `toolchain`
 Milestone: "Hello" on screen in QEMU, then on the real PC from a USB stick.
 
 - [ ] Docs checks for what slipped in phase 0: claims kept true, not only paths (`tools/docs_check.py`)
-  - [ ] 1. README's status names the same phase as the roadmap's
+  - [x] 1. README's status names the same phase as the roadmap's (`docs-check-status`)
   - [ ] 2. Every `make <target>` a doc names is a target of the makefile
   - [ ] 3. Every Markdown link to a repo file points to one that exists
   - [ ] 4. No "(phase N)" or "once built" about a phase that is done

@@ -119,6 +119,34 @@ class RoadmapSteps(RepoTest):
         self.assertEqual(docs_check.check_roadmap_steps(root), [])
 
 
+class Status(RepoTest):
+    ROADMAP = "# Roadmap\n\n**Status:** phase 0 done; phase 1 in progress.\n"
+
+    def test_the_same_phase_passes(self):
+        root = self.repo({"README.md": "**Status:** phase 0 is done. Now phase 1.\n", "ROADMAP.md": self.ROADMAP})
+        self.assertEqual(docs_check.check_status(root), [])
+
+    def test_the_highest_phase_named_counts(self):
+        root = self.repo({"README.md": "**Status:** phase 1, after phase 0.\n", "ROADMAP.md": self.ROADMAP})
+        self.assertEqual(docs_check.check_status(root), [])
+
+    def test_a_different_phase_is_named_with_both(self):
+        root = self.repo({"README.md": "# OS\n\n**Status:** phase 0 in progress.\n", "ROADMAP.md": self.ROADMAP})
+        self.assertOneProblem(docs_check.check_status(root), "README.md:3", "phase 0", "phase 1")
+
+    def test_a_missing_status_is_a_problem(self):
+        root = self.repo({"README.md": "# OS\n\nNo status here.\n", "ROADMAP.md": self.ROADMAP})
+        self.assertOneProblem(docs_check.check_status(root), "README.md", "no **Status:** line")
+
+    def test_a_status_naming_no_phase_is_a_problem(self):
+        root = self.repo({"README.md": "**Status:** phase 1.\n", "ROADMAP.md": "**Status:** just started.\n"})
+        self.assertOneProblem(docs_check.check_status(root), "ROADMAP.md", "no **Status:** line")
+
+    def test_without_both_files_there_is_nothing_to_compare(self):
+        root = self.repo({"ROADMAP.md": self.ROADMAP})
+        self.assertEqual(docs_check.check_status(root), [])
+
+
 class Paths(RepoTest):
     def test_paths_that_exist_pass(self):
         root = self.repo({
@@ -431,8 +459,12 @@ class WholeRun(RepoTest):
         self.assertEqual(docs_check.all_problems(root), [])
 
     def test_problems_from_every_check_are_gathered(self):
-        root = self.repo({"CLAUDE.md": "short line\n" * 900, "ROADMAP.md": "- [ ] " + "x" * 200 + "\n"})
-        self.assertEqual(len(docs_check.all_problems(root)), 2)
+        root = self.repo({
+            "CLAUDE.md": "short line\n" * 900,
+            "README.md": "**Status:** phase 2.\n",
+            "ROADMAP.md": "**Status:** phase 1.\n\n- [ ] " + "x" * 200 + "\n",
+        })
+        self.assertEqual(len(docs_check.all_problems(root)), 3)
 
 
 if __name__ == "__main__":
