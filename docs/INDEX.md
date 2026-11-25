@@ -8,6 +8,7 @@ Every doc, one line each.
 | `ROADMAP.md` | Planned and done work by phase; work order |
 | `docs/LAYOUT.md` | `src/` folders and their layers |
 | `docs/BUILDLOG.md` | Why things were built, what was tried and measured |
+| `docs/architecture/boot.md` | The boot hand-over behind `src/boot/`, Limine's requests, the command line, the boot test's switch |
 | `docs/architecture/build.md` | The toolchain and its versions, the makefile's two rules, the kernel's flags and why, the linker script |
 | `docs/architecture/docs-check.md` | The docs check: budgets, paths, index, coverage, layers, vendored headers, repeats; the report |
 | `docs/OS_GUIDE.md` | Learning the OS: a chapter per phase, in prose, for a reader with a physics background |
@@ -24,4 +25,5 @@ Every doc, one line each.
 | `.claude/rules/code-style.md` | Code style: 1TBS, names, C23, errors, modular folders |
 | `.claude/skills/compact-docs/SKILL.md` | Shrinking a doc under its budget without losing a fact |
 | `.claude/skills/docs-review/SKILL.md` | The docs review at the end of a phase |
+| `.claude/skills/drive-qemu/SKILL.md` | Booting the kernel in QEMU: the runner, the log, the screen, none left running |
 | `.claude/skills/add-test/SKILL.md` | Writing a unit test: checks, naming, seeing it fail |

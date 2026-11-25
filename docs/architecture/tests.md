@@ -2,7 +2,7 @@
 
 Covers: `tests/`, `tools/visible_tests.ps1`, `.claude/skills/add-test/SKILL.md`
 
-Our own small C framework, after Ocelot's C++ one, built into `build/tests.exe` by `make tests`. How to write a test: the `add-test` skill.
+Our own small C framework, after Ocelot's C++ one, built into `build/tests.exe` by `make tests` with the kernel's `src/lib/` (no hardware there, so its functions are tested on Windows). How to write a test: the `add-test` skill. The boot test, which boots the kernel in QEMU, is in `docs/architecture/boot.md`.
 
 | Command | Does |
 |---|---|

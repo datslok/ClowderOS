@@ -31,7 +31,7 @@ Limine signs its release archives with GPG key `05D29860D0A0668AAEFB9D691F3C021B
 
 ## The boot folder
 
-`make boot` (part of `make`) builds `build/boot/`, what a UEFI disk holds:
+`make boot` (part of `make`) builds `build/boot/`, what a UEFI disk holds; `make boot-test` builds `build/boot-test/`, the same with `cmdline: test-exit` added to the entry (`docs/architecture/boot.md`):
 
 | File | From |
 |---|---|

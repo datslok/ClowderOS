@@ -151,6 +151,22 @@ class Running(unittest.TestCase):
         self.assertIsNotNone(started[0].poll())
 
 
+class Options(unittest.TestCase):
+    def main(self, *arguments):
+        with unittest.mock.patch.object(qemu_run.msys, "program", lambda name: "qemu"), \
+                unittest.mock.patch.object(qemu_run, "run", return_value=qemu_run.Outcome("passed")) as run, \
+                unittest.mock.patch("sys.stdout"):
+            return qemu_run.main(list(arguments)), run
+
+    # The boot folder is build/boot/ unless --boot names another (the boot test's), checked before QEMU starts.
+    def test_the_boot_folder(self):
+        code, run = self.main("check")
+        self.assertEqual((code, run.call_args.args[2]), (0, Path("build/boot")))
+        code, run = self.main("check", "--boot", "build/no-such-folder")
+        self.assertEqual(code, 1)
+        run.assert_not_called()
+
+
 class Qmp(unittest.TestCase):
     # quit may close the connection before its reply: QMP's spec says to expect that.
     def test_quit_accepts_a_closed_connection(self):

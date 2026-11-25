@@ -39,7 +39,7 @@ Milestone: a test kernel boots hidden in QEMU, logs over serial, and exits with 
 - [x] Docs hooks: facts gone from every doc; the reminder naming code whose architecture doc did not change (`docs-hooks`)
 - [x] Limine fetched by a script, pinned and hash-checked into `external/`; the UEFI boot folder built by make (`limine`)
 - [x] The QEMU runner: hidden, serial log, `isa-debug-exit` codes, QMP for `screendump` and `quit` (`qemu-runner`)
-- [ ] The `drive-qemu` skill; a boot test that runs in seconds
+- [x] The `drive-qemu` skill; a boot test that runs in seconds (`boot-test`)
 
 ## Phase 1: Boot and screen
 

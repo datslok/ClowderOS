@@ -1,12 +1,13 @@
 # The QEMU runner
 
-Covers: `tools/qemu_run.py`, `tools/test_qemu_run.py`
+Covers: `tools/qemu_run.py`, `tools/test_qemu_run.py`, `.claude/skills/drive-qemu/SKILL.md`
 
-One script boots the kernel in QEMU the way CLAUDE.md rule 2 asks: hidden, named as Claude's, a serial log, seconds long, and closed before it returns. Tests and the `drive-qemu` skill run QEMU through it, never by hand.
+One script boots the kernel in QEMU the way CLAUDE.md rule 2 asks: hidden, named as Claude's, a serial log, seconds long, and closed before it returns. Tests and the `drive-qemu` skill (`.claude/skills/drive-qemu/SKILL.md`) run QEMU through it, never by hand.
 
 | Command | Does |
 |---|---|
 | `python -I tools/qemu_run.py <name>` | Boots `build/boot/` (`make boot` first) as QEMU named `claude-<name>`; the serial log in `build/<name>.log` |
+| `... --boot <folder>` | Boots another boot folder: `build/boot-test/` for the boot test |
 | `... --timeout <seconds>` | The time limit, 10 s by default (`TIMEOUT_S`) |
 | `... --screendump` | At the time limit, the screen in `build/<name>.png` |
 | `python -I tools/test_qemu_run.py` | Its tests, also run by `make test`; no real QEMU starts |
