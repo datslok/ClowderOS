@@ -140,6 +140,7 @@ Milestone: music through a USB audio device.
 - [ ] USB isochronous transfers, USB Audio Class 2
 - [ ] HD Audio for the GPU's HDMI and DisplayPort audio
 - [ ] The ALSA interface; PipeWire on top
+- [ ] A per-device equalizer reading Equalizer APO's config files unchanged: `Preamp`, `Filter`, `GraphicEQ`, `Include`, `Device`
 
 ## Phase 13: Steam
 
