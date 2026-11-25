@@ -10,7 +10,8 @@ PHDRS {
 }
 
 SECTIONS {
-    . = 0xffffffff80000000;
+    /* The Makefile's KERNEL_VIRTUAL_BASE, its one home (--defsym). */
+    . = KERNEL_VIRTUAL_BASE;
 
     .text : {
         *(.text .text.*)

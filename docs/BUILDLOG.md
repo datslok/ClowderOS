@@ -205,3 +205,10 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 - `PAGE_SIZE` got its one home, `src/arch/page.h`; `-EINVAL` and `-ENOMEM` joined `src/lib/errno.h`.
 - Stage 1's map-roof test handed over 512 entries with only 3 set, the rest zeros or other tests' leftovers, which the checks refused; it now fills all 512 with valid pages.
 - Seen to fail: the tests against a stub, then sixteen planted bugs. One was missed at first: the unsorted test's map also overlapped, so the overlap check caught it; an out-of-order map with no overlap now tests the order alone. Three plants first left a variable unused, which `-Werror` refused; rewritten to keep it used.
+
+### `boot-check-addresses` (Nov 25, 2026)
+
+- Hand-over stage 3: the kernel at its link address, its physical base on a page and inside a kernel region (else its own pages could be handed out as free memory), the direct map's offset in the top half and on a page. Each check its own function; `bootCheck` runs all three. `-EFAULT` joined `src/lib/errno.h`.
+- The link address had one home, the linker script; the check needed it too. Now the Makefile's `KERNEL_VIRTUAL_BASE` feeds the linker (`--defsym`) and both builds (`-D`); the kernel's load addresses were checked unchanged with `readelf`.
+- Two stage 1 tests' made-up maps had no kernel region at the kernel's address; each now has one.
+- Seen to fail: the tests against stubs, then eleven planted bugs, all caught at once. QEMU's real hand-over passes.
