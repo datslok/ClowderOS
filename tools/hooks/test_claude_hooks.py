@@ -254,9 +254,16 @@ class LeftoverQemu(unittest.TestCase):
 
 
 class CommitReminders(unittest.TestCase):
+    # On a feature branch with no merge going on, whatever branch the repo is really on: the branch check (rule 12)
+    # would block a commit on main before any reminder, and is tested in MainBranch.
+    @staticmethod
+    def git(*arguments):
+        return "a-feature" if arguments == ("rev-parse", "--abbrev-ref", "HEAD") else ""
+
     def check(self, command, reminders):
         event = {"tool_name": "Bash", "tool_input": {"command": command}}
-        with unittest.mock.patch.object(claude_hooks, "commit_reminders", return_value=reminders):
+        with unittest.mock.patch.object(claude_hooks, "commit_reminders", return_value=reminders), \
+                unittest.mock.patch.object(claude_hooks, "git", self.git):
             with unittest.mock.patch("sys.stdout", new_callable=io.StringIO) as stdout:
                 claude_hooks.check_commands(event)
         return stdout.getvalue()
