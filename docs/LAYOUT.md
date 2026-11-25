@@ -1,0 +1,34 @@
+# Source layout (planned)
+
+The kernel's folders under `src/`, lowest layer first. A folder includes only from folders in lower layers; folders in the same layer never include each other. Includes are written from the `src` root with the folder, never `../`.
+
+| Layer | Folder | Holds |
+|---|---|---|
+| 0 | `lib/` | Freestanding basics: memory and string functions, formatting, lists, bitmaps, checked arithmetic, crc32c. No hardware, so the Windows unit tests build it too |
+| 1 | `arch/` | x86-64: instructions, registers and MSRs, port I/O, descriptor tables, the interrupt and `syscall` entry stubs, context switching, per-core data, spinlocks |
+| 2 | `boot/` | Limine's hand-over read into our own boot information; the only folder including Limine's header, so the loader can be swapped |
+| 3 | `log/` | Serial output, log levels, the framebuffer console and its font, the panic screen |
+| 3 | `settings/` | Kernel settings, each in one named place, set from the kernel's command line |
+| 4 | `mm/` | Physical memory (the buddy allocator, per-core caches), page tables, the slab allocator, the kernel heap |
+| 5 | `acpi/` | ACPI tables by our own code; the only folder including uACPI |
+| 6 | `irq/` | Exceptions, the interrupt table, x2APIC, IOAPIC |
+| 7 | `time/` | The TSC, the timers, the clock interface (real and fake) |
+| 7 | `smp/` | Starting the other cores |
+| 8 | `sched/` | Threads, the scheduler, wait queues |
+| 9 | `bus/` | PCI (ECAM, MSI-X), the USB core |
+| 10 | `block/` | Block devices as plug-ins; the disk allow list, enforced here |
+| 10 | `input/` | Input events, as Linux's evdev |
+| 10 | `netdev/` | Network devices as plug-ins |
+| 10 | `sound/` | Sound devices as plug-ins, the ALSA interface |
+| 10 | `drm/` | The display core: modesetting, dumb buffers, GEM, PRIME, sync objects |
+| 11 | `drivers/` | One subfolder a driver (virtio, NVMe, xHCI, HID, PS/2, USB storage, RTL8125, HD Audio, USB audio), each registering with its core |
+| 12 | `fs/` | The VFS, mounts, initramfs, tmpfs, `/dev`, `/proc`, `/sys`, ext4 |
+| 13 | `net/` | Our TCP/IP stack, sockets |
+| 14 | `proc/` | Processes, address spaces, ELF loading, signals, namespaces |
+| 15 | `nvidia/` | The glue answering the Linux kernel functions NVIDIA's open module calls |
+| 16 | `syscall/` | Linux's system call table and its handlers |
+| 17 | `init/` | The kernel's entry: brings each system up in order |
+
+Outside `src/`: `external/` (Limine, uACPI, later NVIDIA's module; vendored unmodified), `tests/` (unit tests on Windows, boot tests in QEMU), `tools/` (scripts), `docs/`.
+
+Planned from `docs/research/OS_PLAN.md` (Nov 25, 2026) and changed as code shows a better order; each change says why in `docs/BUILDLOG.md`. Folders are created as phases need them; `tools/docs_check.py` checks includes against this table once built (phase 0).

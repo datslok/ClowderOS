@@ -1,0 +1,16 @@
+# Docs index
+
+Every doc, one line each.
+
+| Doc | What it is |
+|---|---|
+| `README.md` | What ClowderOS is, its status, requirements |
+| `ROADMAP.md` | Planned and done work by phase; work order |
+| `docs/LAYOUT.md` | `src/` folders and their layers |
+| `docs/BUILDLOG.md` | Why things were built, what was tried and measured |
+| `docs/research/OS_PLAN.md` | How the OS is designed and why: boot, toolchain and testing, memory, the scheduler, speaking Linux, files, drivers, the phase plan |
+| `docs/research/NVIDIA.md` | The GPU path: NVIDIA's open module behind our glue, its user-space driver unchanged, NVK as the fallback |
+| `docs/research/STEAM.md` | What Steam, Proton and Overwatch's anti-cheat need from the kernel |
+| `.claude/rules/docs.md` | Where each fact goes, how docs are written, budgets |
+| `.claude/skills/compact-docs/SKILL.md` | Shrinking a doc under its budget without losing a fact |
+| `.claude/skills/docs-review/SKILL.md` | The docs review at the end of a phase |

@@ -27,7 +27,7 @@ Each step is one short line: what it builds, its branch names and the doc holdin
 Milestone: a test kernel boots hidden in QEMU, logs over serial, and exits with a code.
 
 - [x] Repo (private), `.gitattributes` (LF), `.gitignore`, `README.md`; `CLAUDE.md` in GameEngine's sections, hard rules (`repo-setup`)
-- [ ] Docs skeleton: `docs/INDEX.md`, `LAYOUT.md`, `BUILDLOG.md`, `.claude/rules/docs.md`; skills `compact-docs`, `docs-review`
+- [x] Docs skeleton: `docs/INDEX.md`, `LAYOUT.md`, `BUILDLOG.md`, `.claude/rules/docs.md`; skills `compact-docs`, `docs-review` (`docs-skeleton`)
 - [ ] Toolchain: Clang, lld, QEMU and OVMF installed, versions recorded; make with the kernel and test rules
 - [ ] `compile_commands.json` from Clang's `-MJ`, so VS Code shows errors while editing
 - [ ] `.clang-format` for C (1TBS), a hook formatting each edited file
