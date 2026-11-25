@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import unittest.mock
 from pathlib import Path
 
 HOOKS_FOLDER = Path(__file__).resolve().parent
@@ -36,6 +37,176 @@ class ReadingTheEvent(unittest.TestCase):
         event = {"tool_name": "Write", "tool_input": {"file_path": "a.c"}}
         stream = io.BytesIO(b"\xef\xbb\xbf" + json.dumps(event).encode("utf-8"))
         self.assertEqual(claude_hooks.read_event(stream), event)
+
+    # Some events come with nothing on stdin.
+    def test_empty_input_is_an_empty_event(self):
+        self.assertEqual(claude_hooks.read_event(io.BytesIO(b"")), {})
+
+
+class Answers(unittest.TestCase):
+    # A block exits 2 with the reason on stderr, which Claude Code shows to Claude.
+    def test_block_exits_2(self):
+        with self.assertRaises(SystemExit) as stop:
+            with unittest.mock.patch("sys.stderr", new_callable=io.StringIO) as stderr:
+                claude_hooks.block("no")
+        self.assertEqual((stop.exception.code, stderr.getvalue()), (2, "no\n"))
+
+    # A question goes to the user through the permission JSON.
+    def test_ask_is_a_permission_question(self):
+        with unittest.mock.patch("sys.stdout", new_callable=io.StringIO) as stdout:
+            claude_hooks.ask("slow")
+        decision = json.loads(stdout.getvalue())["hookSpecificOutput"]
+        self.assertEqual((decision["hookEventName"], decision["permissionDecision"],
+                          decision["permissionDecisionReason"]), ("PreToolUse", "ask", "slow"))
+
+
+class SplittingCommands(unittest.TestCase):
+    # Each program a line runs, by its bare name, after PowerShell's & and bash's VAR=value.
+    def test_programs(self):
+        line = ('$env:PATH = "C:\\msys64\\ucrt64\\bin;" + $env:PATH; & "build/tests.exe" page '
+                "&& CC=clang C:\\msys64\\usr\\bin\\Make.EXE -C . | tail")
+        self.assertEqual([command.program for command in claude_hooks.commands_run(line)],
+                         ["$env:path", "tests", "make", "tail"])
+
+    # A ; or | inside quotes is part of a message, not a break between commands; heredoc bodies run nothing.
+    def test_quotes_and_heredocs(self):
+        line = "git commit -m \"x; make ltp | y\"\ncat > a.txt <<'EOF'\nmake kselftest\nEOF\necho done"
+        self.assertEqual([command.program for command in claude_hooks.commands_run(line)], ["git", "cat", "echo"])
+
+    # Quoted text is emptied in the words but kept in the text, where a flag may hide.
+    def test_quoted_text(self):
+        command = claude_hooks.commands_run('make KERNEL_CFLAGS="-O2 -DNDEBUG" kernel')[0]
+        self.assertEqual(command.words, ["make", 'KERNEL_CFLAGS=""', "kernel"])
+        self.assertEqual(command.text, 'make KERNEL_CFLAGS="-O2 -DNDEBUG" kernel')
+
+
+class ForbiddenFlags(unittest.TestCase):
+    # -DNDEBUG removes the asserts the tests rely on; -ffast-math and -Ofast change floating-point results.
+    def test_flags_in_builds_are_blocked(self):
+        for line in ['make KERNEL_CFLAGS="-O2 -DNDEBUG"', "clang -ffast-math -c a.c", "make TEST_CFLAGS=-Ofast",
+                     '$env:CFLAGS = "-ffast-math"; make', "CFLAGS=-ffast-math make tests", "clang -D NDEBUG x.c",
+                     "C:\\msys64\\ucrt64\\bin\\clang.exe -DNDEBUG -c a.c"]:
+            self.assertIsNotNone(claude_hooks.forbidden_flags(line), line)
+
+    # Searching for the flags, or writing about them, is not building with them.
+    def test_mentions_pass(self):
+        for line in ['grep -n -E "NDEBUG|fast-math" Makefile', "make tests", 'git log --grep "-DNDEBUG"',
+                     'git commit -m "never -ffast-math; make stays clean"']:
+            self.assertIsNone(claude_hooks.forbidden_flags(line), line)
+
+    # The Makefile: a flag in its text is blocked, in a comment it is not; other files may name the flags.
+    def test_build_files(self):
+        self.assertIsNotNone(claude_hooks.forbidden_flags_in_build_file("E:/r/Makefile", "WARNINGS := -DNDEBUG\n"))
+        self.assertIsNotNone(claude_hooks.forbidden_flags_in_build_file("E:/r/mk/kernel.mk", "X := -Ofast\n"))
+        self.assertIsNone(claude_hooks.forbidden_flags_in_build_file(
+            "E:/r/Makefile", "# Never -DNDEBUG or -ffast-math (they break the tests).\n"))
+        self.assertIsNone(claude_hooks.forbidden_flags_in_build_file("E:/r/docs/a.md", "Never -ffast-math.\n"))
+
+
+class SlowRuns(unittest.TestCase):
+    # Linux's test suites take long: they ask the user first.
+    def test_slow_targets_ask(self):
+        for line in ["make ltp", "make -j8 kselftest", "make gvisor",
+                     '$env:PATH = "C:\\msys64\\usr\\bin;" + $env:PATH; make ltp']:
+            self.assertIsNotNone(claude_hooks.slow_run(line), line)
+
+    # The routine builds, and text that only names the slow targets, pass.
+    def test_routine_passes(self):
+        for line in ["make", "make test", "powershell -File tools/visible_tests.ps1", 'git commit -m "make ltp later"',
+                     "grep -rn kselftest docs", "make build/ltp-notes"]:
+            self.assertIsNone(claude_hooks.slow_run(line), line)
+
+
+class MainBranch(unittest.TestCase):
+    # Every commit straight onto main skips the branch flow, docs-only ones too (CLAUDE.md rule 12).
+    def test_commit_on_main_is_blocked(self):
+        for line in ['git commit -m "x"', "git add -A && git commit -q -F msg.txt", "git -C E:/Code/ClowderOS commit",
+                     'git -c user.name=x commit -m "y"']:
+            self.assertIsNotNone(claude_hooks.main_branch_problem(line, "main", False), line)
+
+    # Finishing a merge (after resolving conflicts) commits on main legitimately.
+    def test_commit_finishing_a_merge_passes(self):
+        self.assertIsNone(claude_hooks.main_branch_problem("git commit --no-edit", "main", True))
+
+    # Feature branches commit freely; commands that only mention a commit pass.
+    def test_other_commands_pass(self):
+        self.assertIsNone(claude_hooks.main_branch_problem('git commit -m "x"', "claude-hooks", False))
+        self.assertIsNone(claude_hooks.main_branch_problem('git log --grep "commit"', "main", False))
+        self.assertIsNone(claude_hooks.main_branch_problem("git show HEAD:commit.txt", "main", False))
+
+    # Merges into main keep the branch visible in history; stopping a merge is not a merge.
+    def test_merges(self):
+        self.assertIsNotNone(claude_hooks.main_branch_problem("git merge claude-hooks", "main", False))
+        self.assertIsNotNone(claude_hooks.main_branch_problem("git merge --ff-only claude-hooks", "main", False))
+        self.assertIsNone(claude_hooks.main_branch_problem("git merge --no-ff claude-hooks -m m", "main", False))
+        self.assertIsNone(claude_hooks.main_branch_problem("git merge --abort", "main", True))
+        self.assertIsNone(claude_hooks.main_branch_problem("git merge main", "claude-hooks", False))
+
+
+class QemuStarts(unittest.TestCase):
+    # QEMU started by hand runs hidden and named as Claude's, so the end-of-turn check can find it (CLAUDE.md rule 2).
+    def test_hidden_and_named_passes(self):
+        for line in ["qemu-system-x86_64 -name claude-boot -display none -serial file:build/serial.log",
+                     "C:\\msys64\\ucrt64\\bin\\qemu-system-x86_64.exe -display none -name guest=claude,debug-threads=on",
+                     "& qemu-system-x86_64 -name claude -display none -m 512"]:
+            self.assertIsNone(claude_hooks.qemu_problem(line), line)
+
+    def test_shown_or_unnamed_is_blocked(self):
+        for line in ["qemu-system-x86_64 -name claude-boot -serial stdio", "qemu-system-x86_64 -display none",
+                     "qemu-system-x86_64 -name claude -display gtk", "qemu-system-x86_64 -name claudette -display none",
+                     "qemu-system-x86_64 -name me -display none"]:
+            self.assertIsNotNone(claude_hooks.qemu_problem(line), line)
+
+    # Other programs, and text that only names QEMU, pass.
+    def test_mentions_pass(self):
+        for line in ["grep -rn qemu-system-x86_64 docs", 'git commit -m "qemu-system-x86_64 -display gtk"',
+                     "qemu-img info disk.img"]:
+            self.assertIsNone(claude_hooks.qemu_problem(line), line)
+
+
+class LeftoverQemu(unittest.TestCase):
+    # Claude's QEMUs carry -name claude or claude-<what>; the user's and other projects' never do.
+    def test_only_claudes_copies_count(self):
+        processes = [(10, "qemu-system-x86_64.exe -name claude-boot -display none"),
+                     (11, "qemu-system-x86_64.exe -name guest=claude,process=x -display none"),
+                     (12, "qemu-system-x86_64.exe -name claudette"), (13, "qemu-system-x86_64.exe -m 4G"),
+                     (14, None)]
+        self.assertEqual(claude_hooks.claudes_qemus(processes), [10, 11])
+
+    # The end of the turn is blocked while one runs, with how to stop it; it passes when none does.
+    def test_stop_check(self):
+        with unittest.mock.patch.object(claude_hooks, "qemu_processes", return_value=[(10, "x -name claude")]):
+            with self.assertRaises(SystemExit) as stop:
+                with unittest.mock.patch("sys.stderr", new_callable=io.StringIO) as stderr:
+                    claude_hooks.check_qemu({})
+        self.assertEqual(stop.exception.code, 2)
+        self.assertIn("10", stderr.getvalue())
+        with unittest.mock.patch.object(claude_hooks, "qemu_processes", return_value=[(13, "x -m 4G")]):
+            claude_hooks.check_qemu({})
+
+
+class EndToEnd(unittest.TestCase):
+    # The commands check blocks with exit 2 and passes with 0, as Claude Code runs it.
+    def test_commands_check(self):
+        blocked = run_hook("commands", {"tool_name": "Bash", "tool_input": {"command": "clang -ffast-math a.c"}})
+        self.assertEqual(blocked.returncode, 2)
+        self.assertIn("-ffast-math", blocked.stderr)
+        passed = run_hook("commands", {"tool_name": "Bash", "tool_input": {"command": "make tests"}})
+        self.assertEqual((passed.returncode, passed.stdout, passed.stderr), (0, "", ""))
+
+    # A slow run asks the user rather than blocking.
+    def test_slow_run_asks(self):
+        asked = run_hook("commands", {"tool_name": "PowerShell", "tool_input": {"command": "make ltp"}})
+        self.assertEqual(asked.returncode, 0)
+        self.assertEqual(json.loads(asked.stdout)["hookSpecificOutput"]["permissionDecision"], "ask")
+
+    # An edit writing a forbidden flag into the Makefile is blocked.
+    def test_build_file_edit_blocks(self):
+        event = {"tool_name": "Edit", "tool_input": {"file_path": "E:/r/Makefile", "old_string": "-O2",
+                                                     "new_string": "-O2 -DNDEBUG"}}
+        result = run_hook("build-files", event)
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("Makefile", result.stderr)
 
 
 class Formatting(unittest.TestCase):

@@ -3,13 +3,15 @@
 Registered in .claude/settings.json; how each works: docs/architecture/hooks.md; tested by
 tools/hooks/test_claude_hooks.py.
 Usage: python -I tools/hooks/claude_hooks.py <check>, with the hook event as JSON on stdin.
-Exit code 2 shows stderr to Claude (before a call it also blocks the call).
+Exit code 2 blocks the call (or the end of the turn) and shows stderr to Claude; asking the user is JSON on stdout.
 """
 
 import json
 import os
+import re
 import subprocess
 import sys
+from dataclasses import dataclass
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -18,11 +20,237 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO_ROOT / "tools"))
 from format_check import clang_format, wants_format  # noqa: E402
 
+# Flags that break the tests (CLAUDE.md rule 5): -DNDEBUG removes the asserts, -ffast-math changes floating-point
+# results, and -Ofast turns -ffast-math on.
+FORBIDDEN_FLAG = re.compile(r"-D\s*NDEBUG\b|-ffast-math\b|-Ofast\b")
+
+# Programs that build: only in them, or in a flags variable, is a forbidden flag a problem (a search is fine).
+BUILDERS = {"make", "clang", "clang++", "cc", "gcc", "ld.lld", "ld"}
+SETS_FLAGS = re.compile(r"FLAGS\w*\s*:?=")
+
+# Build files whose text must not hold a forbidden flag; their comments start with #.
+BUILD_FILE = re.compile(r"(^Makefile|\.mk)$")
+
+# Make targets that take long: Linux's test suites in QEMU (docs/research/OS_PLAN.md), run only when the user asks.
+SLOW_TARGET = re.compile(r"ltp|kselftest|gvisor")
+
+# QEMU's programs, by bare name: qemu-system-x86_64 and its kin.
+QEMU_PROGRAM = re.compile(r"qemu-system-[\w-]+")
+
+# Claude's QEMUs are named claude or claude-<what> (-name claude-boot, -name guest=claude,...); the user's and other
+# projects' never are, so they are never named here. A name merely starting with claude (claudette) is not Claude's.
+CLAUDE_QEMU_NAME = re.compile(r"-name\s+[\"']?(guest=)?claude(-[^\s,\"']*)?([\s,\"']|$)")
+
+# QEMU shown on the screen: rule 2 wants it hidden.
+HIDDEN_DISPLAY = re.compile(r"-display\s+[\"']?none\b")
+
+# A heredoc's body (the text a script feeds a program), from its << line to its closing word.
+HEREDOC = re.compile(r"<<-?\s*['\"]?(\w+)['\"]?[^\n]*\n.*?\n\1\s*(\n|$)", re.DOTALL)
+
+# Quoted text: a message, a string or a quoted path.
+QUOTED = re.compile(r"\"[^\"]*\"|'[^']*'")
+
+# Where one command ends and the next starts.
+COMMAND_BREAK = re.compile(r"&&|\|\||[;|\n]")
+
+# Words before a command's program: PowerShell's call operator and bash's VAR=value.
+BEFORE_PROGRAM = re.compile(r"^(&|\w+=\S*)$")
+
+# git options that take the next word as their value.
+GIT_OPTIONS_WITH_VALUE = {"-C", "-c", "--git-dir", "--work-tree"}
+
+
+# One program a command line runs. words: its words with quoted text emptied, so a quoted message says nothing about
+# what runs; text: its original text, quotes included, where a flag may hide (KERNEL_CFLAGS="-O2 -DNDEBUG").
+@dataclass
+class Command:
+    program: str
+    words: list
+    text: str
+
+
+# A program's bare name, lower case: C:\x\Make.EXE and "build/tests.exe" become make and tests.
+def program_name(word):
+    name = word.strip("\"'").replace("\\", "/").rsplit("/", 1)[-1].lower()
+    return name[:-4] if name.endswith(".exe") else name
+
+
+# The programs a command line runs, heredoc bodies left out. Quoted text is masked while splitting, so a ; inside a
+# commit message does not start a command.
+def commands_run(command_line):
+    quoted = []
+
+    def mask(match):
+        quoted.append(match.group(0))
+        return f"\x00{len(quoted) - 1}\x00"
+
+    def unmask(text):
+        return re.sub(r"\x00(\d+)\x00", lambda match: quoted[int(match.group(1))], text)
+
+    masked_line = QUOTED.sub(mask, HEREDOC.sub("\n", command_line))
+    commands = []
+    for part in COMMAND_BREAK.split(masked_line):
+        masked_words = part.split()
+        while masked_words and BEFORE_PROGRAM.match(masked_words[0]):
+            masked_words.pop(0)
+        if not masked_words:
+            continue
+        # The program's name from its original word: a quoted path names a program, not a message.
+        words = [re.sub(r"\x00\d+\x00", '""', word) for word in masked_words]
+        commands.append(Command(program=program_name(unmask(masked_words[0])), words=words, text=unmask(part).strip()))
+    return commands
+
+
+# Why a command line must not run, or None: a build with a flag that breaks the tests.
+def forbidden_flags(command_line):
+    for command in commands_run(command_line):
+        flag = FORBIDDEN_FLAG.search(command.text)
+        builds = command.program in BUILDERS or SETS_FLAGS.search(" ".join(command.words))
+        if flag is not None and builds:
+            return (f"{flag.group(0)} is never used here (CLAUDE.md rule 5): the tests rely on asserts and exact "
+                    f"floating point.")
+    return None
+
+
+# Why text must not be written to a file, or None: a forbidden flag in a build file, outside a comment.
+def forbidden_flags_in_build_file(path, text):
+    name = Path(path).name
+    if not BUILD_FILE.search(name):
+        return None
+    for line in text.splitlines():
+        flag = FORBIDDEN_FLAG.search(line.split("#", 1)[0])
+        if flag is not None:
+            return f"{flag.group(0)} in {name} is never allowed (CLAUDE.md rule 5)."
+    return None
+
+
+# Why a command line needs the user's go first, or None for a routine one.
+def slow_run(command_line):
+    for command in commands_run(command_line):
+        if command.program in BUILDERS and any(SLOW_TARGET.fullmatch(word) for word in command.words[1:]):
+            return f"'{command.text}' runs a slow suite: the user asks for these themselves."
+    return None
+
+
+# Why a QEMU started by hand breaks rule 2, or None: it must run hidden, and be named as Claude's so the end-of-turn
+# check finds it if it is left running.
+def qemu_problem(command_line):
+    for command in commands_run(command_line):
+        if QEMU_PROGRAM.fullmatch(command.program) is None:
+            continue
+        if HIDDEN_DISPLAY.search(command.text) is None:
+            return "QEMU runs hidden (CLAUDE.md rule 2): add -display none."
+        if CLAUDE_QEMU_NAME.search(command.text) is None:
+            return ("Name Claude's QEMU (-name claude or -name claude-<what>), so a copy left running is found at "
+                    "the end of the turn (CLAUDE.md rule 2).")
+    return None
+
+
+# git's subcommand (commit, merge) and the words after it, or None when the command is not git.
+def git_subcommand(command):
+    if command.program != "git":
+        return None
+    words = command.words[1:]
+    while words and words[0].startswith("-"):
+        words = words[2:] if words[0] in GIT_OPTIONS_WITH_VALUE else words[1:]
+    return (words[0], words[1:]) if words else None
+
+
+# The git subcommands a command line runs, with their words.
+def git_subcommands(command_line):
+    found = [git_subcommand(command) for command in commands_run(command_line)]
+    return [subcommand for subcommand in found if subcommand is not None]
+
+
+# Why git commands break the branch flow (CLAUDE.md rule 12), or None. On main, the only commit is the one finishing
+# a merge (after resolving conflicts); merges keep the branch in the history with --no-ff.
+def main_branch_problem(command_line, branch, merging):
+    if branch != "main":
+        return None
+    for name, words in git_subcommands(command_line):
+        if name == "commit" and not merging:
+            return "Committing straight onto main: make a feature branch, commit there, merge with --no-ff (rule 12)."
+        stops_a_merge = any(word in ("--abort", "--continue", "--quit") for word in words)
+        if name == "merge" and "--no-ff" not in words and not stops_a_merge:
+            return "Merges into main use --no-ff, so the branch stays visible in the history (CLAUDE.md rule 12)."
+    return None
+
+
+# Runs git in the repo and returns its output, or "" when git fails.
+def git(*arguments):
+    # UTF-8 as the docs are, not the Windows code page.
+    result = subprocess.run(["git", "-C", str(REPO_ROOT), *arguments], capture_output=True, encoding="utf-8",
+                            errors="replace")
+    return result.stdout.strip() if result.returncode == 0 else ""
+
 
 # Shows the reason to Claude and stops the hook with exit code 2.
 def block(reason):
     print(reason, file=sys.stderr)
     sys.exit(2)
+
+
+# Asks the user before a PreToolUse call runs, with the reason shown in the permission question.
+def ask(reason):
+    print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "ask",
+                                             "permissionDecisionReason": reason}}))
+
+
+# The process ids among (pid, command line) pairs that are Claude's own QEMUs.
+def claudes_qemus(processes):
+    return [pid for pid, command_line in processes if CLAUDE_QEMU_NAME.search(command_line or "")]
+
+
+# (pid, command line) of every running QEMU. tasklist first, since it is quick and almost always finds nothing; only
+# then PowerShell, slower, for the command lines.
+def qemu_processes():
+    listed = subprocess.run(["tasklist", "/FI", "IMAGENAME eq qemu-system-*", "/NH", "/FO", "CSV"],
+                            capture_output=True, text=True).stdout
+    if '"qemu-system-' not in listed.lower():
+        return []
+    query = ("Get-CimInstance Win32_Process -Filter \"name like 'qemu-system-%'\" | "
+             "ForEach-Object { \"$($_.ProcessId)`t$($_.CommandLine)\" }")
+    output = subprocess.run(["powershell", "-NoProfile", "-Command", query], capture_output=True, text=True).stdout
+    processes = []
+    for line in output.splitlines():
+        pid, _, command_line = line.partition("\t")
+        if pid.strip().isdigit():
+            processes.append((int(pid), command_line))
+    return processes
+
+
+# The QEMU check (Stop): keeps the turn going while one of Claude's QEMUs runs (CLAUDE.md rule 2). Every time, whether
+# or not a Stop hook already fired: a QEMU Claude started, Claude can stop.
+def check_qemu(event):
+    pids = claudes_qemus(qemu_processes())
+    if pids:
+        block(f"Your QEMU is still running (process {', '.join(map(str, pids))}). Send it quit over QMP, or "
+              f"Stop-Process -Id it, then check Get-Process qemu-system-* (CLAUDE.md rule 2).")
+
+
+# The commands check (PreToolUse, Bash and PowerShell): blocks forbidden flags, breaks of the branch flow and QEMU
+# shown or unnamed; asks before slow runs.
+def check_commands(event):
+    command_line = event.get("tool_input", {}).get("command", "")
+    problem = forbidden_flags(command_line) or qemu_problem(command_line)
+    if problem is None and any(name in ("commit", "merge") for name, _ in git_subcommands(command_line)):
+        branch = git("rev-parse", "--abbrev-ref", "HEAD")
+        merging = git("rev-parse", "-q", "--verify", "MERGE_HEAD") != ""
+        problem = main_branch_problem(command_line, branch, merging)
+    if problem is not None:
+        block(problem)
+    question = slow_run(command_line)
+    if question is not None:
+        ask(question)
+
+
+# The build-files check (PreToolUse, Edit and Write): the text an edit would put in a build file.
+def check_build_files(event):
+    tool_input = event.get("tool_input", {})
+    text = tool_input.get("new_string") or tool_input.get("content") or ""
+    problem = forbidden_flags_in_build_file(tool_input.get("file_path", ""), text)
+    if problem is not None:
+        block(problem)
 
 
 # The format hook (PostToolUse, Edit and Write): formats a just-written C file in place with the repo's
@@ -42,7 +270,7 @@ def check_format(event):
         block(f"clang-format failed on {path.name}: {result.stderr.strip()}")
 
 
-CHECKS = {"format": check_format}
+CHECKS = {"commands": check_commands, "build-files": check_build_files, "format": check_format, "qemu": check_qemu}
 
 
 # The hook event Claude Code writes on stdin. utf-8-sig: a PowerShell pipe puts a byte-order mark first.

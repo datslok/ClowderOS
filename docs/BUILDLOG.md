@@ -85,3 +85,11 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 ### `whisker-name` (Nov 25, 2026)
 
 - The kernel is named Whisker (the user's choice): README and CLAUDE.md name it, and the boot file is `build/whisker.elf`, as Linux's is `vmlinuz`. Code names (`kernelMain`, `KERNEL_CFLAGS`, `make kernel`) stay generic, where "kernel" reads clearer.
+
+### `claude-hooks` (Nov 25, 2026)
+
+- Ocelot's commands, build-files and leftover-copies hooks ported: builders are make, Clang, GCC and the linkers; the build file is the `Makefile`; slow targets are Linux's suites (`ltp`, `kselftest`, `gvisor`), named before they exist so the guard is ready.
+- Leftover browser copies became leftover QEMU: Claude's QEMUs carry `-name claude` or `claude-<what>`, the way Ocelot's copies carried `--pipe claude`, so the user's and other projects' QEMUs are never touched.
+- New: a `qemu-system-*` started by hand without `-display none`, or without Claude's name, is blocked (rule 2).
+- The docs reminders before a commit (vanished facts, code whose doc did not change) stay for the docs-hooks step.
+- Checked on a real QEMU: started hidden with `-name claude-hooktest`, the Stop check blocked with its process id; after closing it, it passed. Ten planted bugs, one per check, each failed its test.
