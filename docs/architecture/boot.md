@@ -1,17 +1,32 @@
 # The boot hand-over and the boot test
 
-Covers: `src/boot/`, `src/arch/io.h`, `src/lib/command_line.c`, `src/lib/command_line.h`
+Covers: `src/boot/`, `src/arch/io.h`, `src/lib/command_line.c`, `src/lib/command_line.h`, `src/lib/errno.h`
 
-What the kernel gets from Limine, and the switch that lets a boot in QEMU end with a pass code. Phase 1 grows the hand-over (memory map, framebuffer); its shape stays.
+What the kernel gets from Limine, and the switch that lets a boot in QEMU end with a pass code. What is checked in the hand-over, and why: `docs/research/BOOT.md`.
 
 ## The hand-over
 
-`src/boot/boot.h` is the kernel's whole view of its boot loader, so the loader can be swapped (CLAUDE.md, Decisions); `src/boot/limine.c` answers it and is the only file including Limine's header (the docs check enforces it, `docs/architecture/docs-check.md`).
+`src/boot/boot.h` is the kernel's whole view of its boot loader, so the loader can be swapped (CLAUDE.md, Decisions). `bootReadHandOver(info)` copies the hand-over into a `struct BootInfo` at once: Limine's answers live in bootloader-reclaimable memory, which the kernel reuses later. `kernelMain` keeps it static, as it is about 14 KB and Limine promises only a 64 KB stack.
 
-| Function | Gives |
+| Field | Holds |
 |---|---|
-| `bootRevisionSupported()` | Whether Limine complies with the protocol revision asked for |
-| `bootCommandLine()` | The kernel's command line, the `cmdline:` of its `limine.conf` entry; `nullptr` when there is none |
+| `memoryRegions`, `memoryRegionCount` | The memory map, at most `BOOT_MAX_MEMORY_REGIONS` (512) entries, each a base, a length and our own type |
+| `directMapOffset` | Where all physical memory is mapped: physical `p` is at `directMapOffset + p` |
+| `kernelPhysicalBase`, `kernelVirtualBase` | Where the kernel's image is, in physical and virtual memory |
+| `framebuffer`, `hasFramebuffer` | The first screen: its address (a direct-map address), size, pitch (bytes a row) and colour layout; none is no error |
+| `commandLine` | The `cmdline:` of its `limine.conf` entry, at most `BOOT_COMMAND_LINE_SIZE` (2048, Linux's on x86) with its end byte; empty when there is none |
+
+It returns 0, or a negative Linux error code (`src/lib/errno.h`, Linux's numbers) when the kernel cannot run on the hand-over, and `kernelMain` then halts:
+
+| Code | When |
+|---|---|
+| `-EOPNOTSUPP` | Limine does not comply with the base revision asked for |
+| `-ENODATA` | No memory map, direct map offset or kernel address: Limine leaves a response null when it cannot answer |
+| `-E2BIG` | More than 512 memory map entries, or a longer command line: stopping beats losing its last settings |
+
+Limine's memory types map one to one onto ours (`BootMemoryType`); a type Limine adds later becomes reserved, as Linux, FreeBSD and Managarm treat unknown types.
+
+**Two files:** `src/boot/limine.c` holds the requests a real Limine answers and gathers the responses into a `struct LimineAnswers` (`src/boot/limine_copy.h`); `src/boot/limine_copy.c` copies them into `BootInfo`. The copy is built into the Windows test program too, where `tests/boot_copy_test.c` feeds it made-up answers. Only `src/boot/` and that test include Limine's header (the docs check enforces it for `src/`, `docs/architecture/docs-check.md`).
 
 **Requests:** the kernel leaves structures in its image that Limine finds and answers before jumping in (`external/limine-protocol/PROTOCOL.md`). They sit in the sections `.limine_requests`, between a start marker (`.limine_requests_start`) and an end marker (`.limine_requests_end`); `src/arch/kernel.ld` keeps all three (`KEEP`), as nothing in the kernel refers to them and `--gc-sections` would drop them. Each is `volatile`, since Limine writes the responses behind the compiler's back.
 
@@ -19,7 +34,7 @@ What the kernel gets from Limine, and the switch that lets a boot in QEMU end wi
 
 ## The command line
 
-`commandLineHas(commandLine, word)` in `src/lib/command_line.h`: whether a word is on the command line, whole, the line split at white space as Linux splits its own. `test-exit2`, `no-test-exit` and `test-exit=0` are not `test-exit`. In `lib/`, it needs no hardware, so `tests/command_line_test.c` tests it on Windows (the test program builds `src/lib/`, `docs/architecture/tests.md`).
+`commandLineHas(commandLine, word)` in `src/lib/command_line.h`: whether a word is on the command line, whole, the line split at white space as Linux splits its own. `test-exit2`, `no-test-exit` and `test-exit=0` are not `test-exit`. In `lib/`, it needs no hardware, so `tests/command_line_test.c` tests it on Windows (`docs/architecture/tests.md`).
 
 The kernel's settings come to the command line in phase 1, each in one named place (CLAUDE.md rule 9); `test-exit` is the first, `TEST_EXIT_SETTING` in `src/init/main.c`.
 

@@ -1,0 +1,7 @@
+// Linux's error numbers (x86-64), the ones the kernel returns so far: a function returns 0 or one of these negated,
+// as Linux's system calls do (CLAUDE.md rule 6). Named and numbered as Linux's.
+#pragma once
+
+#define E2BIG 7
+#define ENODATA 61
+#define EOPNOTSUPP 95

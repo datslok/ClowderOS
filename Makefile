@@ -20,13 +20,15 @@ KERNEL_CFLAGS := -target x86_64-unknown-none-elf -std=c23 $(WARNINGS) -O2 -g \
     -Isrc -isystem external/limine-protocol/include -MMD -MP
 KERNEL_LDFLAGS := -m elf_x86_64 -nostdlib -static -z max-page-size=0x1000 --gc-sections -T src/arch/kernel.ld
 
-TEST_CFLAGS := -std=c23 $(WARNINGS) -O2 -g -Isrc -MMD -MP
+TEST_CFLAGS := -std=c23 $(WARNINGS) -O2 -g -Isrc -isystem external/limine-protocol/include -MMD -MP
 TEST_LDFLAGS := -fuse-ld=lld
 
 KERNEL_SOURCES := $(call findFiles,src,*.c)
 KERNEL_OBJECTS := $(KERNEL_SOURCES:%.c=$(BUILD)/kernel/%.o)
-# The tests build the kernel's lib/ too: it needs no hardware, so its functions are tested on Windows.
-TEST_SOURCES := $(call findFiles,tests,*.c) $(call findFiles,src/lib,*.c)
+# The tests build the kernel's lib/ and boot/ too: they need no hardware, so their functions are tested on Windows.
+# Not boot/limine.c: it holds the requests a real Limine answers.
+TEST_SOURCES := $(call findFiles,tests,*.c) $(call findFiles,src/lib,*.c) \
+    $(filter-out src/boot/limine.c,$(call findFiles,src/boot,*.c))
 TEST_OBJECTS := $(TEST_SOURCES:%.c=$(BUILD)/tests/%.o)
 
 KERNEL := $(BUILD)/whisker.elf

@@ -21,7 +21,7 @@ All from MSYS2's UCRT64 packages, installed with `pacman -S`; MSYS2 is not on th
 |---|---|---|
 | `make kernel` | `build/whisker.elf`, the kernel Whisker | Every `.c` under `src/` |
 | `make boot` | `build/boot/`, the UEFI boot folder: Limine, its settings and the kernel (`docs/architecture/external.md`) | |
-| `make tests` | `build/tests.exe` | Every `.c` under `tests/` |
+| `make tests` | `build/tests.exe` | Every `.c` under `tests/`, `src/lib/` and `src/boot/` but `src/boot/limine.c` |
 | `make` | All three, and `compile_commands.json` | |
 | `make test` | Builds and runs `build/tests.exe` (`TEST_ARGUMENTS=` passes it a filter or `--times`), the format and docs checks, each `tools/**/test_*.py`, then the boot test | |
 | `make boot-test` | Builds `build/boot-test/` and boots it in a hidden QEMU, passing when the kernel writes its pass code, in seconds (`docs/architecture/boot.md`) | |
@@ -51,4 +51,4 @@ Each compile also writes its exact command with Clang's `-MJ` (`build/**/*.o.jso
 
 The test program is linked with `-fuse-ld=lld`, the same linker as the kernel, against MinGW's C library.
 
-The kernel, `src/init/main.c`, checks Limine's hand-over, writes the boot test's pass code when asked, and halts with interrupts off (`docs/architecture/boot.md`). Limine's requests are kept by the linker script, and its header is found with `-isystem external/limine-protocol/include`.
+The kernel, `src/init/main.c`, copies Limine's hand-over, writes the boot test's pass code when asked, and halts with interrupts off (`docs/architecture/boot.md`). Limine's requests are kept by the linker script, and its header is found with `-isystem external/limine-protocol/include`, by the test program's build too.
