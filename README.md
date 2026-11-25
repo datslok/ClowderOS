@@ -1,0 +1,14 @@
+# ClowderOS
+
+ClowderOS is an operating system written from scratch, its kernel included, in C. It is made for games, productivity and media, and it may be techy: it is not meant for everyone.
+
+Inside, the design is its own. At its edges it speaks Linux's language: programs see Linux's system calls, `/dev`, `/proc` and `/sys`, and NVIDIA's open kernel module sees the Linux kernel functions it expects. So Steam, Proton and NVIDIA's own driver can run on it unchanged.
+
+- [ROADMAP.md](ROADMAP.md): what is built and what comes next
+- [docs/research/OS_PLAN.md](docs/research/OS_PLAN.md): how it is designed and why
+
+**Status:** phase 0, foundations; no code yet.
+
+## Requirements
+
+Windows with Clang, lld, make and QEMU (with OVMF, its UEFI firmware). The exact versions are recorded when phase 0 installs them. It runs in QEMU, or on a real PC from a USB stick; it is never installed.
