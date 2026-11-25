@@ -1,0 +1,24 @@
+# Build output: the kernel, the boot image, the Windows test programs.
+build/
+
+# Written by make from Clang's -MJ fragments, for editors.
+compile_commands.json
+
+# Personal and machine-specific (CLAUDE.md, Privacy): local notes, the disk allow list, the privacy word list.
+CLAUDE.local.md
+*.local.*
+
+# QEMU's serial logs and screendumps from test runs.
+*.log
+*.ppm
+
+# Claude Code's per-machine settings.
+.claude/settings.local.json
+
+# Python bytecode.
+__pycache__/
+
+# Editor and OS clutter.
+.vs/
+Thumbs.db
+[Dd]esktop.ini

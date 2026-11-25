@@ -1,0 +1,188 @@
+# Roadmap
+
+ClowderOS: an operating system written from scratch, its kernel in C, for games, productivity and media. It speaks Linux's language at both edges, so Steam, Proton and NVIDIA's own driver run on it unchanged.
+
+Each phase ends with a **milestone**: something you can run and see. A phase is done when its milestone works, has tests, and the user has checked it. Each phase closes with the `docs-review` skill and a chapter in `docs/OS_GUIDE.md`, the guide to the OS for a reader with a physics background.
+
+Each step is one short line: what it builds, its branch names and the doc holding its plan. Research and the reasons for this order: [docs/research/OS_PLAN.md](docs/research/OS_PLAN.md).
+
+**Principles**
+- Useful at every phase: a shell long before a desktop, a desktop long before Steam.
+- Linux's interface is the boundary: programs and NVIDIA's driver see Linux; inside, the design is ours.
+- Linux's own test suites (LTP, gVisor's tests, kselftest) are the judge, with a shrinking list of expected failures.
+- Never write to a disk not on the allow list; the real PC boots only when the user asks.
+- No personal information in the repo, so it can go public: machine-specific values live in git-ignored files.
+- Modular: a folder per system behind its header; drivers, file systems and system calls plug in.
+- Cost grows with what is used, not with what exists; idle costs nothing, so games get the machine.
+- Measure before optimising.
+
+**Order of work:** as the phases sit in this file.
+
+**Status:** planned, waiting for the user's go on phase 0.
+
+---
+
+## Phase 0: Foundations
+
+Milestone: a test kernel boots hidden in QEMU, logs over serial, and exits with a code.
+
+- [ ] Repo (private), `.gitattributes` (LF), `.gitignore`, `README.md`; `CLAUDE.md` in GameEngine's sections, hard rules
+- [ ] Docs skeleton: `docs/INDEX.md`, `LAYOUT.md`, `BUILDLOG.md`, `.claude/rules/docs.md`; skills `compact-docs`, `docs-review`
+- [ ] Toolchain: Clang, lld, QEMU and OVMF installed, versions recorded; make with the kernel and test rules
+- [ ] `compile_commands.json` from Clang's `-MJ`, so VS Code shows errors while editing
+- [ ] `.clang-format` for C (1TBS), a hook formatting each edited file
+- [ ] Our own C test framework: tests register themselves, `CHECK` and `REQUIRE` print both values; `add-test` skill
+- [ ] The visible test runner (`tools/visible_tests.ps1`, the progress bar), from Ocelot
+- [ ] `tools/docs_check.py` from Ocelot: budgets, paths, index, layers, repeats, roadmap lines
+- [ ] Claude Code hooks: forbidden flags, commits on `main`, slow runs, leftover QEMU
+- [ ] Privacy check before each commit: words from a git-ignored list, emails, local paths, serial numbers
+- [ ] Docs hooks: facts gone from every doc; the reminder naming code whose architecture doc did not change
+- [ ] CI on GitHub (a Linux runner): build, unit tests, docs and format checks, the QEMU boot test
+- [ ] Limine fetched by a script, pinned and hash-checked into `external/`; the boot image built by make
+- [ ] The QEMU runner: hidden, serial log, `isa-debug-exit` codes, QMP for `screendump` and `quit`
+- [ ] The `drive-qemu` skill; a boot test that runs in seconds
+
+## Phase 1: Boot and screen
+
+Milestone: "Hello" on screen in QEMU, then on the real PC from a USB stick.
+
+- [ ] Limine's hand-over read and checked: memory map, framebuffer, the kernel's addresses
+- [ ] Serial logging with levels; a panic screen with the message and the call stack
+- [ ] A framebuffer console with our own bitmap font
+- [ ] Kernel settings in one named place each, set from the kernel's command line
+- [ ] A USB stick image; BitLocker's recovery key checked before Secure Boot goes off
+- [ ] The first boot on the real PC from the stick (asked first)
+
+## Phase 2: Memory
+
+Milestone: memory stats on screen; stress tests pass.
+
+- [ ] Physical memory: the buddy allocator, per-core caches
+- [ ] Paging: 4-level page tables, the kernel in the top half, a direct map of all RAM
+- [ ] A slab allocator and the kernel heap
+- [ ] Stress tests on Windows (allocator logic) and in QEMU (real pages)
+
+## Phase 3: Interrupts, time, cores
+
+Milestone: a clock and a counter per core, all 16 threads running.
+
+- [ ] Exceptions and the interrupt table, with the panic screen on faults
+- [ ] ACPI tables by our own code; uACPI boxed in `src/acpi/`, pinned in `external/`
+- [ ] x2APIC, IOAPIC; the invariant TSC as the clock, the deadline timer or the APIC timer
+- [ ] All cores started, per-core data, locks; no timer ticks on idle cores
+- [ ] The clock interface (real and fake); a command channel over serial
+
+## Phase 4: Processes and system calls
+
+Milestone: a static Linux "hello world" runs unchanged.
+
+- [ ] Threads, context switches, the scheduler (EEVDF-style)
+- [ ] User mode, the `syscall` entry, Linux's numbers and error codes; unknown calls logged
+- [ ] ELF loading, the initial stack Linux builds (arguments, environment, auxiliary vector)
+- [ ] `write`, `exit_group`, `brk`, `mmap` (anonymous), `arch_prctl`
+- [ ] The `add-syscall` skill: Linux's number, its man page's behaviour, an LTP test, the expected-failures list
+
+## Phase 5: Files
+
+Milestone: a static busybox shell.
+
+- [ ] The VFS: paths, mounts, open files; an initramfs (cpio), tmpfs
+- [ ] `/dev` (console, null, zero), `/proc` basics
+- [ ] Pipes, `fork`, `execve`, `wait4`, signals at their simplest
+
+## Phase 6: Input
+
+Milestone: typing into the shell on the real PC.
+
+- [ ] PCI enumeration (ECAM), MSI-X
+- [ ] PS/2 keyboard in QEMU
+- [ ] xHCI, USB enumeration, HID keyboard and mouse
+- [ ] The `add-driver` skill: the plug-in table, its registration, QEMU's device first
+
+## Phase 7: Storage
+
+Milestone: an ext4 image mounted; the real drives readable, never writable.
+
+- [ ] The disk allow list by serial number (a git-ignored file), enforced in the block layer
+- [ ] Block devices as plug-ins; virtio-blk, then NVMe
+- [ ] USB mass storage, so ClowderOS can keep its files on its own USB stick or SSD
+- [ ] ext4 read-only, then writing (checksums, the journal)
+
+## Phase 8: Linux programs
+
+Milestone: bash and python from a distribution; LTP and gVisor pass rates tracked.
+
+- [ ] `mmap` of files, `futex`, threads by `clone`, full signals
+- [ ] glibc's dynamic loader and a distribution's packages
+- [ ] LTP and gVisor's suites booted in QEMU, with a checked-in list of expected failures
+
+## Phase 9: Network
+
+Milestone: `curl` fetches an HTTPS page.
+
+- [ ] Network devices as plug-ins; virtio-net, then the RTL8125
+- [ ] Our TCP/IP stack: Ethernet, ARP, IPv4, UDP, TCP, DHCP; IPv6 later
+- [ ] Sockets: `socket`, `connect`, `poll`; DNS through the user-space resolver
+
+## Phase 10: Desktop
+
+Milestone: a terminal window on our own desktop.
+
+- [ ] Unix sockets passing file descriptors, `epoll`, `eventfd`, `timerfd`, `signalfd`, `memfd`
+- [ ] evdev (`/dev/input`), a udev-style device list
+- [ ] Our DRM core on the firmware framebuffer (dumb buffers, modesetting)
+- [ ] Weston first, as a check of the kernel's side; then our own compositor in C
+
+## Phase 11: The GPU
+
+Milestone: `vkcube` on the RTX 5080, then GameEngine ([plan](docs/research/NVIDIA.md)).
+
+- [ ] PCIe for the GPU, DMA mapping, the IOMMU (AMD-Vi)
+- [ ] NVIDIA's open module behind our glue at its `os_*`/`nv_*` seam; the GSP boots
+- [ ] `/dev/nvidiactl`, `/dev/nvidia0`, `/dev/nvidia-modeset` exactly as Linux's; NVIDIA's own Vulkan driver
+- [ ] The DRM core grown for `nvidia-drm`: atomic modesetting, GEM, PRIME, sync objects
+
+## Phase 12: Sound
+
+Milestone: music through a USB audio device.
+
+- [ ] USB isochronous transfers, USB Audio Class 2
+- [ ] HD Audio for the GPU's HDMI and DisplayPort audio
+- [ ] The ALSA interface; PipeWire on top
+
+## Phase 13: Steam
+
+Milestone: Steam logs in; a native Linux game runs ([plan](docs/research/STEAM.md)).
+
+- [ ] User, mount and PID namespaces, `pivot_root`
+- [ ] 32-bit (ia32) system calls
+- [ ] Xwayland and D-Bus on our desktop
+
+## Phase 14: Proton
+
+Milestone: a DirectX 11 game through Proton, then Overwatch.
+
+- [ ] `futex_waitv`, `/dev/ntsync`
+- [ ] Syscall user dispatch
+- [ ] `uname`, `/proc` and `/sys` matching Linux's closely
+
+## Phase 15: Everyday use
+
+Milestone: a day of normal use.
+
+- [ ] A browser (Firefox, Ocelot when ready), video playback, a file manager
+- [ ] A settings app, an installer
+
+## Phase 16: Polish
+
+Milestone: games feel at home.
+
+- [ ] Game mode: the foreground game's threads favoured, background work held back
+- [ ] VRR, HDR, 240 Hz modes
+- [ ] Sleep and wake; updates
+
+## Later and optional
+
+- [ ] Our own UEFI boot loader, handing over as Limine does
+- [ ] Secure Boot with our own key
+- [ ] USB webcams (UVC)

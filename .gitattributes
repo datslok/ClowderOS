@@ -1,0 +1,11 @@
+# LF everywhere, on every OS (CLAUDE.md, Conventions).
+* text=auto eol=lf
+
+*.png binary
+*.jpg binary
+*.bmp binary
+*.psf binary
+*.img binary
+*.iso binary
+*.efi binary
+*.fd binary
