@@ -25,8 +25,13 @@ struct Font {
     const uint8_t *bitmaps;
 };
 
-// The 8x16 font, from src/log/fonts/font8x16.font.
+// The kernel's fonts, from src/log/fonts/: 8x16, and 16x32 for big screens.
 extern const struct Font font8x16;
+extern const struct Font font16x32;
+
+// The font for a screen of this many pixels, by Linux's rule (lib/fonts/fonts.c, get_default_font): each font's
+// preference, less one for every thousand cells past 20,000 it would give, so big screens get the bigger font.
+const struct Font *fontForScreen(uint64_t width, uint64_t height);
 
 // The glyph's index for a character; the replacement's when the font lacks it.
 uint32_t fontGlyphIndex(const struct Font *font, uint32_t character);

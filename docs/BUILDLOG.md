@@ -159,3 +159,14 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 
 - The user asked to watch a boot live. The hooks block a QEMU started by hand without `-display none` (rule 2), with no exception for the user asking, so the runner gained `--visible`: QEMU's own window, still named `claude-<name>`, the run waiting until the user closes it (`window closed`, exit 0) or 300 s pass (`VISIBLE_TIMEOUT_S`). It runs in the foreground, so no QEMU outlives Claude's step; the hook is unchanged. Rule 2 names the switch.
 - Seen to fail: three planted bugs (the window kept hidden, the user's close counted as an error, the visible time limit ignored), each failed a test.
+
+### `console-font-large` (Nov 26, 2026)
+
+- Console stage 4: `font16x32` for big screens, picked by Linux's rule (`get_default_font`'s score): 8x16 stays on QEMU's 1280x800 and on 1920x1080, 16x32 from 2560x1440 (where Limine's terminal also doubles its font), so the user's 3440x1440 gets 215x45 cells.
+- The plan said each size drawn on its own. Drawing 16x32's 250 glyphs by hand was not worth the time for a first version: it began as 8x16 doubled by EPX (Scale2x), which rounds diagonals and curves, and is its own file to redraw from here. Its strokes are 4 pixels, a bold look.
+- Fonts gained made glyphs (`U+00C5 = U+0041 U+030A^2`: a letter and an accent mark, lifted above a capital) and aliases (the no-break space shares the space's glyph), so Latin-1's 60 accented letters are one line each and no bitmap is stored twice; the ranges now break where glyphs are not consecutive.
+- Box drawing and blocks (160 characters) are drawn by `tools/font_lines.py` from three widths in the font's header, as geometry: double lines' open corners, single and double joins, arcs, dashes, shades. The first try placed a crossing line by the wrong axis; a printout of the glyphs showed it before any test was written.
+- Zero is now dotted, not slashed: a slashed zero beside Norwegian's Ø reads the same.
+- The screen check reads the picture in every font and keeps the one reading most, so it need not know the kernel's rule; the runner's `--screen` sets QEMU's size, and `boot-screen-large-test` boots at 2560x1440. The test screen gains a line of æøå ÆØÅ and box drawing.
+- The runner printed a missing screen text with `repr`, which crashed on box drawing in a Windows console, so a planted bug "failed" for the wrong reason; missing texts now print with `ascii()`.
+- Seen to fail: eleven planted bugs. Missed at first, each now tested: runs merged across a break in the glyph order (no test had consecutive characters with unconsecutive glyphs), and the runner dropping `--screen` on its way to QEMU (the option's test mocked the run).

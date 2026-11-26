@@ -9,6 +9,7 @@ One script boots the kernel in QEMU the way CLAUDE.md rule 2 asks: hidden, named
 | `python -I tools/qemu_run.py <name>` | Boots `build/boot/` (`make boot` first) as QEMU named `claude-<name>`; the serial log in `build/<name>.log` |
 | `... --boot <folder>` | Boots another boot folder: `build/<name>/` for a boot test |
 | `... --timeout <seconds>` | The time limit, 10 s by default (`TIMEOUT_S`), 300 s with `--visible` (`VISIBLE_TIMEOUT_S`) |
+| `... --screen <W>x<H>` | The screen's size, 1280x800 by default (`SCREEN`); past 2048x2048 QEMU's VGA needs more than its 16 MiB of video memory |
 | `... --visible` | Only when the user asks: QEMU in its own window (titled `claude-<name>`), the run waiting until they close it, `window closed`, or the time limit |
 | `... --screendump` | At the time limit, the screen in `build/<name>.png` |
 | `... --want panicked` | A pass needs the kernel to panic instead (a boot test that panics on purpose); `passed` by default |
@@ -47,7 +48,7 @@ A name is lowercase letters, digits and dashes, since it goes into QEMU's argume
 - `-machine q35 -m 256M -no-reboot`: a modern PC; a triple fault ends QEMU instead of restarting it.
 - OVMF as read-only flash, from QEMU's own share folder (beside its program folder); no settings store, as nothing is saved between boots.
 - The boot folder as a read-only virtio disk (`fat:build/boot`), from `docs/architecture/external.md`. QEMU runs from the repo root and the paths are relative: in `fat:<folder>`, a drive letter's colon would end the path.
-- `-vga none -device VGA,xres=1280,yres=800`: one screen of a named size (`SCREEN_WIDTH`, `SCREEN_HEIGHT`), not QEMU's default (its EDID prefers 1280x800 today), so the screen tests' pictures stay the same: 160x50 cells of 8x16, filling it exactly.
+- `-vga none -device VGA,xres=1280,yres=800`: one screen of a named size (`SCREEN`, or `--screen`'s), not QEMU's default (its EDID prefers 1280x800 today), so the screen tests' pictures stay the same: 160x50 cells of 8x16, filling it exactly.
 - `-serial file:build/<name>.log`, and `-qmp` on `127.0.0.1` at a free port: this machine only.
 - QEMU's software CPU (TCG), not Windows' WHPX: boots take seconds either way and TCG behaves the same on every machine; a measurement decides if that changes.
 
@@ -60,9 +61,10 @@ QEMU's control channel: JSON, one object a line. The runner reads QEMU's greetin
 `tools/screen_check.py` turns QEMU's PPM picture back into text, so a boot test checks what the screen shows, not only the serial port:
 
 - **The grid** is found as the console lays it out: as many 8x16 cells as fit, centred (`docs/architecture/console.md`). The background is the first cell's top-left pixel, empty in every glyph of ours.
-- **Each cell** is matched against the font's glyphs (`src/log/fonts/font8x16.font`, read by `tools/font_build.py`): its pixels background or one colour, in a glyph's shape. A cell matching none, or in two colours, reads as unknown.
+- **Each cell** is matched against a font's glyphs (`src/log/fonts/*.font`, read by `tools/font_build.py`): its pixels background or one colour, in a glyph's shape. The picture is read in every font of the kernel's and the one reading the most characters kept, so the check need not know how the kernel picks its font. A cell matching none, or in two colours, reads as unknown.
 - **An expectation** is a text some row holds, or `#rrggbb <text>`, whose every non-blank cell is that colour. Yellow (`#e0b846`) has unequal red and blue, so a screen with the channels swapped fails it.
-- **Cost:** about 8,000 cells of 128 pixels in Python, a fraction of a second.
+- **Cost:** about 8,000 cells of 128 pixels in Python for each font, about a second.
+- **Printed missing** with `ascii()`, so a text in box drawing cannot crash the runner on a console that cannot show it.
 
 ## Tests
 

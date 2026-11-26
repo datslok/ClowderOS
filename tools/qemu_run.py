@@ -38,9 +38,10 @@ CONNECT_TRY_S = 0.1
 POLL_S = 0.05
 MEMORY = "256M"
 # The screen's size, named rather than left to QEMU's default (its EDID prefers 1280x800 today), so the screen tests'
-# pictures stay the same: 160x50 cells of 8x16, filling it exactly.
-SCREEN_WIDTH = 1280
-SCREEN_HEIGHT = 800
+# pictures stay the same: 160x50 cells of 8x16, filling it exactly. --screen sets another; past 2048x2048 QEMU's VGA
+# needs more than its 16 MiB of video memory.
+SCREEN = (1280, 800)
+SCREEN_SIZE = re.compile(r"(\d{3,4})x(\d{3,4})")
 
 # isa-debug-exit's port: QEMU's default (0x501, two bytes). A value v the kernel writes there ends QEMU with status
 # (v << 1) | 1. The kernel's pass and fail values are Asterinas's; QEMU's own errors give 1, so 0 is never written.
@@ -53,8 +54,8 @@ KERNEL_PANICKED = 0x30
 # A run's name is part of QEMU's arguments and of file names.
 NAME = re.compile(r"[a-z0-9][a-z0-9-]*")
 
-# The font the screen console draws in, read by --expect-screen to turn the picture back into text.
-SCREEN_FONT = Path("src/log/fonts/font8x16.font")
+# The fonts the screen console draws in, read by --expect-screen to turn the picture back into text.
+SCREEN_FONTS = Path("src/log/fonts")
 
 # OVMF, the UEFI firmware, in the share folder beside QEMU's program folder.
 FIRMWARE = Path("share/qemu/edk2-x86_64-code.fd")
@@ -86,7 +87,7 @@ def outcome_of(status):
 
 # QEMU's arguments (its program comes first): hidden and named as Claude's (CLAUDE.md rule 2), the boot folder as a read-only virtio disk (q35's
 # IDE disk refuses a read-only backing), the serial port to a file, QMP on this machine only.
-def qemu_arguments(name, boot, log, qmp_port, firmware, visible=False):
+def qemu_arguments(name, boot, log, qmp_port, firmware, visible=False, screen=SCREEN):
     if NAME.fullmatch(name) is None:
         raise ValueError(f"a run's name is lowercase letters, digits and dashes: {name!r}")
     display = [] if visible else ["-display", "none"]
@@ -94,7 +95,7 @@ def qemu_arguments(name, boot, log, qmp_port, firmware, visible=False):
             "-drive", f"if=pflash,format=raw,readonly=on,file={firmware.as_posix()}",
             "-drive", f"if=none,id=boot,format=raw,file=fat:{boot.as_posix()},readonly=on",
             "-device", "virtio-blk-pci,drive=boot",
-            "-vga", "none", "-device", f"VGA,xres={SCREEN_WIDTH},yres={SCREEN_HEIGHT}",
+            "-vga", "none", "-device", f"VGA,xres={screen[0]},yres={screen[1]}",
             "-device", f"isa-debug-exit,iobase={EXIT_PORT:#x}",
             "-serial", f"file:{log.as_posix()}",
             "-qmp", f"tcp:127.0.0.1:{qmp_port},server=on,wait=off"]
@@ -180,9 +181,9 @@ def log_holds(log, text):
 # closed before this returns. program: QEMU's command, as a list; folder: where it runs, which relative paths start
 # from.
 def run(program, name, boot, log, firmware, timeout_s=TIMEOUT_S, screendump=None, folder=None, screen_when=None,
-        visible=False):
+        visible=False, screen=SCREEN):
     port = free_port()
-    process = subprocess.Popen(program + qemu_arguments(name, boot, log, port, firmware, visible), cwd=folder,
+    process = subprocess.Popen(program + qemu_arguments(name, boot, log, port, firmware, visible, screen), cwd=folder,
                                stdin=subprocess.DEVNULL)
     qmp = None
     log_path = Path(folder or ".") / log
@@ -231,12 +232,21 @@ def judged(outcome, log, expected, want="passed"):
     return outcome
 
 
+def screen_size(text):
+    match = SCREEN_SIZE.fullmatch(text)
+    if match is None:
+        raise argparse.ArgumentTypeError(f"not a size like 1280x800: {text!r}")
+    return int(match.group(1)), int(match.group(2))
+
+
 def main(arguments):
     parser = argparse.ArgumentParser(description="Boots a boot folder in QEMU, hidden unless --visible.")
     parser.add_argument("name")
     parser.add_argument("--boot", type=Path, default=Path("build/boot"))
     parser.add_argument("--timeout", type=float,
                         help=f"seconds before QEMU is closed: {TIMEOUT_S:g}, or {VISIBLE_TIMEOUT_S:g} with --visible")
+    parser.add_argument("--screen", type=screen_size, default=SCREEN, metavar="WxH",
+                        help=f"the screen's size, {SCREEN[0]}x{SCREEN[1]} by default")
     parser.add_argument("--visible", action="store_true",
                         help="QEMU in its own window, only when the user asks; closing it ends the run")
     parser.add_argument("--screendump", action="store_true")
@@ -266,15 +276,17 @@ def main(arguments):
     # QEMU runs from the repo root with relative paths: in fat:<folder>, a drive letter's colon would end the path.
     timeout_s = options.timeout or (VISIBLE_TIMEOUT_S if options.visible else TIMEOUT_S)
     outcome = judged(run([qemu], options.name, boot, log, firmware, timeout_s, screendump, REPO_ROOT,
-                         screen_when=options.screen_when, visible=options.visible), log, options.expect, want)
+                         screen_when=options.screen_when, visible=options.visible, screen=options.screen), log,
+                     options.expect, want)
     if options.visible and outcome.kind == "QEMU closed":
         outcome = Outcome("window closed")
     for text in missing_texts(log, options.expect) if outcome.kind == "serial text missing" else []:
-        print(f"qemu: not in the serial log: {text!r}")
+        print(f"qemu: not in the serial log: {ascii(text)}")
     if outcome.kind == "passed" and options.expect_screen:
-        font = font_build.parse((REPO_ROOT / SCREEN_FONT).read_text(encoding="utf-8"))
-        for text in (missing := screen_check.missing_texts(screendump, font, options.expect_screen)):
-            print(f"qemu: not on the screen: {text!r}")
+        fonts = [font_build.parse(path.read_text(encoding="utf-8")) for path in
+                 sorted((REPO_ROOT / SCREEN_FONTS).glob("*.font"))]
+        for text in (missing := screen_check.missing_texts(screendump, fonts, options.expect_screen)):
+            print(f"qemu: not on the screen: {ascii(text)}")
         outcome = Outcome("screen text missing") if missing else outcome
     print(f"qemu: {outcome}; serial log {log.as_posix()}" + (f"; screen {screendump}" if screendump else ""))
     return outcome.exit_code()

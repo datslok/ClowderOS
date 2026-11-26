@@ -128,13 +128,13 @@ TEST(aScreenSmallerThanACellHasNoConsole) {
     CHECK_EQUAL(fakePixelsOtherThan(&fake, FAKE_SCREEN_UNTOUCHED), 0u);
 }
 
-// UTF-8 in, characters kept; one the font lacks shows U+FFFD's glyph; bad bytes and controls become U+FFFD.
+// UTF-8 in, characters kept; one the font lacks (U+4E2D) shows U+FFFD's glyph; bad bytes and controls become U+FFFD.
 TEST(textIsDecodedAsUtf8) {
     struct Console *on = smallConsole();
-    write(on, "\xC3\xA6\x01\xFF\x7F");
+    write(on, "\xE4\xB8\xAD\x01\xFF\x7F");
     consoleWrite(on, "\xC3", 1);
     consoleWrite(on, "\xA6", 1);
-    CHECK_EQUAL(cellAt(on, 0, 0).character, 0xE6u);
+    CHECK_EQUAL(cellAt(on, 0, 0).character, 0x4E2Du);
     CHECK_EQUAL(cellAt(on, 1, 0).character, UTF8_REPLACEMENT);
     CHECK_EQUAL(cellAt(on, 2, 0).character, UTF8_REPLACEMENT);
     CHECK_EQUAL(cellAt(on, 3, 0).character, UTF8_REPLACEMENT);
@@ -142,6 +142,7 @@ TEST(textIsDecodedAsUtf8) {
     CHECK_EQUAL(cellAt(on, 5, 0).character, (uint32_t)' ');
     consoleFlush(on);
     CHECK(shows(on, 0, 0, UTF8_REPLACEMENT, CONSOLE_GREY, CONSOLE_BLACK));
+    CHECK(shows(on, 4, 0, 0xE6, CONSOLE_GREY, CONSOLE_BLACK));
 }
 
 // A tab fills to the next multiple of 8, at least one space, and never wraps by itself.

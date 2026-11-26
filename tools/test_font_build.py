@@ -28,11 +28,14 @@ def glyph(code_point, rows, name=""):
 BLANK_4X2 = ["....", "...."]
 
 
-# A 4x2 font holding ASCII and U+FFFD, each glyph blank unless given in drawn: {code point: rows}.
-def small_font(drawn=None, header="name testFont\nsize 4 2\n", skip=()):
+# A 4x2 font holding ASCII and U+FFFD, each glyph blank unless given in drawn: {code point: rows}; extra is text
+# placed before U+FFFD, the order code points need.
+def small_font(drawn=None, header="name testFont\nsize 4 2\n", skip=(), extra="", height=2):
     drawn = drawn or {}
-    points = [point for point in list(range(0x20, 0x7F)) + [0xFFFD] if point not in skip]
-    return header + "".join(glyph(point, drawn.get(point, BLANK_4X2)) for point in points)
+    blank = ["...."] * height
+    points = [point for point in range(0x20, 0x7F) if point not in skip]
+    replacement = "" if 0xFFFD in skip else glyph(0xFFFD, drawn.get(0xFFFD, blank))
+    return header + "".join(glyph(point, drawn.get(point, blank)) for point in points) + extra + replacement
 
 
 class Parse(unittest.TestCase):
@@ -96,11 +99,69 @@ class Refuse(unittest.TestCase):
         self.refused(small_font(header="name testFont\nsize 4 65\n"), "size")
 
 
+class Made(unittest.TestCase):
+    # A made glyph lays its parts over each other, each lifted by its rows: a letter and an accent.
+    def test_parts_are_laid_over_each_other_and_lifted(self):
+        font = font_build.parse(small_font({0x41: ["....", "#..#"], 0x5E: ["....", ".##."]},
+                                           extra="U+00C2 A with a circumflex = U+0041 U+005E^1\n"))
+        self.assertEqual(font.glyphs[0xC2], [0b01100000, 0b10010000])
+
+    # One part, unlifted, is an alias: it shares the glyph, so no bitmap is stored twice.
+    def test_one_part_unlifted_is_an_alias(self):
+        font = font_build.parse(small_font(extra="U+00A0 no-break space = U+0020\n"))
+        self.assertEqual(font.aliases, {0xA0: 0x20})
+        self.assertNotIn(0xA0, font.glyphs)
+        self.assertIn("{.first = 0xa0, .count = 1, .glyph = 0}", font_build.to_c(font, "test.font"))
+
+    # Parts may come later in the file, as a letter's accent often has a higher code point.
+    def test_a_part_may_come_later(self):
+        extra = "U+00E7 c with a cedilla = U+0063 U+0327\n" + glyph(0x327, ["#...", "...."])
+        font = font_build.parse(small_font({0x63: ["....", ".##."]}, extra=extra))
+        self.assertEqual(font.glyphs[0xE7], [0b10000000, 0b01100000])
+
+    def test_a_missing_part_or_a_pixel_lifted_out_is_refused(self):
+        with self.assertRaises(font_build.FontError) as caught:
+            font_build.parse(small_font(extra="U+00C0 = U+0041 U+0300\n"))
+        self.assertIn("U+0300 is not a drawn glyph", str(caught.exception))
+        with self.assertRaises(font_build.FontError) as caught:
+            font_build.parse(small_font({0x5E: ["#...", "...."]}, extra="U+00C2 = U+0041 U+005E^1\n"))
+        self.assertIn("out of the cell", str(caught.exception))
+        with self.assertRaises(font_build.FontError) as caught:
+            font_build.parse(small_font(extra="U+00C0 = U+00C2\nU+00C2 = U+0041 U+005E^1\n"))
+        self.assertIn("U+00C2 is not a drawn glyph", str(caught.exception))
+
+    # "U+003D =" is the equals sign drawn, not a glyph made of nothing.
+    def test_an_equals_sign_named_so_is_drawn(self):
+        text = small_font().replace("U+003D \n", "U+003D =\n")
+        self.assertIn(0x3D, font_build.parse(text).glyphs)
+
+
+class LinesHeader(unittest.TestCase):
+    HEADER = "name testFont\nsize 4 4\nlines 1 1 1\n"
+
+    def test_lines_draws_box_drawing_and_blocks(self):
+        font = font_build.parse(small_font(header=self.HEADER, height=4))
+        self.assertEqual(sum(0x2500 <= point <= 0x259F for point in font.glyphs), 160)
+
+    def test_a_font_drawing_them_too_or_bad_widths_are_refused(self):
+        with self.assertRaises(font_build.FontError) as caught:
+            font_build.parse(small_font(header=self.HEADER, height=4, extra=glyph(0x2500, ["####"] + ["...."] * 3)))
+        self.assertIn("drawn by the 'lines' header", str(caught.exception))
+        for widths in ["1 1", "2 1 1", "1 2 0", "1 1 3"]:
+            with self.assertRaises(font_build.FontError) as caught:
+                font_build.parse(small_font(header=f"name testFont\nsize 4 4\nlines {widths}\n", height=4))
+            self.assertIn("lines", str(caught.exception))
+
+
 class Ranges(unittest.TestCase):
-    # Runs of consecutive code points, each with the index of its first glyph, as FreeBSD's vt fonts.
+    # Runs of consecutive code points with consecutive glyphs, each with its first glyph's index, as FreeBSD's vt
+    # fonts; an alias breaks the run, as its glyph is another's.
     def test_consecutive_code_points_share_a_range(self):
-        self.assertEqual(font_build.ranges([0x20, 0x21, 0x22, 0x41, 0xFFFD]),
-                         [(0x20, 3, 0), (0x41, 1, 3), (0xFFFD, 1, 4)])
+        self.assertEqual(font_build.ranges([(0x20, 0), (0x21, 1), (0x22, 2), (0x41, 3), (0xA0, 0), (0xFFFD, 4)]),
+                         [(0x20, 3, 0), (0x41, 1, 3), (0xA0, 1, 0), (0xFFFD, 1, 4)])
+        # Consecutive characters whose glyphs are not: the soft hyphen between the not sign and the registered sign.
+        self.assertEqual(font_build.ranges([(0xAC, 10), (0xAD, 3), (0xAE, 11)]),
+                         [(0xAC, 1, 10), (0xAD, 1, 3), (0xAE, 1, 11)])
 
 
 class Generate(unittest.TestCase):
