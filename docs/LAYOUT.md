@@ -4,7 +4,7 @@ The kernel's folders under `src/`, lowest layer first. A folder includes only fr
 
 | Layer | Folder | Holds |
 |---|---|---|
-| 0 | `lib/` | Freestanding basics: memory and string functions, formatting, lists, bitmaps, checked arithmetic, crc32c. No hardware, so the Windows unit tests build it too |
+| 0 | `lib/` | Freestanding basics: memory and string functions, formatting, UTF-8 decoding, lists, bitmaps, checked arithmetic, crc32c. No hardware, so the Windows unit tests build it too |
 | 1 | `arch/` | x86-64: instructions, registers and MSRs, port I/O, descriptor tables, the interrupt and `syscall` entry stubs, context switching, per-core data, spinlocks |
 | 2 | `boot/` | Limine's hand-over read into our own boot information; the only folder including Limine's header, so the loader can be swapped |
 | 3 | `log/` | Serial output, log levels, the framebuffer console and its font, the panic screen |

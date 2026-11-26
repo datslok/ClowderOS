@@ -13,7 +13,7 @@ What the kernel gets from Limine, and the switch that lets a boot in QEMU end wi
 | `memoryRegions`, `memoryRegionCount` | The memory map, at most `BOOT_MAX_MEMORY_REGIONS` (512) entries, each a base, a length and our own type |
 | `directMapOffset` | Where all physical memory is mapped: physical `p` is at `directMapOffset + p` |
 | `kernelPhysicalBase`, `kernelVirtualBase` | Where the kernel's image is, in physical and virtual memory |
-| `framebuffer`, `hasFramebuffer` | The first screen: its address (a direct-map address), size, pitch (bytes a row) and colour layout (`pixels`: `BOOT_PIXELS_RGB` for Limine's RGB, else `BOOT_PIXELS_OTHER`); none, or one the checks refuse, is no error |
+| `framebuffer`, `hasFramebuffer` | The first screen: its address (a direct-map address), size, pitch (bytes a row) and colour layout (`pixels`: `BOOT_PIXELS_RGB` for Limine's RGB, else `BOOT_PIXELS_OTHER`), and `rotation`, the clockwise turn a panel mounted turned needs (Limine's `upright_rotation`, read only from response revision 2, where it exists; a value the protocol does not name is taken as none, so the picture shows, perhaps turned); none, or one the checks refuse, is no error |
 | `commandLine` | The `cmdline:` of its `limine.conf` entry, at most `BOOT_COMMAND_LINE_SIZE` (2048, Linux's on x86) with its end byte; empty when there is none |
 | `refusal`, `screenRefusal` | Why, in plain words for the log: the hand-over was refused, or the screen dropped ("memory map not sorted", "rows narrower than the picture", "the loader gave none"); `nullptr` otherwise, cleared at each copy |
 
@@ -55,6 +55,7 @@ One pass: in a sorted map an entry overlaps an earlier one exactly when it start
 | RGB at 32 bits a pixel, a non-null address, a width and a height | `hasFramebuffer` cleared: the kernel runs on without a screen, as Managarm does |
 | Each colour 1 to 8 bits, inside the pixel: the console builds pixels from them | Cleared |
 | Rows at least `width * 4` bytes; the size `pitch * height`, not `width * height * 4` (Asterinas's slip with padded rows), and its end, each checked before it is computed, so nothing wraps | Cleared |
+| The address and the pitch multiples of 4, so every pixel is a whole, aligned 32-bit word (UEFI's always are: a page-aligned base, pitch = pixels a line × 4) | Cleared |
 
 **Requests:** the kernel leaves structures in its image that Limine finds and answers before jumping in (`external/limine-protocol/PROTOCOL.md`). They sit in the sections `.limine_requests`, between a start marker (`.limine_requests_start`) and an end marker (`.limine_requests_end`); `src/arch/kernel.ld` keeps all three (`KEEP`), as nothing in the kernel refers to them and `--gc-sections` would drop them. Each is `volatile`, since Limine writes the responses behind the compiler's back.
 

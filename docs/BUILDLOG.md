@@ -135,3 +135,12 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 - `font8x16`, our own drawing: ASCII and U+FFFD, 2-pixel upright strokes, a slashed zero and look-alikes kept apart; checked by eye in the script's `--preview` PNG.
 - Seen to fail: the script's tests against a stub, then planted bugs: rows not padded to the byte's top bits (six tests failed), a run's end off by one (`'D'` after `A-C` got `C`'s neighbour), `I` drawn as `T` (the glyphs-all-different test).
 - A shell heredoc emptied the new test file once (its write failed half-way on an escape); rewritten with the Write tool, as the tooling notes say.
+
+### `console-draw` (Nov 26, 2026)
+
+- Console stage 2: a `struct Console` keeps the text as a grid of 8-byte cells in RAM, its rows a ring, so a scroll moves one index; a second grid records what the screen shows, and a flush draws only the cells that differ, as FreeBSD's vt and Linux's fbcon redraw. The screen is never read back.
+- Drawing (`src/log/screen.c`) works in upright coordinates: the first pixel plus a step right and a step down, so one loop serves the four rotations Limine reports (its `upright_rotation`, now copied from response revision 2). Colours are converted to the screen's masks once.
+- The caller gives the grid's room; a bigger screen gets a centred grid, as FreeBSD's. The kernel's own room comes with stage 3.
+- UTF-8 decoding in `src/lib/utf8.c`, as the WHATWG Encoding standard's decoder: one U+FFFD per bad byte, overlong forms, surrogates and characters past U+10FFFF refused at the second byte. Controls other than newline, return and tab show as U+FFFD.
+- The boot check now also wants the framebuffer's address and pitch on 4-byte boundaries, so every pixel is an aligned word; four older tests near the top of memory moved 3 bytes down to stay aligned, testing the same edges.
+- Seen to fail: twelve planted bugs in the rotation's steps, the glyph's edge, the fill's cut, the colour sizes, the deferred wrap, the shown grid, the scroll's blank row, DEL as a control, the E0 bound, re-reading a breaking byte, the revision check and the alignment check, each failed a named test. The first unclamped fill crashed the test program rather than failing a check; replanted narrower, it failed `aFillIsCutToTheScreen`.

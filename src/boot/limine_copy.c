@@ -45,6 +45,25 @@ static int copyMemoryMap(const struct limine_memmap_response *memoryMap, struct 
     return 0;
 }
 
+// The turn a panel needs, a field of response revision 2 on. A value the protocol does not name is taken as none: the
+// picture may show turned, but it shows.
+static enum BootRotation rotation(const struct limine_framebuffer_response *framebuffers,
+                                  const struct limine_framebuffer *framebuffer) {
+    if (framebuffers->revision < 2) {
+        return BOOT_ROTATION_0;
+    }
+    switch (framebuffer->upright_rotation) {
+    case LIMINE_FRAMEBUFFER_ROTATE_90:
+        return BOOT_ROTATION_90;
+    case LIMINE_FRAMEBUFFER_ROTATE_180:
+        return BOOT_ROTATION_180;
+    case LIMINE_FRAMEBUFFER_ROTATE_270:
+        return BOOT_ROTATION_270;
+    default:
+        return BOOT_ROTATION_0;
+    }
+}
+
 // The first framebuffer, the one the firmware set up: the screen Limine itself drew on.
 static void copyFramebuffer(const struct limine_framebuffer_response *framebuffers, struct BootInfo *info) {
     info->hasFramebuffer = framebuffers != nullptr && framebuffers->framebuffer_count > 0;
@@ -66,6 +85,7 @@ static void copyFramebuffer(const struct limine_framebuffer_response *framebuffe
         .greenShift = framebuffer->green_mask_shift,
         .blueSize = framebuffer->blue_mask_size,
         .blueShift = framebuffer->blue_mask_shift,
+        .rotation = rotation(framebuffers, framebuffer),
     };
 }
 

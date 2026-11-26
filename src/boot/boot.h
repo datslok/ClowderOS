@@ -36,7 +36,16 @@ enum BootPixels : uint8_t {
     BOOT_PIXELS_RGB,
 };
 
-// A screen's pixels in memory: row y starts pitch bytes after row y - 1; each colour is size bits at shift.
+// The clockwise turn what is drawn needs to look upright, as on a panel mounted turned in its casing.
+enum BootRotation : uint8_t {
+    BOOT_ROTATION_0,
+    BOOT_ROTATION_90,
+    BOOT_ROTATION_180,
+    BOOT_ROTATION_270,
+};
+
+// A screen's pixels in memory: row y starts pitch bytes after row y - 1; each colour is size bits at shift. The
+// sizes describe memory as it is laid out, whatever the rotation.
 struct BootFramebuffer {
     void *address;
     uint64_t width;
@@ -50,6 +59,7 @@ struct BootFramebuffer {
     uint8_t greenShift;
     uint8_t blueSize;
     uint8_t blueShift;
+    enum BootRotation rotation;
 };
 
 // The hand-over, copied out of the loader's memory, which the kernel reuses later.

@@ -104,6 +104,34 @@ TEST(theHandOverIsCopied) {
     CHECK_EQUAL(info.commandLine, "quiet test-exit");
 }
 
+// The turn a panel needs to look upright: from response revision 2 on, as the field exists only there; a value the
+// protocol does not name is taken as none, so the screen still shows, perhaps turned.
+TEST(theScreensRotationIsCopied) {
+    struct LimineAnswers *answers = fakeHandOver();
+    REQUIRE_EQUAL(limineCopy(answers, &info), 0);
+    CHECK_EQUAL(info.framebuffer.rotation, BOOT_ROTATION_0);
+    const uint64_t limineTurns[] = {LIMINE_FRAMEBUFFER_ROTATE_0,
+                                    LIMINE_FRAMEBUFFER_ROTATE_90,
+                                    LIMINE_FRAMEBUFFER_ROTATE_180,
+                                    LIMINE_FRAMEBUFFER_ROTATE_270,
+                                    4,
+                                    UINT64_MAX};
+    const enum BootRotation ours[] = {BOOT_ROTATION_0,   BOOT_ROTATION_90, BOOT_ROTATION_180,
+                                      BOOT_ROTATION_270, BOOT_ROTATION_0,  BOOT_ROTATION_0};
+    for (size_t index = 0; index < sizeof ours / sizeof ours[0]; index++) {
+        answers = fakeHandOver();
+        fake.framebuffers.revision = 2;
+        fake.framebuffer.upright_rotation = limineTurns[index];
+        REQUIRE_EQUAL(limineCopy(answers, &info), 0);
+        CHECK_EQUAL(info.framebuffer.rotation, ours[index]);
+    }
+    answers = fakeHandOver();
+    fake.framebuffers.revision = 1;
+    fake.framebuffer.upright_rotation = LIMINE_FRAMEBUFFER_ROTATE_90;
+    REQUIRE_EQUAL(limineCopy(answers, &info), 0);
+    CHECK_EQUAL(info.framebuffer.rotation, BOOT_ROTATION_0);
+}
+
 // Limine's answers live in memory the kernel reuses later: the copy must not point into them.
 TEST(theCopyOutlivesLiminesMemory) {
     REQUIRE_EQUAL(limineCopy(fakeHandOver(), &info), 0);

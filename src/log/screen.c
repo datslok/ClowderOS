@@ -1,0 +1,104 @@
+#include "log/screen.h"
+
+static constexpr ptrdiff_t BYTES_PER_PIXEL = 4;
+
+// A size past 32 bits is cut, which only draws on less of it: bootCheck bounds the framebuffer's bytes, not its
+// width.
+static uint32_t cut(uint64_t size) {
+    return size > UINT32_MAX ? UINT32_MAX : (uint32_t)size;
+}
+
+// The upright picture's corner and steps for each turn, from Limine's mapping (PROTOCOL.md, upright_rotation): turned
+// 90 degrees, upright pixel (x, y) is framebuffer pixel (width - 1 - y, x).
+void screenInit(struct Screen *screen, const struct BootFramebuffer *framebuffer) {
+    uint8_t *base = framebuffer->address;
+    ptrdiff_t pitch = (ptrdiff_t)framebuffer->pitch;
+    ptrdiff_t lastColumn = ((ptrdiff_t)framebuffer->width - 1) * BYTES_PER_PIXEL;
+    ptrdiff_t lastRow = ((ptrdiff_t)framebuffer->height - 1) * pitch;
+    *screen = (struct Screen){
+        .origin = base,
+        .stepX = BYTES_PER_PIXEL,
+        .stepY = pitch,
+        .width = cut(framebuffer->width),
+        .height = cut(framebuffer->height),
+        .redSize = framebuffer->redSize,
+        .redShift = framebuffer->redShift,
+        .greenSize = framebuffer->greenSize,
+        .greenShift = framebuffer->greenShift,
+        .blueSize = framebuffer->blueSize,
+        .blueShift = framebuffer->blueShift,
+    };
+    switch (framebuffer->rotation) {
+    case BOOT_ROTATION_0:
+        break;
+    case BOOT_ROTATION_90:
+        screen->origin = base + lastColumn;
+        screen->stepX = pitch;
+        screen->stepY = -BYTES_PER_PIXEL;
+        break;
+    case BOOT_ROTATION_180:
+        screen->origin = base + lastRow + lastColumn;
+        screen->stepX = -BYTES_PER_PIXEL;
+        screen->stepY = -pitch;
+        break;
+    case BOOT_ROTATION_270:
+        screen->origin = base + lastRow;
+        screen->stepX = -pitch;
+        screen->stepY = BYTES_PER_PIXEL;
+        break;
+    }
+    if (framebuffer->rotation == BOOT_ROTATION_90 || framebuffer->rotation == BOOT_ROTATION_270) {
+        screen->width = cut(framebuffer->height);
+        screen->height = cut(framebuffer->width);
+    }
+}
+
+static uint32_t channel(uint8_t value, uint8_t size, uint8_t shift) {
+    return (uint32_t)(value >> (8 - size)) << shift;
+}
+
+uint32_t screenColour(const struct Screen *screen, uint8_t red, uint8_t green, uint8_t blue) {
+    return channel(red, screen->redSize, screen->redShift) | channel(green, screen->greenSize, screen->greenShift) |
+           channel(blue, screen->blueSize, screen->blueShift);
+}
+
+static uint8_t *pixelAt(const struct Screen *screen, uint32_t x, uint32_t y) {
+    return screen->origin + (ptrdiff_t)x * screen->stepX + (ptrdiff_t)y * screen->stepY;
+}
+
+static void put(uint8_t *pixel, uint32_t value) {
+    *(uint32_t *)pixel = value;
+}
+
+void screenFill(const struct Screen *screen, uint32_t x, uint32_t y, uint32_t width, uint32_t height, uint32_t pixel) {
+    if (x >= screen->width || y >= screen->height) {
+        return;
+    }
+    width = width < screen->width - x ? width : screen->width - x;
+    height = height < screen->height - y ? height : screen->height - y;
+    uint8_t *row = pixelAt(screen, x, y);
+    for (uint32_t line = 0; line < height; line++, row += screen->stepY) {
+        uint8_t *at = row;
+        for (uint32_t column = 0; column < width; column++, at += screen->stepX) {
+            put(at, pixel);
+        }
+    }
+}
+
+// Each pixel written once, foreground or background, so the cell needs no clearing first. A pixel at a time; Linux
+// packs pre-coloured pairs into words (docs/research/CONSOLE.md), worth it only if measuring says so.
+void screenDrawGlyph(const struct Screen *screen, uint32_t x, uint32_t y, const struct Font *font, const uint8_t *glyph,
+                     uint32_t foreground, uint32_t background) {
+    if (x >= screen->width || font->width > screen->width - x || y >= screen->height ||
+        font->height > screen->height - y) {
+        return;
+    }
+    uint8_t *row = pixelAt(screen, x, y);
+    for (uint32_t line = 0; line < font->height; line++, row += screen->stepY, glyph += font->bytesPerRow) {
+        uint8_t *at = row;
+        for (uint32_t column = 0; column < font->width; column++, at += screen->stepX) {
+            bool lit = glyph[column / 8] & (0x80 >> (column % 8));
+            put(at, lit ? foreground : background);
+        }
+    }
+}

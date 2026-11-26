@@ -1,8 +1,38 @@
 # The screen console
 
-Covers: `src/log/font.c`, `src/log/font.h`, `src/log/fonts/`, `tools/font_build.py`, `tools/test_font_build.py`
+Covers: `src/log/console.c`, `src/log/console.h`, `src/log/screen.c`, `src/log/screen.h`, `src/log/font.c`, `src/log/font.h`, `src/log/fonts/`, `src/lib/utf8.c`, `src/lib/utf8.h`, `tools/font_build.py`, `tools/test_font_build.py`
 
-How the kernel will draw its log on the screen: its own bitmap fonts so far; the grid, the drawing and the panic screen come in the next stages (`ROADMAP.md`). Why it is built so, with sources: `docs/research/CONSOLE.md`.
+How the kernel draws text on the screen: a grid of cells in RAM, drawn where it differs from what the screen shows, in our own bitmap fonts. Plugging it into the log and the panic screen come in the next stages (`ROADMAP.md`). Why it is built so, with sources: `docs/research/CONSOLE.md`.
+
+## The console
+
+`src/log/console.h`: a `struct Console` on a framebuffer `bootCheck` passed.
+
+```c
+consoleInit(&console, &info->framebuffer, &font8x16, cells, shown, capacity);
+consoleWrite(&console, text, length);  // into the grid only
+consoleFlush(&console);                // onto the screen
+```
+
+- **The grid:** as many cells as fit the upright picture, centred, the margins in the background colour. The caller gives the room, two arrays of `capacity` cells (8 bytes each): a screen with more cells gets a centred grid of at most `capacity`, as FreeBSD's vt. Not one cell fitting is `-EINVAL`.
+- **Two copies:** `cells` holds the text, its rows a ring, so a scroll moves one index (`firstRow`) and blanks the new bottom row. `shown` holds what the screen shows; `consoleFlush` draws only the cells that differ from it, then records them. The screen is never read back, and an unchanged cell costs one 8-byte comparison.
+- **Starting:** `consoleInit` fills the screen with the background, which is what blank cells show, so the first flush draws only the text.
+- **Text in:** UTF-8, decoded across calls; `\n` starts the next row, `\r` goes back to column 0, `\t` fills to the next multiple of 8 (at least one space, never wrapping by itself). Bad bytes, other C0 and C1 controls and DEL are U+FFFD, since drawing them as nothing would hide what the text holds. A character the font lacks shows U+FFFD's glyph but is kept as itself.
+- **Wrapping:** a full row wraps when the next character comes, so a line exactly as wide as the screen leaves no empty row.
+- **Colours:** 16, in the ANSI terminal's order (`CONSOLE_BLACK` to `CONSOLE_WHITE`), our own values picked to read on the near-black background; converted to the screen's pixels once, at `consoleInit`. `consoleSetColours` sets them for the characters after it; a number past 15 is the default (grey on near-black).
+- **Cost:** a write costs its characters, in RAM; a flush compares every cell and draws the changed ones, 512 bytes each in 8×16. A scroll changes most cells, so it redraws most of the screen (about 20 MB at 3440×1440), once per flush however many rows it moved.
+
+## Drawing
+
+`src/log/screen.h`, on a framebuffer `bootCheck` passed (32-bit pixels on 4-byte boundaries, each colour 1 to 8 bits):
+
+- **Upright coordinates:** a `struct Screen` keeps the upright picture's first pixel and how far one step right and one step down move in memory, so one loop draws every rotation. Turned 90 degrees, upright pixel (x, y) is framebuffer pixel (width - 1 - y, x), as Limine's protocol says; the upright width and height swap at 90 and 270.
+- **Colours:** `screenColour` cuts each 8-bit channel to its size and places it at its shift: `0x123456` for red, green, blue on the PC's usual layout.
+- **Writing only:** `screenFill` (cut to the screen) and `screenDrawGlyph` (a glyph not wholly on the screen is not drawn) write each pixel once, foreground or background, and read nothing. A pixel at a time; Linux packs pre-coloured pixel pairs into words, worth it only if measuring says so.
+
+## UTF-8
+
+`src/lib/utf8.h`, `utf8Decode` a byte at a time, as the WHATWG Encoding standard's decoder: each bad byte is one U+FFFD. The second byte's range rules out overlong forms (`C0`, `C1`, `E0 80-9F`, `F0 80-8F`), the surrogates (`ED A0-BF`) and characters past U+10FFFF (`F4 90` on); a byte that breaks a sequence gives U+FFFD and is then read afresh, so `E2 82 41` is U+FFFD, `A`.
 
 ## Fonts
 
@@ -48,3 +78,7 @@ Our own drawing, 8×16, ASCII and U+FFFD so far:
 
 - `tools/test_font_build.py`: parsing, each refusal (width, characters, a short glyph, order, duplicates, surrogates, missing ASCII or U+FFFD, the header), the ranges, the generated C, the preview's pixels and PNG, the command; and that every font in `src/` builds.
 - `tests/font_test.c`: the lookup on a small hand-made font (in a run, below, between and past the runs); `font8x16` holds every printable ASCII character, only the space blank, and no two glyphs alike.
+- **A fake screen** (`tests/screen_helpers.h`): pixels in RAM, rows padded past the picture, everything first filled with a marker, so a test sees each pixel written and any write outside the picture; both colour orders.
+- `tests/screen_test.c`: colours by the masks (both orders, 5-6-5), a glyph's every pixel and nothing beside it, glyphs and fills at and past each edge, each rotation by Limine's formula, a glyph upright on a turned panel.
+- `tests/console_test.c`: the grid's size and centring, the first fill, nothing drawn before a flush, wrapping, scrolling (cells turned blank drawn too), unchanged cells left alone (a planted mark survives a flush), a grid cut to the room given, too small a screen, UTF-8 and controls, tabs, colours, a turned panel.
+- `tests/utf8_test.c`: each length and its edges, a character split across calls, each kind of bad byte as one U+FFFD, a sequence cut short keeping the next character.
