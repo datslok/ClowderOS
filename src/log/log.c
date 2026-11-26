@@ -120,3 +120,16 @@ void logWrite(int level, const char *format, ...) {
     logWriteListTo(&kernelLog, level, format, arguments);
     va_end(arguments);
 }
+
+void logWriteRaw(struct Log *log, const char *text, size_t length) {
+    for (struct LogConsole *console = log->consoles; console != nullptr; console = console->next) {
+        put(console, text, length);
+    }
+}
+
+void logPanicMode(struct Log *log) {
+    if (log->consoleLevel != 0) {
+        log->consoleLevel = LOG_CONSOLE_LEVEL_EVERYTHING;
+    }
+    log->flushing = false;
+}

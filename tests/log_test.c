@@ -2,26 +2,13 @@
 
 #define LOG_PREFIX "test: "
 #include "log/log.h"
+#include "log_helpers.h"
 #include "test.h"
 
 // Linux's levels and console levels (include/linux/kern_levels.h, include/linux/printk.h).
 
 static char storage[512];
 static struct Log log;
-
-// A console collecting what it is sent.
-struct Screen {
-    char text[4096];
-    size_t length;
-};
-
-static void screenWrite(void *context, const char *text, size_t length) {
-    struct Screen *screen = context;
-    for (size_t i = 0; i < length && screen->length + 1 < sizeof(screen->text); i++) {
-        screen->text[screen->length++] = text[i];
-    }
-    screen->text[screen->length] = '\0';
-}
 
 static struct Screen screen;
 static struct LogConsole console;
@@ -220,4 +207,48 @@ TEST(theMacrosWriteToTheKernelLogWithTheFilesPrefix) {
     logDebug("hidden");
     logRemoveConsole(&kernelLog, &kernelConsole);
     CHECK_EQUAL(kernelScreen.text, "[    0.000000] test: up 1\n[    0.000000] test: down\n");
+}
+
+// Raw text goes straight to every console, unformatted and not kept: the panic's last resort when the log may be
+// what broke.
+TEST(rawTextGoesStraightToEveryConsoleAndIsNotKept) {
+    startLog();
+    struct Screen second = {0};
+    struct LogConsole secondConsole = {.write = screenWrite, .context = &second};
+    logAddConsole(&log, &secondConsole);
+    logWriteRaw(&log, "100%s\n", 6);
+    CHECK_EQUAL(screen.text, "100%s\n");
+    CHECK_EQUAL(second.text, "100%s\n");
+    struct Screen later = {0};
+    struct LogConsole laterConsole = {.write = screenWrite, .context = &later};
+    logAddConsole(&log, &laterConsole);
+    CHECK_EQUAL(later.text, "");
+}
+
+// As Linux's console_verbose: from a panic on, every line prints, whatever the console level was.
+TEST(afterPanicModeEveryLinePrints) {
+    startLog();
+    log.consoleLevel = LOG_CONSOLE_LEVEL_QUIET;
+    logPanicMode(&log);
+    logWriteTo(&log, LOG_DEBUG, "late");
+    CHECK_EQUAL(screen.text, "[    0.000000] late\n");
+}
+
+// Linux's console_verbose leaves a silent console level, 0, silent.
+TEST(panicModeLeavesASilentLogSilent) {
+    startLog();
+    log.consoleLevel = 0;
+    logPanicMode(&log);
+    logWriteTo(&log, LOG_EMERG, "unseen");
+    CHECK_EQUAL(screen.text, "");
+}
+
+// As Linux's console_flush_on_panic: a panic in the middle of a console's line still prints, rather than leaving
+// its lines for a flush that never comes back.
+TEST(panicModePrintsEvenInTheMiddleOfALine) {
+    startLog();
+    log.flushing = true;
+    logPanicMode(&log);
+    logWriteTo(&log, LOG_EMERG, "seen");
+    CHECK_EQUAL(screen.text, "[    0.000000] seen\n");
 }

@@ -89,7 +89,8 @@ def budget_of(path):
         return README_KILOBYTES
     if re.fullmatch(r"docs/(architecture|research)/[^/]+\.md", path):
         return REFERENCE_FILE_KILOBYTES
-    if path == "docs/BUILDLOG.md":
+    # The build log and its parts (docs/buildlog/), each at most a part's size.
+    if path == "docs/BUILDLOG.md" or re.fullmatch(r"docs/buildlog/[^/]+\.md", path):
         return LOG_PART_KILOBYTES
     return None
 
@@ -197,16 +198,25 @@ def check_status(root):
 MAKE_COMMAND = re.compile(r"(?:^|[\s;&|(])make(?=[\s;&|)>]|$)((?:[ \t]+[^\s;&|()>]+)*)")
 
 
-# The makefile's targets: the names on its rule lines and its .PHONY line. Targets named by a variable ($(KERNEL)) or
-# a pattern (%) are left out: a doc names the phony ones.
+# The makefile's targets: the names on its rule lines and its .PHONY line. On .PHONY, a variable set once to plain
+# words (BOOT_TESTS := ...) stands for its words, as targets made in a loop are listed so. Other targets named by a
+# variable ($(KERNEL)) or a pattern (%) are left out: a doc names the phony ones.
 def makefile_targets(makefile):
+    lines = makefile.read_text(encoding="utf-8").split("\n")
+    lists = dict(re.fullmatch(r"([A-Z_]+) := ([^$]*)", line).groups() for line in lines
+                 if re.fullmatch(r"[A-Z_]+ := [^$]*", line))
     names = []
-    for line in makefile.read_text(encoding="utf-8").split("\n"):
+    for line in lines:
         # A rule line, not a recipe (a tab), a comment, an assignment (:=) or an -include.
         rule = re.match(r"([^\s:=#-][^:=]*)::?(?!=)(.*)", line)
         if rule is None:
             continue
-        names.extend(rule.group(2).split() if rule.group(1).strip() == ".PHONY" else rule.group(1).split())
+        if rule.group(1).strip() != ".PHONY":
+            names.extend(rule.group(1).split())
+            continue
+        for name in rule.group(2).split():
+            listed = re.fullmatch(r"\$\(([A-Z_]+)\)", name)
+            names.extend(lists.get(listed.group(1), "").split() if listed else [name])
     return {name for name in names if "$" not in name and "%" not in name}
 
 

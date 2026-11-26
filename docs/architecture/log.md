@@ -1,8 +1,8 @@
 # The log
 
-Covers: `src/log/`
+Covers: `src/log/`, `src/arch/frames.c`, `src/arch/frames.h`, `src/arch/cpu.h`
 
-How the kernel tells what it does: lines with Linux's levels, kept in a ring, printed on the serial console; the panic and the screen console come with the rest of phase 1. Why it is built so, with sources: `docs/research/LOGGING.md`.
+How the kernel tells what it does: lines with Linux's levels, kept in a ring, printed on the serial console, and the panic; the screen console comes next in phase 1. Why it is built so, with sources: `docs/research/LOGGING.md`.
 
 ## Writing a line
 
@@ -66,3 +66,37 @@ A `struct LogConsole` is a write function and its context (`.write = serialConso
 - **State:** a `struct SerialPort` per port, its base and whether it works; COM1's is `kernelMain`'s. No lock yet: one core.
 
 Tests: `tests/log_test.c`, `tests/log_buffer_test.c`, and `tests/serial_test.c` against the fake 16550 (`docs/architecture/tests.md`).
+
+## The panic
+
+`panic(format, ...)` (`src/log/panic.h`) stops the kernel, saying why and how it got there, in the order of Linux's `vpanic()`:
+
+1. Interrupts off.
+2. The log in panic mode (`logPanicMode`), as Linux's `console_verbose` and `console_flush_on_panic`: every line prints from here, unless the console level is 0, and even if a console was cut off mid-line.
+3. Every line an emergency, kept in the ring too, so the screen console replays it:
+
+```
+[    0.000000] Kernel panic - not syncing: test-panic on the command line
+[    0.000000]       /\_/\
+[    0.000000]      ( o.o )
+[    0.000000]       > ^ <  __________
+[    0.000000]      /     \|[ kernel ]|  *nudge*
+[    0.000000]   ==(__|__)==============.
+[    0.000000]                          |   [ kernel ]
+[    0.000000]                          |         \
+[    0.000000]                          |       *crash*
+[    0.000000] Call trace:
+[    0.000000]  #0 ffffffff800009d3
+[    0.000000]  #1 ffffffff80000933
+[    0.000000] ---[ end Kernel panic - not syncing: test-panic on the command line ]---
+```
+
+4. Under the boot tests' `test-exit`, QEMU ends with `0x30`; then the core halts for good.
+
+- **The cat** (the user's idea) pushes the kernel off a table, plain ASCII for any serial terminal; a pixel-art one comes with the screen console.
+- **The call trace** is the return addresses, nearest first, at most `PANIC_FRAMES_MAX` (32), raw. To name them: `addr2line -f -e build/whisker.elf <address - 1>` (MSYS2's), the `- 1` landing inside the call. Names in the kernel itself come before the first boot on the real PC (`ROADMAP.md`).
+- **The walk** (`src/arch/frames.h`) follows the frame pointers the kernel keeps (`-fno-omit-frame-pointer -mno-omit-leaf-frame-pointer`; Clang keeps them on this target anyway, the flags make it a promise). It reads a frame only when both its words lie between the panic's own frame and `kernelMain`'s, and stops at a misaligned frame, a return address outside the kernel's code (`kernelCodeStart`, `kernelCodeEnd`, the linker script's), a caller's frame not above its callee's, or 32 frames. So a broken stack ends the trace instead of faulting, and the loader's frames, past `kernelMain`'s, are never read: Limine promises nothing about `rbp` at entry.
+- **A panic in the panic** (a console that panics, the log broken) writes `Kernel panic in the panic: <format>` unformatted, in one write straight to the consoles (`logWriteRaw`), as FreeBSD prints a nested panic's message raw; a third just stops. The message is formatted into a static buffer, as Linux's, since the stack may be nearly full.
+- **`panicSetup`** gives it the code's bounds, the stack's top and the QEMU switch; `kernelMain` calls it first, then again once the command line is read. A hand-over the kernel cannot run on is a panic.
+
+Tests: `tests/panic_test.c` (the report), `tests/frames_test.c` (the walk on made-up stacks), and the boot tests `boot-panic-test` and `boot-nested-panic-test` (`docs/architecture/boot.md`).

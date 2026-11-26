@@ -25,6 +25,8 @@ enum LogLevel {
 static constexpr int LOG_CONSOLE_LEVEL_DEFAULT = 7;
 static constexpr int LOG_CONSOLE_LEVEL_QUIET = 4;
 static constexpr int LOG_CONSOLE_LEVEL_DEBUG = 10;
+// Above every level: Linux's CONSOLE_LOGLEVEL_MOTORMOUTH, which a panic sets.
+static constexpr int LOG_CONSOLE_LEVEL_EVERYTHING = 15;
 
 // The kernel log's ring: Linux's default is 128 KiB, FreeBSD's 96, Haiku's 64; 64 KiB holds a boot of ~1000 lines.
 static constexpr size_t LOG_BUFFER_SIZE = 64 * 1024;
@@ -59,6 +61,13 @@ void logRemoveConsole(struct Log *log, struct LogConsole *console);
 [[gnu::format(printf, 3, 0)]] void logWriteListTo(struct Log *log, int level, const char *format, va_list arguments);
 [[gnu::format(printf, 3, 4)]] void logWriteTo(struct Log *log, int level, const char *format, ...);
 [[gnu::format(printf, 2, 3)]] void logWrite(int level, const char *format, ...);
+
+// Text straight to every console: not formatted, not kept. For when the log itself may be what broke.
+void logWriteRaw(struct Log *log, const char *text, size_t length);
+
+// From a panic on, as Linux's console_verbose and console_flush_on_panic: every line prints (unless the console level
+// is 0, silent), even if a console was cut off mid-line.
+void logPanicMode(struct Log *log);
 
 #ifndef LOG_PREFIX
 #define LOG_PREFIX ""

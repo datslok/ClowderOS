@@ -1,6 +1,6 @@
 # The boot hand-over and the boot test
 
-Covers: `src/boot/`, `src/arch/io.h`, `src/lib/command_line.c`, `src/lib/command_line.h`, `src/lib/errno.h`, `src/arch/page.h`
+Covers: `src/boot/`, `src/arch/io.h`, `src/arch/qemu.h`, `src/lib/command_line.c`, `src/lib/command_line.h`, `src/lib/errno.h`, `src/arch/page.h`
 
 What the kernel gets from Limine, and the switch that lets a boot in QEMU end with a pass code. What is checked in the hand-over, and why: `docs/research/BOOT.md`.
 
@@ -66,9 +66,18 @@ One pass: in a sorted map an entry overlaps an earlier one exactly when it start
 
 The kernel's settings come to the command line in phase 1, each in one named place (CLAUDE.md rule 9); `test-exit` is the first, `TEST_EXIT_SETTING` in `src/init/main.c`.
 
-## The boot test's switch
+## The boot tests
 
-With `test-exit` on the command line, `kernelMain` writes the pass code `0x10` to port `0x501`, QEMU's `isa-debug-exit`, which ends QEMU with status `0x21`, once the serial console started (`docs/architecture/log.md`) and the hand-over passed its checks and kept its screen (QEMU always has both, hidden or not, so a lost one there is a check refusing a good one); the boot test also needs the log's `[    0.000000] boot: serial console on COM1 at 115200 baud` and `boot: memory map:` lines in the serial log (`--expect`, the Makefile's `BOOT_TEST_EXPECT`), so the log's prefix and console are checked on QEMU's own port; the runner reports `passed` (`docs/architecture/qemu-runner.md`). Without it, nothing is written: on a real PC, port `0x501` may belong to another device. Only `build/boot-test/`'s `limine.conf` has the switch (`docs/architecture/external.md`).
+Each boot test in the Makefile's `BOOT_TESTS` has its own folder, `build/<name>/`, whose `limine.conf` adds switches to the kernel's command line, and passes when the kernel ends as wanted and the runner finds the given lines in the serial log (`--want`, `--expect`, `docs/architecture/qemu-runner.md`):
+
+| Test | Command line | Passes when |
+|---|---|---|
+| `boot-test` | `test-exit` | The pass code, and the log's `[    0.000000] boot: serial console on COM1 at 115200 baud` and `boot: memory map:` lines |
+| `boot-panic-test` | `test-exit test-panic` | A panic, with Linux's first and last lines, the cat, and a call trace two of the kernel's frames deep |
+| `boot-nested-panic-test` | `test-exit test-panic-in-panic` | A panic, with the nested panic's raw line: a console that panics while the panic prints on it |
+
+- **`test-exit`:** `kernelMain` ends QEMU through its `isa-debug-exit` (`src/arch/qemu.h`): the pass code `0x10`, which QEMU turns into its exit status `0x21`, once the serial console started (`docs/architecture/log.md`) and the hand-over passed its checks and kept its screen (QEMU always has both, so a lost one there is a check refusing a good one); a panic, `0x30`. Without it, nothing is written: on a real PC, port `0x501` may belong to another device. Only the boot tests' folders have it (`docs/architecture/external.md`).
+- **`test-panic`** panics from a function of its own, kept out of line, so the call trace must show two frames; **`test-panic-in-panic`** first adds a console that panics on any panic line.
 
 Port I/O is `portWriteByte` and `portReadByte` in `src/arch/io.h`: x86's `outb` and `inb`, inline. The unit tests swap in `tests/fake/arch/io.h` (`docs/architecture/tests.md`).
 

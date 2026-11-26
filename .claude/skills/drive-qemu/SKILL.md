@@ -7,7 +7,7 @@ description: Use before booting the kernel in QEMU for any reason (a check, a sc
 
 How the runner works: `docs/architecture/qemu-runner.md`. CLAUDE.md rule 2 in short: hidden, a serial log, seconds long, closed in the same step.
 
-1. **Build first:** `make boot` (the normal boot folder, `build/boot/`) or `make boot-test` (builds and runs the boot test). From PowerShell, with the MSYS2 prefix in CLAUDE.md.
+1. **Build first:** `make boot` (the normal boot folder, `build/boot/`) or `make boot-tests` (builds and runs every boot test; one by its name, such as `make boot-panic-test`). From PowerShell, with the MSYS2 prefix in CLAUDE.md.
 2. **Run through the runner, never QEMU by hand:** `python -I tools/qemu_run.py <name> [--boot <folder>] [--timeout <seconds>] [--screendump]`. The name says what the run is for (`hello-check`); lowercase, digits, dashes. Keep the time limit at seconds; never above a minute unless the user asks.
 3. **Read the outcome line:** `passed` (exit 0); `timed out` (2): normal for a kernel that only halts, a hang otherwise; `failed`, `kernel code`, `QEMU failed` or `QEMU closed` (1).
 4. **Read the serial log** `build/<name>.log`. Limine and the firmware write escape codes; strip them: `cat -v build/<name>.log | sed 's/\^\[\[[0-9;?]*[A-Za-z]//g' | tr '\r' '\n'`. A Limine `PANIC` names what it could not do.

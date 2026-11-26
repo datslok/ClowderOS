@@ -17,9 +17,11 @@ WARNINGS := -Wall -Wextra -Werror
 # that checks Limine put it there (both builds, so the tests check it too).
 KERNEL_VIRTUAL_BASE := 0xffffffff80000000
 
+# Frame pointers kept, leaf functions' too, so a panic can walk its call stack (src/arch/frames.h); about 3% more code,
+# by Linux's measure (docs/research/LOGGING.md).
 KERNEL_CFLAGS := -target x86_64-unknown-none-elf -std=c23 $(WARNINGS) -O2 -g \
     -ffreestanding -nostdlibinc -fno-stack-protector -fno-stack-check -fno-PIC -fno-builtin \
-    -ffunction-sections -fdata-sections \
+    -ffunction-sections -fdata-sections -fno-omit-frame-pointer -mno-omit-leaf-frame-pointer \
     -mno-red-zone -mcmodel=kernel -mno-80387 -mno-mmx -mno-sse -mno-sse2 \
     -Isrc -isystem external/limine-protocol/include -DKERNEL_VIRTUAL_BASE=$(KERNEL_VIRTUAL_BASE) -MMD -MP
 KERNEL_LDFLAGS := -m elf_x86_64 -nostdlib -static -z max-page-size=0x1000 --gc-sections \
@@ -32,9 +34,10 @@ TEST_LDFLAGS := -fuse-ld=lld
 
 KERNEL_SOURCES := $(call findFiles,src,*.c)
 KERNEL_OBJECTS := $(KERNEL_SOURCES:%.c=$(BUILD)/kernel/%.o)
-# The tests build the kernel's lib/, boot/ and log/ too: they need no hardware, or reach it through the fake ports
-# (tests/fake), so their functions are tested on Windows. Not boot/limine.c: it holds the requests a real Limine answers.
-TEST_SOURCES := $(call findFiles,tests,*.c) $(call findFiles,src/lib,*.c) $(call findFiles,src/log,*.c) \
+# The tests build the kernel's lib/, arch/, boot/ and log/ too: their C needs no hardware, or reaches it through the
+# fake ports (tests/fake), so it is tested on Windows. Not boot/limine.c: it holds the requests a real Limine answers.
+TEST_SOURCES := $(call findFiles,tests,*.c) $(call findFiles,src/lib,*.c) $(call findFiles,src/arch,*.c) \
+    $(call findFiles,src/log,*.c) \
     $(filter-out src/boot/limine.c,$(call findFiles,src/boot,*.c))
 TEST_OBJECTS := $(TEST_SOURCES:%.c=$(BUILD)/tests/%.o)
 
@@ -42,13 +45,26 @@ KERNEL := $(BUILD)/whisker.elf
 # The boot folder: what a UEFI disk holds, Limine at the path firmware looks for (docs/architecture/external.md).
 BOOT_FOLDER := $(BUILD)/boot
 BOOT_FILES := $(BOOT_FOLDER)/EFI/BOOT/BOOTX64.EFI $(BOOT_FOLDER)/limine.conf $(BOOT_FOLDER)/whisker.elf
-# The boot test's folder: the same, with the test-exit switch on the kernel's command line (docs/architecture/boot.md).
-BOOT_TEST_FOLDER := $(BUILD)/boot-test
-BOOT_TEST_FILES := $(BOOT_FILES:$(BOOT_FOLDER)/%=$(BOOT_TEST_FOLDER)/%)
+# The boot tests, each booting the kernel in a hidden QEMU for seconds (docs/architecture/boot.md). Each has its own
+# folder, build/<name>/: the boot folder with switches added to the kernel's command line, and passes when the kernel
+# ends as wanted and these lines are in its serial log, so the log and the panic are checked on QEMU's own hardware.
+BOOT_TESTS := boot-test boot-panic-test boot-nested-panic-test
+boot-test_COMMAND_LINE := test-exit
+boot-test_RUN := --expect "[    0.000000] boot: serial console on COM1 at 115200 baud" --expect "] boot: memory map: "
+# A panic on purpose, two calls deep, so the call stack shows two of the kernel's frames.
+boot-panic-test_COMMAND_LINE := test-exit test-panic
+boot-panic-test_RUN := --want panicked --expect "] Kernel panic - not syncing: test-panic on the command line" \
+    --expect "( o.o )" --expect "] Call trace:" --expect "]  \#0 ffffffff8" --expect "]  \#1 ffffffff8" \
+    --expect "] ---[ end Kernel panic - not syncing: test-panic on the command line ]---"
+# A console that panics while the panic prints on it: the nested panic's one raw line.
+boot-nested-panic-test_COMMAND_LINE := test-exit test-panic-in-panic
+boot-nested-panic-test_RUN := --want panicked --expect "Kernel panic in the panic: a console panicked"
+bootTestFiles = $(BOOT_FILES:$(BOOT_FOLDER)/%=$(BUILD)/$(1)/%)
+ALL_BOOT_TEST_FILES := $(foreach test,$(BOOT_TESTS),$(call bootTestFiles,$(test)))
 TESTS := $(BUILD)/tests.exe
 COMPILE_COMMANDS := compile_commands.json
 
-.PHONY: all kernel boot boot-test tests test clean
+.PHONY: all kernel boot boot-tests $(BOOT_TESTS) tests test clean
 
 all: kernel boot tests $(COMPILE_COMMANDS)
 
@@ -56,12 +72,24 @@ kernel: $(KERNEL)
 
 boot: $(BOOT_FILES)
 
-# Boots the kernel in a hidden QEMU, which passes when the kernel writes its pass code and these lines are in its serial
-# log, so the log's prefix and its console are checked on QEMU's own serial port (seconds).
-BOOT_TEST_EXPECT := --expect "[    0.000000] boot: serial console on COM1 at 115200 baud" \
-    --expect "] boot: memory map: "
-boot-test: $(BOOT_TEST_FILES)
-	python -I tools/qemu_run.py boot-test --boot $(BOOT_TEST_FOLDER) $(BOOT_TEST_EXPECT)
+# Every boot test, one after another.
+boot-tests: $(ALL_BOOT_TEST_FILES)
+	$(foreach test,$(BOOT_TESTS),python -I tools/qemu_run.py $(test) --boot $(BUILD)/$(test) $($(test)_RUN) &&) true
+
+# Each boot test's folder and its target. The entry is limine.conf's last block, so a line added at the end belongs
+# to it; the Makefile is a prerequisite, as the command line lives here.
+define bootTest
+$(BUILD)/$(1)/EFI/BOOT/BOOTX64.EFI $(BUILD)/$(1)/whisker.elf: $(BUILD)/$(1)/%: $(BOOT_FOLDER)/%
+	$$(copyFile)
+
+$(BUILD)/$(1)/limine.conf: src/boot/limine.conf Makefile
+	@mkdir -p $$(dir $$@)
+	{ cat $$<; echo '    cmdline: $$($(1)_COMMAND_LINE)'; } > $$@
+
+$(1): $(call bootTestFiles,$(1))
+	python -I tools/qemu_run.py $(1) --boot $(BUILD)/$(1) $$($(1)_RUN)
+endef
+$(foreach test,$(BOOT_TESTS),$(eval $(call bootTest,$(test))))
 
 tests: $(TESTS)
 
@@ -69,12 +97,12 @@ tests: $(TESTS)
 TOOL_TESTS := $(foreach file,$(call findFiles,tools,*.py),$(if $(filter test_%,$(notdir $(file))),$(file)))
 
 # make test TEST_ARGUMENTS="--times page": arguments for tests.exe (a name filter, --times).
-test: $(TESTS) $(BOOT_TEST_FILES)
+test: $(TESTS) $(ALL_BOOT_TEST_FILES)
 	$(TESTS) $(TEST_ARGUMENTS)
 	python -I tools/format_check.py
 	python -I tools/docs_check.py
 	$(foreach script,$(TOOL_TESTS),python -I $(script) &&) true
-	$(MAKE) --no-print-directory boot-test
+	$(MAKE) --no-print-directory boot-tests
 
 clean:
 	rm -rf $(BUILD) $(COMPILE_COMMANDS)
@@ -90,14 +118,6 @@ $(BOOT_FOLDER)/limine.conf: src/boot/limine.conf
 
 $(BOOT_FOLDER)/whisker.elf: $(KERNEL)
 	$(copyFile)
-
-$(BOOT_TEST_FOLDER)/EFI/BOOT/BOOTX64.EFI $(BOOT_TEST_FOLDER)/whisker.elf: $(BOOT_TEST_FOLDER)/%: $(BOOT_FOLDER)/%
-	$(copyFile)
-
-# The entry is the file's last block, so a line added at the end belongs to it.
-$(BOOT_TEST_FOLDER)/limine.conf: src/boot/limine.conf
-	@mkdir -p $(dir $@)
-	{ cat $<; echo '    cmdline: test-exit'; } > $@
 
 $(BUILD)/kernel/%.o: %.c
 	@mkdir -p $(dir $@)

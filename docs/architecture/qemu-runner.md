@@ -7,9 +7,10 @@ One script boots the kernel in QEMU the way CLAUDE.md rule 2 asks: hidden, named
 | Command | Does |
 |---|---|
 | `python -I tools/qemu_run.py <name>` | Boots `build/boot/` (`make boot` first) as QEMU named `claude-<name>`; the serial log in `build/<name>.log` |
-| `... --boot <folder>` | Boots another boot folder: `build/boot-test/` for the boot test |
+| `... --boot <folder>` | Boots another boot folder: `build/<name>/` for a boot test |
 | `... --timeout <seconds>` | The time limit, 10 s by default (`TIMEOUT_S`) |
 | `... --screendump` | At the time limit, the screen in `build/<name>.png` |
+| `... --want panicked` | A pass needs the kernel to panic instead (a boot test that panics on purpose); `passed` by default |
 | `... --expect <text>` | A pass needs the text in the serial log too; repeatable, each missing one printed |
 | `python -I tools/test_qemu_run.py` | Its tests, also run by `make test`; no real QEMU starts |
 
@@ -22,6 +23,8 @@ A name is lowercase letters, digits and dashes, since it goes into QEMU's argume
 | The kernel writes `0x10` to `isa-debug-exit` | `passed` | 0 |
 | The same, but an `--expect` text is not in the serial log | `serial text missing` | 1 |
 | The kernel writes `0x20` | `failed` | 1 |
+| The kernel panics: `0x30` (`src/arch/qemu.h`) | `panicked`; `passed` with `--want panicked` and every `--expect` found | 1, or 0 when wanted |
+| The kernel passes when a panic was wanted | `passed, not panicked` | 1 |
 | The kernel writes another value `v` | `kernel code v` | 1 |
 | The time limit | `timed out` (the screen saved first when asked) | 2 |
 | QEMU's own error (status 1, or any even status) | `QEMU failed` | 1 |
