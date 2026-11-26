@@ -20,11 +20,13 @@ Every doc, one line each.
 | `docs/architecture/hooks.md` | The Claude Code hooks: what each checks, how it is registered and tested |
 | `docs/architecture/text-format.md` | The kernel's own printf in `src/lib/`: conversions, flags, widths, lengths, bounds |
 | `docs/architecture/log.md` | The log in `src/log/`: writing a line, Linux's levels, the ring, consoles, the serial port, the panic and its call stack; later the screen |
+| `docs/architecture/console.md` | The screen console in `src/log/`: fonts drawn as text, the script turning them into C, the glyph lookup, `font8x16` |
 | `docs/architecture/tests.md` | The unit test framework: checks, how values print, registration, `REQUIRE`'s stop; the progress bar and the visible run |
 | `docs/research/OS_PLAN.md` | How the OS is designed and why: boot, toolchain and testing, memory, the scheduler, speaking Linux, files, drivers, the phase plan |
 | `docs/research/NVIDIA.md` | The GPU path: NVIDIA's open module behind our glue, its user-space driver unchanged, NVK as the fallback |
 | `docs/research/BOOT.md` | What to check in Limine's hand-over, from its protocol and how Linux, FreeBSD, Managarm, Asterinas and Haiku do it |
 | `docs/research/LOGGING.md` | Serial logging and panics: levels, the log buffer, the serial port, call stacks and symbols, from Linux, FreeBSD, Haiku, Managarm and Asterinas |
+| `docs/research/CONSOLE.md` | The framebuffer console: the cell grid, never reading the screen, write-combining, fonts and their sizes, the panic screen, from Linux, the BSDs, Haiku, Managarm, Asterinas and Flanterm |
 | `docs/research/STEAM.md` | What Steam, Proton and Overwatch's anti-cheat need from the kernel |
 | `.claude/rules/docs.md` | The docs rules: a home for each kind of fact, the writing style, size budgets |
 | `.claude/rules/code-style.md` | Code style: 1TBS, names, C23, errors, modular folders |

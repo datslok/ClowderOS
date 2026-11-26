@@ -19,7 +19,7 @@ All from MSYS2's UCRT64 packages, installed with `pacman -S`; MSYS2 is not on th
 
 | Target | Output | From |
 |---|---|---|
-| `make kernel` | `build/whisker.elf`, the kernel Whisker | Every `.c` under `src/` |
+| `make kernel` | `build/whisker.elf`, the kernel Whisker | Every `.c` under `src/`, and the C that `tools/font_build.py` makes from each `src/**/*.font` in `build/generated/` (`docs/architecture/console.md`) |
 | `make boot` | `build/boot/`, the UEFI boot folder: Limine, its settings and the kernel (`docs/architecture/external.md`) | |
 | `make tests` | `build/tests.exe` | Every `.c` under `tests/`, with the kernel's folders that run on Windows and the fake ports first on the include path (which and why: `docs/architecture/tests.md`) |
 | `make` | All three, and `compile_commands.json` | |

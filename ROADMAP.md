@@ -58,7 +58,12 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
   - [x] 2. The serial port: COM1 at 115200, checked by loopback, bounded waits, `\r` before `\n` (`log-serial`)
   - [x] 3. Linux's eight levels, the 64 KiB log buffer, the `[time] boot:` prefix; boot stops print their reason (`log-levels`)
   - [x] 4. The panic: message, ASCII cat, frame-pointer call stack, a guard; a boot test that panics on purpose (`log-panic`)
-- [ ] A framebuffer console with our own bitmap font; the panic screen: a pixel-art cat pushing the kernel off a table
+- [ ] A framebuffer console in our own bitmap font; the panic screen: a pixel-art cat pushing the kernel off a table ([plan](docs/research/CONSOLE.md))
+  - [x] 1. The font as readable text, a tested script making it C; 8×16 ASCII; glyphs looked up by code point (`console-font`)
+  - [ ] 2. The cell grid, glyphs drawn in the screen's colours, UTF-8, scrolling, rotation; tested on Windows (`console-draw`)
+  - [ ] 3. The screen as a log console, colours by level; a boot test checking its screendump's hash (`console-boot`)
+  - [ ] 4. The 16×32 font, the size picked by Linux's rule; Latin-1, box drawing, blocks (`console-font-large`)
+  - [ ] 5. The panic screen: the pixel-art cat, the reason, the newest log lines (`console-panic`)
 - [ ] Kernel settings in one named place each, set from the kernel's command line
 - [ ] Function names for call stacks, in a table linked into the kernel, for the real PC
 - [ ] A USB stick image; BitLocker's recovery key checked before Secure Boot goes off
