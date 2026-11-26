@@ -13,6 +13,7 @@
 #include "mm/kernel_image.h"
 #include "mm/layout.h"
 #include "mm/page_array.h"
+#include "mm/tlb.h"
 #include "random/kernel_random.h"
 
 static constexpr uint64_t BYTES_PER_KIB = 1024;
@@ -369,6 +370,72 @@ static void startVmallocArea(struct KernelMemory *memory) {
             (unsigned long long)((VMALLOC_SIZE - area->freeBytes) / BYTES_PER_KIB));
 }
 
+// Table pages from the buddy once it is up, zeroed, reached through the direct map.
+static int allocateTablePage(void *context, uint64_t *physical) {
+    return buddyAllocate(context, 0, BUDDY_ZERO, physical);
+}
+
+static void flushPage(void *context, uint64_t virtual) {
+    (void)context;
+    cpuInvalidatePage(virtual);
+}
+
+static void flushAll(void *context) {
+    (void)context;
+    cpuFlushAllTlb(cpuReadCr4());
+}
+
+static const struct TlbOps kernelTlb = {.flushPage = flushPage, .flushAll = flushAll};
+
+// One page of a range points first at a page holding before, which a read puts in the TLB; then, remapped, at one
+// holding after, flushed over size bytes: a read must see after, as the TLB keeps the old entry until flushed (QEMU's
+// too). Panics otherwise.
+static void checkRemapSeen(struct KernelMemory *memory, uint64_t virtual, uint64_t size, uint64_t before,
+                           uint64_t after) {
+    const uint64_t flags = PAGE_WRITE | PAGE_GLOBAL | PAGE_NO_EXECUTE;
+    volatile uint64_t *word = (volatile uint64_t *)virtual;
+    if (pageTableMap(&memory->tables, memory->pageTable, virtual, before, PAGE_SIZE, flags, PAGE_SIZE) != 0 ||
+        *word != before) {
+        panic("the TLB check's page not mapped at %llx", (unsigned long long)virtual);
+    }
+    if (pageTableUnmap(&memory->tables, memory->pageTable, virtual, PAGE_SIZE) != 0 ||
+        pageTableMap(&memory->tables, memory->pageTable, virtual, after, PAGE_SIZE, flags, PAGE_SIZE) != 0) {
+        panic("the TLB check's page not remapped at %llx", (unsigned long long)virtual);
+    }
+    tlbFlushKernelRange(&kernelTlb, virtual, size);
+    if (*word != after) {
+        uint64_t pages = size / PAGE_SIZE;
+        panic("the TLB kept a page's old entry after a flush of %llu page%s", (unsigned long long)pages,
+              pages == 1 ? "" : "s");
+    }
+    pageTableUnmap(&memory->tables, memory->pageTable, virtual, PAGE_SIZE);
+    tlbFlushKernelRange(&kernelTlb, virtual, PAGE_SIZE);
+}
+
+// Both flushes checked: a page by itself, and a range past the ceiling flushed whole. Two pages from the buddy, each
+// holding its own physical address.
+static void checkTlbFlush(struct KernelMemory *memory) {
+    uint64_t pages[2] = {};
+    for (unsigned index = 0; index < 2; index++) {
+        if (buddyAllocate(&memory->buddy, 0, 0, &pages[index]) != 0) {
+            panic("no page for the TLB check");
+        }
+        *(volatile uint64_t *)(DIRECT_MAP_START + pages[index]) = pages[index];
+    }
+    const uint64_t wholeFlush = (TLB_SINGLE_PAGE_FLUSH_CEILING + 1) * PAGE_SIZE;
+    uint64_t virtual = 0;
+    if (vmallocAreaReserve(&memory->vmallocArea, wholeFlush, PAGE_SIZE, 0, &virtual) != 0) {
+        panic("no range for the TLB check");
+    }
+    checkRemapSeen(memory, virtual, PAGE_SIZE, pages[0], pages[1]);
+    checkRemapSeen(memory, virtual, wholeFlush, pages[1], pages[0]);
+    vmallocAreaRelease(&memory->vmallocArea, virtual);
+    buddyFree(&memory->buddy, pages[0], 0);
+    buddyFree(&memory->buddy, pages[1], 0);
+    logInfo("TLB: flushed a page at a time up to %llu pages, whole above; both checked",
+            (unsigned long long)TLB_SINGLE_PAGE_FLUSH_CEILING);
+}
+
 void memoryStartPages(const struct BootInfo *info, struct KernelMemory *memory) {
     struct PageTableMemory tables = earlyPageTableMemory(&earlyTables);
     const struct PageArrayMemory arrayMemory = {.allocate = allocateArrayPage, .context = &earlyMemory};
@@ -394,8 +461,11 @@ void memoryStartPages(const struct BootInfo *info, struct KernelMemory *memory) 
             (unsigned long long)(buddyFreePages(&memory->buddy) * PAGE_SIZE / BYTES_PER_MIB),
             (unsigned long long)(buddyFreeLowPages(&memory->buddy) * PAGE_SIZE / BYTES_PER_MIB),
             (unsigned long long)buddyCachedPages(&memory->buddy));
+    memory->tables =
+        (struct PageTableMemory){.allocate = allocateTablePage, .reach = reachPhysical, .context = &memory->buddy};
     startKmalloc(memory);
     startVmallocArea(memory);
+    checkTlbFlush(memory);
 }
 
 void memoryLogSwitch(const struct KernelMemory *memory) {

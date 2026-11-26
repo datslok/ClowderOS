@@ -100,7 +100,9 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
   - [x] 5. Linux's min_partial of empty slabs kept a cache; the buddy, out of pages, asks reclaimers: the slab's drain (`slab-reclaim`)
   - [x] 6. A red-black tree in `lib/`, augmented by a callback, as Linux's ([plan](docs/research/VMALLOC.md)) (`rbtree`)
   - [x] 7. The vmalloc area's addresses: Linux's lowest fit with alignment, guard pages, the boot's mappings taken over (`vmalloc-addresses`)
-  - [ ] 8. Unmapping; `vmalloc`, `vfree`, `iounmap`; the TLB flushed before pages or addresses are freed; failed ioMaps undone
+  - [x] 8. Unmapping, tables kept as Linux's; the TLB flushed a page at a time up to 33 pages, whole above (`vmalloc-unmap`)
+  - [ ] 9. `vmalloc`, `vzalloc`, `vfree`: 2 MiB pages where they fit; pages and range freed only after the flush
+  - [ ] 10. `iounmap`; failed `ioMap` and `vmalloc` undone; a boot test of a bad `vfree`
 - [ ] Stress tests on Windows (allocator logic) and in QEMU (real pages); memory stats on screen
 
 **Milestone:** memory stats on screen; stress tests pass.

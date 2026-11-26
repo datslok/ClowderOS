@@ -96,6 +96,11 @@ static inline void cpuWriteBackCaches(void) {
     __asm__ volatile("wbinvd" : : : "memory");
 }
 
+// The TLB's entries for the page holding virtual, global ones too.
+static inline void cpuInvalidatePage(uint64_t virtual) {
+    __asm__ volatile("invlpg (%0)" : : "r"(virtual) : "memory");
+}
+
 // Every TLB entry dropped, global ones too: clearing CR4's global-pages bit flushes them, reloading CR3 the rest.
 static inline void cpuFlushAllTlb(uint64_t cr4) {
     cpuWriteCr4(cr4 & ~CR4_GLOBAL_PAGES);

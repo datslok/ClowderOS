@@ -194,3 +194,13 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 - Tested against a page-by-page model over 20000 random requests and releases, every rule checked after each (order, no gaps or overlaps, free ranges never touching, the largest-below values, counts and records).
 - Seen to fail: no left walk (not lowest), no merge with the range after, a record leaked on a failed split, no guard page, the largest-below value not updated up the path, a free inside a range accepted, a take over a busy range; in `io_map`: nothing taken over, the area never used, a cursor mapping not recorded, a failed mapping's range given back, no limit on recorded mappings.
 - First missed and then fixed: the take over a busy range slipped through, as the test's takes found no free range before them; a take starting free and running into a busy range now catches it. The boot's line rounded 4004 KiB down to 3 MiB, so it logs KiB.
+
+### `vmalloc-unmap` (Nov 26, 2026)
+
+- Slab stage 8 of 10, after reading Linux's `mm/vmalloc.c` and `arch/x86/mm/tlb.c` (saved in `docs/research/VMALLOC.md`). The old stage 8 split into 8-10 on the roadmap.
+- `pageTableUnmap` clears a range's pages, holes skipped; the tables stay, as Linux's `vunmap_pmd_range` never frees one. A range cutting a huge page or reaching a shared table is refused, checked whole before anything is cleared.
+- `tlbFlushKernelRange`: one `invlpg` a page up to Linux's ceiling of 33 pages, the whole TLB above, through `TlbOps` so the tests count the calls. `cpuInvalidatePage` in `arch/cpu.h`.
+- Page tables come from the buddy once it is up (`KernelMemory.tables`), as the early allocator is closed by then.
+- A boot check remaps a page the TLB holds and flushes, by page and whole; QEMU keeps stale entries as a real CPU does, so with either flush left out the kernel panics (both planted).
+- Seen to fail: nothing cleared, cleared before checking, shared tables not refused, a page cut at its end accepted, the present bit left, the ceiling off by one, no rounding up, the same page flushed each time.
+- First missed and then fixed: a page cut at its start passed, as each such test also ran past the page's end; a range from inside a huge page to its end now catches it.

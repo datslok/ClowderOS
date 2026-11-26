@@ -205,3 +205,92 @@ TEST(badRepeatedRangesAreEinval) {
     CHECK_EQUAL(pageTableMapRepeated(&memory, root, VIRTUAL + 1, PAGE_SIZE, PHYSICAL, READ_ONLY), -EINVAL);
     CHECK_EQUAL(pageTableMapRepeated(&memory, root, VIRTUAL, 0, PHYSICAL, READ_ONLY), -EINVAL);
 }
+
+static bool isMapped(uint64_t virtual) {
+    struct PageTranslation translation = {};
+    return pageTableTranslate(&memory, root, virtual, &translation) == 0;
+}
+
+// Every page in the range cleared, the pages beside it kept.
+TEST(unmappingClearsEveryPageOfTheRange) {
+    start(FAKE_PHYSICAL_PAGES);
+    REQUIRE_EQUAL(pageTableMap(&memory, root, VIRTUAL, PHYSICAL, 5 * PAGE_SIZE, KERNEL_FLAGS, PAGE_SIZE), 0);
+    CHECK_EQUAL(pageTableUnmap(&memory, root, VIRTUAL + PAGE_SIZE, 3 * PAGE_SIZE), 0);
+    CHECK(isMapped(VIRTUAL));
+    CHECK(!isMapped(VIRTUAL + PAGE_SIZE));
+    CHECK(!isMapped(VIRTUAL + 3 * PAGE_SIZE + 0x123));
+    CHECK(isMapped(VIRTUAL + 4 * PAGE_SIZE));
+}
+
+TEST(unmappingClearsHugePages) {
+    start(FAKE_PHYSICAL_PAGES);
+    const uint64_t size = PAGE_SIZE_1G + PAGE_SIZE_2M + PAGE_SIZE;
+    REQUIRE_EQUAL(pageTableMap(&memory, root, VIRTUAL, PHYSICAL, size, KERNEL_FLAGS, PAGE_SIZE_1G), 0);
+    REQUIRE_EQUAL(translate(VIRTUAL).pageSize, PAGE_SIZE_1G);
+    CHECK_EQUAL(pageTableUnmap(&memory, root, VIRTUAL, size), 0);
+    CHECK(!isMapped(VIRTUAL));
+    CHECK(!isMapped(VIRTUAL + PAGE_SIZE_1G));
+    CHECK(!isMapped(VIRTUAL + PAGE_SIZE_1G + PAGE_SIZE_2M));
+}
+
+// The tables stay, so mapping the range again takes no page.
+TEST(unmappingKeepsTheTables) {
+    start(FAKE_PHYSICAL_PAGES);
+    REQUIRE_EQUAL(pageTableMap(&memory, root, VIRTUAL, PHYSICAL, 3 * PAGE_SIZE, KERNEL_FLAGS, PAGE_SIZE), 0);
+    size_t used = fake.used;
+    CHECK_EQUAL(pageTableUnmap(&memory, root, VIRTUAL, 3 * PAGE_SIZE), 0);
+    CHECK_EQUAL(fake.used, used);
+    CHECK_EQUAL(pageTableMap(&memory, root, VIRTUAL, PHYSICAL, 3 * PAGE_SIZE, KERNEL_FLAGS, PAGE_SIZE), 0);
+    CHECK_EQUAL(fake.used, used);
+}
+
+// Nothing mapped, or holes at every level between mapped pages: skipped.
+TEST(unmappingSkipsWhatIsNotMapped) {
+    start(FAKE_PHYSICAL_PAGES);
+    CHECK_EQUAL(pageTableUnmap(&memory, root, VIRTUAL, 4 * PAGE_SIZE_1G), 0);
+    REQUIRE_EQUAL(pageTableMap(&memory, root, VIRTUAL + PAGE_SIZE, PHYSICAL, PAGE_SIZE, KERNEL_FLAGS, PAGE_SIZE), 0);
+    const uint64_t far = VIRTUAL + 2 * PAGE_SIZE_1G + PAGE_SIZE_2M;
+    REQUIRE_EQUAL(pageTableMap(&memory, root, far, PHYSICAL, PAGE_SIZE, KERNEL_FLAGS, PAGE_SIZE), 0);
+    CHECK_EQUAL(pageTableUnmap(&memory, root, VIRTUAL, 4 * PAGE_SIZE_1G), 0);
+    CHECK(!isMapped(VIRTUAL + PAGE_SIZE));
+    CHECK(!isMapped(far));
+}
+
+// A huge page cut by either end: refused, nothing cleared, not even the pages before it.
+TEST(unmappingPartOfAHugePageIsEinval) {
+    start(FAKE_PHYSICAL_PAGES);
+    const uint64_t from = VIRTUAL + PAGE_SIZE_2M - PAGE_SIZE;
+    REQUIRE_EQUAL(pageTableMap(&memory, root, from, PHYSICAL + PAGE_SIZE_2M - PAGE_SIZE, PAGE_SIZE + PAGE_SIZE_2M,
+                               KERNEL_FLAGS, PAGE_SIZE_2M),
+                  0);
+    REQUIRE_EQUAL(translate(VIRTUAL + PAGE_SIZE_2M).pageSize, PAGE_SIZE_2M);
+    CHECK_EQUAL(pageTableUnmap(&memory, root, from, 2 * PAGE_SIZE), -EINVAL);
+    CHECK_EQUAL(pageTableUnmap(&memory, root, VIRTUAL + PAGE_SIZE_2M + PAGE_SIZE, PAGE_SIZE), -EINVAL);
+    CHECK_EQUAL(pageTableUnmap(&memory, root, VIRTUAL + PAGE_SIZE_2M + PAGE_SIZE, PAGE_SIZE_2M - PAGE_SIZE), -EINVAL);
+    CHECK(isMapped(from));
+    CHECK(isMapped(VIRTUAL + PAGE_SIZE_2M));
+}
+
+// A page under a shared table is seen at every address sharing it.
+TEST(unmappingARepeatedRangeIsEinval) {
+    start(FAKE_PHYSICAL_PAGES);
+    REQUIRE_EQUAL(pageTableMapRepeated(&memory, root, VIRTUAL, 2 * PAGE_SIZE_2M, PHYSICAL, READ_ONLY), 0);
+    CHECK_EQUAL(pageTableUnmap(&memory, root, VIRTUAL, PAGE_SIZE), -EINVAL);
+    CHECK(isMapped(VIRTUAL));
+}
+
+TEST(badUnmapsAreEinval) {
+    start(FAKE_PHYSICAL_PAGES);
+    CHECK_EQUAL(pageTableUnmap(&memory, root, VIRTUAL + 1, PAGE_SIZE), -EINVAL);
+    CHECK_EQUAL(pageTableUnmap(&memory, root, VIRTUAL, 100), -EINVAL);
+    CHECK_EQUAL(pageTableUnmap(&memory, root, VIRTUAL, 0), -EINVAL);
+    CHECK_EQUAL(pageTableUnmap(&memory, root, 0x0000800000000000, PAGE_SIZE), -EINVAL);
+    CHECK_EQUAL(pageTableUnmap(&memory, root, 0xfffffffffffff000, 2 * PAGE_SIZE), -EINVAL);
+}
+
+TEST(theTopPageOfTheAddressSpaceIsUnmapped) {
+    start(FAKE_PHYSICAL_PAGES);
+    REQUIRE_EQUAL(pageTableMap(&memory, root, 0xfffffffffffff000, PHYSICAL, PAGE_SIZE, KERNEL_FLAGS, PAGE_SIZE), 0);
+    CHECK_EQUAL(pageTableUnmap(&memory, root, 0xfffffffffffff000, PAGE_SIZE), 0);
+    CHECK(!isMapped(0xfffffffffffff000));
+}

@@ -4,6 +4,7 @@
 
 #include "boot/boot.h"
 #include "mm/buddy.h"
+#include "mm/page_table.h"
 #include "mm/slab.h"
 #include "mm/vmalloc_area.h"
 
@@ -24,6 +25,8 @@ struct KernelMemory {
     // Physical memory once the per-page array is up (memoryStartPages), kmalloc's slab on it, and the vmalloc
     // area's addresses, records from kmalloc.
     struct Buddy buddy;
+    // Table pages from the buddy, once it is up.
+    struct PageTableMemory tables;
     struct Slab slab;
     struct VmallocArea vmallocArea;
 };
@@ -46,5 +49,6 @@ void memoryLogSwitch(const struct KernelMemory *memory);
 // panicking on a bad free, closes the early allocator and adds the loader's reclaimable memory. Reads back a record
 // and a page from the buddy; logs the array's size, the memory reclaimed and the free memory. Then starts kmalloc
 // (mm/slab.h), panicking on a bad kfree, and checks a block of every class and a big one; then the vmalloc area
-// (mm/vmalloc_area.h), handed the boot's mappings, checked with a range reserved and released.
+// (mm/vmalloc_area.h), handed the boot's mappings, checked with a range reserved and released; and the TLB's flush
+// (mm/tlb.h), checked by a page remapped.
 void memoryStartPages(const struct BootInfo *info, struct KernelMemory *memory);
