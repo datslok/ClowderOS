@@ -1,0 +1,35 @@
+// The console's bitmap fonts: our own, drawn as text in src/log/fonts/ and turned into C by tools/font_build.py
+// (docs/architecture/console.md).
+#pragma once
+
+#include <stdint.h>
+
+// A run of consecutive characters, first to first + count - 1, whose glyphs start at glyph; sorted by first.
+struct FontRange {
+    uint32_t first;
+    uint32_t count;
+    uint32_t glyph;
+};
+
+// Each glyph is height rows of bytesPerRow bytes, the leftmost pixel in the top bit; glyph i starts at
+// bitmaps + i * height * bytesPerRow. Glyphs are found by character through the ranges, as FreeBSD's vt fonts.
+struct Font {
+    uint8_t width;
+    uint8_t height;
+    uint8_t bytesPerRow;
+    uint32_t glyphCount;
+    uint32_t rangeCount;
+    // The glyph drawn for a character the font lacks: U+FFFD's.
+    uint32_t replacement;
+    const struct FontRange *ranges;
+    const uint8_t *bitmaps;
+};
+
+// The 8x16 font, from src/log/fonts/font8x16.font.
+extern const struct Font font8x16;
+
+// The glyph's index for a character; the replacement's when the font lacks it.
+uint32_t fontGlyphIndex(const struct Font *font, uint32_t character);
+
+// The glyph's first row for a character.
+const uint8_t *fontGlyph(const struct Font *font, uint32_t character);

@@ -32,12 +32,17 @@ TEST_CFLAGS := -std=c23 $(WARNINGS) -O2 -g -Itests/fake -Isrc -isystem external/
     -DKERNEL_VIRTUAL_BASE=$(KERNEL_VIRTUAL_BASE) -MMD -MP
 TEST_LDFLAGS := -fuse-ld=lld
 
-KERNEL_SOURCES := $(call findFiles,src,*.c)
+# The console's fonts, drawn as text, turned into C by a script (docs/architecture/console.md); built into the kernel
+# and the tests alike.
+FONTS := $(call findFiles,src,*.font)
+FONT_SOURCES := $(FONTS:src/%.font=$(BUILD)/generated/%.c)
+
+KERNEL_SOURCES := $(call findFiles,src,*.c) $(FONT_SOURCES)
 KERNEL_OBJECTS := $(KERNEL_SOURCES:%.c=$(BUILD)/kernel/%.o)
 # The tests build the kernel's lib/, arch/, boot/ and log/ too: their C needs no hardware, or reaches it through the
 # fake ports (tests/fake), so it is tested on Windows. Not boot/limine.c: it holds the requests a real Limine answers.
 TEST_SOURCES := $(call findFiles,tests,*.c) $(call findFiles,src/lib,*.c) $(call findFiles,src/arch,*.c) \
-    $(call findFiles,src/log,*.c) \
+    $(call findFiles,src/log,*.c) $(FONT_SOURCES) \
     $(filter-out src/boot/limine.c,$(call findFiles,src/boot,*.c))
 TEST_OBJECTS := $(TEST_SOURCES:%.c=$(BUILD)/tests/%.o)
 
@@ -118,6 +123,9 @@ $(BOOT_FOLDER)/limine.conf: src/boot/limine.conf
 
 $(BOOT_FOLDER)/whisker.elf: $(KERNEL)
 	$(copyFile)
+
+$(BUILD)/generated/%.c: src/%.font tools/font_build.py
+	python -I tools/font_build.py $< $@
 
 $(BUILD)/kernel/%.o: %.c
 	@mkdir -p $(dir $@)

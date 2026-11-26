@@ -126,3 +126,12 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 - Clang keeps frame pointers on this target by default (8 pushes in `log.c` with or without the flag, 3 with `-fomit-frame-pointer`), so a plant dropping the flags changed nothing; they stay as the promise.
 - Seen to fail: the walker, report and log tests against stubs, then 27 planted bugs in the walk, the report, panic mode, the stack's top, the nested guard, QEMU's exit and the runner. Missed at first: the alignment check, since x86 reads unaligned words and the garbage stopped the walk anyway (a test now plants a valid-looking misaligned frame), and bounds too small for one frame.
 - The build log passed its 30 KB: the planning and phase 0 moved to its first part, `docs/buildlog/phase-0.md`, listed in its index; the docs check gives parts the same budget.
+
+### `console-font` (Nov 26, 2026)
+
+- The research first (`docs/research/CONSOLE.md`): Linux, FreeBSD, OpenBSD, NetBSD, Haiku, Managarm, Asterinas and Flanterm read in their sources. All but Haiku keep the text in RAM and never read the screen back; Limine already maps it write-combining.
+- Console stage 1: fonts are drawn as text (`src/log/fonts/*.font`, `#` and `.` under a `U+XXXX` line) and turned into C by `tools/font_build.py` at build time, into `build/generated/`, for the kernel and the tests alike; a bad font fails the build with its line.
+- Glyphs are found by sorted runs of code points and a search by halves, as FreeBSD's vt fonts; any character the font lacks, or any 32-bit value, gets U+FFFD's glyph.
+- `font8x16`, our own drawing: ASCII and U+FFFD, 2-pixel upright strokes, a slashed zero and look-alikes kept apart; checked by eye in the script's `--preview` PNG.
+- Seen to fail: the script's tests against a stub, then planted bugs: rows not padded to the byte's top bits (six tests failed), a run's end off by one (`'D'` after `A-C` got `C`'s neighbour), `I` drawn as `T` (the glyphs-all-different test).
+- A shell heredoc emptied the new test file once (its write failed half-way on an escape); rewritten with the Write tool, as the tooling notes say.
