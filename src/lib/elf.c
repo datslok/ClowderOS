@@ -34,7 +34,7 @@ static constexpr size_t ST_SHNDX = 6;
 static constexpr size_t ST_VALUE = 8;
 static constexpr size_t ST_SIZE = 16;
 
-// A little-endian field, a byte at a time: the file need not be aligned, and nothing here calls memcpy.
+// A little-endian field, a byte at a time: the file need not be aligned.
 static uint64_t field(const uint8_t *at, size_t bytes) {
     uint64_t value = 0;
     for (size_t index = 0; index < bytes; index++) {

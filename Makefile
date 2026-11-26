@@ -193,6 +193,11 @@ $(BUILD)/kernel/%.o: %.c
 $(TESTS): $(TEST_OBJECTS)
 	$(CC) $(TEST_LDFLAGS) -o $@ $(TEST_OBJECTS)
 
+# The kernel's memset, memcpy, memmove and memcmp under other names in the tests: Windows' own serve the test program,
+# so a bug in ours fails its test instead of breaking the framework (src/lib/memory.h).
+MEMORY_RENAMES := -Dmemset=kernelMemset -Dmemcpy=kernelMemcpy -Dmemmove=kernelMemmove -Dmemcmp=kernelMemcmp
+$(BUILD)/tests/src/lib/memory.o $(BUILD)/tests/tests/memory_test.o: TEST_CFLAGS += $(MEMORY_RENAMES)
+
 $(BUILD)/tests/%.o: %.c
 	@mkdir -p $(dir $@)
 	$(CC) $(TEST_CFLAGS) -MJ $@.json -c $< -o $@
