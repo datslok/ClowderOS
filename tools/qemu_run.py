@@ -35,6 +35,8 @@ MEMORY = "256M"
 EXIT_PORT = 0x501
 KERNEL_PASSED = 0x10
 KERNEL_FAILED = 0x20
+# A panic's code under the boot tests' switch (src/arch/qemu.h, QEMU_EXIT_PANICKED).
+KERNEL_PANICKED = 0x30
 
 # A run's name is part of QEMU's arguments and of file names.
 NAME = re.compile(r"[a-z0-9][a-z0-9-]*")
@@ -63,8 +65,8 @@ def outcome_of(status):
     if status == 1 or status % 2 == 0:
         return Outcome("QEMU failed", status)
     value = status >> 1
-    return {KERNEL_PASSED: Outcome("passed"), KERNEL_FAILED: Outcome("failed")}.get(value,
-                                                                                   Outcome("kernel code", value))
+    known = {KERNEL_PASSED: Outcome("passed"), KERNEL_FAILED: Outcome("failed"), KERNEL_PANICKED: Outcome("panicked")}
+    return known.get(value, Outcome("kernel code", value))
 
 
 # QEMU's arguments (its program comes first): hidden and named as Claude's (CLAUDE.md rule 2), the boot folder as a read-only virtio disk (q35's
@@ -179,11 +181,14 @@ def missing_texts(log, expected):
     return [text for text in expected if text.encode() not in found]
 
 
-# A pass counts only when the kernel also wrote every expected text, so the serial port is checked, not only the
-# exit code; any other outcome stands as it is.
-def judged(outcome, log, expected):
-    if outcome.kind == "passed" and missing_texts(log, expected):
-        return Outcome("serial text missing")
+# The run passes when it ended as wanted ("passed", or "panicked" for a test that panics on purpose) and the kernel
+# wrote every expected text, so the serial log is checked, not only the exit code. A pass when another ending was
+# wanted fails; any other outcome stands as it is.
+def judged(outcome, log, expected, want="passed"):
+    if outcome.kind == want:
+        return Outcome("serial text missing") if missing_texts(log, expected) else Outcome("passed")
+    if outcome.kind == "passed":
+        return Outcome(f"passed, not {want}")
     return outcome
 
 
@@ -195,6 +200,8 @@ def main(arguments):
     parser.add_argument("--screendump", action="store_true")
     parser.add_argument("--expect", action="append", default=[], metavar="TEXT",
                         help="a text the serial log must hold for a pass (repeatable)")
+    parser.add_argument("--want", default="passed", choices=["passed", "panicked"],
+                        help="how the kernel must end for a pass")
     options = parser.parse_args(arguments)
     qemu = msys.program("qemu-system-x86_64")
     if qemu is None:
@@ -209,7 +216,7 @@ def main(arguments):
     firmware = Path(qemu).resolve().parents[1] / FIRMWARE
     # QEMU runs from the repo root with relative paths: in fat:<folder>, a drive letter's colon would end the path.
     outcome = judged(run([qemu], options.name, boot, log, firmware, options.timeout, screendump, REPO_ROOT), log,
-                     options.expect)
+                     options.expect, options.want)
     for text in missing_texts(log, options.expect) if outcome.kind == "serial text missing" else []:
         print(f"qemu: not in the serial log: {text!r}")
     print(f"qemu: {outcome}; serial log {log.as_posix()}" + (f"; screen {screendump}" if screendump else ""))

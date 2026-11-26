@@ -25,8 +25,8 @@ From the repo root, with MSYS2's `ucrt64\bin` and `usr\bin` on `PATH`:
 | Command | Does |
 |---|---|
 | `make` | Builds the kernel, its boot folder `build/boot/` and the Windows test program |
-| `make test` | Runs every test and check, the boot test included |
-| `make boot-test` | Boots the kernel in a hidden QEMU; passes when the kernel reports back, in seconds |
+| `make test` | Runs every test and check, the boot tests included |
+| `make boot-tests` | Boots the kernel in a hidden QEMU, once per boot test (a normal boot, a panic on purpose), seconds each |
 | `python -I tools/qemu_run.py <name> --screendump` | Boots `build/boot/` hidden for 10 s; the serial log in `build/<name>.log`, the screen in `build/<name>.png` |
 
 How the build, the tests and the QEMU runner work: [docs/INDEX.md](docs/INDEX.md).

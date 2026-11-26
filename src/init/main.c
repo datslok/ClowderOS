@@ -1,22 +1,28 @@
-// The kernel's entry, called by the boot loader. For now it starts the serial console, reads the hand-over, logs it
-// and halts; phase 1 brings each system up here.
+// The kernel's entry, called by the boot loader. For now it sets up the panic, starts the serial console, reads the
+// hand-over, logs it and halts; phase 1 brings each system up here.
 #include <stdint.h>
 
-#include "arch/io.h"
+#include "arch/cpu.h"
+#include "arch/qemu.h"
 #include "boot/boot.h"
 #include "lib/command_line.h"
 #define LOG_PREFIX "boot: "
 #include "log/log.h"
+#include "log/panic.h"
 #include "log/serial.h"
 
-// The boot test's switch: with it on the command line, the kernel ends QEMU through its isa-debug-exit device with
-// the pass code (tools/qemu_run.py: EXIT_PORT, KERNEL_PASSED). Only then, as on a real PC the port may be another
-// device's.
+// The boot tests' switches (the Makefile's BOOT_TESTS). test-exit ends QEMU with a code the runner reads
+// (arch/qemu.h); only then, as on a real PC the port may be another device's. test-panic panics on purpose;
+// test-panic-in-panic adds a console that panics while the panic prints on it.
 static constexpr char TEST_EXIT_SETTING[] = "test-exit";
-static constexpr uint16_t QEMU_EXIT_PORT = 0x501;
-static constexpr uint8_t QEMU_EXIT_PASSED = 0x10;
+static constexpr char TEST_PANIC_SETTING[] = "test-panic";
+static constexpr char TEST_PANIC_IN_PANIC_SETTING[] = "test-panic-in-panic";
 
 static constexpr uint64_t BYTES_PER_MIB = 1024 * 1024;
+
+// The linker script's: where the kernel's code starts and ends (src/arch/kernel.ld).
+extern const char kernelCodeStart[];
+extern const char kernelCodeEnd[];
 
 // Static, not on the stack: about 14 KB, and Limine's stack is only promised 64 KB.
 static struct BootInfo bootInfo;
@@ -53,24 +59,56 @@ static void logHandOver(const struct BootInfo *info) {
     logInfo("command line: %s", info->commandLine);
 }
 
-[[noreturn]] static void halt(void) {
-    for (;;) {
-        __asm__ volatile("cli; hlt");
+static bool startsWith(const char *text, size_t length, const char *start) {
+    size_t index = 0;
+    while (start[index] != '\0' && index < length && text[index] == start[index]) {
+        index++;
+    }
+    return start[index] == '\0';
+}
+
+// test-panic-in-panic's console: it panics on any panic line it is asked to print, so the nested panic runs.
+static void panickingConsoleWrite(void *context, const char *text, size_t length) {
+    (void)context;
+    if (startsWith(text, length, "Kernel panic")) {
+        panic("a console panicked");
+    }
+}
+
+static struct LogConsole panickingConsole = {.write = panickingConsoleWrite};
+
+// Not inlined, so a test panic is two of the kernel's frames deep: the call stack shows the walk goes on.
+[[gnu::noinline]] static void runPanicTests(const char *commandLine) {
+    if (commandLineHas(commandLine, TEST_PANIC_IN_PANIC_SETTING)) {
+        logAddConsole(&kernelLog, &panickingConsole);
+        panic("test-panic-in-panic on the command line");
+    }
+    if (commandLineHas(commandLine, TEST_PANIC_SETTING)) {
+        panic("test-panic on the command line");
     }
 }
 
 // The boot test passes when the serial console started, the hand-over passed its checks and kept its screen: QEMU
 // always has both, so a lost one there is a check refusing a good one.
 [[noreturn]] void kernelMain(void) {
+    // The walk's top is this frame: its two words are the loader's frame pointer and return address, never read.
+    struct PanicSetup setup = {
+        .codeStart = (uintptr_t)kernelCodeStart,
+        .codeEnd = (uintptr_t)kernelCodeEnd,
+        .stackTop = (uintptr_t)__builtin_frame_address(0),
+    };
+    panicSetup(&setup);
     bool serialStarted = startSerialConsole();
     int error = bootReadHandOver(&bootInfo);
     if (error != 0) {
-        logEmergency("hand-over refused: %s (error %d)", bootInfo.refusal, error);
-        halt();
+        panic("hand-over refused: %s (error %d)", bootInfo.refusal, error);
     }
     logHandOver(&bootInfo);
-    if (serialStarted && bootInfo.hasFramebuffer && commandLineHas(bootInfo.commandLine, TEST_EXIT_SETTING)) {
-        portWriteByte(QEMU_EXIT_PORT, QEMU_EXIT_PASSED);
+    setup.exitsQemu = commandLineHas(bootInfo.commandLine, TEST_EXIT_SETTING);
+    panicSetup(&setup);
+    runPanicTests(bootInfo.commandLine);
+    if (serialStarted && bootInfo.hasFramebuffer && setup.exitsQemu) {
+        qemuExit(QEMU_EXIT_PASSED);
     }
-    halt();
+    cpuHaltForever();
 }

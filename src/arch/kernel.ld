@@ -13,8 +13,11 @@ SECTIONS {
     /* The Makefile's KERNEL_VIRTUAL_BASE, its one home (--defsym). */
     . = KERNEL_VIRTUAL_BASE;
 
+    /* The kernel's code, named for the panic's call stack: a return address outside it is not the kernel's. */
     .text : {
+        kernelCodeStart = .;
         *(.text .text.*)
+        kernelCodeEnd = .;
     } :text
 
     . = ALIGN(CONSTANT(MAXPAGESIZE));

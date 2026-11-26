@@ -91,7 +91,7 @@ Every record goes into the buffer; the level filters only what is printed, so a 
 
 - **Linux's kallsyms:** a first link with an empty table, then two or three more links, because the table moves the addresses it lists [read; pass count unverified]. Names compressed by common byte pairs into 256 tokens, about 50%; 32-bit offsets from `_text`; a marker every 256 symbols; a binary search [read].
 - **FreeBSD:** the loader hands over the kernel's whole ELF symbol table; no second link [read].
-- **On the host:** the kernel prints raw addresses and a tool on the PC turns them into function, file and line from the ELF's DWARF (`llvm-symbolizer`, `llvm-addr2line`): nothing in the kernel [read]. Neither tool is installed with our MSYS2 Clang (Nov 26, 2026).
+- **On the host:** the kernel prints raw addresses and a tool on the PC turns them into function, file and line from the ELF's DWARF (`llvm-symbolizer`, `llvm-addr2line`): nothing in the kernel [read]. LLVM's are not installed with our MSYS2 Clang, but MSYS2's GNU `addr2line` and `nm` read the kernel's ELF (Nov 26, 2026).
 - **A table in the kernel:** names from `llvm-nm` after a first link, linked in a second time, the table in its own section at the end so it moves no code; about 30 bytes a function, so 30 KiB for 1,000 [inf]. Needed on the real PC, where no host reads the log [inf].
 
 ## Locking, for when there are more cores

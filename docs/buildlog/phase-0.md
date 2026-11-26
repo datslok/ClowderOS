@@ -1,0 +1,156 @@
+# Build log: planning and phase 0
+
+Part of [the build log](../BUILDLOG.md): the planning, then phase 0, foundations. Numbers are as measured then.
+
+---
+
+## Planning (Nov 25, 2026)
+
+- Chose our own kernel in C over a Linux distribution, speaking Linux's language at both edges (toward programs, toward NVIDIA's module), so Steam, Proton and NVIDIA's own driver run unchanged; Managarm and Asterinas speak Linux the same way (`docs/research/OS_PLAN.md`). Every choice and its reason: root `CLAUDE.md`, Decisions.
+- Monolithic over a microkernel when the user asked which is faster: one trip into the kernel per driver call, and NVIDIA's module expects to live in the kernel.
+- The GPU path found to be possible: FreeBSD runs NVIDIA's unmodified Linux Vulkan libraries, version-locked to the kernel module; Haiku ported the module at its `os_*`/`nv_*` seam, but lacks RTX 40 and 50 (`docs/research/NVIDIA.md`).
+- Overwatch can work (its anti-cheat is not in the kernel); Riot's Vanguard never will, so it is not pursued (`docs/research/STEAM.md`).
+- Runs in QEMU, or on the real PC from a USB stick; never installed. Not a daily driver for a long time, so no dual boot or Secure Boot keys planned yet.
+- The workflow is GameEngine's in Ocelot's newer form; gaps found and put on phase 0: the hard rules, the docs rules and skills, CI on GitHub with a QEMU boot test, `compile_commands.json` for VS Code, the docs reminder hook; later the `add-syscall` (phase 4) and `add-driver` (phase 6) skills and a guide chapter per phase.
+- The research was split into three files (`OS_PLAN.md`, `NVIDIA.md`, `STEAM.md`) to stay under the 20 KB budget.
+
+## Phase 0: Foundations
+
+### `repo-setup` (Nov 25, 2026)
+
+- The private repo; its first commit is the plan alone, with `.gitignore` already in it so `CLAUDE.local.md` never enters the history.
+- `CLAUDE.md` in GameEngine's sections with 14 hard rules. New for an OS: closing every QEMU run in the same step, writing only to allow-listed disks, booting the real PC only when asked; "Linux's interface to the letter" replaces Ocelot's spec rule. 7.9 KB of its 8 KB budget.
+
+### `docs-skeleton` (Nov 25, 2026)
+
+- `docs/LAYOUT.md` written with the planned layers before any code (the user's choice), so the first code lands in the right place; changed as code shows a better order.
+- Device cores (`block/`, `input/`, `netdev/`, `sound/`, `drm/`) sit below `drivers/`, so a driver registers with its core through a table of functions and no core includes a driver.
+- `.claude/rules/docs.md` and the skills `compact-docs` and `docs-review` from Ocelot; added a home for personal details (never committed), the guide chapter per phase, and layout and privacy checks to the review.
+
+### `toolchain` (Nov 25, 2026)
+
+- Clang 23.1.3 and make 4.4.1 were already in MSYS2; lld 23.1.3 and QEMU 11.1.2 added from MSYS2 (the user's choice over QEMU's Windows installer, itself built with MSYS2). QEMU ships OVMF, so no separate firmware download.
+- `-nostdlibinc` keeps the kernel to Clang's own freestanding headers: checked with `-v`, the only include path left is Clang's `lib/clang/23/include`.
+- The stub kernel links into a 64-bit ELF with its entry at `0xffffffff80000000` and one read-execute program header (`readelf`); a no-op `make` takes about 30 ms.
+- Files are found by a recursive `wildcard` in make, not `find`, which from PowerShell can resolve to Windows' own `find.exe`.
+- One `-O2 -g` build for now; a separate debug build waits until the debugger needs it.
+- CLAUDE.md's make decision now links to `OS_PLAN.md` for why not CMake and when Ninja (the reasons already live there), making room for the build commands under the 8 KB budget.
+
+### `compact-claude-md` (Nov 25, 2026)
+
+- CLAUDE.md was at 8,179 of its 8,192 bytes. The code style moved, word for word, to `.claude/rules/code-style.md`, which loads only when code is touched; CLAUDE.md keeps the one-line rule and a link (6,731 bytes now).
+
+### `compile-commands` (Nov 25, 2026)
+
+- `-MJ` fragments joined by one `sed` in make (no script): `[` before the first line, the last line's trailing comma swapped for `]`. Checked: the result parses as JSON; keeping the last comma fails to parse.
+- One file for both outputs, so each file gets its own flags (the kernel's freestanding ones, the tests' Windows ones).
+- VS Code's Microsoft C/C++ extension reads it only when told: `.vscode/settings.json` (committed, `${workspaceFolder}` only, no local paths).
+
+### `clang-format` (Nov 25, 2026)
+
+- `.clang-format`, `tools/format_check.py` and the format hook ported from Ocelot, for `.c`/`.h` instead of C++; Ocelot's template and `public:` lines dropped.
+- `PointerAlignment: Right` (`char *name`), the user's choice, against GameEngine's and Ocelot's `Left`: those are C++, where `Type* p` matches `Type& r` and Stroustrup's style; in C the star binds to the name (`char *a, b`), as Linux and the BSDs write it.
+- Seen to fail: matching only `.c` failed 2 format-check tests and the hook test; `Left` failed the hook test.
+- `make test` now also runs each `tools/**/test_*.py`, so a broken check or hook fails the suite.
+
+### `test-framework` (Nov 25, 2026)
+
+- Ocelot's C++ framework rebuilt in C: a `[[gnu::constructor]]` registers each test (C has no self-constructing globals), `setjmp`/`longjmp` stops a test on `REQUIRE` (no exceptions), `_Generic` picks how a value compares and prints (no templates).
+- Integers held as sign and magnitude rather than converted to one type: any mix of signs and widths compares by value, `INT64_MIN` included.
+- Seen to fail: five planted bugs in the framework (sign ignored, text compared as addresses, no escapes, filter ignored, `REQUIRE` not stopping) each failed its test. A count in a test was wrong at first (5 failures, not 4): the test was fixed, not the framework.
+- The planted-bug script first ran `make` from Windows' Python, crashed and left a bug in place; caught and undone by hand, then redone from bash with each file restored whatever happens.
+
+### `drop-ci` (Nov 25, 2026)
+
+- CI on GitHub dropped from phase 0 (the user's choice): the suite, the checks and the QEMU boot test run locally, before each commit.
+
+### `visible-tests` (Nov 25, 2026)
+
+- `tools/visible_tests.ps1` and the progress bar ported from Ocelot: the bar in C (`tests/progress.c`), `main` moved to `tests/runner.c`; the window runs `make test`, so the suite's list lives only in the makefile (Ocelot's script lists its Python checks itself); one build, so no `-Build`. The format check joined `make test`.
+- `CHECK_EQUAL` gained `float` and `double` (the bar's tests compare times): exact, an integer by value, 17 digits printed.
+- Seen to fail: seven planted bugs (no mean for new tests, pace ignored, share not clamped, infinite times trusted, ties not stable, reals printed short, reals never equal integers) each failed its test. Two first broke the build (`-Werror`, an unused variable) and were replanted so they compile.
+- A stale `tests.exe` cost a detour: `make | grep -m5 error` stopped grep at 5 lines (every compile line holds `-Werror`), which killed make before it linked. Build output is now read whole.
+- The window opened, ran the suite (22 C tests, the format check, 11 Python tests) and closed with code 0. The failure path (window held 60 s) was not run.
+
+### `docs-check` (Nov 25, 2026)
+
+- `tools/docs_check.py` and its tests ported from Ocelot for C (`.c`, `.S`, `.ld`; `Makefile`; `external/` skipped). Ocelot's OS-headers check became the vendored-headers check: Limine's header only in `src/boot/`, uACPI's only in `src/acpi/`, two CLAUDE.md rules nothing checked before.
+- Three changes for an OS, each with a test seen to fail first: a leading `/` is the system's path (`/proc`), not the repo's; LAYOUT's planned folders count with `src/` in front too; `external/` is planned until the Limine step.
+- Its first run on the repo found 13 real problems, fixed without dropping a fact: two rule lines past 400 characters (split), the guide doc named but missing (`docs/OS_GUIDE.md` created with its purpose), system headers and the OVMF path written as if in the repo, the stub kernel and the check on no `Covers:` line, an INDEX line repeating CLAUDE.md, and a no-op `make` timing kept both in `build.md` and here (now only here).
+- Seen to fail: ten planted bugs, one per check, each failed its test.
+- Escapes in shell-fed Python edit scripts failed twice (`\n` arrived as a real newline); text edits now go through the Edit tool, plant scripts through a written file.
+
+### `whisker-name` (Nov 25, 2026)
+
+- The kernel is named Whisker (the user's choice): README and CLAUDE.md name it, and the boot file is `build/whisker.elf`, as Linux's is `vmlinuz`. Code names (`kernelMain`, `KERNEL_CFLAGS`, `make kernel`) stay generic, where "kernel" reads clearer.
+
+### `claude-hooks` (Nov 25, 2026)
+
+- Ocelot's commands, build-files and leftover-copies hooks ported: builders are make, Clang, GCC and the linkers; the build file is the `Makefile`; slow targets are Linux's suites (`ltp`, `kselftest`, `gvisor`), named before they exist so the guard is ready.
+- Leftover browser copies became leftover QEMU: Claude's QEMUs carry `-name claude` or `claude-<what>`, the way Ocelot's copies carried `--pipe claude`, so the user's and other projects' QEMUs are never touched.
+- New: a `qemu-system-*` started by hand without `-display none`, or without Claude's name, is blocked (rule 2).
+- The docs reminders before a commit (vanished facts, code whose doc did not change) stay for the docs-hooks step.
+- Checked on a real QEMU: started hidden with `-name claude-hooktest`, the Stop check blocked with its process id; after closing it, it passed. Ten planted bugs, one per check, each failed its test.
+
+### `privacy-check` (Nov 25, 2026)
+
+- Ocelot's `personal_check.py`, its tests and its two git hooks ported almost as they are; the private list is `~/.clowderos-private.txt`, outside the repo.
+- Git hooks, not Claude Code hooks: they guard every commit, the user's too. Each clone turns them on once with `git config core.hooksPath tools/githooks`.
+- Serial numbers go on the private list, not a pattern: a serial looks like many harmless hex names and hashes.
+- Seen to fail: four planted bugs (emails unfiltered, the private list ignored, line numbers frozen, message comments checked), each failed its test.
+
+### `docs-hooks` (Nov 25, 2026)
+
+- Ocelot's two commit reminders ported into the `commands` check unchanged: facts gone from every doc, and changed code whose architecture file did not change. Its `Hz` unit already fits the monitors' 240 Hz.
+- Reminders, never blocks: a number retuned on purpose vanishes too, and most commits change nothing a doc describes.
+- New: a test that only a commit is reminded, with `commit_reminders` stubbed, since the real one reads this repo's state.
+- Seen to fail: six planted bugs (records keeping current facts, bare digits as facts, the shortest prefix, every doc stale, no limit, the wrong git command), each failed its test.
+- Its first live run, on this branch, named `docs/architecture/hooks.md` as not yet changed: true until this entry's doc edits.
+
+### `limine` (Nov 25, 2026)
+
+- Limine moved back to GitHub (Codeberg's copy archived Apr 2026); since v12 its ready-built files come as a release download, `limine-binary.tar.xz`, not a `-binary` branch. Pinned: 12.11.1, the latest (Nov 21, 2026).
+- `limine.h` taken from the same release's source archive, not the protocol repo (no tags there), so header and loader match.
+- Both archives' signatures checked good with key `05D29860D0A0668AAEFB9D691F3C021BECA23821`. `gpg --verify` hung on Windows waiting for its agent; `gpgv` with an exported key file needs none and worked.
+- UEFI only (the user's yes): `BOOTX64.EFI` alone, no BIOS files, `limine bios-install` or `xorriso`. Files committed, not fetched per build (the user's yes).
+- `3RDPARTY.md` carries five authors' emails in their licence notices; the privacy check now looks in `external/` for the private list only (the user's choice).
+- QEMU booting `fat:build/boot` failed twice with "Block node is read-only": q35's IDE disk refuses a read-only backing (QEMU's qemu-block list, 2021). A virtio-blk disk takes it: OVMF starts Limine, Limine loads `whisker.elf`; with a planted bad path Limine panics in the serial log instead, so the quiet run is the kernel halting.
+- Seen to fail: five planted bugs in the fetch script (archive hash unchecked, writes before checking, extra files allowed, line endings changed, file hash unchecked) and two in the privacy check's `external/` rule, each failed its test.
+
+### `qemu-runner` (Nov 25, 2026)
+
+- `isa-debug-exit` at QEMU's default port `0x501`, two bytes (QEMU 11.1.2's `-device isa-debug-exit,help` agrees with the source). Pass `0x10` and fail `0x20` follow Asterinas's OSDK, which also never decodes QEMU's own status 1; the plan's `0x11` for fail was dropped for that precedent.
+- Managarm's `virt-test` turned out to test its own hypervisor, not run QEMU, so it gave no precedent here.
+- Connecting to QMP before QEMU listened took 2 s on Windows: a port nobody listens on is answered only after retries, up to the connect timeout. Tries of 0.1 s fixed it (a kernel exit is now reported at once).
+- The format check's "on PATH, else MSYS2" finder moved to `tools/msys.py`, shared with the runner (rule 10).
+- Checked on the real QEMU: the stub kernel booted through the runner, timed out at 5 s (5.2 s in all), the screendump gave a black 1280x800 PNG with `-display none`, the serial log showed Limine loading `whisker.elf`, and no QEMU was left.
+- Seen to fail: nine planted bugs (no kill, no screendump, wrong decoding, quit's closed connection, events not skipped, shown QEMU, writable folder, status 1 decoded, odd names), each failed its test.
+
+### `boot-test` (Nov 25, 2026)
+
+- The pass code is written only with `test-exit` on the kernel's command line, which only `build/boot-test/`'s `limine.conf` sets: on a real PC, port `0x501` may be another device's (the user's yes). One kernel for both, so the test boots the file we ship.
+- Limine's requests needed `KEEP` in the linker script: with `--gc-sections` and nothing referring to them, they would be dropped and Limine would answer nothing.
+- The test program now builds `src/lib/` too, so the kernel's hardware-free functions are unit-tested on Windows; `commandLineHas` is the first.
+- `make boot-test` takes about 2.0 s, build included, so it runs in every `make test`.
+- Seen to fail: three planted bugs in `commandLineHas` (one hung in an endless loop, killed), and in the kernel: `KEEP` dropped and the response ignored (both timed out), the wrong code (`kernel code 0x11`), a port outside the device (timed out). A write to `0x502` still passed: the device's default range is two bytes, `0x501` and `0x502`.
+- The normal boot folder, without the switch, still times out: nothing is written there.
+
+### `phase0-docs-review` (Nov 25, 2026)
+
+- Phase 0 cut on the roadmap to its milestone and its 14 branch names; status: built, the user's check and the guide chapter remain.
+- Stale "once built" and "(phase 0)" wording removed from the docs rules, the compact-docs skill and `docs/LAYOUT.md`; README's status ("no code yet") rewritten; CLAUDE.md's `make` row names the boot folder, and rule 1 names the privacy hooks.
+- The hooks doc's "about 50 ms" per hook call was never measured (copied from Ocelot); measured here: 111 to 123 ms over five runs of the `commands` check (one Python start). The doc now says "one Python start", the number lives here.
+- The report's 26 warnings: dates on the user's recorded choices (allowed), and names it takes for code but are not ours: style words (`camelCase`, `PascalCase`, `UPPER_CASE`), examples (`pageCount`, `timeout_ms`), C's `INT64_MIN` and Limine's `PANIC`. Left as they are.
+- Privacy: no personal detail in tracked files or commit messages; the target hardware (the 7800X3D, the RTL8125) is named as what the project targets.
+
+### `os-guide-phase0` (Nov 25, 2026)
+
+- `docs/OS_GUIDE.md`'s chapter 0, in the user's voice (essence first, "why" down to the hardware, reason before label, origins of jargon): what an OS and a kernel are, building freestanding on Windows, firmware to Limine to Whisker, Limine's requests and the linker that would drop them, QEMU as the laboratory, `isa-debug-exit`'s 2v + 1, tests calibrated by planted faults, fingerprints and signatures.
+
+### `readme-update` (Nov 25, 2026)
+
+- README: Python added to the requirements (every tool needs it), the status no longer says "done" before the owner's check, the USB stick marked as later, the OS guide linked, and a "Build and run" table with the four commands a reader needs.
+
+### `fix-reminder-test` (Nov 25, 2026)
+
+- The user's `make test` on `main` failed: `test_only_a_commit_is_reminded` fed `check_commands` a real `git commit`, and on `main` the branch check (rule 12) blocked it before the reminder. Every suite run of Claude's had been on a feature branch. The test now stands in for `git` (a feature branch, no merge); set to `main`, it fails as the user's run did. Afterwards `make test` passed on `main`.

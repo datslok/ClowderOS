@@ -12,7 +12,7 @@ Pick the narrowest home. One home per fact; elsewhere, link to it.
 |---|---|---|
 | A step, planned or done: one short line, its branch, the doc with its plan | `ROADMAP.md` | When looked up |
 | How it works now | `docs/architecture/<system>.md`, its `Covers:` line naming its folders | When looked up, from `docs/INDEX.md` |
-| Why, what was tried and measured (at most 10 bullets a branch) | `docs/BUILDLOG.md` | When looked up |
+| Why, what was tried and measured (at most 10 bullets a branch) | `docs/BUILDLOG.md`; finished phases in its parts, `docs/buildlog/` | When looked up |
 | Research and sources | `docs/research/<TOPIC>.md`, listed in `docs/INDEX.md` | When looked up |
 | Learning the OS (prose, for a reader with a physics background) | a chapter in `docs/OS_GUIDE.md`, at the end of a phase | When looked up |
 | What it is, status, requirements | `README.md` | When looked up |

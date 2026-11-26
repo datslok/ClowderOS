@@ -82,6 +82,7 @@ class Decoding(unittest.TestCase):
     def test_statuses(self):
         self.assertEqual(qemu_run.outcome_of(0x21), qemu_run.Outcome("passed"))
         self.assertEqual(qemu_run.outcome_of(0x41), qemu_run.Outcome("failed"))
+        self.assertEqual(qemu_run.outcome_of(0x61), qemu_run.Outcome("panicked"))
         self.assertEqual(qemu_run.outcome_of(0x0b), qemu_run.Outcome("kernel code", 5))
         self.assertEqual(qemu_run.outcome_of(1), qemu_run.Outcome("QEMU failed", 1))
         self.assertEqual(qemu_run.outcome_of(0), qemu_run.Outcome("QEMU closed"))
@@ -127,6 +128,22 @@ class SerialLog(unittest.TestCase):
 
     def test_a_missing_text_fails_the_run(self):
         self.assertEqual(qemu_run.Outcome("serial text missing").exit_code(), 1)
+
+    # A boot test that panics on purpose wants "panicked": then a panic with its texts passes, and so does nothing else.
+    def test_a_wanted_panic_passes_with_its_texts(self):
+        self.log.write_bytes(b"Kernel panic - not syncing: test\r\n")
+        panicked = qemu_run.Outcome("panicked")
+        self.assertEqual(qemu_run.judged(panicked, self.log, ["not syncing"], "panicked"), qemu_run.Outcome("passed"))
+        self.assertEqual(qemu_run.judged(panicked, self.log, ["absent"], "panicked"),
+                         qemu_run.Outcome("serial text missing"))
+        self.assertEqual(qemu_run.judged(panicked, self.log, ["not syncing"]), panicked)
+
+    def test_a_pass_when_a_panic_is_wanted_fails(self):
+        outcome = qemu_run.judged(qemu_run.Outcome("passed"), self.log, [], "panicked")
+        self.assertEqual(outcome, qemu_run.Outcome("passed, not panicked"))
+        self.assertEqual(outcome.exit_code(), 1)
+        failed = qemu_run.Outcome("failed")
+        self.assertEqual(qemu_run.judged(failed, self.log, [], "panicked"), failed)
 
 
 class Running(unittest.TestCase):

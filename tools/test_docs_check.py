@@ -69,6 +69,7 @@ class Budgets(RepoTest):
             "docs/architecture/build.md": 20,
             "docs/research/PLAN.md": 20,
             "docs/BUILDLOG.md": 30,
+            "docs/buildlog/phase-0.md": 30,
         }
         for path, kilobytes in cases.items():
             with self.subTest(path=path):
@@ -182,6 +183,15 @@ class MakeTargets(RepoTest):
         root = self.repo({"Makefile": makefile})
         targets = docs_check.makefile_targets(root / "Makefile")
         self.assertEqual(targets, {"all", "test", "boot-test", "clean", "build/x.o"})
+
+    # Targets the makefile makes in a loop are named once, in a list it puts on .PHONY: that list is read.
+    def test_a_listed_variable_on_phony_names_its_targets(self):
+        makefile = self.MAKEFILE + "TESTS_LIST := one two\nLATER = three\n.PHONY: $(TESTS_LIST) $(LATER) $(NONE)\n"
+        root = self.repo({"Makefile": makefile})
+        targets = docs_check.makefile_targets(root / "Makefile")
+        self.assertIn("one", targets)
+        self.assertIn("two", targets)
+        self.assertNotIn("three", targets)
 
     def test_without_a_makefile_there_is_nothing_to_check(self):
         root = self.repo({"README.md": "`make anything`\n"})
