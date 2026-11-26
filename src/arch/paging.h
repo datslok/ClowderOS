@@ -13,7 +13,7 @@ static constexpr uint64_t PAGE_SIZE_1G = 1024 * 1024 * 1024;
 static constexpr uint64_t PAGE_PRESENT = 1ull << 0;
 static constexpr uint64_t PAGE_WRITE = 1ull << 1;
 static constexpr uint64_t PAGE_USER = 1ull << 2;
-// With the PAT bit, an index into the PAT register's eight memory types (Intel SDM vol. 3, 13.12.3).
+// With the PAT bit, an index into the PAT register's eight memory types (Intel SDM vol. 3, the PAT section).
 static constexpr uint64_t PAGE_WRITE_THROUGH = 1ull << 3;
 static constexpr uint64_t PAGE_CACHE_DISABLE = 1ull << 4;
 static constexpr uint64_t PAGE_ACCESSED = 1ull << 5;

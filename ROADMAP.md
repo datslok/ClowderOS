@@ -80,11 +80,11 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
 
 - [x] Research: physical pages, paging, the slab, the mem functions; the plan ([plan](docs/research/MEMORY.md)) (`research-memory`)
 - [x] `memset`, `memcpy`, `memmove`, `memcmp` in `lib/`: `rep stosb`, and `rep movsq` as Xen on Zen 3 and 4 (`lib-memory`)
-- [ ] Our own page tables, 4-level, Asterinas's layout ([plan](docs/research/MEMORY.md))
+- [x] Our own page tables, 4-level, Asterinas's layout ([plan](docs/research/MEMORY.md))
   - [x] 1. An early allocator taking pages from the memory map, as Linux's memblock (`memory-early`)
   - [x] 2. The direct map of RAM only, in 1 GiB, 2 MiB, 4 KiB pages; never executable (`paging-direct-map`)
   - [x] 3. The kernel W^X, its boot stack with a guard page; device memory (the framebuffer WC) in the vmalloc area (`paging-kernel-image`)
-  - [ ] 4. Linux's PAT; NX, WP, SMEP, SMAP, UMIP, PGE; switched to, on our own stack, the console moved
+  - [x] 4. Linux's PAT; NX, WP, SMEP, SMAP, UMIP, PGE; switched to, on our own stack, the console moved (`paging-switch`)
 - [ ] Physical memory: the buddy allocator ([plan](docs/research/MEMORY.md))
   - [ ] 1. The per-page array (64 bytes a page or less), mapped only where RAM is
   - [ ] 2. Orders 0-10, merging inside regions; the first 1 MiB never handed out; below 4 GiB kept for devices
@@ -103,6 +103,7 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
 - [ ] A USB stick image; BitLocker's recovery key checked before Secure Boot goes off
 - [ ] The first boot on the real PC from the stick (asked first)
 - [ ] Exceptions and the interrupt table, with the panic screen on faults
+- [ ] Boot tests faulting on purpose: writing code or read-only data, the stack's guard page; each a page-fault panic
 - [ ] ACPI tables by our own code; uACPI boxed in `src/acpi/`, pinned in `external/`
 - [ ] x2APIC, IOAPIC; the invariant TSC as the clock, the deadline timer or the APIC timer
 - [ ] All cores started, per-core data, locks; no timer ticks on idle cores
@@ -119,6 +120,7 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
 - [ ] ELF loading, the initial stack Linux builds (arguments, environment, auxiliary vector)
 - [ ] `write`, `exit_group`, `brk`, `mmap` (anonymous), `arch_prctl`
 - [ ] PCID per address space; separate slab caches for sizes user space picks ([plan](docs/research/MEMORY.md))
+- [ ] CR4's SMEP, SMAP and UMIP pinned, as Linux's `cr4_pinned_bits`, once user code could reach a write to CR4
 - [ ] The `add-syscall` skill: Linux's number, its man page's behaviour, an LTP test, the expected-failures list
 
 **Milestone:** a static Linux "hello world" runs unchanged.

@@ -1,4 +1,4 @@
-// The processor's own instructions the kernel needs so far.
+// The processor's own instructions and registers the kernel needs so far (Intel SDM vol. 3, AMD APM vol. 2).
 #pragma once
 
 #include <stdint.h>
@@ -18,12 +18,108 @@ static inline struct CpuidResult cpuid(uint32_t leaf, uint32_t subleaf) {
     return result;
 }
 
-// 1 GiB pages: CPUID 0x80000001, EDX bit 26 (Page1GB), on Zen 4 and most CPUs since 2010, not QEMU's default CPU.
-static inline bool cpuHas1GPages(void) {
-    if (cpuid(0x80000000, 0).eax < 0x80000001) {
+// A feature CPUID reports: one bit of one register of one leaf (subleaf 0).
+enum CpuidRegister : uint8_t { CPUID_EBX, CPUID_ECX, CPUID_EDX };
+
+struct CpuFeature {
+    uint32_t leaf;
+    enum CpuidRegister reg;
+    uint8_t bit;
+};
+
+static constexpr struct CpuFeature CPU_GLOBAL_PAGES = {.leaf = 1, .reg = CPUID_EDX, .bit = 13};
+static constexpr struct CpuFeature CPU_PAT = {.leaf = 1, .reg = CPUID_EDX, .bit = 16};
+static constexpr struct CpuFeature CPU_SMEP = {.leaf = 7, .reg = CPUID_EBX, .bit = 7};
+static constexpr struct CpuFeature CPU_SMAP = {.leaf = 7, .reg = CPUID_EBX, .bit = 20};
+static constexpr struct CpuFeature CPU_UMIP = {.leaf = 7, .reg = CPUID_ECX, .bit = 2};
+static constexpr struct CpuFeature CPU_NO_EXECUTE = {.leaf = 0x80000001, .reg = CPUID_EDX, .bit = 20};
+// On Zen 4 and most CPUs since 2010, not QEMU's default CPU.
+static constexpr struct CpuFeature CPU_1G_PAGES = {.leaf = 0x80000001, .reg = CPUID_EDX, .bit = 26};
+
+// Whether the CPU has the feature; a leaf past the highest the CPU answers (leaf 0's, or 0x80000000's for the
+// extended leaves) means no.
+static inline bool cpuHas(struct CpuFeature feature) {
+    uint32_t highest = cpuid(feature.leaf & 0x80000000, 0).eax;
+    if (feature.leaf > highest) {
         return false;
     }
-    return (cpuid(0x80000001, 0).edx & (1u << 26)) != 0;
+    struct CpuidResult result = cpuid(feature.leaf, 0);
+    uint32_t value = feature.reg == CPUID_EBX ? result.ebx : feature.reg == CPUID_ECX ? result.ecx : result.edx;
+    return (value >> feature.bit & 1) != 0;
+}
+
+// CR0: write protection (the kernel too obeys read-only pages), caching off, not write-through.
+static constexpr uint64_t CR0_WRITE_PROTECT = 1ull << 16;
+static constexpr uint64_t CR0_NOT_WRITE_THROUGH = 1ull << 29;
+static constexpr uint64_t CR0_CACHE_DISABLE = 1ull << 30;
+// CR4: global pages, user-mode instruction prevention, the kernel never running or reading user pages (SMEP, SMAP).
+static constexpr uint64_t CR4_GLOBAL_PAGES = 1ull << 7;
+static constexpr uint64_t CR4_UMIP = 1ull << 11;
+static constexpr uint64_t CR4_SMEP = 1ull << 20;
+static constexpr uint64_t CR4_SMAP = 1ull << 21;
+
+static constexpr uint32_t MSR_PAT = 0x277;
+static constexpr uint32_t MSR_EFER = 0xc0000080;
+// EFER: the no-execute bit in page entries honoured; without it the bit is reserved and faults.
+static constexpr uint64_t EFER_NO_EXECUTE = 1ull << 11;
+
+#define CPU_CONTROL_REGISTER(number)                                                                                   \
+    static inline uint64_t cpuReadCr##number(void) {                                                                   \
+        uint64_t value;                                                                                                \
+        __asm__ volatile("mov %%cr" #number ", %0" : "=r"(value));                                                     \
+        return value;                                                                                                  \
+    }                                                                                                                  \
+    static inline void cpuWriteCr##number(uint64_t value) {                                                            \
+        __asm__ volatile("mov %0, %%cr" #number : : "r"(value) : "memory");                                            \
+    }
+CPU_CONTROL_REGISTER(0)
+CPU_CONTROL_REGISTER(3)
+CPU_CONTROL_REGISTER(4)
+#undef CPU_CONTROL_REGISTER
+
+static inline uint64_t cpuReadMsr(uint32_t msr) {
+    uint32_t low;
+    uint32_t high;
+    __asm__ volatile("rdmsr" : "=a"(low), "=d"(high) : "c"(msr));
+    return (uint64_t)high << 32 | low;
+}
+
+static inline void cpuWriteMsr(uint32_t msr, uint64_t value) {
+    __asm__ volatile("wrmsr" : : "c"(msr), "a"((uint32_t)value), "d"((uint32_t)(value >> 32)) : "memory");
+}
+
+// Writes back and empties every cache.
+static inline void cpuWriteBackCaches(void) {
+    __asm__ volatile("wbinvd" : : : "memory");
+}
+
+// Every TLB entry dropped, global ones too: clearing CR4's global-pages bit flushes them, reloading CR3 the rest.
+static inline void cpuFlushAllTlb(uint64_t cr4) {
+    cpuWriteCr4(cr4 & ~CR4_GLOBAL_PAGES);
+    cpuWriteCr3(cpuReadCr3());
+    cpuWriteCr4(cr4);
+}
+
+// Loads the PAT register as FreeBSD's pmap_init_pat does (docs/research/MEMORY.md), the sequence Intel gives for
+// changing memory types: caching off, caches and TLB emptied, the register written, emptied again, caching back on.
+// Interrupts must be off.
+static inline void cpuLoadPat(uint64_t layout) {
+    uint64_t cr0 = cpuReadCr0();
+    uint64_t cr4 = cpuReadCr4();
+    cpuWriteCr0((cr0 | CR0_CACHE_DISABLE) & ~CR0_NOT_WRITE_THROUGH);
+    cpuWriteBackCaches();
+    cpuFlushAllTlb(cr4);
+    cpuWriteMsr(MSR_PAT, layout);
+    cpuWriteBackCaches();
+    cpuFlushAllTlb(cr4);
+    cpuWriteCr0(cr0);
+}
+
+// Moves to the stack ending at top (16-byte aligned) and calls next there; the frame pointer is zeroed, so a walk
+// of the call stack ends at next's frame.
+[[noreturn]] static inline void cpuSwitchStack(uintptr_t top, void (*next)(void)) {
+    __asm__ volatile("mov %0, %%rsp; xor %%ebp, %%ebp; call *%1; ud2" : : "r"(top), "r"(next) : "memory");
+    __builtin_unreachable();
 }
 
 static inline void cpuInterruptsOff(void) {

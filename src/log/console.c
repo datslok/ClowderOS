@@ -196,3 +196,7 @@ void consoleLogLevel(void *context, int level) {
 void consoleLogFlush(void *context) {
     consoleFlush(context);
 }
+
+void consoleMoveScreen(struct Console *console, ptrdiff_t offset) {
+    screenMove(&console->screen, offset);
+}

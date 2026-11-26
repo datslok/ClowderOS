@@ -88,11 +88,12 @@ def outcome_of(status):
 
 # QEMU's arguments (its program comes first): hidden and named as Claude's (CLAUDE.md rule 2), the boot folder as a read-only virtio disk (q35's
 # IDE disk refuses a read-only backing), the serial port to a file, QMP on this machine only.
-def qemu_arguments(name, boot, log, qmp_port, firmware, visible=False, screen=SCREEN):
+def qemu_arguments(name, boot, log, qmp_port, firmware, visible=False, screen=SCREEN, cpu=None):
     if NAME.fullmatch(name) is None:
         raise ValueError(f"a run's name is lowercase letters, digits and dashes: {name!r}")
     display = [] if visible else ["-display", "none"]
-    return ["-name", f"claude-{name}"] + display + ["-machine", "q35", "-m", MEMORY, "-no-reboot",
+    processor = ["-cpu", cpu] if cpu else []
+    return ["-name", f"claude-{name}"] + display + processor + ["-machine", "q35", "-m", MEMORY, "-no-reboot",
             "-drive", f"if=pflash,format=raw,readonly=on,file={firmware.as_posix()}",
             "-drive", f"if=none,id=boot,format=raw,file=fat:{boot.as_posix()},readonly=on",
             "-device", "virtio-blk-pci,drive=boot",
@@ -182,10 +183,10 @@ def log_holds(log, text):
 # closed before this returns. program: QEMU's command, as a list; folder: where it runs, which relative paths start
 # from.
 def run(program, name, boot, log, firmware, timeout_s=TIMEOUT_S, screendump=None, folder=None, screen_when=None,
-        visible=False, screen=SCREEN):
+        visible=False, screen=SCREEN, cpu=None):
     port = free_port()
-    process = subprocess.Popen(program + qemu_arguments(name, boot, log, port, firmware, visible, screen), cwd=folder,
-                               stdin=subprocess.DEVNULL)
+    arguments = qemu_arguments(name, boot, log, port, firmware, visible, screen, cpu)
+    process = subprocess.Popen(program + arguments, cwd=folder, stdin=subprocess.DEVNULL)
     qmp = None
     log_path = Path(folder or ".") / log
     try:
@@ -255,6 +256,7 @@ def main(arguments):
                         help="a text the serial log must hold for a pass (repeatable)")
     parser.add_argument("--want", default="passed", choices=["passed", "panicked"],
                         help="how the kernel must end for a pass")
+    parser.add_argument("--cpu", metavar="MODEL", help="QEMU's CPU model (-cpu), else QEMU's default")
     parser.add_argument("--screen-when", metavar="TEXT",
                         help="once the serial log holds TEXT, save the screen as build/<name>.ppm and close QEMU")
     parser.add_argument("--expect-screen", action="append", default=[], metavar="TEXT",
@@ -277,7 +279,8 @@ def main(arguments):
     # QEMU runs from the repo root with relative paths: in fat:<folder>, a drive letter's colon would end the path.
     timeout_s = options.timeout or (VISIBLE_TIMEOUT_S if options.visible else TIMEOUT_S)
     outcome = judged(run([qemu], options.name, boot, log, firmware, timeout_s, screendump, REPO_ROOT,
-                         screen_when=options.screen_when, visible=options.visible, screen=options.screen), log,
+                         screen_when=options.screen_when, visible=options.visible, screen=options.screen,
+                         cpu=options.cpu), log,
                      options.expect, want)
     if options.visible and outcome.kind == "QEMU closed":
         outcome = Outcome("window closed")

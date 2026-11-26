@@ -48,7 +48,7 @@ static void expectMapped(const struct PageTableMemory *memory, uint64_t root, ui
 }
 
 static void buildDirectMap(const struct BootInfo *info, const struct PageTableMemory *memory, uint64_t root) {
-    uint64_t largestPage = cpuHas1GPages() ? PAGE_SIZE_1G : PAGE_SIZE_2M;
+    uint64_t largestPage = cpuHas(CPU_1G_PAGES) ? PAGE_SIZE_1G : PAGE_SIZE_2M;
     uint64_t mappedBytes = 0;
     int error = directMapBuild(memory, root, info->memoryRegions, info->memoryRegionCount, largestPage, &mappedBytes);
     if (error != 0) {
@@ -133,4 +133,37 @@ void memoryStart(const struct BootInfo *info, struct KernelMemory *memory) {
     memory->bootStackTop = (uintptr_t)bootStack + sizeof(bootStack);
     logInfo("page tables: %llu KiB, not yet switched to",
             (unsigned long long)((freeBefore - earlyMemoryFreeBytes(&earlyMemory)) / BYTES_PER_KIB));
+}
+
+// Each CR4 bit set only when the CPU has its feature, and recorded for the log.
+static uint64_t protectionsFor(struct KernelMemory *memory) {
+    memory->globalPages = cpuHas(CPU_GLOBAL_PAGES);
+    memory->smep = cpuHas(CPU_SMEP);
+    memory->smap = cpuHas(CPU_SMAP);
+    memory->umip = cpuHas(CPU_UMIP);
+    return (memory->globalPages ? CR4_GLOBAL_PAGES : 0) | (memory->smep ? CR4_SMEP : 0) |
+           (memory->smap ? CR4_SMAP : 0) | (memory->umip ? CR4_UMIP : 0);
+}
+
+void memorySwitch(struct BootInfo *info, struct KernelMemory *memory) {
+    if (!cpuHas(CPU_NO_EXECUTE) || !cpuHas(CPU_PAT)) {
+        panic("the CPU lacks no-execute or PAT, which the kernel's page tables need");
+    }
+    cpuWriteMsr(MSR_EFER, cpuReadMsr(MSR_EFER) | EFER_NO_EXECUTE);
+    cpuLoadPat(PAT_LAYOUT);
+    cpuWriteCr3(memory->pageTable);
+    cpuWriteCr0(cpuReadCr0() | CR0_WRITE_PROTECT);
+    // Setting the global-pages bit also empties the TLB of the loader's entries.
+    cpuWriteCr4(cpuReadCr4() | protectionsFor(memory));
+    earlyTables.directMapOffset = DIRECT_MAP_START;
+    info->directMapOffset = DIRECT_MAP_START;
+    if (info->hasFramebuffer) {
+        info->framebuffer.address = memory->framebuffer;
+    }
+}
+
+void memoryLogSwitch(const struct KernelMemory *memory) {
+    logInfo("page tables: switched; no-execute, write protection%s%s%s%s on",
+            memory->globalPages ? ", global pages" : "", memory->smep ? ", SMEP" : "", memory->smap ? ", SMAP" : "",
+            memory->umip ? ", UMIP" : "");
 }

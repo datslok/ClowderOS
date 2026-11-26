@@ -130,3 +130,7 @@ void screenDrawPicture(const struct Screen *screen, uint32_t x, uint32_t y, cons
         }
     }
 }
+
+void screenMove(struct Screen *screen, ptrdiff_t offset) {
+    screen->origin += offset;
+}

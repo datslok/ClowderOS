@@ -13,7 +13,22 @@ struct KernelMemory {
     uintptr_t bootStackTop;
     // The screen's pixels in the kernel's tables, write-combining; nullptr without a screen.
     void *framebuffer;
+    // What the switch turned on beside no-execute and write protection, which it requires: what the CPU has.
+    bool globalPages;
+    bool smep;
+    bool smap;
+    bool umip;
 };
 
 // Builds them, panicking on any failure: the kernel cannot run on without its tables.
 void memoryStart(const struct BootInfo *info, struct KernelMemory *memory);
+
+// Switches to the kernel's tables, on the kernel's own stack (the loader's may be gone with the loader's tables):
+// no-execute on (a panic without it, as every entry uses the bit), Linux's PAT, the tables, write protection, then
+// global pages, SMEP, SMAP and UMIP where the CPU has them. info's framebuffer and direct map then point into the
+// kernel's tables. Draws and logs nothing: until the console is moved (consoleMoveScreen), the screen's old address
+// is unmapped.
+void memorySwitch(struct BootInfo *info, struct KernelMemory *memory);
+
+// Logs what the switch turned on, once the console draws at the screen's new address.
+void memoryLogSwitch(const struct KernelMemory *memory);

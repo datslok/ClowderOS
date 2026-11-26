@@ -57,3 +57,13 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 - The memory bring-up moved out of `main.c` into `init/memory.c`; each mapping is read back from the tables at boot, panicking if wrong. QEMU: 32 KiB code, 44 KiB read-only, 4256 KiB data, the screen's 4000 KiB, 68 KiB of tables.
 - The new `screen mapped:` line first read `screen:`, which the hand-over's `screen: 1280x800` line already matched, so the boot test could not tell them apart.
 - Seen to fail: code writable, read-only data executable, the guard mapped, the memory type dropped, no guard after a device mapping, the offset within a page lost; each failed named tests.
+
+### `paging-switch` (Nov 26, 2026)
+
+- Page tables stage 4: the kernel runs on its own tables. `kernelMain` moves to the kernel's own 16 KiB boot stack first, as it is mapped at the same address in both tables while the loader's stack need not be; `kernelMainOnOwnStack` then turns on no-execute, loads Linux's PAT by FreeBSD's sequence, loads CR3, then write protection, global pages, SMEP, SMAP and UMIP where the CPU has them.
+- Nothing is drawn between the switch and the console's move: the screen's old address is gone with the loader's tables. A planted skip of the move made QEMU reset at the next line drawn, which the boot test reported as `QEMU closed`.
+- `arch/cpu.h`: control registers, MSRs, `wbinvd`, the stack move, and one `cpuHas` over a table of CPUID bits in place of the 1 GiB check alone.
+- The runner's `--cpu` and `boot-cpu-max-test` (`-cpu max`), so the 1 GiB pages and SMEP/SMAP/UMIP paths run in QEMU, not only on the real PC; QEMU's default CPU has none of them.
+- The panic's call stack is now three frames deep across the stack move: `runPanicTests`, `kernelMainOnOwnStack`, `kernelMain`, the walk ending at the zeroed frame pointer.
+- The switch worked on the first boot in QEMU. Faulting on purpose (writing code, read-only data, the guard page) needs exception handling, so those boot tests went onto phase 3's roadmap; pinning CR4's bits onto phase 4's.
+- Seen to fail: the runner's `-cpu` dropped (its test), the console not moved (the boot test, QEMU closed).

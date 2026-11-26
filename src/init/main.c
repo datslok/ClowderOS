@@ -201,41 +201,62 @@ static struct LogConsole panickingConsole = {.write = panickingConsoleWrite};
     }
 }
 
-// The boot test passes when the serial and screen consoles started, so the hand-over passed its checks and kept its
-// screen: QEMU always has both, so a lost one there is a check refusing a good one.
+// The panic's settings, kept for the second half of the boot; and whether each console started.
+static struct PanicSetup panicSettings;
+static bool serialStarted;
+static bool screenStarted;
+
+// The boot's second half, on the kernel's own stack: the switch to the kernel's tables, the console moved to the
+// screen's new address before anything is drawn, then the boot tests. The boot test passes when the serial and screen
+// consoles started, so the hand-over passed its checks and kept its screen: QEMU always has both, so a lost one there
+// is a check refusing a good one.
+[[noreturn]] static void kernelMainOnOwnStack(void) {
+    panicSettings.stackTop = kernelMemory.bootStackTop;
+    panicSetup(&panicSettings);
+    ptrdiff_t screenOffset = (char *)kernelMemory.framebuffer - (char *)bootInfo.framebuffer.address;
+    memorySwitch(&bootInfo, &kernelMemory);
+    if (screenStarted) {
+        consoleMoveScreen(&screen, screenOffset);
+    }
+    memoryLogSwitch(&kernelMemory);
+    runPanicTests();
+    runScreenTest();
+    if (serialStarted && screenStarted && panicSettings.exitsQemu) {
+        qemuExit(QEMU_EXIT_PASSED);
+    }
+    cpuHaltForever();
+}
+
+// The boot's first half, on the loader's stack: the log, the hand-over, the settings, the consoles and the kernel's
+// page tables, built; then the move to the kernel's own stack, as the loader's lies in memory the switch unmaps.
 [[noreturn]] void kernelMain(void) {
     // The walk's top is this frame: its two words are the loader's frame pointer and return address, never read.
-    struct PanicSetup setup = {
+    panicSettings = (struct PanicSetup){
         .codeStart = (uintptr_t)kernelCodeStart,
         .codeEnd = (uintptr_t)kernelCodeEnd,
         .stackTop = (uintptr_t)__builtin_frame_address(0),
     };
-    panicSetup(&setup);
+    panicSetup(&panicSettings);
     // The first lines, at Linux's level for its banner (start_kernel's pr_notice), without the boot prefix; they wait
     // in the log's ring until a console starts.
     logWriteTo(&kernelLog, LOG_NOTICE, "%s", kernelBanner);
     logWriteTo(&kernelLog, LOG_NOTICE, "Hello!");
-    bool serialStarted = startSerialConsole();
+    serialStarted = startSerialConsole();
     int error = bootReadHandOver(&bootInfo);
     if (error != 0) {
         panic("hand-over refused: %s (error %d)", bootInfo.refusal, error);
     }
-    setup.symbols = &bootInfo.symbols;
-    panicSetup(&setup);
+    panicSettings.symbols = &bootInfo.symbols;
+    panicSetup(&panicSettings);
     logHandOver(&bootInfo);
     int settingsError = applySettings(&bootInfo);
-    bool screenStarted = startScreenConsole(&bootInfo);
-    setup.screen = screenStarted ? &panicScreen : nullptr;
-    setup.exitsQemu = testExit;
-    panicSetup(&setup);
+    screenStarted = startScreenConsole(&bootInfo);
+    panicSettings.screen = screenStarted ? &panicScreen : nullptr;
+    panicSettings.exitsQemu = testExit;
+    panicSetup(&panicSettings);
     if (settingsError != 0) {
         panicTooManyWords(&unknownWords);
     }
     memoryStart(&bootInfo, &kernelMemory);
-    runPanicTests();
-    runScreenTest();
-    if (serialStarted && screenStarted && setup.exitsQemu) {
-        qemuExit(QEMU_EXIT_PASSED);
-    }
-    cpuHaltForever();
+    cpuSwitchStack(kernelMemory.bootStackTop, kernelMainOnOwnStack);
 }

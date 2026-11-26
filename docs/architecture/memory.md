@@ -2,7 +2,7 @@
 
 Covers: `src/lib/memory.c`, `src/lib/memory.h`, `src/mm/`, `src/arch/paging.h`, `src/arch/sections.h`, `src/init/memory.c`, `src/init/memory.h`
 
-How the kernel handles memory. So far: the four functions every C compiler expects, the early allocator, and the kernel's own page tables (the direct map, the kernel's image, the screen), built but not yet switched to. Why each choice: `docs/research/MEMORY.md`.
+How the kernel handles memory. So far: the four functions every C compiler expects, the early allocator, and the kernel's own page tables (the direct map, the kernel's image, the screen), which it runs on. Why each choice: `docs/research/MEMORY.md`.
 
 ## memset, memcpy, memmove, memcmp
 
@@ -55,7 +55,7 @@ Clang and GCC call these on their own, even with `-ffreestanding -fno-builtin`: 
 
 - **Joined:** touching RAM regions of different types are joined first, so a 1 GiB page may span them; each run is cut inward to whole pages.
 - **Bits:** writable, global, never executable.
-- **Pages:** up to 1 GiB when the CPU has them (`cpuHas1GPages`, CPUID 0x80000001 EDX bit 26, in `arch/cpu.h`), else 2 MiB. QEMU's default CPU has no 1 GiB pages, so the boot test runs the 2 MiB path; Zen 4 has them.
+- **Pages:** up to 1 GiB when the CPU has them (`cpuHas(CPU_1G_PAGES)`, CPUID 0x80000001 EDX bit 26, in `arch/cpu.h`), else 2 MiB. QEMU's default CPU has no 1 GiB pages, so `boot-test` runs the 2 MiB path and `boot-cpu-max-test` the 1 GiB one; Zen 4 has them.
 - **Limit:** RAM past 64 TiB is refused (`-ERANGE`).
 
 ## The kernel's image
@@ -69,7 +69,7 @@ Clang and GCC call these on their own, even with `-ffreestanding -fno-builtin`: 
 
 `mm/io_map.c` maps device memory into the vmalloc area with its memory type, as Linux's `ioremap`: the screen now, MMIO and ACPI's tables in phase 3. Writable, never executable, global; the whole pages around the range, the address returned pointing at the range itself. Tests: `tests/io_map_test.c`.
 
-- **Memory types:** Linux's PAT layout (`PAT_LAYOUT` in `arch/paging.h`): 0 WB, 1 WC, 2 UC-, 3 UC, 4 WB, 5 WP, 6 UC-, 7 WT. The four the kernel uses are slots 0-3, picked by write-through and cache-disable alone (`PAGE_TYPE_*`), so the same bits work in 4 KiB and huge pages, whose PAT bits sit in different places. The register is loaded with the switch (stage 4).
+- **Memory types:** Linux's PAT layout (`PAT_LAYOUT` in `arch/paging.h`): 0 WB, 1 WC, 2 UC-, 3 UC, 4 WB, 5 WP, 6 UC-, 7 WT. The four the kernel uses are slots 0-3, picked by write-through and cache-disable alone (`PAGE_TYPE_*`), so the same bits work in 4 KiB and huge pages, whose PAT bits sit in different places. The register is loaded with the switch (below).
 - **Placing:** a mapping of 2 MiB or more keeps its physical address's place within 2 MiB, so huge pages fit, as Linux aligns large ioremaps; a smaller one takes the next page. An unmapped guard page follows each.
 - **For now a cursor** that only moves up: the boot's few mappings last. The vmalloc area's allocating and freeing replaces it (the roadmap, phase 2).
 - **Refused:** `-EINVAL` for a size of 0, a wrapping range or an unknown type; `-ENOMEM` when the area is used up.
@@ -84,3 +84,14 @@ Clang and GCC call these on their own, even with `-ffreestanding -fno-builtin`: 
   - the kernel's image, read back at its code, read-only data and boot stack, the guard page checked unmapped (`boot: kernel image: 32 KiB code, 44 KiB read-only, 4256 KiB data; ...`);
   - the screen, write-combining: Limine's address lies in Limine's direct map, ours holds only RAM (`boot: screen mapped: 4000 KiB write-combining at ffffc00000000000`).
 - **The tables' cost:** `boot: page tables: 68 KiB, not yet switched to` in QEMU.
+
+## The switch
+
+`kernelMain` then moves to the kernel's own boot stack (`cpuSwitchStack`): it lies in the kernel's `.bss`, at the same address in the loader's tables and ours, while the loader's stack lies in the loader's direct map, which our tables need not hold at the same place. There `kernelMainOnOwnStack` calls `memorySwitch`, which in order:
+
+- **Panics without no-execute or PAT,** as every entry of the tables uses the no-execute bit, reserved and faulting without it; then turns on EFER's no-execute bit.
+- **Loads Linux's PAT** (`cpuLoadPat`), as FreeBSD's `pmap_init_pat`: caching off, caches and TLB emptied, the register written, emptied again, caching back on.
+- **Loads the tables** (CR3), then CR0's write protection (the kernel too obeys read-only pages), then CR4's global pages, SMEP, SMAP and UMIP where the CPU has them (`cpuHas`). No page-table isolation: AMD is not affected by Meltdown.
+- **Points the hand-over into the new tables:** the framebuffer's address and the direct map's offset.
+
+It draws and logs nothing: the screen's old address lies in the loader's direct map, unmapped now, until `kernelMainOnOwnStack` moves the screen console (`consoleMoveScreen`) by the distance between the two addresses. Then `memoryLogSwitch` logs `boot: page tables: switched; no-execute, write protection, global pages on` (QEMU's default CPU; `..., SMEP, SMAP, UMIP on` with `--cpu max`). A planted skip of the console's move faults at the next line drawn: QEMU resets and closes, which the boot test reports.

@@ -254,3 +254,17 @@ TEST(theCursorMovesWhereItIsSent) {
     write(on, "Q");
     CHECK_EQUAL(rowText(on, 1), "     xyQ");
 }
+
+// The screen's pixels reached at another address (the kernel's own mapping after the switch): drawing goes there,
+// the old address untouched.
+TEST(aMovedScreenIsDrawnAtItsNewAddress) {
+    struct Console *on = smallConsole();
+    static struct FakeScreen moved;
+    moved = fake;
+    consoleMoveScreen(on, (char *)moved.pixels - (char *)fake.pixels);
+    write(on, "Hi");
+    consoleFlush(on);
+    CHECK(shows(on, 0, 0, 'H', CONSOLE_GREY, CONSOLE_BLACK));
+    CHECK(fakePixelsOtherThan(&moved, on->palette[CONSOLE_BLACK]) > 0);
+    CHECK_EQUAL(fakePixelsOtherThan(&fake, on->palette[CONSOLE_BLACK]), 0u);
+}
