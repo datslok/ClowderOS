@@ -5,7 +5,7 @@
 static constexpr uint32_t CLASS_SIZES[SLAB_CLASSES] = {8, 16, 32, 64, 96, 128, 192, 256, 512, 1024, 2048, 4096, 8192};
 static constexpr size_t SMALL_CLASS_LARGEST = 192;
 static constexpr unsigned FIRST_POWER_CLASS = 7; // 256 B, the class of 2^8
-static constexpr unsigned SLOTS_IN_RECORD = 64;  // bits of a record's usedSlots
+static constexpr unsigned SLOTS_IN_RECORD = 64;  // bits of a record's usedSlots and listedSlots
 static constexpr unsigned BITS_PER_WORD = 64;
 
 // Linux's size_index: the class of each size up to 192 B by (size - 1) / 8, so 96 and 192 need no search. A table,
@@ -34,10 +34,10 @@ static uint32_t bitWords(uint32_t slots) {
     return (slots + BITS_PER_WORD - 1) / BITS_PER_WORD;
 }
 
-// Slots a slab of bytes holds: past 64, their bits take the slab's last words.
+// Slots a slab of bytes holds: past 64, their two bitmaps take the slab's last words.
 static uint32_t slotsFor(uint64_t bytes, uint32_t size) {
     uint32_t slots = (uint32_t)(bytes / size);
-    while (slots > SLOTS_IN_RECORD && (uint64_t)slots * size + bitWords(slots) * sizeof(uint64_t) > bytes) {
+    while (slots > SLOTS_IN_RECORD && (uint64_t)slots * size + 2 * bitWords(slots) * sizeof(uint64_t) > bytes) {
         slots--;
     }
     return slots;
@@ -78,20 +78,72 @@ void slabInit(struct Slab *slab, const struct SlabSetup *setup) {
             .slots = slotsFor(PAGE_SIZE << order, size),
             .linkOffset = size / 2 & ~(uint32_t)(sizeof(void *) - 1),
             .sheafCapacity = sheafCapacityFor(size),
+            .secret = randomU64(setup->random(setup->context)),
         };
     }
 }
 
-// Which slots are handed out: in the first record for at most 64, else in the slab's last words.
-static uint64_t *usedBits(const struct SlabCache *cache, struct Page *head) {
+// A slab's two bitmaps: which slots are handed out, and which are on its free list (neither: in a magazine).
+enum SlabBits { BITS_USED, BITS_LISTED };
+
+// In the first record for at most 64 slots, else in the slab's last words, the handed-out ones first.
+static uint64_t *bitsOf(const struct SlabCache *cache, struct Page *head, enum SlabBits bits) {
     if (cache->slots <= SLOTS_IN_RECORD) {
-        return &head->usedSlots;
+        return bits == BITS_USED ? &head->usedSlots : &head->listedSlots;
     }
-    return (uint64_t *)(head->start + slabBytes(cache) - bitWords(cache->slots) * sizeof(uint64_t));
+    uint64_t words = bitWords(cache->slots);
+    return (uint64_t *)(head->start + slabBytes(cache) - (bits == BITS_USED ? 2 : 1) * words * sizeof(uint64_t));
 }
 
-static void **linkOf(const struct SlabCache *cache, unsigned char *slot) {
-    return (void **)(slot + cache->linkOffset);
+// The word holding a slot's bit of one bitmap, and the bit.
+static uint64_t *bitWordOf(const struct SlabCache *cache, struct Page *head, const unsigned char *slot,
+                           enum SlabBits bits, uint64_t *bit) {
+    uint32_t index = (uint32_t)((uint64_t)(slot - head->start) / cache->size);
+    *bit = 1ull << (index % BITS_PER_WORD);
+    return &bitsOf(cache, head, bits)[index / BITS_PER_WORD];
+}
+
+static bool bitIsSet(const struct SlabCache *cache, struct Page *head, const unsigned char *slot, enum SlabBits bits) {
+    uint64_t bit = 0;
+    const uint64_t *word = bitWordOf(cache, head, slot, bits, &bit);
+    return (*word & bit) != 0;
+}
+
+static void setBit(const struct SlabCache *cache, struct Page *head, const unsigned char *slot, enum SlabBits bits,
+                   bool value) {
+    uint64_t bit = 0;
+    uint64_t *word = bitWordOf(cache, head, slot, bits, &bit);
+    *word = value ? *word | bit : *word & ~bit;
+}
+
+// Linux's freelist_ptr_encode and decode: the next free slot's address XORed with the cache's secret and the link's
+// own address, byte-swapped, so the same next slot is stored differently in every slot and the top bits, alike in
+// every kernel address, land in the bottom byte.
+static uintptr_t linkMask(const struct SlabCache *cache, const void *link) {
+    return cache->secret ^ __builtin_bswap64((uintptr_t)link);
+}
+
+static void setLink(const struct SlabCache *cache, unsigned char *slot, const unsigned char *next) {
+    uintptr_t *link = (uintptr_t *)(slot + cache->linkOffset);
+    *link = (uintptr_t)next ^ linkMask(cache, link);
+}
+
+static unsigned char *getLink(const struct SlabCache *cache, unsigned char *slot) {
+    const uintptr_t *link = (const uintptr_t *)(slot + cache->linkOffset);
+    return (unsigned char *)(*link ^ linkMask(cache, link));
+}
+
+// Whether a link read leads where links may: nowhere, or a slot of the slab on its free list. A forged or overwritten
+// one rarely does without the secret, and never to a slot handed out or in a magazine.
+static bool linkIsGood(const struct SlabCache *cache, struct Page *head, const unsigned char *next) {
+    if (next == nullptr) {
+        return true;
+    }
+    uintptr_t offset = (uintptr_t)next - (uintptr_t)head->start;
+    if ((uintptr_t)next < (uintptr_t)head->start || offset % cache->size != 0 || offset / cache->size >= cache->slots) {
+        return false;
+    }
+    return bitIsSet(cache, head, next, BITS_LISTED);
 }
 
 static void addPartial(struct SlabCache *cache, struct Page *head) {
@@ -127,12 +179,15 @@ static bool grow(struct Slab *slab, struct SlabCache *cache) {
     head->start = start;
     head->slotsUsed = 0;
     head->usedSlots = 0;
+    head->listedSlots = cache->slots == SLOTS_IN_RECORD ? ~0ull : (1ull << cache->slots) - 1;
     if (cache->slots > SLOTS_IN_RECORD) {
-        memset(usedBits(cache, head), 0, bitWords(cache->slots) * sizeof(uint64_t));
+        size_t bytes = bitWords(cache->slots) * sizeof(uint64_t);
+        memset(bitsOf(cache, head, BITS_USED), 0, bytes);
+        memset(bitsOf(cache, head, BITS_LISTED), 0xff, bytes);
     }
     for (uint32_t index = 0; index < cache->slots; index++) {
         unsigned char *slot = start + (uint64_t)index * cache->size;
-        *linkOf(cache, slot) = index + 1 < cache->slots ? slot + cache->size : nullptr;
+        setLink(cache, slot, index + 1 < cache->slots ? slot + cache->size : nullptr);
     }
     head->freeSlot = start;
     addPartial(cache, head);
@@ -147,7 +202,13 @@ static bool slabTake(struct Slab *slab, struct SlabCache *cache, struct SlabEntr
     }
     struct Page *head = cache->partial;
     unsigned char *slot = head->freeSlot;
-    head->freeSlot = *linkOf(cache, slot);
+    unsigned char *next = getLink(cache, slot);
+    if (!linkIsGood(cache, head, next)) {
+        slab->setup.corruptLink(slab->setup.context, slot, next);
+        next = nullptr;
+    }
+    setBit(cache, head, slot, BITS_LISTED, false);
+    head->freeSlot = next;
     if (head->freeSlot == nullptr) {
         removePartial(cache, head);
     }
@@ -174,28 +235,18 @@ static void slabGive(struct Slab *slab, struct SlabEntry entry) {
     if (head->freeSlot == nullptr) {
         addPartial(cache, head);
     }
-    *linkOf(cache, entry.slot) = head->freeSlot;
+    setLink(cache, entry.slot, head->freeSlot);
+    setBit(cache, head, entry.slot, BITS_LISTED, true);
     head->freeSlot = entry.slot;
 }
 
-// The word holding a slot's bit, and the bit.
-static uint64_t *bitWordOf(const struct SlabCache *cache, struct SlabEntry entry, uint64_t *bit) {
-    uint32_t index = (uint32_t)((uint64_t)(entry.slot - entry.head->start) / cache->size);
-    *bit = 1ull << (index % BITS_PER_WORD);
-    return &usedBits(cache, entry.head)[index / BITS_PER_WORD];
-}
-
 static void markHandedOut(struct SlabCache *cache, struct SlabEntry entry) {
-    uint64_t bit = 0;
-    uint64_t *word = bitWordOf(cache, entry, &bit);
-    *word |= bit;
+    setBit(cache, entry.head, entry.slot, BITS_USED, true);
     cache->slotsUsed++;
 }
 
 static void markFree(struct SlabCache *cache, struct SlabEntry entry) {
-    uint64_t bit = 0;
-    uint64_t *word = bitWordOf(cache, entry, &bit);
-    *word &= ~bit;
+    setBit(cache, entry.head, entry.slot, BITS_USED, false);
     cache->slotsUsed--;
 }
 
@@ -228,9 +279,7 @@ static bool slotAt(const struct Slab *slab, const void *address, uint64_t physic
         return false;
     }
     *entry = (struct SlabEntry){.slot = head->start + offset, .head = head};
-    uint64_t bit = 0;
-    const uint64_t *word = bitWordOf(cache, *entry, &bit);
-    if ((*word & bit) == 0) {
+    if (!bitIsSet(cache, head, entry->slot, BITS_USED)) {
         *why = SLAB_ALREADY_FREE;
         return false;
     }

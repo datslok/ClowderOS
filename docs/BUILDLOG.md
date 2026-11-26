@@ -147,3 +147,12 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 - Seen to fail: a rotation of 15 not 16, the counter or the nonce left out, refills from block 1, the next key from the wrong bytes, handed-out bytes kept, the seed ignored, no second draw on a rejected sample, a shift of 31 not 32, Linux's check off by one.
 - First missed and then fixed: two plants that left a variable unused failed to build under `-Werror`, so the old test program ran; the plant script now stops on a failed build.
 
+### `slab-encoded-links` (Nov 26, 2026)
+
+- Slab stage 3: a free slot's link stored as Linux's `freelist_ptr_encode`, the next address XORed with a per-class secret from the generator and the link's own address byte-swapped.
+- Every link read is checked, always: nowhere, or a slot of the same slab at its start and on its free list. Linux checks only with debugging on. Free but in a magazine is not on the list, so that took a second bit a slot: the record grows from 56 to 64 bytes, its cap, and the 8 and 16 B classes give up 8 and 2 more slots to their bits. The array is 4096 KiB for QEMU's 249 MiB.
+- A bad link is handed to `corruptLink` (the kernel panics); the slot goes out and the slab's remaining list is dropped, as Linux's.
+- `boot-corrupt-link-test` overflows a real `kmalloc` block in the kernel: the overwritten link decoded to `30f1cac04502262d` and was refused.
+- Seen to fail: no XOR, no byte swap, a zero secret, no free-list bit check, no alignment check, the range check off by one, the list not cut (the test program crashed), the bit not cleared as a slot leaves the list or set as it comes back, one bitmap's room at a slab's end.
+- First missed and then fixed: the inside-a-slot target sat in a handed-out slot, which the bit check already refused; one past the slab's end in a 64-slot slab reads past the record, which passed by luck, so that case uses the 8 B class, whose next word is its own bitmap; nothing took back two freed slots, which reads a link to a freed one.
+

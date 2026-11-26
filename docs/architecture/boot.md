@@ -81,6 +81,7 @@ Each boot test in the Makefile's `BOOT_TESTS` has its own folder, `build/<name>/
 | `boot-settings-test` | `test-exit loglevel=abc console.font=16x32 single x=1` | The pass code, Linux's ``Booting kernel: `abc' invalid for parameter `loglevel'`` and its notice of the unknown words `single x=1`, and the chosen font: `screen console: 80x25 cells of 16x32` |
 | `boot-screen-test` | `test-screen` | The screen, read back from QEMU's picture, shows the banner, `Hello!` in white (the notice level), the screen console's line and an error, a warning and an information line, each in its colour, and a line of æøå ÆØÅ and box drawing; the kernel waits after `test-screen: drawn` so the runner can take the picture (`--screen-when`, `--expect-screen`) |
 | `boot-screen-large-test` | `test-screen` | The same on a 2560x1440 screen (`--screen`), where the console takes the 16x32 font: `screen console: 160x45 cells of 16x32` |
+| `boot-corrupt-link-test` | `test-exit test-corrupt-link` | A panic: a `kmalloc` block written past its end over the next free slot's link, `slab corrupt: the free slot at <address>` and `, no free slot of its slab` |
 | `boot-no-random-test` | `test-exit` | On QEMU's plain CPU (`--cpu qemu64`), with neither RDSEED nor RDRAND: a panic, `no random source: the CPU has no working RDSEED or RDRAND` |
 | `boot-cpu-max-test` | `test-exit` | On QEMU's fullest CPU (`--cpu max`), with what its default lacks: `pages up to 1 GiB`, and `SMEP, SMAP, UMIP` among what the switch turned on |
 

@@ -64,7 +64,7 @@ BOOT_FILES := $(BOOT_FOLDER)/EFI/BOOT/BOOTX64.EFI $(BOOT_FOLDER)/limine.conf $(B
 # ends as wanted and these lines are in its serial log, so the log and the panic are checked on QEMU's own hardware.
 BOOT_TESTS := boot-test boot-panic-test boot-nested-panic-test boot-panic-screen-test boot-screen-test \
     boot-screen-large-test boot-settings-test boot-cpu-max-test boot-double-free-test boot-double-kfree-test \
-    boot-no-random-test
+    boot-no-random-test boot-corrupt-link-test
 boot-test_COMMAND_LINE := test-exit
 boot-test_RUN := --expect "[    0.000000] ClowderOS, kernel Whisker $(VERSION) (clang " --expect "] Hello!" \
     --expect "[    0.000000] boot: serial console on COM1 at 115200 baud" --expect "] boot: memory map: " \
@@ -125,6 +125,10 @@ boot-double-kfree-test_RUN := --want panicked --expect "] Kernel panic - not syn
 # A console that panics while the panic prints on it: the nested panic's one raw line.
 boot-nested-panic-test_COMMAND_LINE := test-exit test-panic-in-panic
 boot-nested-panic-test_RUN := --want panicked --expect "Kernel panic in the panic: a console panicked"
+# A kmalloc block overflowing over the next free slot: the slab finds its link leads to no free slot and panics.
+boot-corrupt-link-test_COMMAND_LINE := test-exit test-corrupt-link
+boot-corrupt-link-test_RUN := --want panicked \
+    --expect "] Kernel panic - not syncing: slab corrupt: the free slot at " --expect ", no free slot of its slab"
 # QEMU's plain CPU, with neither RDSEED nor RDRAND: the kernel refuses a guessable seed and panics.
 boot-no-random-test_COMMAND_LINE := test-exit
 boot-no-random-test_RUN := --cpu qemu64 --want panicked \
