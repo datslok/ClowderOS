@@ -31,7 +31,8 @@ Tools, versions, flags: `docs/architecture/build.md`.
 10. **No duplication:** search before writing; merge near-copies into one function; each tuning value in one named place. Exception: speed (keep the fast form, say why in a comment).
 11. **Not by hand:** booting (Limine) and ACPI's bytecode (uACPI), both vendored unmodified in `external/`, pinned and hash-checked. Anything else from outside needs the user's go.
 12. **Branches:** one per feature, descriptive commits. Merge into `main` with `--no-ff`, push, delete the branch locally and on GitHub. Commits are authored by the user only.
-13. **Build for scale and performance, not ease:** cost grows with what is used, not with what exists; idle costs nothing (no timer ticks on idle cores), so games get the machine. Each plan says what its cost grows with. Measure before optimising.
+13. **IMPORTANT: build for capability, performance and security, never for ease of building** (the user's rule, Nov 26, 2026): the full feature, not the shortcut; untrusted input (programs, devices, disks, the network) checked at the boundary.
+    - Cost grows with what is used, not with what exists; idle costs nothing (no timer ticks on idle cores), so games get the machine. Each plan says what its cost grows with. Measure before optimising.
 14. **IMPORTANT: two failed tries, then stop and consult the user:** say what failed and why it might, and suggest research or another approach. Never a third blind attempt.
 
 ## Code style
