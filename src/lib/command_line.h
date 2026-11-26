@@ -1,5 +1,25 @@
-// The kernel's command line: words split at white space, as Linux's.
+// The kernel's command line read as Linux reads it (lib/cmdline.c next_arg, kernel/params.c;
+// docs/research/SETTINGS.md): words split at white space outside double quotes, each a name and perhaps a value after
+// its first '='.
 #pragma once
 
-// Whether word is one of the command line's words, whole; a missing command line (nullptr) has none.
+#include <stddef.h>
+
+// A word, pointing into the line: the name, and the value after the first '=' (nullptr when there is none; "a=" has
+// an empty one). Quotes are taken off the value's ends, and off the word's when it starts with one.
+struct CommandLineWord {
+    const char *name;
+    size_t nameLength;
+    const char *value;
+    size_t valueLength;
+};
+
+// Reads the word at *line and moves *line past it and the white space after. False at the line's end, or at a bare
+// "--", which ends the kernel's words: *line is then what follows, init's arguments.
+bool commandLineNext(const char **line, struct CommandLineWord *word);
+
+// Whether the word's name is name, a dash and an underscore counting as the same (Linux's parameqn).
+bool commandLineNameIs(const struct CommandLineWord *word, const char *name);
+
+// Whether word is one of the line's words, whole and without a value; a missing line (nullptr) has none.
 bool commandLineHas(const char *commandLine, const char *word);

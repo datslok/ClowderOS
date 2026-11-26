@@ -1,6 +1,6 @@
 # The boot hand-over and the boot test
 
-Covers: `src/boot/`, `src/arch/io.h`, `src/arch/qemu.h`, `src/lib/command_line.c`, `src/lib/command_line.h`, `src/lib/errno.h`, `src/arch/page.h`
+Covers: `src/boot/`, `src/arch/io.h`, `src/arch/qemu.h`, `src/lib/errno.h`, `src/arch/page.h`
 
 What the kernel gets from Limine, and the switch that lets a boot in QEMU end with a pass code. What is checked in the hand-over, and why: `docs/research/BOOT.md`.
 
@@ -63,9 +63,7 @@ One pass: in a sorted map an entry overlaps an earlier one exactly when it start
 
 ## The command line
 
-`commandLineHas(commandLine, word)` in `src/lib/command_line.h`: whether a word is on the command line, whole, the line split at white space as Linux splits its own. `test-exit2`, `no-test-exit` and `test-exit=0` are not `test-exit`. In `lib/`, it needs no hardware, so `tests/command_line_test.c` tests it on Windows (`docs/architecture/tests.md`).
-
-The kernel's settings come to the command line in phase 1, each in one named place (CLAUDE.md rule 9); `test-exit` is the first, `TEST_EXIT_SETTING` in `src/init/main.c`.
+The hand-over keeps the line Limine gives, up to 2047 bytes (Linux's `COMMAND_LINE_SIZE` on x86, 2048 with the end byte); how it is read, word by word as Linux reads its own: `docs/architecture/settings.md`. The boot tests' switches (`test-exit`) are words on it, `TEST_EXIT_SETTING` and the others in `src/init/main.c`.
 
 ## The boot tests
 
