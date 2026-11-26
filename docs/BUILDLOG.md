@@ -198,3 +198,12 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 - The user saw the bar at 0% for the whole run, then 100%: the times file kept milliseconds, every test now takes less than one, so all were 0 and the expected total was 0. It keeps microseconds now (the slowest test, 1.3 ms), and with no time expected the bar fills by the tests done.
 - Seen to fail: both tests failed on the old code, 0.000 written and an empty bar.
 
+### `settings-apply` (Nov 26, 2026)
+
+- Settings stage 2: `settings/` with typed tables (boolean, integer, size, choice, string, preset), applied in one pass, the last value winning; Linux's messages for refused values; unknown words kept for init by `unknown_bootoption`'s rules and listed as `print_unknown_bootoptions` lists them.
+- `unknown_bootoption` read verbatim for the details: `BOOT_IMAGE=` and `kexec` are prefixes; a repeated environment name replaces by name, as `len` is taken before the `=` is put back; past the limits only the panic, no list.
+- Problems go out through the caller's report, a format and its arguments, as `settings/` sits below the log: no buffer for a message, and the tests collect them.
+- `COMMAND_LINE_SIZE` moved to `lib/command_line.h`, Linux's name, so the hand-over and the settings share it. `commandLineNext` now clears the word at the line's end, so `--` at the end is told from no `--`.
+- Expectations made of adjacent string literals were re-split by clang-format on every save; the tests check each reported line through a helper instead.
+- Seen to fail: 20 planted bugs. Missed at first: words after init's limit kept (the two words past it had the same length; one is longer now).
+

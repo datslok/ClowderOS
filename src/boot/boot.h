@@ -1,14 +1,13 @@
 // What the boot loader hands the kernel, behind our own interface so the loader can be swapped (docs/LAYOUT.md).
 #pragma once
 
+#include "lib/command_line.h"
+
 #include <stddef.h>
 #include <stdint.h>
 
 // The most memory map entries kept: a UEFI PC has 100-200; Asterinas allows 512 (docs/research/BOOT.md).
 static constexpr size_t BOOT_MAX_MEMORY_REGIONS = 512;
-
-// Linux's limit on x86 (COMMAND_LINE_SIZE), the end byte included.
-static constexpr size_t BOOT_COMMAND_LINE_SIZE = 2048;
 
 enum BootMemoryType : uint8_t {
     BOOT_MEMORY_USABLE,
@@ -72,7 +71,7 @@ struct BootInfo {
     uint64_t kernelVirtualBase;
     bool hasFramebuffer;
     struct BootFramebuffer framebuffer;
-    char commandLine[BOOT_COMMAND_LINE_SIZE];
+    char commandLine[COMMAND_LINE_SIZE];
     // Why, in plain words for the log: the hand-over was refused (bootReadHandOver failed), or the loader's screen
     // was dropped (hasFramebuffer false). nullptr otherwise.
     const char *refusal;

@@ -12,7 +12,7 @@ static struct {
     struct limine_framebuffer framebuffer;
     struct limine_framebuffer *framebufferPointer;
     struct limine_framebuffer_response framebuffers;
-    char commandLineText[BOOT_COMMAND_LINE_SIZE + 1];
+    char commandLineText[COMMAND_LINE_SIZE + 1];
     struct limine_executable_cmdline_response commandLine;
     struct LimineAnswers answers;
 } fake;
@@ -247,11 +247,11 @@ TEST(aMissingCommandLineIsEmpty) {
 // Linux's limit on x86 (COMMAND_LINE_SIZE, its end byte included); a longer line stops rather than losing settings.
 TEST(theCommandLineHasARoof) {
     struct LimineAnswers *answers = fakeHandOver();
-    fakeCommandLineOfLength(BOOT_COMMAND_LINE_SIZE - 1);
+    fakeCommandLineOfLength(COMMAND_LINE_SIZE - 1);
     REQUIRE_EQUAL(limineCopy(answers, &info), 0);
-    CHECK_EQUAL(info.commandLine[BOOT_COMMAND_LINE_SIZE - 2], 'x');
-    CHECK_EQUAL(info.commandLine[BOOT_COMMAND_LINE_SIZE - 1], '\0');
-    fakeCommandLineOfLength(BOOT_COMMAND_LINE_SIZE);
+    CHECK_EQUAL(info.commandLine[COMMAND_LINE_SIZE - 2], 'x');
+    CHECK_EQUAL(info.commandLine[COMMAND_LINE_SIZE - 1], '\0');
+    fakeCommandLineOfLength(COMMAND_LINE_SIZE);
     CHECK_EQUAL(limineCopy(answers, &info), -E2BIG);
     CHECK_EQUAL(info.refusal, "the command line is longer than the kernel keeps");
 }
