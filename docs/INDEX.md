@@ -22,6 +22,7 @@ Every doc, one line each.
 | `docs/architecture/hooks.md` | The Claude Code hooks: what each checks, how it is registered and tested |
 | `docs/architecture/memory.md` | Memory: the kernel's `memset`, `memcpy`, `memmove`, `memcmp` in `src/lib/` and why each is built so; the early allocator, the layout, page tables, the direct map, the kernel's image, device memory, the per-page array and the buddy allocator in `src/mm/`; memory at boot |
 | `docs/architecture/slab.md` | The slab and `kmalloc` in `src/mm/`: Linux's classes, slab sizes, the free list and one bit a slot, bad frees, big blocks from the buddy |
+| `docs/architecture/random.md` | Random numbers: ChaCha20 in `src/lib/`, the generator with fast key erasure and `randomBelow`, seeding at boot from RDSEED and RDRAND in `src/random/`, the panic without them |
 | `docs/architecture/text-format.md` | The kernel's own printf in `src/lib/`: conversions, flags, widths, lengths, bounds |
 | `docs/architecture/log.md` | The log in `src/log/`: writing a line, Linux's levels, the ring, consoles, the serial port, the panic and its call stack |
 | `docs/architecture/console.md` | The screen console in `src/log/`: fonts drawn as text, the script turning them into C, the glyph lookup, both fonts and Linux's rule picking one, the cell grid, the panic screen |
@@ -35,6 +36,7 @@ Every doc, one line each.
 | `docs/research/CONSOLE.md` | The framebuffer console: the cell grid, never reading the screen, write-combining, fonts and their sizes, the panic screen, from Linux, the BSDs, Haiku, Managarm, Asterinas and Flanterm |
 | `docs/research/SETTINGS.md` | Kernel settings and the command line: Linux's words, quotes, values, unknown words and messages; FreeBSD's tunables; how Managarm and Asterinas declare theirs; the plan |
 | `docs/research/MEMORY.md` | Memory: physical pages (buddy, per-core caches), paging (layouts, the direct map, permissions, PAT), the slab and heap, the mem functions; the plan |
+| `docs/research/RANDOM.md` | Random numbers: RDRAND and RDSEED and their speed, Linux's and FreeBSD's ChaCha20 generators, the slab's hardening; the plan |
 | `docs/research/STEAM.md` | What Steam, Proton and Overwatch's anti-cheat need from the kernel |
 | `.claude/rules/docs.md` | The docs rules: a home for each kind of fact, the writing style, size budgets |
 | `.claude/rules/code-style.md` | Code style: 1TBS, names, C23, errors, modular folders |

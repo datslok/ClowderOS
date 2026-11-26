@@ -72,10 +72,10 @@ class Command(unittest.TestCase):
                                                 screen=(2560, 1440)))
         self.assertIn("-device VGA,xres=2560,yres=1440", line)
 
-    # QEMU's default CPU unless one is named: --cpu max has what the default lacks (1 GiB pages, SMEP, SMAP), so
-    # the kernel's paths for them run too.
-    def test_the_cpu_is_qemus_default_unless_named(self):
-        self.assertNotIn("-cpu", self.line)
+    # QEMU's default CPU with RDRAND and RDSEED unless one is named: --cpu max has what the default lacks (1 GiB
+    # pages, SMEP, SMAP), so the kernel's paths for them run too.
+    def test_the_cpu_is_qemus_default_with_random_unless_named(self):
+        self.assertIn("-cpu qemu64,+rdrand,+rdseed", self.line)
         line = " ".join(qemu_run.qemu_arguments("max", Path("b"), Path("b.log"), 4444, Path("fw.fd"), cpu="max"))
         self.assertIn("-cpu max", line)
 

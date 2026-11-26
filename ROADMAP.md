@@ -91,12 +91,14 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
   - [x] 2. Orders 0-10, merging inside regions; the first 1 MiB never handed out; below 4 GiB kept for devices (`buddy-orders`)
   - [x] 3. Double and bad frees panic, the array's gaps one zero page; zeroed by `init_on_alloc`, on by default; loader memory reclaimed (`buddy-checks`)
   - [x] 4. Per-core caches for orders 0-3, as Linux's, an array per core from the start (`buddy-cache`)
+- [x] Random numbers: ChaCha20 a core, seeded from RDSEED and RDRAND at boot ([plan](docs/research/RANDOM.md)) (`random`)
 - [ ] The slab and the kernel heap ([plan](docs/research/MEMORY.md))
   - [x] 1. Linux's classes (8 B-8 KiB, 96, 192), bigger to the buddy; `kmalloc`, `kfree`; every double free caught (`slab-classes`)
   - [x] 2. Per-core magazines as Linux's sheaves: a main and a spare a core and class; a shared store, 10 full at most (`slab-magazines`)
-  - [ ] 3. Hardening: a free slot's link XORed with a secret and its address; each new slab's slots shuffled; RDRAND
-  - [ ] 4. Empty slabs back past 5 a cache; the buddy, out of pages, has the slab drain its magazines first
-  - [ ] 5. The vmalloc area: allocating and freeing its addresses, in place of the boot's bump cursor
+  - [ ] 3. A free slot's link XORed with a secret and its address, as Linux's; every decoded link checked to be a slot
+  - [ ] 4. Each new slab's slots in a fresh random order, not a rotation of one order as Linux's ([plan](docs/research/RANDOM.md))
+  - [ ] 5. Empty slabs back past 5 a cache; the buddy, out of pages, has the slab drain its magazines first
+  - [ ] 6. The vmalloc area: allocating and freeing its addresses, in place of the boot's bump cursor
 - [ ] Stress tests on Windows (allocator logic) and in QEMU (real pages); memory stats on screen
 
 **Milestone:** memory stats on screen; stress tests pass.
@@ -112,7 +114,7 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
 - [ ] All cores started, per-core data, locks; no timer ticks on idle cores; the slab's sizes from the core count
 - [ ] TLB shootdowns across cores, AMD's `invlpgb` when present; freed pages reused only after every flush
 - [ ] KASLR from RDSEED: the kernel and the direct map, vmalloc and page array at random places
-- [ ] The clock interface (real and fake); a command channel over serial
+- [ ] The clock interface (real and fake); a command channel over serial; random numbers reseeded each minute
 
 **Milestone:** a clock and a counter per core, all 16 threads running, in QEMU and on the real PC.
 

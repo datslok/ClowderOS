@@ -14,6 +14,7 @@
 #include "log/panic.h"
 #include "log/picture.h"
 #include "log/serial.h"
+#include "random/kernel_random.h"
 #include "settings/settings.h"
 
 // The boot tests' switches (the Makefile's BOOT_TESTS), as settings. test-exit ends QEMU with a code the runner reads
@@ -223,9 +224,9 @@ static bool serialStarted;
 static bool screenStarted;
 
 // The boot's second half, on the kernel's own stack: the switch to the kernel's tables, the console moved to the
-// screen's new address before anything is drawn, then the boot tests. The boot test passes when the serial and screen
-// consoles started, so the hand-over passed its checks and kept its screen: QEMU always has both, so a lost one there
-// is a check refusing a good one.
+// screen's new address before anything is drawn, random numbers before memory's slab, then the boot tests. The boot
+// test passes when the serial and screen consoles started, so the hand-over passed its checks and kept its screen: QEMU
+// always has both, so a lost one there is a check refusing a good one.
 [[noreturn]] static void kernelMainOnOwnStack(void) {
     panicSettings.stackTop = kernelMemory.bootStackTop;
     panicSetup(&panicSettings);
@@ -235,6 +236,7 @@ static bool screenStarted;
         consoleMoveScreen(&screen, screenOffset);
     }
     memoryLogSwitch(&kernelMemory);
+    kernelRandomStart();
     memoryStartPages(&bootInfo, &kernelMemory);
     runPanicTests();
     runScreenTest();

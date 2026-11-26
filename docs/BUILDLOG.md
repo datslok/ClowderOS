@@ -136,3 +136,14 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 - A bug of our own: `*bitWordOf(..., &bit) |= bit` read `bit` before the call set it (unsequenced in C), so no bit was ever set; split into two statements.
 - Seen to fail: magazine sizes, a refill one short, one magazine for every core, no store, an 11th full magazine, no bit cleared on a free into a magazine, empty magazines left in the store by a drain, no drain on running out, no fallback to the slabs, no zeroing from a magazine.
 - First missed and then fixed: the drain test never left an empty magazine in the store.
+
+### `random` (Nov 26, 2026)
+
+- Random numbers for the slab's hardening, and later KASLR and `getrandom`: ChaCha20 (RFC 8439) in `lib/`, a generator on it with fast key erasure as Linux's per-core one, seeded at boot from RDSEED and RDRAND (`docs/research/RANDOM.md`).
+- Planned as RDRAND straight; measured against Agner's tables, RDRAND is 65 cycles a number on Zen 4 and a shuffle wants one a slot, so a generator as Linux's and FreeBSD's (the user's rule: the better result over less work).
+- A refill runs 4 blocks for 224 bytes, about 20 cycles a 32-bit number without SSE; each byte handed out is zeroed, as Linux's batches.
+- Each source used only after Linux's 8-sample check; the seed is both sources and the cycle counter XORed. With neither the kernel panics rather than boot on a guessable seed (`boot-no-random-test`, on QEMU's plain CPU); the runner now gives QEMU's CPU `+rdrand,+rdseed`.
+- A new folder, `random/`, at layer 4 beside `mm/`: the seeding needs `arch/` and `log/`, and `getrandom` in `syscall/` will need the generator, which `init/` would hide from it.
+- Seen to fail: a rotation of 15 not 16, the counter or the nonce left out, refills from block 1, the next key from the wrong bytes, handed-out bytes kept, the seed ignored, no second draw on a rejected sample, a shift of 31 not 32, Linux's check off by one.
+- First missed and then fixed: two plants that left a variable unused failed to build under `-Werror`, so the old test program ran; the plant script now stops on a failed build.
+
