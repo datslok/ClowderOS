@@ -98,7 +98,9 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
   - [x] 3. A free slot's link XORed with a secret and its address, as Linux's; every decoded link checked to be a slot (`slab-encoded-links`)
   - [x] 4. Each new slab's slots in a fresh random order, not a rotation of one order as Linux's ([plan](docs/research/RANDOM.md)) (`slab-shuffle`)
   - [x] 5. Linux's min_partial of empty slabs kept a cache; the buddy, out of pages, asks reclaimers: the slab's drain (`slab-reclaim`)
-  - [ ] 6. The vmalloc area: allocating and freeing its addresses, in place of the boot's bump cursor
+  - [x] 6. A red-black tree in `lib/`, augmented by a callback, as Linux's ([plan](docs/research/VMALLOC.md)) (`rbtree`)
+  - [ ] 7. The vmalloc area's addresses: Linux's lowest fit with alignment, guard pages, the boot's mappings taken over
+  - [ ] 8. Unmapping; `vmalloc`, `vfree`, `iounmap`; the TLB flushed before pages or addresses are freed
 - [ ] Stress tests on Windows (allocator logic) and in QEMU (real pages); memory stats on screen
 
 **Milestone:** memory stats on screen; stress tests pass.
