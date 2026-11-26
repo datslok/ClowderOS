@@ -112,3 +112,16 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 - `PAGE_CACHED` keeps double frees caught; a cached block never merges. No idle timer: running out drains every cache and retries once.
 - The kernel has one cache until phase 3; the setup's `core` callback says which runs. Boot logs 63 cached pages after the read-back check.
 - Seen to fail: frees skipping the cache, no two-block minimum, the newest given back, one cache for both cores, no drain on running out, a cached block's second free not caught, order 3 not cached, low pages into the high cache, cached blocks not zeroed, the batch's default 64. Caching order 4 wrote past the lists and hung the drain: caught, as a hang.
+
+### `slab-classes` (Nov 26, 2026)
+
+- Slab stage 1: Linux's 13 kmalloc classes in slabs of 1-8 pages, sized by Linux's `calculate_order`; bigger sizes are buddy blocks up to 4 MiB. `kmalloc`, `kzalloc`, `kfree`, `ZERO_SIZE_PTR`, `GFP_KERNEL` and `__GFP_ZERO`, as Linux's.
+- Every double free caught (the user's choice over Linux's check of the last slot only): a bit a slot, in the record up to 64 slots, else at the slab's end (8, 2 and 1 slots lost in the 8, 16 and 32 B classes). Bits at the end for every class would have cost a whole slot in the big ones, a quarter of an 8 KiB slab.
+- The record grows from 24 to 56 bytes: owner, cache, the slab's start, first free slot, count and bits. The array is 3584 KiB for QEMU's 249 MiB.
+- `kfree` finds a slot's slab by reading the records at the page's 1-, 2-, 4- and 8-page boundaries, so a slab's other pages carry no mark to clear.
+- Two rules turned out dead and went: Linux's at-most-a-sixteenth waste never changes a kmalloc class's order (a test holds it, for 1 to 4096 cores), and a 4 MiB check the buddy's order limit already makes. The order loop it guarded would have spun forever on `SIZE_MAX`; the order now comes from the size's bit width.
+- The test buffer is aligned to 32 KiB by hand: Windows' objects align to 8 KiB at most, and 8 KiB slots must land on 8 KiB.
+- Slab sizes follow one core until phase 3 counts the cores (on `ROADMAP.md`).
+- `boot-double-kfree-test`: the kernel frees a `kmalloc` block twice, a second block keeping the slab, and panics, `already free`.
+- Seen to fail (30 plants): wrong classes for 65-96 B and the powers, no + 1 in Linux's rule, slabs past 8 pages, no room for the bits, the link at the start, 64 slots' bits at the slab's end, no bit set, no zeroing either way or for big blocks, big blocks an order short, the search stopping at 4 pages, a slab not checked to reach the page, big blocks' owner, count and inside check, a full slab not back on its list, empty slabs kept, the slab count, past the slots, inside a slot, double frees, `nullptr`, zero size, unknown flags, `kzalloc`, a name, a silent bad-kfree handler (the boot test failed).
+- First missed and then fixed: a test writing slots but never freeing them, one checking the only byte the free list leaves zero, one whose memory was never dirty.

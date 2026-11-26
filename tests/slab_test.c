@@ -1,0 +1,435 @@
+#include "mm/slab.h"
+#include "test.h"
+
+#include <string.h>
+
+static constexpr uint64_t MIB = 1024 * 1024;
+
+// RAM [RAM_BASE, + 8 MiB), its bytes at ram, aligned as an 8-page slab as the direct map keeps physical alignment:
+// Windows' objects align at most to 8 KiB, so ram starts inside a bigger buffer. The per-page array in another.
+static constexpr uint64_t RAM_BASE = 4 * MIB;
+static constexpr uint64_t RAM_SIZE = 8 * MIB;
+static constexpr uint64_t RAM_ALIGNMENT = PAGE_SIZE << SLAB_MAX_ORDER;
+static unsigned char ramBuffer[RAM_SIZE + RAM_ALIGNMENT];
+static unsigned char *ram;
+static struct Page pages[(RAM_BASE + RAM_SIZE) / PAGE_SIZE];
+static struct Buddy buddy;
+static struct Slab slab;
+
+#define COUNT(array) (sizeof(array) / sizeof((array)[0]))
+
+static void *reach(void *, uint64_t physical) {
+    REQUIRE(physical >= RAM_BASE && physical - RAM_BASE < RAM_SIZE);
+    return ram + (physical - RAM_BASE);
+}
+
+static bool physicalOf(void *, const void *address, uint64_t *physical) {
+    const unsigned char *byte = address;
+    if (byte < ram || byte >= ram + RAM_SIZE) {
+        return false;
+    }
+    *physical = RAM_BASE + (uint64_t)(byte - ram);
+    return true;
+}
+
+static void buddyBadFree(void *, uint64_t, unsigned, enum BuddyBadFree) {
+    REQUIRE(!"the slab gave the buddy a bad free");
+}
+
+// The bad frees told, the last one's reason kept.
+static unsigned badFrees;
+static enum SlabBadFree lastBadFree;
+
+static void recordBadFree(void *, const void *, enum SlabBadFree why) {
+    badFrees++;
+    lastBadFree = why;
+}
+
+// The buddy over the RAM and the slab over it, sized for cores, zeroing only when asked.
+static void startFor(unsigned cores) {
+    ram = ramBuffer + (RAM_ALIGNMENT - (uintptr_t)ramBuffer % RAM_ALIGNMENT) % RAM_ALIGNMENT;
+    const struct BootMemoryRegion regions[] = {{.base = RAM_BASE, .length = RAM_SIZE, .type = BOOT_MEMORY_USABLE}};
+    memset(pages, 0, sizeof(pages));
+    pageArrayInit(pages, regions, COUNT(regions));
+    const struct BuddySetup buddySetup = {
+        .pages = pages, .records = pageArrayRecords(regions, COUNT(regions)), .reach = reach, .badFree = buddyBadFree};
+    buddyInit(&buddy, &buddySetup);
+    buddyAdd(&buddy, RAM_BASE, RAM_BASE + RAM_SIZE);
+    const struct SlabSetup slabSetup = {
+        .buddy = &buddy, .reach = reach, .physicalOf = physicalOf, .badFree = recordBadFree, .cores = cores};
+    slabInit(&slab, &slabSetup);
+    badFrees = 0;
+}
+
+// 16 cores, as the dev PC's 16 threads.
+static void start(void) {
+    startFor(16);
+}
+
+static void *allocate(size_t size) {
+    void *address = slabAllocate(&slab, size, GFP_KERNEL);
+    REQUIRE(address != nullptr);
+    return address;
+}
+
+// The class a size lands in: the cache whose count of slots in use went up.
+static uint32_t classFor(size_t size) {
+    uint64_t before[SLAB_CLASSES];
+    for (unsigned index = 0; index < SLAB_CLASSES; index++) {
+        before[index] = slab.caches[index].slotsUsed;
+    }
+    allocate(size);
+    for (unsigned index = 0; index < SLAB_CLASSES; index++) {
+        if (slab.caches[index].slotsUsed != before[index]) {
+            return slab.caches[index].size;
+        }
+    }
+    return 0;
+}
+
+static struct SlabCache *cacheOf(uint32_t size) {
+    for (unsigned index = 0; index < SLAB_CLASSES; index++) {
+        if (slab.caches[index].size == size) {
+            return &slab.caches[index];
+        }
+    }
+    REQUIRE(!"no class of that size");
+    return nullptr;
+}
+
+// Linux's kmalloc_index and its size_index table for 192 B and below.
+TEST(aSizeGoesToTheSmallestClassHoldingIt) {
+    start();
+    const struct {
+        size_t size;
+        uint32_t class;
+    } cases[] = {{1, 8},      {8, 8},       {9, 16},      {17, 32},     {24, 32},    {33, 64},   {64, 64},
+                 {65, 96},    {96, 96},     {97, 128},    {129, 192},   {192, 192},  {193, 256}, {257, 512},
+                 {513, 1024}, {1025, 2048}, {2049, 4096}, {4097, 8192}, {8192, 8192}};
+    for (size_t index = 0; index < COUNT(cases); index++) {
+        CHECK_EQUAL(classFor(cases[index].size), cases[index].class);
+    }
+}
+
+// Linux's calculate_order for 16 cores: 24 slots or 8 pages, at most a sixteenth wasted. The three smallest classes
+// lose a few slots to their bits at the slab's end; at most 64 slots keep their bits in the first record.
+TEST(slabSizesFollowLinuxsRule) {
+    start();
+    const struct {
+        uint32_t size;
+        uint8_t order;
+        uint32_t slots;
+    } expected[] = {{8, 0, 504},  {16, 0, 254}, {32, 0, 127},  {64, 0, 64},   {96, 0, 42},  {128, 0, 32}, {192, 1, 42},
+                    {256, 1, 32}, {512, 2, 32}, {1024, 3, 32}, {2048, 3, 16}, {4096, 3, 8}, {8192, 3, 4}};
+    REQUIRE_EQUAL(COUNT(expected), (size_t)SLAB_CLASSES);
+    for (unsigned index = 0; index < SLAB_CLASSES; index++) {
+        CHECK_EQUAL(slab.caches[index].size, expected[index].size);
+        CHECK_EQUAL(slab.caches[index].order, expected[index].order);
+        CHECK_EQUAL(slab.caches[index].slots, expected[index].slots);
+        CHECK_EQUAL(slab.caches[index].linkOffset, expected[index].size / 2 / 8 * 8);
+    }
+}
+
+// Linux's second rule, at most a sixteenth of a slab wasted, holds for every class at any core count, so the slab
+// leaves it out.
+TEST(noClassWastesMoreThanASixteenth) {
+    const unsigned coreCounts[] = {1, 2, 16, 64, 4096};
+    for (size_t count = 0; count < COUNT(coreCounts); count++) {
+        startFor(coreCounts[count]);
+        for (unsigned index = 0; index < SLAB_CLASSES; index++) {
+            uint64_t bytes = PAGE_SIZE << slab.caches[index].order;
+            CHECK(bytes % slab.caches[index].size <= bytes / 16);
+        }
+    }
+}
+
+// One core asks for 4 × (fls(1) + 1) = 8 slots a slab.
+TEST(fewerCoresMakeSmallerSlabs) {
+    startFor(1);
+    CHECK_EQUAL(cacheOf(1024)->order, 1u);
+    CHECK_EQUAL(cacheOf(1024)->slots, 8u);
+    CHECK_EQUAL(cacheOf(8192)->order, 3u);
+}
+
+static bool alignedTo(const void *address, uint64_t alignment) {
+    return (uintptr_t)address % alignment == 0;
+}
+
+// Linux's promise: a power of two is aligned to itself; 96 and 192 land on multiples of 32 and 64.
+TEST(slotsAreAlignedToTheirSize) {
+    start();
+    for (unsigned index = 0; index < SLAB_CLASSES; index++) {
+        uint32_t size = slab.caches[index].size;
+        uint64_t alignment = size == 96 ? 32 : size == 192 ? 64 : size;
+        for (unsigned count = 0; count < 5; count++) {
+            CHECK(alignedTo(allocate(size), alignment));
+        }
+    }
+}
+
+// A slab's every slot, and one more from a second slab: distinct, each holding what was written to it.
+TEST(slotsHoldTheirBytesWithoutOverlapping) {
+    start();
+    static unsigned char *slots[65];
+    for (unsigned index = 0; index < COUNT(slots); index++) {
+        slots[index] = allocate(64);
+        memset(slots[index], (int)index, 64);
+    }
+    CHECK_EQUAL(cacheOf(64)->slabs, 2u);
+    for (unsigned index = 0; index < COUNT(slots); index++) {
+        for (unsigned byte = 0; byte < 64; byte++) {
+            REQUIRE_EQUAL(slots[index][byte], (unsigned char)index);
+        }
+        slabFree(&slab, slots[index]);
+    }
+    CHECK_EQUAL(badFrees, 0u);
+    CHECK_EQUAL(slabPages(&slab), 0u);
+}
+
+TEST(aFreedSlotIsHandedOutNext) {
+    start();
+    allocate(32);
+    void *address = allocate(32);
+    slabFree(&slab, address);
+    CHECK_EQUAL(allocate(32), address);
+    CHECK_EQUAL(badFrees, 0u);
+}
+
+// A full slab is off the list of slabs with room; a freed slot puts it back.
+TEST(aFullSlabWithAFreedSlotIsUsedAgain) {
+    start();
+    static void *slots[65];
+    for (unsigned index = 0; index < COUNT(slots); index++) {
+        slots[index] = allocate(64);
+    }
+    slabFree(&slab, slots[10]);
+    CHECK_EQUAL(allocate(64), slots[10]);
+    CHECK_EQUAL(cacheOf(64)->slabs, 2u);
+}
+
+// No empty slab is kept yet: its pages go back to the buddy at once.
+TEST(anEmptySlabGoesBackToTheBuddy) {
+    start();
+    uint64_t freeBefore = buddyFreePages(&buddy);
+    void *first = allocate(1024);
+    void *second = allocate(1024);
+    CHECK_EQUAL(buddyFreePages(&buddy), freeBefore - 8);
+    CHECK_EQUAL(slabPages(&slab), 8u);
+    slabFree(&slab, first);
+    slabFree(&slab, second);
+    CHECK_EQUAL(buddyFreePages(&buddy), freeBefore);
+    CHECK_EQUAL(cacheOf(1024)->slabs, 0u);
+    CHECK_EQUAL(slabPages(&slab), 0u);
+}
+
+// Past 8 KiB, a block of the buddy's, page-aligned, as Linux's kmalloc_large; up to 4 MiB.
+TEST(bigSizesAreBlocksOfTheBuddys) {
+    start();
+    uint64_t freeBefore = buddyFreePages(&buddy);
+    void *address = allocate(SLAB_LARGEST_CLASS + 1);
+    CHECK(alignedTo(address, PAGE_SIZE));
+    CHECK_EQUAL(buddyFreePages(&buddy), freeBefore - 4);
+    CHECK_EQUAL(slabPages(&slab), 4u);
+    slabFree(&slab, address);
+    CHECK_EQUAL(buddyFreePages(&buddy), freeBefore);
+    CHECK_EQUAL(slabPages(&slab), 0u);
+    slabFree(&slab, allocate(KMALLOC_MAX_SIZE));
+    CHECK_EQUAL(slabAllocate(&slab, KMALLOC_MAX_SIZE + 1, GFP_KERNEL), nullptr);
+    CHECK_EQUAL(slabAllocate(&slab, SIZE_MAX, GFP_KERNEL), nullptr);
+    CHECK_EQUAL(badFrees, 0u);
+}
+
+// Linux's kmalloc(0) is ZERO_SIZE_PTR; kfree takes it and nullptr.
+TEST(zeroBytesIsZeroSizePtr) {
+    start();
+    CHECK_EQUAL(slabAllocate(&slab, 0, GFP_KERNEL), ZERO_SIZE_PTR);
+    slabFree(&slab, ZERO_SIZE_PTR);
+    slabFree(&slab, nullptr);
+    CHECK_EQUAL(badFrees, 0u);
+    CHECK_EQUAL(slabPages(&slab), 0u);
+}
+
+TEST(anUnknownFlagIsRefused) {
+    start();
+    CHECK_EQUAL(slabAllocate(&slab, 8, 1u << 7), nullptr);
+    CHECK_EQUAL(slabAllocate(&slab, 8, BUDDY_LOW), nullptr);
+    CHECK_EQUAL(slabPages(&slab), 0u);
+}
+
+TEST(runningOutIsNull) {
+    start();
+    uint64_t physical = 0;
+    while (buddyAllocate(&buddy, 0, 0, &physical) == 0) {
+    }
+    CHECK_EQUAL(slabAllocate(&slab, 8, GFP_KERNEL), nullptr);
+    CHECK_EQUAL(slabAllocate(&slab, SLAB_LARGEST_CLASS + 1, GFP_KERNEL), nullptr);
+}
+
+// A bad free is told why and frees nothing.
+static void checkBadFree(const void *address, enum SlabBadFree why) {
+    uint64_t pagesBefore = slabPages(&slab);
+    unsigned badBefore = badFrees;
+    slabFree(&slab, address);
+    CHECK_EQUAL(badFrees, badBefore + 1);
+    CHECK_EQUAL(lastBadFree, why);
+    CHECK_EQUAL(slabPages(&slab), pagesBefore);
+}
+
+// Every double free, not only of the slot freed last (all Linux checks without debugging): one bit a slot.
+TEST(everyDoubleFreeIsCaught) {
+    start();
+    const uint32_t sizes[] = {8, 64, 1024};
+    for (size_t index = 0; index < COUNT(sizes); index++) {
+        void *first = allocate(sizes[index]);
+        void *second = allocate(sizes[index]);
+        allocate(sizes[index]);
+        slabFree(&slab, first);
+        slabFree(&slab, second);
+        uint64_t usedBefore = cacheOf(sizes[index])->slotsUsed;
+        checkBadFree(first, SLAB_ALREADY_FREE);
+        checkBadFree(second, SLAB_ALREADY_FREE);
+        CHECK_EQUAL(cacheOf(sizes[index])->slotsUsed, usedBefore);
+    }
+}
+
+TEST(freeingInsideASlotIsCaught) {
+    start();
+    unsigned char *address = allocate(96);
+    allocate(96);
+    checkBadFree(address + 1, SLAB_NOT_A_SLOT);
+    checkBadFree(address + 32, SLAB_NOT_A_SLOT);
+    unsigned char *big = allocate(SLAB_LARGEST_CLASS + 1);
+    checkBadFree(big + 8, SLAB_NOT_A_SLOT);
+}
+
+// The class-8 slab's last 64 bytes hold its bits: no slot is there.
+TEST(freeingTheBitsAtASlabsEndIsCaught) {
+    start();
+    unsigned char *first = allocate(8);
+    checkBadFree(first + 504 * 8, SLAB_NOT_A_SLOT);
+    checkBadFree(first + PAGE_SIZE - 8, SLAB_NOT_A_SLOT);
+}
+
+// A slot on an 8-page slab's fifth page is found from its first page's record, four pages back.
+TEST(aSlotPastASlabsFirstPageIsFreed) {
+    start();
+    static unsigned char *slots[17];
+    for (unsigned index = 0; index < COUNT(slots); index++) {
+        slots[index] = allocate(1024);
+    }
+    unsigned char *last = slots[16];
+    CHECK_EQUAL(last - slots[0], 4 * PAGE_SIZE);
+    slabFree(&slab, last);
+    CHECK_EQUAL(badFrees, 0u);
+    CHECK_EQUAL(cacheOf(1024)->slotsUsed, 16u);
+    checkBadFree(last + 4, SLAB_NOT_A_SLOT);
+    checkBadFree(last, SLAB_ALREADY_FREE);
+}
+
+// The page after an order-0 slab is not the slab's, though the slab's record is the one two pages' alignment finds.
+TEST(freeingAPageBesideASlabIsCaught) {
+    start();
+    unsigned char *slot = allocate(8);
+    uint64_t physical = 0;
+    REQUIRE_EQUAL(buddyAllocate(&buddy, 0, 0, &physical), 0);
+    unsigned char *beside = reach(nullptr, physical);
+    REQUIRE_EQUAL(beside, slot + PAGE_SIZE);
+    checkBadFree(beside, SLAB_NOT_KMALLOC);
+}
+
+TEST(freeingMemoryNeverKmallocsIsCaught) {
+    start();
+    uint64_t physical = 0;
+    REQUIRE_EQUAL(buddyAllocate(&buddy, 0, 0, &physical), 0);
+    checkBadFree(reach(nullptr, physical), SLAB_NOT_KMALLOC);
+    static unsigned char elsewhere[16];
+    checkBadFree(elsewhere, SLAB_NOT_KMALLOC);
+    unsigned char *big = allocate(SLAB_LARGEST_CLASS + 1);
+    checkBadFree(big + PAGE_SIZE, SLAB_NOT_KMALLOC);
+    slabFree(&slab, big);
+    checkBadFree(big, SLAB_NOT_KMALLOC);
+}
+
+// A slab given back is no longer a slab: a free into it is caught.
+TEST(freeingIntoASlabGivenBackIsCaught) {
+    start();
+    void *address = allocate(16);
+    slabFree(&slab, address);
+    checkBadFree(address, SLAB_NOT_KMALLOC);
+}
+
+TEST(theZeroFlagZeroesTheSlot) {
+    start();
+    allocate(64);
+    unsigned char *address = allocate(64);
+    memset(address, 0xaa, 64);
+    slabFree(&slab, address);
+    REQUIRE_EQUAL(slabAllocate(&slab, 64, __GFP_ZERO), address);
+    for (unsigned byte = 0; byte < 64; byte++) {
+        REQUIRE_EQUAL(address[byte], 0);
+    }
+}
+
+TEST(withoutZeroingASlotKeepsItsBytes) {
+    start();
+    allocate(64);
+    unsigned char *address = allocate(64);
+    memset(address, 0xaa, 64);
+    slabFree(&slab, address);
+    REQUIRE_EQUAL(allocate(64), address);
+    CHECK_EQUAL(address[0], 0xaa);
+}
+
+// Linux's init_on_alloc zeroes every slot, not only new slabs.
+TEST(zeroingEverythingZeroesEverySlot) {
+    start();
+    slab.setup.zeroEverything = true;
+    allocate(64);
+    unsigned char *address = allocate(64);
+    memset(address, 0xaa, 64);
+    slabFree(&slab, address);
+    REQUIRE_EQUAL(allocate(64), address);
+    for (unsigned byte = 0; byte < 64; byte++) {
+        REQUIRE_EQUAL(address[byte], 0);
+    }
+}
+
+TEST(theBigSizesZeroToo) {
+    start();
+    unsigned char *dirty = allocate(3 * PAGE_SIZE);
+    memset(dirty, 0xaa, 3 * PAGE_SIZE);
+    slabFree(&slab, dirty);
+    unsigned char *address = slabAllocate(&slab, 3 * PAGE_SIZE, __GFP_ZERO);
+    REQUIRE_EQUAL(address, dirty);
+    for (uint64_t byte = 0; byte < 3 * PAGE_SIZE; byte++) {
+        REQUIRE_EQUAL(address[byte], 0);
+    }
+}
+
+TEST(kmallocUsesTheSlabNamed) {
+    start();
+    kmallocUse(&slab);
+    unsigned char *address = kmalloc(40, GFP_KERNEL);
+    REQUIRE(address != nullptr);
+    CHECK_EQUAL(cacheOf(64)->slotsUsed, 1u);
+    void *kept = kmalloc(40, GFP_KERNEL);
+    memset(address, 0xaa, 40);
+    kfree(address);
+    unsigned char *zeroed = kzalloc(40, GFP_KERNEL);
+    REQUIRE_EQUAL(zeroed, address);
+    for (unsigned byte = 0; byte < 40; byte++) {
+        REQUIRE_EQUAL(zeroed[byte], 0);
+    }
+    kfree(zeroed);
+    kfree(kept);
+    CHECK_EQUAL(slabPages(&slab), 0u);
+    kmallocUse(nullptr);
+    CHECK_EQUAL(kmalloc(8, GFP_KERNEL), nullptr);
+}
+
+TEST(slabBadFreesHaveNames) {
+    CHECK_EQUAL(slabBadFreeName(SLAB_ALREADY_FREE), "already free");
+    CHECK_EQUAL(slabBadFreeName(SLAB_NOT_A_SLOT), "not at a slot's start");
+    CHECK_EQUAL(slabBadFreeName(SLAB_NOT_KMALLOC), "not kmalloc's");
+    CHECK_EQUAL(slabBadFreeName((enum SlabBadFree)99), "unknown");
+}

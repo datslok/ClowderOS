@@ -4,6 +4,7 @@
 
 #include "boot/boot.h"
 #include "mm/buddy.h"
+#include "mm/slab.h"
 
 #include <stdint.h>
 
@@ -19,8 +20,9 @@ struct KernelMemory {
     bool smep;
     bool smap;
     bool umip;
-    // Physical memory once the per-page array is up (memoryStartPages).
+    // Physical memory once the per-page array is up (memoryStartPages), and kmalloc's slab on it.
     struct Buddy buddy;
+    struct Slab slab;
 };
 
 // Builds them, panicking on any failure: the kernel cannot run on without its tables.
@@ -39,5 +41,6 @@ void memoryLogSwitch(const struct KernelMemory *memory);
 // On the kernel's tables: maps the per-page array (mm/page_array.h) from the early allocator and fills it, every RAM
 // page reserved; then hands what the early allocator left to the buddy (mm/buddy.h), zeroing as init_on_alloc says and
 // panicking on a bad free, closes the early allocator and adds the loader's reclaimable memory. Reads back a record
-// and a page from the buddy; logs the array's size, the memory reclaimed and the free memory.
+// and a page from the buddy; logs the array's size, the memory reclaimed and the free memory. Then starts kmalloc
+// (mm/slab.h), panicking on a bad kfree, and checks a block of every class and a big one.
 void memoryStartPages(const struct BootInfo *info, struct KernelMemory *memory);
