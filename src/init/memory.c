@@ -324,6 +324,51 @@ static void startKmalloc(struct KernelMemory *memory) {
             caches[SLAB_CLASSES - 1].sheafCapacity, caches[0].sheafCapacity);
 }
 
+static struct VmallocRange *allocateVmallocRecord(void *context) {
+    (void)context;
+    return kmalloc(sizeof(struct VmallocRange), GFP_KERNEL);
+}
+
+static void freeVmallocRecord(void *context, struct VmallocRange *record) {
+    (void)context;
+    kfree(record);
+}
+
+static void panicOnBadVmallocFree(void *context, uint64_t address) {
+    (void)context;
+    panic("bad free of %llx in the vmalloc area: no range handed out starts there", (unsigned long long)address);
+}
+
+// The vmalloc area's addresses, records from kmalloc, the boot's mappings handed to it. Read back: a 2 MiB range,
+// aligned, reserved and released, restores the count.
+static void startVmallocArea(struct KernelMemory *memory) {
+    struct VmallocArea *area = &memory->vmallocArea;
+    const struct VmallocSetup setup = {
+        .start = VMALLOC_START,
+        .size = VMALLOC_SIZE,
+        .allocateRecord = allocateVmallocRecord,
+        .freeRecord = freeVmallocRecord,
+        .badFree = panicOnBadVmallocFree,
+    };
+    int error = vmallocAreaInit(area, &setup);
+    if (error == 0) {
+        error = ioMapUseArea(&ioMapArea, area);
+    }
+    if (error != 0) {
+        panic("vmalloc area not started (error %d)", error);
+    }
+    uint64_t taken = area->busyRanges;
+    uint64_t freeBefore = area->freeBytes;
+    uint64_t address = 0;
+    if (vmallocAreaReserve(area, PAGE_SIZE_2M, PAGE_SIZE_2M, 0, &address) != 0 || address % PAGE_SIZE_2M != 0 ||
+        vmallocAreaRelease(area, address) != PAGE_SIZE_2M || area->freeBytes != freeBefore) {
+        panic("the vmalloc area's count is wrong after a range came back");
+    }
+    logInfo("vmalloc area: %llu TiB, %llu mapping%s of the boot's taken over, %llu KiB in use",
+            (unsigned long long)(VMALLOC_SIZE >> 40), (unsigned long long)taken, taken == 1 ? "" : "s",
+            (unsigned long long)((VMALLOC_SIZE - area->freeBytes) / BYTES_PER_KIB));
+}
+
 void memoryStartPages(const struct BootInfo *info, struct KernelMemory *memory) {
     struct PageTableMemory tables = earlyPageTableMemory(&earlyTables);
     const struct PageArrayMemory arrayMemory = {.allocate = allocateArrayPage, .context = &earlyMemory};
@@ -350,6 +395,7 @@ void memoryStartPages(const struct BootInfo *info, struct KernelMemory *memory) 
             (unsigned long long)(buddyFreeLowPages(&memory->buddy) * PAGE_SIZE / BYTES_PER_MIB),
             (unsigned long long)buddyCachedPages(&memory->buddy));
     startKmalloc(memory);
+    startVmallocArea(memory);
 }
 
 void memoryLogSwitch(const struct KernelMemory *memory) {
