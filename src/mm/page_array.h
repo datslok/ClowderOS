@@ -11,17 +11,31 @@
 #include <stddef.h>
 #include <stdint.h>
 
+// The buddy allocator's largest block: 2^10 pages, 4 MiB, as Linux's MAX_PAGE_ORDER on x86-64.
+static constexpr unsigned PAGE_MAX_ORDER = 10;
+static constexpr uint64_t PAGE_BLOCK_PAGES = 1ull << PAGE_MAX_ORDER;
+
 enum PageState : uint8_t {
-    // Not RAM: a hole sharing an array page with RAM's records.
+    // Not RAM: a hole whose record shares a 4 MiB block with RAM's.
     PAGE_ABSENT = 0,
-    // RAM not handed to the buddy allocator (yet): every RAM page until it takes over.
+    // RAM the buddy allocator does not hand out: the kernel, the loader's, what the early allocator took.
     PAGE_RESERVED,
+    // The first page of a free block of the buddy's, as Linux's PageBuddy: only it says so; the pages inside keep
+    // whatever state they last had.
+    PAGE_FREE,
+    // The first page of a block the buddy handed out, or a block merged into a free one before it.
+    PAGE_USED,
 };
 
-// What the kernel knows of one page; the buddy and the slab add their fields. 64 bytes at most (the user's choice,
-// Nov 26, 2026): 1.6% of RAM, as Linux and Asterinas.
+// What the kernel knows of one page; the slab adds its fields. 64 bytes at most (the user's choice, Nov 26, 2026):
+// 1.6% of RAM, as Linux and Asterinas.
 struct Page {
+    // A free block's neighbours on its order's list (the user's choice of full pointers, Nov 26, 2026).
+    struct Page *next;
+    struct Page *previous;
     enum PageState state;
+    // A free or handed-out block's order.
+    uint8_t order;
 };
 
 static_assert(sizeof(struct Page) <= 64);
@@ -36,12 +50,14 @@ struct PageArrayMemory {
 };
 
 // Maps the array's pages holding the records of a checked memory map's RAM (mm/direct_map.h's kinds) at start in the
-// tables at root: writable, global, never executable. A 2 MiB page where the records fill one, as Linux's huge vmemmap,
-// else 4 KiB pages; a 2 MiB page memory cannot give falls back to 4 KiB ones. 0 and the bytes mapped; -ERANGE for RAM
-// past the direct map's 64 TiB; -ENOMEM; pageTableMap's errors. On an error the pages mapped before it stay mapped.
+// tables at root, each run of RAM widened to whole 4 MiB blocks (PAGE_BLOCK_PAGES), so the buddy reads any block's
+// buddy without a range check; writable, global, never executable. A 2 MiB page where the records fill one, as
+// Linux's huge vmemmap, else 4 KiB pages; a 2 MiB page memory cannot give falls back to 4 KiB ones. 0 and the bytes
+// mapped; -ERANGE for RAM past the direct map's 64 TiB; -ENOMEM; pageTableMap's errors. On an error the pages mapped
+// before it stay mapped.
 int pageArrayMap(const struct PageTableMemory *tables, uint64_t root, const struct PageArrayMemory *memory,
                  uint64_t start, const struct BootMemoryRegion *regions, size_t regionCount, uint64_t *mappedBytes);
 
 // Fills the array at pages, mapped by pageArrayMap for the same map: each of RAM's whole pages reserved, the other
-// records on the same array pages absent; array pages holding no RAM record are never touched. Returns RAM's pages.
+// records in the same 4 MiB blocks absent; array pages holding no such record are never touched. Returns RAM's pages.
 uint64_t pageArrayInit(struct Page *pages, const struct BootMemoryRegion *regions, size_t regionCount);

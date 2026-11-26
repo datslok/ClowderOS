@@ -10,10 +10,10 @@ void earlyMemoryInit(struct EarlyMemory *early, const struct BootMemoryRegion *r
     for (size_t index = 0; index < regionCount; index++) {
         const struct BootMemoryRegion *region = &regions[index];
         uint64_t end = region->base + region->length;
-        if (region->type != BOOT_MEMORY_USABLE || end <= EARLY_LOWEST_ADDRESS) {
+        if (region->type != BOOT_MEMORY_USABLE || end <= LOWEST_USABLE_ADDRESS) {
             continue;
         }
-        uint64_t base = region->base < EARLY_LOWEST_ADDRESS ? EARLY_LOWEST_ADDRESS : region->base;
+        uint64_t base = region->base < LOWEST_USABLE_ADDRESS ? LOWEST_USABLE_ADDRESS : region->base;
         early->memory[early->memoryCount++] = (struct PhysicalRange){.base = base, .size = end - base};
     }
 }
@@ -138,4 +138,34 @@ uint64_t earlyMemoryFreeBytes(const struct EarlyMemory *early) {
         bytes -= early->taken[index].size;
     }
     return bytes;
+}
+
+bool earlyMemoryNextFree(const struct EarlyMemory *early, uint64_t from, struct PhysicalRange *range) {
+    for (size_t index = 0; index < early->memoryCount; index++) {
+        const struct PhysicalRange *memory = &early->memory[index];
+        uint64_t low = memory->base > from ? memory->base : from;
+        uint64_t high = rangeEnd(memory);
+        // The taken list is sorted and its ranges never touch: the first one inside [low, high) ends the gap.
+        for (size_t takenIndex = 0; takenIndex < early->takenCount && low < high; takenIndex++) {
+            const struct PhysicalRange *taken = &early->taken[takenIndex];
+            if (rangeEnd(taken) <= low || taken->base >= high) {
+                continue;
+            }
+            if (taken->base > low) {
+                high = taken->base;
+                break;
+            }
+            low = rangeEnd(taken);
+        }
+        if (low < high) {
+            *range = (struct PhysicalRange){.base = low, .size = high - low};
+            return true;
+        }
+    }
+    return false;
+}
+
+void earlyMemoryClose(struct EarlyMemory *early) {
+    early->memoryCount = 0;
+    early->takenCount = 0;
 }

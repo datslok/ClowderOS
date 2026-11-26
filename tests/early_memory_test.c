@@ -169,3 +169,46 @@ TEST(tablePagesComeZeroedFromTheTop) {
     CHECK_EQUAL(ram[3][PAGE_SIZE - 1], 0);
     CHECK_EQUAL(ram[2][PAGE_SIZE - 1], 0xff);
 }
+
+static struct PhysicalRange nextFree(uint64_t from) {
+    struct PhysicalRange range = {};
+    REQUIRE(earlyMemoryNextFree(&early, from, &range));
+    return range;
+}
+
+// What is left for the buddy: each region's gaps between taken ranges, lowest first, from an address on.
+TEST(theFreeRangesAreTheGapsBetweenTakenOnes) {
+    const struct BootMemoryRegion regions[] = {
+        {.base = 2 * MIB, .length = 4 * PAGE_SIZE, .type = BOOT_MEMORY_USABLE},
+        {.base = 4 * MIB, .length = 8 * PAGE_SIZE, .type = BOOT_MEMORY_USABLE},
+    };
+    initWith(regions, 2);
+    CHECK_EQUAL(allocate(2 * PAGE_SIZE, 8 * PAGE_SIZE), 4 * MIB);
+    CHECK_EQUAL(allocate(4 * PAGE_SIZE, PAGE_SIZE), 4 * MIB + 4 * PAGE_SIZE);
+    struct PhysicalRange range = nextFree(0);
+    CHECK_EQUAL(range.base, 2 * MIB);
+    CHECK_EQUAL(range.size, 4 * PAGE_SIZE);
+    range = nextFree(2 * MIB + 4 * PAGE_SIZE);
+    CHECK_EQUAL(range.base, 4 * MIB + 2 * PAGE_SIZE);
+    CHECK_EQUAL(range.size, 2 * PAGE_SIZE);
+    range = nextFree(2 * MIB + PAGE_SIZE);
+    CHECK_EQUAL(range.base, 2 * MIB + PAGE_SIZE);
+    struct PhysicalRange none = {};
+    CHECK(!earlyMemoryNextFree(&early, 4 * MIB + 4 * PAGE_SIZE, &none));
+}
+
+TEST(aRegionTakenWholeHasNoFreeRange) {
+    initOne(2 * MIB, 2 * PAGE_SIZE);
+    allocate(2 * PAGE_SIZE, PAGE_SIZE);
+    struct PhysicalRange none = {};
+    CHECK(!earlyMemoryNextFree(&early, 0, &none));
+}
+
+// Once the buddy has the rest, nothing more is handed out: a page would be owned twice.
+TEST(aClosedEarlyAllocatorHandsOutNothing) {
+    initOne(2 * MIB, 4 * PAGE_SIZE);
+    earlyMemoryClose(&early);
+    uint64_t address = 0;
+    CHECK_EQUAL(earlyMemoryAllocate(&early, PAGE_SIZE, PAGE_SIZE, &address), -ENOMEM);
+    CHECK_EQUAL(earlyMemoryFreeBytes(&early), 0u);
+}

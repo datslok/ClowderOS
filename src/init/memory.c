@@ -16,6 +16,8 @@
 
 static constexpr uint64_t BYTES_PER_KIB = 1024;
 static constexpr uint64_t BYTES_PER_MIB = 1024 * 1024;
+// Written into a page from the buddy at boot and read back: no address looks like it.
+static constexpr uint64_t BUDDY_CHECK_PATTERN = 0x5a5a5a5a5a5a5a5a;
 
 // The kernel's boot stack: 16 KiB, Linux's THREAD_SIZE on x86-64, above a guard page the tables leave unmapped, so an
 // overflow faults instead of writing over the data below. Static: Limine's stack lies in its reclaimable memory.
@@ -168,7 +170,36 @@ static int allocateArrayPage(void *context, uint64_t size, uint64_t *physical) {
     return earlyMemoryAllocate(context, size, size, physical);
 }
 
-void memoryStartPages(const struct BootInfo *info, const struct KernelMemory *memory) {
+// What the early allocator left goes to the buddy; the early allocator then hands out nothing more.
+static void startBuddy(struct Buddy *buddy, struct Page *pages) {
+    buddyInit(buddy, pages);
+    struct PhysicalRange range = {};
+    for (uint64_t from = 0; earlyMemoryNextFree(&earlyMemory, from, &range); from = range.base + range.size) {
+        buddyAdd(buddy, range.base, range.base + range.size);
+    }
+    earlyMemoryClose(&earlyMemory);
+}
+
+// Read back: a page from the buddy holds what is written to it through the direct map, and its return restores the
+// count.
+static void checkBuddy(struct Buddy *buddy) {
+    uint64_t freeBefore = buddyFreePages(buddy);
+    uint64_t physical = 0;
+    if (buddyAllocate(buddy, 0, 0, &physical) != 0) {
+        panic("the buddy allocator has no free page");
+    }
+    volatile uint64_t *word = (volatile uint64_t *)(DIRECT_MAP_START + physical);
+    *word = physical ^ BUDDY_CHECK_PATTERN;
+    if (*word != (physical ^ BUDDY_CHECK_PATTERN)) {
+        panic("the buddy's page at %llx does not hold what was written", (unsigned long long)physical);
+    }
+    buddyFree(buddy, physical, 0);
+    if (buddyFreePages(buddy) != freeBefore) {
+        panic("the buddy's count is wrong after a page came back");
+    }
+}
+
+void memoryStartPages(const struct BootInfo *info, struct KernelMemory *memory) {
     struct PageTableMemory tables = earlyPageTableMemory(&earlyTables);
     const struct PageArrayMemory arrayMemory = {.allocate = allocateArrayPage, .context = &earlyMemory};
     uint64_t mappedBytes = 0;
@@ -185,6 +216,11 @@ void memoryStartPages(const struct BootInfo *info, const struct KernelMemory *me
     }
     logInfo("page array: %llu KiB for %llu MiB of RAM, %zu B a page", (unsigned long long)(mappedBytes / BYTES_PER_KIB),
             (unsigned long long)(ramPages * PAGE_SIZE / BYTES_PER_MIB), sizeof(struct Page));
+    startBuddy(&memory->buddy, pages);
+    checkBuddy(&memory->buddy);
+    logInfo("buddy: %llu MiB free, %llu MiB of it below 4 GiB",
+            (unsigned long long)(buddyFreePages(&memory->buddy) * PAGE_SIZE / BYTES_PER_MIB),
+            (unsigned long long)(buddyFreeLowPages(&memory->buddy) * PAGE_SIZE / BYTES_PER_MIB));
 }
 
 void memoryLogSwitch(const struct KernelMemory *memory) {

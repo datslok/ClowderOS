@@ -4,13 +4,11 @@
 #pragma once
 
 #include "boot/boot.h"
+#include "mm/layout.h"
 #include "mm/page_table.h"
 
 #include <stddef.h>
 #include <stdint.h>
-
-// Never handed out: Linux reserves the whole first 1 MiB ("some BIOSes corrupt low memory"; docs/research/BOOT.md).
-static constexpr uint64_t EARLY_LOWEST_ADDRESS = 1024 * 1024;
 
 // The most separate ranges taken: neighbours merge, so top-down allocations mostly grow one range; Linux's memblock
 // starts with 128 [unverified].
@@ -30,7 +28,7 @@ struct EarlyMemory {
 };
 
 // Keeps the usable regions of a checked memory map (sorted, page-aligned, not overlapping; boot/check.h), less
-// everything below EARLY_LOWEST_ADDRESS.
+// everything below LOWEST_USABLE_ADDRESS (mm/layout.h).
 void earlyMemoryInit(struct EarlyMemory *early, const struct BootMemoryRegion *regions, size_t regionCount);
 
 // Takes size bytes (whole pages) at a multiple of alignment (a power of two, at least a page), as high as they fit, so
@@ -40,6 +38,13 @@ int earlyMemoryAllocate(struct EarlyMemory *early, uint64_t size, uint64_t align
 
 // The usable bytes not taken.
 uint64_t earlyMemoryFreeBytes(const struct EarlyMemory *early);
+
+// The lowest usable range not taken at or above from: false when none is left. For handing the rest to the buddy.
+bool earlyMemoryNextFree(const struct EarlyMemory *early, uint64_t from, struct PhysicalRange *range);
+
+// Ends the early allocator once the buddy has its free memory: every later allocation is -ENOMEM, so no page is
+// handed out twice.
+void earlyMemoryClose(struct EarlyMemory *early);
 
 // Page-table pages from the early allocator, reached and zeroed at directMapOffset plus their physical address: the
 // loader's direct map while the kernel builds its own.

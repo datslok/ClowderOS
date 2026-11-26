@@ -3,6 +3,7 @@
 #pragma once
 
 #include "boot/boot.h"
+#include "mm/buddy.h"
 
 #include <stdint.h>
 
@@ -18,6 +19,8 @@ struct KernelMemory {
     bool smep;
     bool smap;
     bool umip;
+    // Physical memory once the per-page array is up (memoryStartPages).
+    struct Buddy buddy;
 };
 
 // Builds them, panicking on any failure: the kernel cannot run on without its tables.
@@ -34,5 +37,6 @@ void memorySwitch(struct BootInfo *info, struct KernelMemory *memory);
 void memoryLogSwitch(const struct KernelMemory *memory);
 
 // On the kernel's tables: maps the per-page array (mm/page_array.h) from the early allocator and fills it, every RAM
-// page reserved until the buddy allocator takes over; reads one record back and logs the array's size.
-void memoryStartPages(const struct BootInfo *info, const struct KernelMemory *memory);
+// page reserved; then hands what the early allocator left to the buddy (mm/buddy.h) and closes the early allocator.
+// Reads back a record and a page from the buddy; logs the array's size and the free memory.
+void memoryStartPages(const struct BootInfo *info, struct KernelMemory *memory);

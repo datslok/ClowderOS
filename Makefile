@@ -71,7 +71,7 @@ boot-test_RUN := --expect "[    0.000000] ClowderOS, kernel Whisker $(VERSION) (
     --expect "] boot: direct map: " --expect "] boot: kernel image: " --expect "] boot: screen mapped: " \
     --expect "] boot: page tables: " \
     --expect "] boot: page tables: switched; no-execute, write protection, global pages on" \
-    --expect "] boot: page array: "
+    --expect "] boot: page array: " --expect "] boot: buddy: "
 # QEMU's fullest CPU, with what its default lacks: 1 GiB pages, SMEP, SMAP, UMIP, so the kernel's paths for them run.
 boot-cpu-max-test_COMMAND_LINE := test-exit
 boot-cpu-max-test_RUN := --cpu max --expect ", pages up to 1 GiB" \
