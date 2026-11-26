@@ -8,7 +8,8 @@ One script boots the kernel in QEMU the way CLAUDE.md rule 2 asks: hidden, named
 |---|---|
 | `python -I tools/qemu_run.py <name>` | Boots `build/boot/` (`make boot` first) as QEMU named `claude-<name>`; the serial log in `build/<name>.log` |
 | `... --boot <folder>` | Boots another boot folder: `build/<name>/` for a boot test |
-| `... --timeout <seconds>` | The time limit, 10 s by default (`TIMEOUT_S`) |
+| `... --timeout <seconds>` | The time limit, 10 s by default (`TIMEOUT_S`), 300 s with `--visible` (`VISIBLE_TIMEOUT_S`) |
+| `... --visible` | Only when the user asks: QEMU in its own window (titled `claude-<name>`), the run waiting until they close it, `window closed`, or the time limit |
 | `... --screendump` | At the time limit, the screen in `build/<name>.png` |
 | `... --want panicked` | A pass needs the kernel to panic instead (a boot test that panics on purpose); `passed` by default |
 | `... --expect <text>` | A pass needs the text in the serial log too; repeatable, each missing one printed |
@@ -32,6 +33,7 @@ A name is lowercase letters, digits and dashes, since it goes into QEMU's argume
 | `--screen-when`'s text in the serial log | `screen taken`; `passed` when every `--expect` is in the log and every `--expect-screen` on the screen, else `serial text missing` or `screen text missing` | 0, or 1 |
 | QEMU's own error (status 1, or any even status) | `QEMU failed` | 1 |
 | QEMU closed with status 0 (the guest powered off) | `QEMU closed` | 1 |
+| The user closes a `--visible` window | `window closed`, its normal end | 0 |
 
 **`isa-debug-exit`** sits at QEMU's default port, `0x501` (`EXIT_PORT`). A value `v` written there ends QEMU at once with status `(v << 1) | 1` (QEMU's source, debugexit.c), always odd. QEMU's own errors exit with 1, which is `v = 0`, so the kernel never writes 0. Pass `0x10` and fail `0x20` are Asterinas's values (its OSDK reads them the same way and never decodes a 1).
 
@@ -41,7 +43,7 @@ A name is lowercase letters, digits and dashes, since it goes into QEMU's argume
 
 ## QEMU's arguments
 
-- `-name claude-<name> -display none`: the hooks block a QEMU not hidden or not named so, and find Claude's leftover ones by the name (`docs/architecture/hooks.md`).
+- `-name claude-<name> -display none`: the hooks block a QEMU not hidden or not named so, and find Claude's leftover ones by the name (`docs/architecture/hooks.md`). Only the runner's `--visible` drops `-display none`, when the user asks to watch: QEMU's own window, still named, still closed before the runner returns.
 - `-machine q35 -m 256M -no-reboot`: a modern PC; a triple fault ends QEMU instead of restarting it.
 - OVMF as read-only flash, from QEMU's own share folder (beside its program folder); no settings store, as nothing is saved between boots.
 - The boot folder as a read-only virtio disk (`fat:build/boot`), from `docs/architecture/external.md`. QEMU runs from the repo root and the paths are relative: in `fat:<folder>`, a drive letter's colon would end the path.

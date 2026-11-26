@@ -58,6 +58,13 @@ class Command(unittest.TestCase):
         self.assertIn("-display none", self.line)
         self.assertIn("-name claude-boot", self.line)
 
+    # --visible, only when the user asks: QEMU's own window, still named as Claude's (its title too).
+    def test_a_visible_run_shows_a_window(self):
+        line = " ".join(qemu_run.qemu_arguments("look", Path("build/boot"), Path("b.log"), 4444, Path("fw.fd"),
+                                                visible=True))
+        self.assertNotIn("-display", line)
+        self.assertIn("-name claude-look", line)
+
     # One screen of a named size, not QEMU's default, so the screen tests' pictures stay the same.
     def test_the_screen_has_a_named_size(self):
         self.assertIn("-vga none -device VGA,xres=1280,yres=800", self.line)
@@ -239,6 +246,27 @@ class Options(unittest.TestCase):
 
     # --screen-when takes the screen as PPM and wants that ending; --expect-screen then checks the picture, and a text
     # missing from it fails the run.
+    def visible_main(self, outcome, *arguments):
+        with unittest.mock.patch.object(qemu_run.msys, "program", lambda name: "qemu"), \
+                unittest.mock.patch.object(qemu_run, "run", return_value=outcome) as run, \
+                unittest.mock.patch("sys.stdout"):
+            return qemu_run.main(list(arguments)), run
+
+    # A visible run waits for the user, up to VISIBLE_TIMEOUT_S unless --timeout says otherwise; the user closing
+    # the window is its normal end.
+    def test_a_visible_run(self):
+        code, run = self.visible_main(qemu_run.Outcome("QEMU closed"), "look", "--visible")
+        self.assertEqual(run.call_args.kwargs["visible"], True)
+        self.assertEqual(run.call_args.args[5], qemu_run.VISIBLE_TIMEOUT_S)
+        self.assertEqual(code, 0)
+        code, run = self.visible_main(qemu_run.Outcome("timed out"), "look", "--visible", "--timeout", "30")
+        self.assertEqual(run.call_args.args[5], 30.0)
+        self.assertEqual(code, 2)
+        code, run = self.visible_main(qemu_run.Outcome("QEMU closed"), "look")
+        self.assertEqual(run.call_args.kwargs["visible"], False)
+        self.assertEqual(run.call_args.args[5], qemu_run.TIMEOUT_S)
+        self.assertEqual(code, 1)
+
     def screen_main(self, screen_missing, *arguments):
         with unittest.mock.patch.object(qemu_run.msys, "program", lambda name: "qemu"), \
                 unittest.mock.patch.object(qemu_run, "run", return_value=qemu_run.Outcome("screen taken")) as run, \

@@ -154,3 +154,8 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 - The log tests' text collector was a `struct Screen`, which now names the drawing layer; renamed `struct Collected`.
 - Seen to fail: nine planted bugs. Three only the new boot test can see (the kernel's screen console without its flush hook, warnings in the wrong yellow, red and blue swapped), each caught by it reading the screen; the hooks, the checker's colour and shape matching, and the runner's wait each failed a named test.
 - A heredoc-written edit script broke escapes in the runner's tests again; fixed by hand. Edit scripts go through the Write tool, as the notes say.
+
+### `runner-visible` (Nov 26, 2026)
+
+- The user asked to watch a boot live. The hooks block a QEMU started by hand without `-display none` (rule 2), with no exception for the user asking, so the runner gained `--visible`: QEMU's own window, still named `claude-<name>`, the run waiting until the user closes it (`window closed`, exit 0) or 300 s pass (`VISIBLE_TIMEOUT_S`). It runs in the foreground, so no QEMU outlives Claude's step; the hook is unchanged. Rule 2 names the switch.
+- Seen to fail: three planted bugs (the window kept hidden, the user's close counted as an error, the visible time limit ignored), each failed a test.

@@ -58,6 +58,7 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
   - [x] 2. The serial port: COM1 at 115200, checked by loopback, bounded waits, `\r` before `\n` (`log-serial`)
   - [x] 3. Linux's eight levels, the 64 KiB log buffer, the `[time] boot:` prefix; boot stops print their reason (`log-levels`)
   - [x] 4. The panic: message, ASCII cat, frame-pointer call stack, a guard; a boot test that panics on purpose (`log-panic`)
+- [x] The runner's `--visible`: QEMU in a window when the user asks, the run waiting for them to close it (`runner-visible`)
 - [ ] A framebuffer console in our own bitmap font; the panic screen: a pixel-art cat pushing the kernel off a table ([plan](docs/research/CONSOLE.md))
   - [x] 1. The font as readable text, a tested script making it C; 8×16 ASCII; glyphs looked up by code point (`console-font`)
   - [x] 2. The cell grid, glyphs drawn in the screen's colours, UTF-8, scrolling, rotation; tested on Windows (`console-draw`)
