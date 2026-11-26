@@ -102,3 +102,31 @@ void screenDrawGlyph(const struct Screen *screen, uint32_t x, uint32_t y, const 
         }
     }
 }
+
+static bool fits(uint32_t start, uint64_t size, uint32_t limit) {
+    return start < limit && size <= limit - start;
+}
+
+// The colours converted once, then each pixel's square filled. A scaled pixel at a time: the panic screen draws one
+// picture, once.
+void screenDrawPicture(const struct Screen *screen, uint32_t x, uint32_t y, const struct Picture *picture,
+                       uint32_t scale) {
+    if (!fits(x, (uint64_t)picture->width * scale, screen->width) ||
+        !fits(y, (uint64_t)picture->height * scale, screen->height)) {
+        return;
+    }
+    uint32_t colours[PICTURE_COLOURS_MAX + 1] = {};
+    uint8_t colourCount = picture->colourCount < PICTURE_COLOURS_MAX ? picture->colourCount : PICTURE_COLOURS_MAX;
+    for (uint8_t index = 0; index < colourCount; index++) {
+        const struct PictureColour *colour = &picture->colours[index];
+        colours[index + 1] = screenColour(screen, colour->red, colour->green, colour->blue);
+    }
+    for (uint32_t row = 0; row < picture->height; row++) {
+        for (uint32_t column = 0; column < picture->width; column++) {
+            uint8_t pixel = picture->pixels[row * picture->width + column];
+            if (pixel != 0 && pixel <= colourCount) {
+                screenFill(screen, x + column * scale, y + row * scale, scale, scale, colours[pixel]);
+            }
+        }
+    }
+}

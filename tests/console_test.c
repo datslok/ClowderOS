@@ -217,3 +217,40 @@ TEST(asALogConsoleTheScreenShowsTheLog) {
     CHECK(shows(&console, 15, 1, 'i', CONSOLE_GREY, CONSOLE_BLACK));
     CHECK(shows(&console, 0, 1, '[', CONSOLE_GREY, CONSOLE_BLACK));
 }
+
+// Every cell blank in the current colours, the cursor at the top left, a half-read UTF-8 character forgotten; the
+// screen changes at the next flush.
+TEST(clearingBlanksTheTextAndStartsAtTheTop) {
+    struct Console *on = smallConsole();
+    write(on, "abcdefgh\nijk");
+    consoleFlush(on);
+    consoleWrite(on, "\xC3", 1);
+    consoleSetColours(on, CONSOLE_WHITE, CONSOLE_BLUE);
+    consoleClear(on);
+    CHECK_EQUAL(rowText(on, 0), "        ");
+    CHECK_EQUAL(cellAt(on, 3, 1).background, CONSOLE_BLUE);
+    write(on, "Z");
+    CHECK_EQUAL(rowText(on, 0), "Z       ");
+    CHECK_EQUAL(rowText(on, 1), "        ");
+    consoleFlush(on);
+    CHECK(shows(on, 0, 0, 'Z', CONSOLE_WHITE, CONSOLE_BLUE));
+    CHECK(shows(on, 1, 1, ' ', CONSOLE_WHITE, CONSOLE_BLUE));
+}
+
+// The next character goes at the column and row given, kept inside the grid.
+TEST(theCursorMovesWhereItIsSent) {
+    struct Console *on = smallConsole();
+    write(on, "ab");
+    consoleMoveTo(on, 5, 1);
+    write(on, "xy");
+    CHECK_EQUAL(rowText(on, 0), "ab      ");
+    CHECK_EQUAL(rowText(on, 1), "     xy ");
+    consoleMoveTo(on, 0, 0);
+    write(on, "c");
+    CHECK_EQUAL(rowText(on, 0), "cb      ");
+    consoleMoveTo(on, 99, 98);
+    CHECK_EQUAL(on->column, 7u);
+    CHECK_EQUAL(on->row, 1u);
+    write(on, "Q");
+    CHECK_EQUAL(rowText(on, 1), "     xyQ");
+}

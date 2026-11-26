@@ -200,9 +200,10 @@ MAKE_COMMAND = re.compile(r"(?:^|[\s;&|(])make(?=[\s;&|)>]|$)((?:[ \t]+[^\s;&|()
 
 # The makefile's targets: the names on its rule lines and its .PHONY line. On .PHONY, a variable set once to plain
 # words (BOOT_TESTS := ...) stands for its words, as targets made in a loop are listed so. Other targets named by a
-# variable ($(KERNEL)) or a pattern (%) are left out: a doc names the phony ones.
+# variable ($(KERNEL)) or a pattern (%) are left out: a doc names the phony ones. A line ending in a backslash goes on
+# with the next, as make reads it.
 def makefile_targets(makefile):
-    lines = makefile.read_text(encoding="utf-8").split("\n")
+    lines = re.sub(r"\\\n\s*", " ", makefile.read_text(encoding="utf-8")).split("\n")
     lists = dict(re.fullmatch(r"([A-Z_]+) := ([^$]*)", line).groups() for line in lines
                  if re.fullmatch(r"[A-Z_]+ := [^$]*", line))
     names = []

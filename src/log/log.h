@@ -69,6 +69,10 @@ void logRemoveConsole(struct Log *log, struct LogConsole *console);
 // Text straight to every console: not formatted, not kept. For when the log itself may be what broke.
 void logWriteRaw(struct Log *log, const char *text, size_t length);
 
+// Prints every line the ring holds on console, whatever its level, except those numbered skipFrom up to skipTo, then
+// tells it the pass ended; console need not be the log's. For the panic screen, which shows the newest of them.
+void logReplay(const struct Log *log, struct LogConsole *console, uint64_t skipFrom, uint64_t skipTo);
+
 // From a panic on, as Linux's console_verbose and console_flush_on_panic: every line prints (unless the console level
 // is 0, silent), even if a console was cut off mid-line.
 void logPanicMode(struct Log *log);

@@ -41,7 +41,7 @@ A code span is a path when it names a repo file or folder: it has a `/`, or it i
 
 ## Make targets
 
-The makefile's targets are the names on its rule lines and its `.PHONY` line; on `.PHONY`, a variable set once to plain words (`BOOT_TESTS := boot-test ...`) stands for its words, as targets made in a loop are listed so. A rule named by another variable (`$(KERNEL)`) or a pattern (`%`) does not count, nor do recipes, comments, assignments or `-include`. A command is `make` as a word in code, then its words up to `|`, `;`, `&`, `)` or `>`; flags (`-B`), settings (`V=1`), numbers (`-j 8`) and placeholders (`<target>`) are not targets. Plain prose ("make sure") is never read.
+The makefile's targets are the names on its rule lines and its `.PHONY` line; on `.PHONY`, a variable set once to plain words (`BOOT_TESTS := boot-test ...`) stands for its words, as targets made in a loop are listed so; a line ending in a backslash goes on with the next, as make reads it. A rule named by another variable (`$(KERNEL)`) or a pattern (`%`) does not count, nor do recipes, comments, assignments or `-include`. A command is `make` as a word in code, then its words up to `|`, `;`, `&`, `)` or `>`; flags (`-B`), settings (`V=1`), numbers (`-j 8`) and placeholders (`<target>`) are not targets. Plain prose ("make sure") is never read.
 
 ## Links
 

@@ -170,3 +170,16 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 - The screen check reads the picture in every font and keeps the one reading most, so it need not know the kernel's rule; the runner's `--screen` sets QEMU's size, and `boot-screen-large-test` boots at 2560x1440. The test screen gains a line of æøå ÆØÅ and box drawing.
 - The runner printed a missing screen text with `repr`, which crashed on box drawing in a Windows console, so a planted bug "failed" for the wrong reason; missing texts now print with `ascii()`.
 - Seen to fail: eleven planted bugs. Missed at first, each now tested: runs merged across a break in the glyph order (no test had consecutive characters with unconsecutive glyphs), and the runner dropping `--screen` on its way to QEMU (the option's test mocked the run).
+
+### `console-panic` (Nov 26, 2026)
+
+- Console stage 5, the last: the panic screen, as Linux's drm_panic: the cat, `KERNEL PANIC!`, the reason, the newest log lines. The step is done.
+- The cat is a black Norwegian Forest cat, the user's choice, drawn by Claude and approved from a preview: 64x48, 13 colours, built from shapes by a throwaway script, then kept as text (`src/log/pictures/panic_cat.picture`). A black cat on a dark screen needed grey shine on its fur.
+- The plan said the font script would turn the picture into C too; a picture has colours and no code points, so it got its own script, `tools/picture_build.py`, and the PNG writer moved to `tools/png.py` for both.
+- The panic screen is the console's own grid, not a second text drawer: it clears it, replays the log from the bottom row so the newest lines end at the bottom, writes the words over the top rows, then draws the picture over its blank rows. Two console calls came with it (`consoleClear`, `consoleMoveTo`, which escape codes will want too) and `logReplay`.
+- Drawn after the call trace and before the end line, as Linux's `vpanic` calls `kmsg_dump` before its end marker; the screen leaves the log first, so the end line does not draw over it. The ASCII cat's lines are left off it, as the picture stands for them.
+- The plan's boot test compared a screendump's hash; the call trace's addresses change with every build, so `boot-panic-screen-test` reads the words back instead, and the Windows tests check the picture's pixels.
+- With few lines in the log, they sit at the bottom with a gap above them, as drm_panic's "kmsg" screen draws from the bottom up.
+- Seen to fail: 17 planted bugs. Missed at first, each now tested: the report's first line left off the panic screen (the test screen showed too few rows to see it) and the cursor's row not clamped (a 2-row ring wrapped row 99 back onto a real one). Removing the `scale == 0` check changed nothing, as a zero scale fills nothing, so the check went.
+- A planting script restoring a deleted line with `replace("", line)` put the line at the top of the file; the next build failed on it, the files were repaired, and the script now restores the whole file.
+- The docs check read the Makefile a line at a time, so the boot tests' list, now over two lines, lost its second; it joins a line ending in a backslash with the next, as make does (seen to fail first).

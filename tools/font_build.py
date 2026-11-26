@@ -13,15 +13,14 @@ starting with '#' are comments. ASCII 32-126 and U+FFFD, the replacement, are re
 
 import argparse
 import re
-import struct
 import sys
-import zlib
 from dataclasses import dataclass, field
 from pathlib import Path
 
-# python -I leaves the script's folder off the path; the lines drawer lives beside it.
+# python -I leaves the script's folder off the path; the lines drawer and the PNG writer live beside it.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import font_lines  # noqa: E402
+import png  # noqa: E402
 
 # Glyphs past 64 pixels are not a console's: the biggest fonts we know (Spleen) are 32x64.
 MAX_SIZE = 64
@@ -270,17 +269,10 @@ def preview_pixels(font, columns, scale):
     return width, height, [bytes(row) for row in rows]
 
 
-def png_chunk(kind, data):
-    return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
-
-
-# A grey-scale PNG of the preview: 8 bits a pixel, each row with filter 0.
+# A grey-scale PNG of the preview.
 def preview_png(font, columns=16, scale=4):
     width, height, rows = preview_pixels(font, columns, scale)
-    header = struct.pack(">IIBBBBB", width, height, 8, 0, 0, 0, 0)
-    raw = b"".join(b"\x00" + row for row in rows)
-    return (b"\x89PNG\r\n\x1a\n" + png_chunk(b"IHDR", header) + png_chunk(b"IDAT", zlib.compress(raw, 9))
-            + png_chunk(b"IEND", b""))
+    return png.encode(width, height, rows)
 
 
 def main(arguments):

@@ -40,7 +40,7 @@ logInfo("memory map: %zu regions", count);
 
 ## Consoles
 
-A `struct LogConsole` is a write function and its context (`.write = serialConsoleWrite, .context = &com1`), added with `logAddConsole`. Two hooks are optional: `level`, told each line's level just before it (the dropped notice's is a warning), so the screen colours by level; and `flush`, told once a pass has sent it lines, and after raw text, so the screen draws a batch at once. Each keeps its own cursor:
+A `struct LogConsole` is a write function and its context (`.write = serialConsoleWrite, .context = &com1`), added with `logAddConsole`. `logReplay` prints every line the ring holds on a console that need not be the log's, whatever its level, but a range of them: the panic screen's. Two hooks are optional: `level`, told each line's level just before it (the dropped notice's is a warning), so the screen colours by level; and `flush`, told once a pass has sent it lines, and after raw text, so the screen draws a batch at once. Each keeps its own cursor:
 
 - **Added later, it replays the ring**, as Linux's `CON_PRINTBUFFER`: the screen console shows the boot's lines from before it started.
 - **Behind by more than the ring holds**, it prints `** N log lines dropped **`, as Linux's `** N printk messages dropped **`, and goes on from the oldest kept.
@@ -91,12 +91,13 @@ Tests: `tests/log_test.c`, `tests/log_buffer_test.c`, and `tests/serial_test.c` 
 [    0.000000] ---[ end Kernel panic - not syncing: test-panic on the command line ]---
 ```
 
-4. Under the boot tests' `test-exit`, QEMU ends with `0x30`; then the core halts for good.
+4. With a screen console, the panic screen, drawn after the call trace and before the end line, as Linux's drm_panic; it takes the screen off the log (`docs/architecture/console.md`).
+5. Under the boot tests' `test-exit`, QEMU ends with `0x30`; then the core halts for good.
 
-- **The cat** (the user's idea) pushes the kernel off a table, plain ASCII for any serial terminal; a pixel-art one comes with the screen console.
+- **The cat** (the user's idea) pushes the kernel off a table, plain ASCII for any serial terminal; the panic screen draws a pixel-art one instead.
 - **The call trace** is the return addresses, nearest first, at most `PANIC_FRAMES_MAX` (32), raw. To name them: `addr2line -f -e build/whisker.elf <address - 1>` (MSYS2's), the `- 1` landing inside the call. Names in the kernel itself come before the first boot on the real PC (`ROADMAP.md`).
 - **The walk** (`src/arch/frames.h`) follows the frame pointers the kernel keeps (`-fno-omit-frame-pointer -mno-omit-leaf-frame-pointer`; Clang keeps them on this target anyway, the flags make it a promise). It reads a frame only when both its words lie between the panic's own frame and `kernelMain`'s, and stops at a misaligned frame, a return address outside the kernel's code (`kernelCodeStart`, `kernelCodeEnd`, the linker script's), a caller's frame not above its callee's, or 32 frames. So a broken stack ends the trace instead of faulting, and the loader's frames, past `kernelMain`'s, are never read: Limine promises nothing about `rbp` at entry.
 - **A panic in the panic** (a console that panics, the log broken) writes `Kernel panic in the panic: <format>` unformatted, in one write straight to the consoles (`logWriteRaw`), as FreeBSD prints a nested panic's message raw; a third just stops. The message is formatted into a static buffer, as Linux's, since the stack may be nearly full.
-- **`panicSetup`** gives it the code's bounds, the stack's top and the QEMU switch; `kernelMain` calls it first, then again once the command line is read. A hand-over the kernel cannot run on is a panic.
+- **`panicSetup`** gives it the code's bounds, the stack's top, the panic screen once the screen console runs, and the QEMU switch; `kernelMain` calls it first, then again once the command line is read. A hand-over the kernel cannot run on is a panic.
 
-Tests: `tests/panic_test.c` (the report), `tests/frames_test.c` (the walk on made-up stacks), and the boot tests `boot-panic-test` and `boot-nested-panic-test` (`docs/architecture/boot.md`).
+Tests: `tests/panic_test.c` (the report), `tests/panic_screen_test.c` (the report on the panic screen), `tests/frames_test.c` (the walk on made-up stacks), and the boot tests `boot-panic-test` and `boot-nested-panic-test` (`docs/architecture/boot.md`).

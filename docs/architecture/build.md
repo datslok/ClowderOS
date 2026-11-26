@@ -19,13 +19,13 @@ All from MSYS2's UCRT64 packages, installed with `pacman -S`; MSYS2 is not on th
 
 | Target | Output | From |
 |---|---|---|
-| `make kernel` | `build/whisker.elf`, the kernel Whisker | Every `.c` under `src/`, and the C that `tools/font_build.py` makes from each `src/**/*.font` in `build/generated/` (`docs/architecture/console.md`) |
+| `make kernel` | `build/whisker.elf`, the kernel Whisker | Every `.c` under `src/`, and the C that `tools/font_build.py` and `tools/picture_build.py` make from each `src/**/*.font` and `src/**/*.picture` in `build/generated/` (`docs/architecture/console.md`) |
 | `make boot` | `build/boot/`, the UEFI boot folder: Limine, its settings and the kernel (`docs/architecture/external.md`) | |
 | `make tests` | `build/tests.exe` | Every `.c` under `tests/`, with the kernel's folders that run on Windows and the fake ports first on the include path (which and why: `docs/architecture/tests.md`) |
 | `make` | All three, and `compile_commands.json` | |
 | `make test` | Builds and runs `build/tests.exe` (`TEST_ARGUMENTS=` passes it a filter or `--times`), the format and docs checks, each `tools/**/test_*.py`, then the boot tests | |
 | `make boot-tests` | Every boot test in `BOOT_TESTS`, one after another, seconds each (`docs/architecture/boot.md`) | |
-| `make boot-test`, `make boot-panic-test`, `make boot-nested-panic-test`, `make boot-screen-test`, `make boot-screen-large-test` | One boot test: builds `build/<name>/` and boots it in a hidden QEMU | |
+| `make boot-test`, `make boot-panic-test`, `make boot-nested-panic-test`, `make boot-panic-screen-test`, `make boot-screen-test`, `make boot-screen-large-test` | One boot test: builds `build/<name>/` and boots it in a hidden QEMU | |
 | `make clean` | Deletes `build/` and `compile_commands.json` | |
 
 Source files are found by the makefile, so a new file needs no makefile line. Each object writes a dependency file (`-MMD -MP`), so a changed header rebuilds what includes it.

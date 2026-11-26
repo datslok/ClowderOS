@@ -76,6 +76,7 @@ Each boot test in the Makefile's `BOOT_TESTS` has its own folder, `build/<name>/
 | `boot-test` | `test-exit` | The pass code, and the log's `[    0.000000] boot: serial console on COM1 at 115200 baud`, `boot: memory map:` and `boot: screen console: 160x50 cells of 8x16` lines |
 | `boot-panic-test` | `test-exit test-panic` | A panic, with Linux's first and last lines, the cat, and a call trace two of the kernel's frames deep |
 | `boot-nested-panic-test` | `test-exit test-panic-in-panic` | A panic, with the nested panic's raw line: a console that panics while the panic prints on it |
+| `boot-panic-screen-test` | `test-panic` | The panic screen, read back: `KERNEL PANIC!` and the call trace's first line in bright red, the reason in white; without `test-exit` the kernel halts, and the runner takes the picture once the end line, written after the panic screen, is on the serial port |
 | `boot-screen-test` | `test-screen` | The screen, read back from QEMU's picture, shows the screen console's line and an error, a warning and an information line, each in its colour, and a line of æøå ÆØÅ and box drawing; the kernel waits after `test-screen: drawn` so the runner can take the picture (`--screen-when`, `--expect-screen`) |
 | `boot-screen-large-test` | `test-screen` | The same on a 2560x1440 screen (`--screen`), where the console takes the 16x32 font: `screen console: 160x45 cells of 16x32` |
 

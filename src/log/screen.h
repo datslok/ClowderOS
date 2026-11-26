@@ -5,6 +5,7 @@
 
 #include "boot/boot.h"
 #include "log/font.h"
+#include "log/picture.h"
 
 #include <stddef.h>
 #include <stdint.h>
@@ -37,3 +38,8 @@ void screenFill(const struct Screen *screen, uint32_t x, uint32_t y, uint32_t wi
 // screen is not drawn.
 void screenDrawGlyph(const struct Screen *screen, uint32_t x, uint32_t y, const struct Font *font, const uint8_t *glyph,
                      uint32_t foreground, uint32_t background);
+
+// Draws a picture with its top-left pixel at (x, y), each of its pixels a square of scale x scale, its clear pixels
+// left as they are; a picture not wholly on the screen, or at scale 0, is not drawn.
+void screenDrawPicture(const struct Screen *screen, uint32_t x, uint32_t y, const struct Picture *picture,
+                       uint32_t scale);

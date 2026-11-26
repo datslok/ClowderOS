@@ -64,6 +64,20 @@ int consoleInit(struct Console *console, const struct BootFramebuffer *framebuff
     return 0;
 }
 
+void consoleClear(struct Console *console) {
+    for (size_t index = 0; index < (size_t)console->columns * console->rows; index++) {
+        console->cells[index] = blankCell(console);
+    }
+    console->column = 0;
+    console->row = 0;
+    console->decoder = (struct Utf8Decoder){};
+}
+
+void consoleMoveTo(struct Console *console, uint32_t column, uint32_t row) {
+    console->column = column < console->columns ? column : console->columns - 1;
+    console->row = row < console->rows ? row : console->rows - 1;
+}
+
 void consoleSetColours(struct Console *console, enum ConsoleColour foreground, enum ConsoleColour background) {
     console->foreground = foreground < CONSOLE_COLOURS ? foreground : DEFAULT_FOREGROUND;
     console->background = background < CONSOLE_COLOURS ? background : DEFAULT_BACKGROUND;

@@ -29,12 +29,15 @@ void panicSetup(const struct PanicSetup *setup) {
     settings = *setup;
 }
 
-void panicReport(struct Log *log, const char *text, const uintptr_t *returnAddresses, size_t frameCount) {
+void panicReport(struct Log *log, const char *text, const uintptr_t *returnAddresses, size_t frameCount,
+                 const struct PanicScreen *screen) {
     logPanicMode(log);
     logWriteTo(log, LOG_EMERG, "Kernel panic - not syncing: %s", text);
+    uint64_t catFrom = log->buffer.nextSequence;
     for (size_t line = 0; line < sizeof(CAT) / sizeof(CAT[0]); line++) {
         logWriteTo(log, LOG_EMERG, "%s", CAT[line]);
     }
+    uint64_t catTo = log->buffer.nextSequence;
     if (frameCount == 0) {
         logWriteTo(log, LOG_EMERG, "Call trace: none found");
     } else {
@@ -42,6 +45,9 @@ void panicReport(struct Log *log, const char *text, const uintptr_t *returnAddre
     }
     for (size_t frame = 0; frame < frameCount; frame++) {
         logWriteTo(log, LOG_EMERG, " #%zu %p", frame, (void *)returnAddresses[frame]);
+    }
+    if (screen != nullptr) {
+        panicScreenShow(screen, log, text, catFrom, catTo);
     }
     logWriteTo(log, LOG_EMERG, "---[ end Kernel panic - not syncing: %s ]---", text);
 }
@@ -95,6 +101,6 @@ void panic(const char *format, ...) {
     };
     uintptr_t returnAddresses[PANIC_FRAMES_MAX];
     size_t frameCount = framesWalk(framePointer, &bounds, returnAddresses, PANIC_FRAMES_MAX);
-    panicReport(&kernelLog, message, returnAddresses, frameCount);
+    panicReport(&kernelLog, message, returnAddresses, frameCount, settings.screen);
     stop();
 }

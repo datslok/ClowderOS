@@ -293,3 +293,22 @@ TEST(aConsoleIsToldWhenAPassEnds) {
     logWriteRaw(&log, "raw\n", 4);
     CHECK_EQUAL(flushes, 3);
 }
+
+// The panic screen's replay: every line the ring holds, whatever its level, but those from skipFrom up to skipTo
+// (the ASCII cat); each with its level first and its prefix, then one flush. The console is not added to the log.
+TEST(aReplayPrintsEveryLineHeldButTheSkippedOnes) {
+    startLog();
+    logWriteTo(&log, LOG_INFO, "one");
+    logWriteTo(&log, LOG_DEBUG, "two");
+    logWriteTo(&log, LOG_INFO, "skipped");
+    logWriteTo(&log, LOG_ERR, "three");
+    struct Collected replayed = {0};
+    struct LogConsole replay = {
+        .write = collectWrite, .level = collectLevel, .flush = countFlush, .context = &replayed};
+    flushes = 0;
+    logReplay(&log, &replay, 2, 3);
+    CHECK_EQUAL(replayed.text, "<6>[    0.000000] one\n<7>[    0.000000] two\n<3>[    0.000000] three\n");
+    CHECK_EQUAL(flushes, 1);
+    logWriteTo(&log, LOG_INFO, "four");
+    CHECK(strstr(replayed.text, "four") == nullptr);
+}

@@ -193,6 +193,13 @@ class MakeTargets(RepoTest):
         self.assertIn("two", targets)
         self.assertNotIn("three", targets)
 
+    # As make reads it: a line ending in a backslash goes on with the next.
+    def test_a_list_may_go_on_over_lines(self):
+        makefile = self.MAKEFILE + "TESTS_LIST := one two \\\n    three\n.PHONY: $(TESTS_LIST)\n"
+        root = self.repo({"Makefile": makefile})
+        targets = docs_check.makefile_targets(root / "Makefile")
+        self.assertTrue({"one", "two", "three"} <= targets)
+
     def test_without_a_makefile_there_is_nothing_to_check(self):
         root = self.repo({"README.md": "`make anything`\n"})
         self.assertEqual(docs_check.check_make_targets(root), [])
