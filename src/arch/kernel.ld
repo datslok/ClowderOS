@@ -22,14 +22,19 @@ SECTIONS {
 
     . = ALIGN(CONSTANT(MAXPAGESIZE));
 
+    /* Each kind's bounds, page-aligned, so the kernel's own page tables give each its protection (mm/kernel_image.h). */
     .rodata : {
+        kernelRodataStart = .;
         *(.rodata .rodata.*)
     } :rodata
 
     . = ALIGN(CONSTANT(MAXPAGESIZE));
 
+    kernelRodataEnd = .;
+
     /* Limine's requests, kept though nothing refers to them (Limine reads them), its markers around them. */
     .data : {
+        kernelDataStart = .;
         KEEP(*(.limine_requests_start))
         KEEP(*(.limine_requests))
         KEEP(*(.limine_requests_end))
@@ -39,6 +44,8 @@ SECTIONS {
     .bss : {
         *(.bss .bss.*)
         *(COMMON)
+        . = ALIGN(CONSTANT(MAXPAGESIZE));
+        kernelDataEnd = .;
     } :data
 
     /DISCARD/ : {

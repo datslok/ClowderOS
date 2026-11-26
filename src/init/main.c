@@ -4,18 +4,16 @@
 
 #include "arch/cpu.h"
 #include "arch/qemu.h"
+#include "arch/sections.h"
 #include "boot/boot.h"
+#include "init/memory.h"
 #include "init/version.h"
 #define LOG_PREFIX "boot: "
-#include "arch/paging.h"
 #include "log/console.h"
 #include "log/log.h"
 #include "log/panic.h"
 #include "log/picture.h"
 #include "log/serial.h"
-#include "mm/direct_map.h"
-#include "mm/early.h"
-#include "mm/layout.h"
 #include "settings/settings.h"
 
 // The boot tests' switches (the Makefile's BOOT_TESTS), as settings. test-exit ends QEMU with a code the runner reads
@@ -34,10 +32,6 @@ static const struct Setting TEST_SETTINGS[] = {
 };
 
 static constexpr uint64_t BYTES_PER_MIB = 1024 * 1024;
-
-// The linker script's: where the kernel's code starts and ends (src/arch/kernel.ld).
-extern const char kernelCodeStart[];
-extern const char kernelCodeEnd[];
 
 // Static, not on the stack: about 94 KB, mostly the symbols' room, and Limine's stack is only promised 64 KB.
 static struct BootInfo bootInfo;
@@ -61,11 +55,8 @@ static const struct PanicScreen panicScreen = {
     .picture = &panicCat,
 };
 
-// The early allocator's lists, static: about 10 KB.
-static struct EarlyMemory earlyMemory;
-static struct EarlyTables earlyTables = {.early = &earlyMemory};
-// The kernel's own top-level page table, built here and switched to later (docs/architecture/memory.md).
-static uint64_t kernelPageTable;
+// The kernel's page tables and boot stack (init/memory.h).
+static struct KernelMemory kernelMemory;
 
 // The words no setting took, init's once there is one (phase 5). Static: about 2 KB.
 static struct SettingsUnknown unknownWords;
@@ -210,35 +201,6 @@ static struct LogConsole panickingConsole = {.write = panickingConsoleWrite};
     }
 }
 
-// The kernel's own tables, through the loader's direct map: the direct map of RAM in the largest pages the CPU has.
-// Read back at the physical address of the hand-over's copy, which lies in the kernel's own RAM, so the walk is
-// checked on the real memory map. A failure panics: the kernel cannot run on without its tables.
-static void buildPageTables(const struct BootInfo *info) {
-    earlyTables.directMapOffset = info->directMapOffset;
-    struct PageTableMemory memory = earlyPageTableMemory(&earlyTables);
-    uint64_t freeBefore = earlyMemoryFreeBytes(&earlyMemory);
-    int error = pageTableCreate(&memory, &kernelPageTable);
-    uint64_t largestPage = cpuHas1GPages() ? PAGE_SIZE_1G : PAGE_SIZE_2M;
-    uint64_t mappedBytes = 0;
-    if (error == 0) {
-        error = directMapBuild(&memory, kernelPageTable, info->memoryRegions, info->memoryRegionCount, largestPage,
-                               &mappedBytes);
-    }
-    if (error != 0) {
-        panic("direct map not built (error %d)", error);
-    }
-    uint64_t physical = info->kernelPhysicalBase + ((uintptr_t)info - info->kernelVirtualBase);
-    struct PageTranslation translation = {};
-    error = pageTableTranslate(&memory, kernelPageTable, DIRECT_MAP_START + physical, &translation);
-    if (error != 0 || translation.physical != physical) {
-        panic("direct map reads back wrong at %llx (error %d)", (unsigned long long)physical, error);
-    }
-    logInfo("direct map: %llu MiB in %llu KiB of tables, pages up to %s",
-            (unsigned long long)(mappedBytes / BYTES_PER_MIB),
-            (unsigned long long)((freeBefore - earlyMemoryFreeBytes(&earlyMemory)) / 1024),
-            largestPage == PAGE_SIZE_1G ? "1 GiB" : "2 MiB");
-}
-
 // The boot test passes when the serial and screen consoles started, so the hand-over passed its checks and kept its
 // screen: QEMU always has both, so a lost one there is a check refusing a good one.
 [[noreturn]] void kernelMain(void) {
@@ -269,10 +231,7 @@ static void buildPageTables(const struct BootInfo *info) {
     if (settingsError != 0) {
         panicTooManyWords(&unknownWords);
     }
-    earlyMemoryInit(&earlyMemory, bootInfo.memoryRegions, bootInfo.memoryRegionCount);
-    logInfo("early allocator: %llu MiB above 1 MiB",
-            (unsigned long long)(earlyMemoryFreeBytes(&earlyMemory) / BYTES_PER_MIB));
-    buildPageTables(&bootInfo);
+    memoryStart(&bootInfo, &kernelMemory);
     runPanicTests();
     runScreenTest();
     if (serialStarted && screenStarted && setup.exitsQemu) {
