@@ -9,6 +9,7 @@ Every doc, one line each.
 | `docs/LAYOUT.md` | `src/` folders and their layers |
 | `docs/BUILDLOG.md` | Why things were built, what was tried and measured; the current phase, and the index of its parts |
 | `docs/buildlog/phase-0.md` | The build log's first part: the planning, and phase 0 |
+| `docs/buildlog/phase-1-part-1.md` | The build log's second part: phase 1 to logging, the docs checks, the boot hand-over, the log and the panic |
 | `docs/architecture/boot.md` | The boot hand-over behind `src/boot/`, Limine's requests, the command line, the boot test's switch |
 | `docs/architecture/build.md` | The toolchain and its versions, the makefile's two rules, the kernel's flags and why, the linker script |
 | `docs/architecture/docs-check.md` | The docs check: budgets, paths, index, coverage, layers, vendored headers, repeats; the report |
@@ -22,6 +23,7 @@ Every doc, one line each.
 | `docs/architecture/log.md` | The log in `src/log/`: writing a line, Linux's levels, the ring, consoles, the serial port, the panic and its call stack; later the screen |
 | `docs/architecture/console.md` | The screen console in `src/log/`: fonts drawn as text, the script turning them into C, the glyph lookup, `font8x16` |
 | `docs/architecture/settings.md` | The command line read as Linux reads it: words, quotes, `=`, `--`, names; booleans, numbers and sizes by Linux's rules |
+| `docs/architecture/symbols.md` | Naming addresses: the kernel ELF's symbol table read as untrusted input, the sorted table and its search |
 | `docs/architecture/tests.md` | The unit test framework: checks, how values print, registration, `REQUIRE`'s stop; the progress bar and the visible run |
 | `docs/research/OS_PLAN.md` | How the OS is designed and why: boot, toolchain and testing, memory, the scheduler, speaking Linux, files, drivers, the phase plan |
 | `docs/research/NVIDIA.md` | The GPU path: NVIDIA's open module behind our glue, its user-space driver unchanged, NVK as the fallback |
