@@ -1,0 +1,103 @@
+# Build log: phase 2, part 1
+
+Part of [the build log](../BUILDLOG.md): phase 2 from the research to the buddy's per-core caches. Numbers are as measured then.
+
+---
+
+## Phase 2: Memory, to the buddy's caches
+
+### `research-memory` (Nov 26, 2026)
+
+- The research first (`docs/research/MEMORY.md`): Linux, FreeBSD, Managarm, Asterinas and Haiku read in their sources for physical pages, paging and the slab; Bonwick's magazines paper for the per-core fast path.
+- Four of the five use a buddy allocator; three put a per-core cache in front. All five build their own page tables; Limine's direct map is read-write-execute and its tables live in reclaimable memory.
+- A surprise: on Zen 3 and 4, `rep movsb` drops to about 4 GB/s when source and destination are close within a page (glibc bug 30994); Xen moved to `rep movsq` in Jan 2026, and so do we.
+- Per-page data of 64 bytes or less, as Linux and Asterinas (the user's choice, Nov 26, 2026): 1.6% of RAM, rather than Managarm's 2 bytes, since shared pages and the file cache need it later.
+- The roadmap's phase 2 split into stages; KASLR and TLB shootdowns added to phase 3, PCID and user-sized slab caches to phase 4.
+
+### `lib-memory` (Nov 26, 2026)
+
+- `memset`, `memcpy`, `memmove`, `memcmp` in `src/lib/memory.c`, under the C standard's names so the compiler's own calls land there: `rep stosb`; `rep movsq` and a `rep movsb` tail of 0-7 bytes, as Xen on Zen 3 and 4; backward moves by words from the end; `memcmp` by words while equal.
+- Renamed in the tests (`MEMORY_RENAMES`, `kernelMemcpy`, ...): the first try ran the whole test program on our functions, and a planted `memcpy` bug broke the framework ("No test matches") instead of failing a test.
+- The tests' expected results go through `volatile`: a plain byte loop building the expected fill was turned by Clang into a call of our planted-buggy `memset`, so expected and actual agreed and the test passed.
+- Seen to fail: `memset` one byte short, `memcpy`'s tail by `% 4`, `memmove` forward when one byte of overlap, a wrong byte in the backward copy, `memcmp` as signed and reversed, each failed a named test with its size and offsets.
+- Two comments that blamed the missing `memset` rewritten (`settings.c` clears only its counts, as clearing 2 KB would be wasted).
+
+### `memory-early` (Nov 26, 2026)
+
+- Page tables stage 1: the early allocator in a new `src/mm/`, as Linux's memblock: the usable memory above 1 MiB and a sorted list of what was taken (at most 128 ranges, neighbours joined), handing out whole pages top down at any power-of-two alignment.
+- Exact rather than a cursor per region: a cursor would lose the pages a 2 MiB alignment skips; the list keeps them, and a later page fits in the gap (`theGapAnAlignmentLeftIsUsedLater`).
+- The boot logs its free memory above 1 MiB, and the boot test expects the line.
+- Seen to fail: the first MiB kept, a scan stopping at the first taken range (two allocations overlapped: `everyPageCanBeTakenAndThenNoMore` got a page from a full region), no joining upward, the alignment ignored, sizes not whole pages let through, the list refusing one entry early; each failed named tests. A first plant that did not compile ran the old program and looked caught: the build's error is now read before the results.
+
+### `paging-direct-map` (Nov 26, 2026)
+
+- Page tables stage 2: `mm/page_table.c` builds and walks 4-level tables through a two-function `PageTableMemory` (a zeroed page; where to reach it), so the same code runs on the early allocator at boot and on a buffer of fake pages in the tests. Each piece of a mapping takes the largest page both addresses' alignment allows.
+- `mm/direct_map.c` maps RAM only, as Linux, touching regions joined so huge pages span them; `mm/layout.h` holds Asterinas's layout. ACPI's tables wait for their own mapping in phase 3.
+- The boot builds the kernel's top table and the direct map (not switched to yet), reads back the hand-over copy's physical address, and logs it: QEMU's 256 MiB took 36 KiB of tables with 2 MiB pages, as QEMU's default CPU has no 1 GiB pages (`cpuHas1GPages`, CPUID).
+- The fake memory first crashed the test program when a planted bug followed a huge page as a table; it now stops the test with a named failure (`CHECK(isTable)`), the same bug that in the kernel would write into random memory.
+- A check that a range does not cross the hole between the halves no planted bug could fail: such a range is longer than the 52-bit physical limit allows, so it was removed and the reason written beside the remaining checks.
+- Seen to fail: physical alignment ignored, huge pages followed as tables, no huge bit, regions not joined, ACPI memory mapped, region edges rounded outward, the direct map executable; each failed named tests.
+
+### `paging-kernel-image` (Nov 26, 2026)
+
+- Page tables stage 3, split from the switch so the risky part stands alone: `mm/kernel_image.c` maps code, read-only data and data with their own rights, never writable and executable; one page left unmapped below the kernel's own 16 KiB boot stack. The linker script names each section's bounds (`arch/sections.h`).
+- `mm/io_map.c` maps device memory in the vmalloc area with Linux's PAT slots 0-3, picked by write-through and cache-disable alone so 4 KiB and huge pages share the bits; the screen is mapped write-combining there, as our direct map holds only RAM. A cursor for now; the vmalloc area's allocator is on the roadmap.
+- A first rule put every device mapping at a 2 MiB boundary, so a page of registers spent 2 MiB of the area; a test of a full area showed it. Now only mappings of 2 MiB or more keep their place within 2 MiB, as Linux aligns large ioremaps.
+- The memory bring-up moved out of `main.c` into `init/memory.c`; each mapping is read back from the tables at boot, panicking if wrong. QEMU: 32 KiB code, 44 KiB read-only, 4256 KiB data, the screen's 4000 KiB, 68 KiB of tables.
+- The new `screen mapped:` line first read `screen:`, which the hand-over's `screen: 1280x800` line already matched, so the boot test could not tell them apart.
+- Seen to fail: code writable, read-only data executable, the guard mapped, the memory type dropped, no guard after a device mapping, the offset within a page lost; each failed named tests.
+
+### `paging-switch` (Nov 26, 2026)
+
+- Page tables stage 4: the kernel runs on its own tables. `kernelMain` moves to the kernel's own 16 KiB boot stack first, as it is mapped at the same address in both tables while the loader's stack need not be; `kernelMainOnOwnStack` then turns on no-execute, loads Linux's PAT by FreeBSD's sequence, loads CR3, then write protection, global pages, SMEP, SMAP and UMIP where the CPU has them.
+- Nothing is drawn between the switch and the console's move: the screen's old address is gone with the loader's tables. A planted skip of the move made QEMU reset at the next line drawn, which the boot test reported as `QEMU closed`.
+- `arch/cpu.h`: control registers, MSRs, `wbinvd`, the stack move, and one `cpuHas` over a table of CPUID bits in place of the 1 GiB check alone.
+- The runner's `--cpu` and `boot-cpu-max-test` (`-cpu max`), so the 1 GiB pages and SMEP/SMAP/UMIP paths run in QEMU, not only on the real PC; QEMU's default CPU has none of them.
+- The panic's call stack is now three frames deep across the stack move: `runPanicTests`, `kernelMainOnOwnStack`, `kernelMain`, the walk ending at the zeroed frame pointer.
+- The switch worked on the first boot in QEMU. Faulting on purpose (writing code, read-only data, the guard page) needs exception handling, so those boot tests went onto phase 3's roadmap; pinning CR4's bits onto phase 4's.
+- Seen to fail: the runner's `-cpu` dropped (its test), the console not moved (the boot test, QEMU closed).
+
+### `panic-screen-gap` (Nov 26, 2026)
+
+- The panic screen keeps 3 blank rows between the reason and the log (`PANIC_SCREEN_GAP_ROWS`, the user's choice, Nov 26, 2026), so a long log never crowds the picture; it used to climb to one blank row under the reason. Linux's drm_panic keeps none.
+- A screen too short for the gap and one log line keeps fewer blank rows, so a line of the log always shows.
+- Seen to fail: the old code failed the gap's three tests; the gap without its cap on short screens failed `aScreenTooShortForThePictureHasNone`.
+
+### `page-array` (Nov 26, 2026)
+
+- Buddy stage 1: the per-page array, a `struct Page` for each 4 KiB page of RAM at `PAGE_ARRAY_START`, as Linux's vmemmap. Only the array pages holding RAM's records are mapped; holes cost nothing.
+- 2 MiB pages where a run's records fill one, as Linux's huge vmemmap (its 128 MiB sections make each section's records exactly 2 MiB at 64 bytes); else 4 KiB, so a small hole or a short run never takes 2 MiB.
+- The record holds only its state for now (1 byte): QEMU's 249 MiB of RAM take 64 KiB of array. The buddy's fields come in stage 2, under the 64-byte cap a `static_assert` keeps.
+- Built after the switch, on the kernel's own tables, so the records are written at their real address; the early allocator still hands out the pages.
+- The direct map's loop joining touching RAM regions became `directMapNextRun`, shared by both.
+- Worked on the first boot in QEMU.
+- Seen to fail: a shared array page mapped twice, a later run clearing earlier records, clearing from the array's start, a huge page for a partial piece, no fallback when a huge page is refused, no range check, the global bit dropped, the last page not reserved, touching runs not joined; each failed named tests. The boot test failed without the array's line.
+
+### `buddy-orders` (Nov 26, 2026)
+
+- Buddy stage 2: orders 0-10, a free list per order linked through the blocks' first records, merging with free buddies up to 4 MiB, as Linux; the most recently freed block goes out first.
+- Full pointers for the links (the user's choice, Nov 26, 2026), as Linux's `list_head`: a 24-byte record, 0.6% of RAM, over 32-bit page numbers (16 bytes, an add on every list step).
+- The per-page array now holds whole 4 MiB blocks around each run of RAM, so a buddy's record is always mapped and freeing needs no range check; a hole's or a reserved page's record never says free, so nothing merges across them.
+- No zones: memory below 4 GiB is a second pool, handed out last and the only one `BUDDY_LOW` gets (Managarm's choice). 4 GiB is a multiple of 4 MiB, so no block straddles it.
+- The early allocator hands what it left to the buddy (`earlyMemoryNextFree`), then closes. The 1 MiB limit moved to `mm/layout.h`, shared by both.
+- At boot a page is taken, written and read back through the direct map, and given back. QEMU: 197 MiB free of 249 MiB of RAM; the array is 1536 KiB. Worked on the first boot.
+- Seen to fail: no merging, the buddy's order not compared, a merged buddy still saying free, the first MiB handed out, the low pool first, the low flag ignored, unknown flags, the count not lowered, a list's back link not fixed, the pool's bound off by a page, runs not widened, a taken range not skipped, a closed allocator keeping its memory; each failed named tests. Adding a range in smaller blocks changed nothing anyone sees, as merging rebuilds the same blocks. The boot test panicked with an empty buddy.
+
+### `buddy-checks` (Nov 26, 2026)
+
+- Buddy stage 3: every free checked, as Haiku and Asterinas; a bad one goes to the setup's `badFree`, which panics in the kernel and records in the tests, so the buddy stays pure logic.
+- Found while planning: a merge left the upper half's first record saying handed out, so freeing that page again would have passed. Now every page of the buddy's that is not a block's first is `PAGE_INSIDE`.
+- A bogus address far from RAM would read an unmapped record and fault, with no interrupt table yet a reboot. The array's gaps now show one zero page read-only (the user's choice over Linux's section table, Nov 26, 2026), so one bound suffices. Mapped 4 KiB at a time a 64 GiB gap took 180 tables, over the test's 128; `pageTableMapRepeated` shares one table a level, so any gap costs a few.
+- A guard refusing to map into a shared table was dead code: every entry of one is present, so `pageTableMap` already refuses (`-EEXIST`); the planted bug passed, so the guard went, the bit stays as a marker for freeing tables.
+- `init_on_alloc` (Linux's name) on by default, zeroing through the direct map; `BUDDY_ZERO` for one block.
+- Loader-reclaimable memory joins the buddy after the switch: 46900 KiB in QEMU, 197 to 243 MiB free. If phase 3 finds Limine left something it needs there (it should not: the RSDP is firmware's), it must be copied first.
+- `boot-double-free-test`: the real kernel frees a page twice and panics, `already free`.
+- Seen to fail: the merged half not marked, an added block's inside not marked, no bound, one page zeroed of a bigger block, the zero flag ignored, `init_on_alloc` off by default, shared tables not reused (out of tables), writable repeats accepted, the gaps unmapped, the record count one block short, a silent bad-free handler (the boot test failed).
+
+### `buddy-cache` (Nov 26, 2026)
+
+- Buddy stage 4: per-core caches for orders 0-3, as Linux's `per_cpu_pages`, with its numbers (batch 63, high 252) as `pcp_batch=` and `pcp_high=`; refill and give-back as `rmqueue_bulk` and `free_pcppages_bulk`.
+- A cache per pool, not one a core with `BUDDY_LOW` going around it as planned: QEMU's memory is all below 4 GiB, so the caches would never have run there; Linux keeps one per zone too.
+- `PAGE_CACHED` keeps double frees caught; a cached block never merges. No idle timer: running out drains every cache and retries once.
+- The kernel has one cache until phase 3; the setup's `core` callback says which runs. Boot logs 63 cached pages after the read-back check.
+- Seen to fail: frees skipping the cache, no two-block minimum, the newest given back, one cache for both cores, no drain on running out, a cached block's second free not caught, order 3 not cached, low pages into the high cache, cached blocks not zeroed, the batch's default 64. Caching order 4 wrote past the lists and hung the drain: caught, as a hang.

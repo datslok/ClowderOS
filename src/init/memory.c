@@ -370,9 +370,13 @@ static void startVmallocArea(struct KernelMemory *memory) {
             (unsigned long long)((VMALLOC_SIZE - area->freeBytes) / BYTES_PER_KIB));
 }
 
-// Table pages from the buddy once it is up, zeroed, reached through the direct map.
+// Table pages from the buddy once it is up, zeroed, reached through the direct map; counted, as unmapping keeps them.
+static uint64_t tablePagesTaken;
+
 static int allocateTablePage(void *context, uint64_t *physical) {
-    return buddyAllocate(context, 0, BUDDY_ZERO, physical);
+    int error = buddyAllocate(context, 0, BUDDY_ZERO, physical);
+    tablePagesTaken += error == 0;
+    return error;
 }
 
 static void flushPage(void *context, uint64_t virtual) {
@@ -386,6 +390,15 @@ static void flushAll(void *context) {
 }
 
 static const struct TlbOps kernelTlb = {.flushPage = flushPage, .flushAll = flushAll};
+
+// What virtual is mapped to in the kernel's tables; the kernel panics when nothing is.
+static struct PageTranslation translatedAt(const struct KernelMemory *memory, uint64_t virtual) {
+    struct PageTranslation translation = {};
+    if (pageTableTranslate(&memory->tables, memory->pageTable, virtual, &translation) != 0) {
+        panic("nothing mapped at %llx", (unsigned long long)virtual);
+    }
+    return translation;
+}
 
 // One page of a range points first at a page holding before, which a read puts in the TLB; then, remapped, at one
 // holding after, flushed over size bytes: a read must see after, as the TLB keeps the old entry until flushed (QEMU's
@@ -436,6 +449,65 @@ static void checkTlbFlush(struct KernelMemory *memory) {
             (unsigned long long)TLB_SINGLE_PAGE_FLUSH_CEILING);
 }
 
+static void *allocatePageList(void *context, size_t bytes) {
+    (void)context;
+    return kmalloc(bytes, GFP_KERNEL);
+}
+
+static void freePageList(void *context, void *list) {
+    (void)context;
+    kfree(list);
+}
+
+static void panicOnBadVfree(void *context, const void *address) {
+    (void)context;
+    panic("bad vfree of %p: not a buffer vmalloc handed out", address);
+}
+
+// vmalloc on the kernel's tables. Read back: a zeroed buffer of 2 MiB and a page lies in a huge page and a small one,
+// holds what is written to it, and freed gives back every page and its range.
+static void startVmalloc(struct KernelMemory *memory) {
+    memory->vmalloc = (struct Vmalloc){
+        .area = &memory->vmallocArea,
+        .buddy = &memory->buddy,
+        .tables = &memory->tables,
+        .root = memory->pageTable,
+        .tlb = &kernelTlb,
+        .allocateList = allocatePageList,
+        .freeList = freePageList,
+        .badFree = panicOnBadVfree,
+    };
+    vmallocUse(&memory->vmalloc);
+    // The page list and the range's record come from kmalloc, whose slab may keep a new slab's page; the tables made
+    // stay after the unmap.
+    uint64_t freePages = buddyFreePages(&memory->buddy) + slabPages(&memory->slab) + tablePagesTaken;
+    uint64_t freeBytes = memory->vmallocArea.freeBytes;
+    const size_t size = PAGE_SIZE_2M + PAGE_SIZE;
+    volatile uint64_t *words = vzalloc(size);
+    if (words == nullptr) {
+        panic("vzalloc of %zu bytes failed", size);
+    }
+    const struct PageTranslation big = translatedAt(memory, (uintptr_t)words);
+    const struct PageTranslation small = translatedAt(memory, (uintptr_t)words + PAGE_SIZE_2M);
+    size_t last = size / sizeof(uint64_t) - 1;
+    if (big.pageSize != PAGE_SIZE_2M || small.pageSize != PAGE_SIZE || words[0] != 0 || words[last] != 0) {
+        panic("vzalloc's buffer at %p not in a huge page and a small one, zeroed", (void *)words);
+    }
+    words[0] = BUDDY_CHECK_PATTERN;
+    words[last] = ~BUDDY_CHECK_PATTERN;
+    if (words[0] != BUDDY_CHECK_PATTERN || words[last] != ~BUDDY_CHECK_PATTERN) {
+        panic("vzalloc's buffer at %p does not hold what was written", (void *)words);
+    }
+    vfree((void *)words);
+    uint64_t freeAfter = buddyFreePages(&memory->buddy) + slabPages(&memory->slab) + tablePagesTaken;
+    if (freeAfter != freePages || memory->vmallocArea.freeBytes != freeBytes) {
+        panic("after vfree %llu pages free or kept, %llu before; the vmalloc area %llu bytes free, %llu before",
+              (unsigned long long)freeAfter, (unsigned long long)freePages,
+              (unsigned long long)memory->vmallocArea.freeBytes, (unsigned long long)freeBytes);
+    }
+    logInfo("vmalloc: 2 MiB pages where they fit, 4 KiB the rest; vzalloc and vfree checked");
+}
+
 void memoryStartPages(const struct BootInfo *info, struct KernelMemory *memory) {
     struct PageTableMemory tables = earlyPageTableMemory(&earlyTables);
     const struct PageArrayMemory arrayMemory = {.allocate = allocateArrayPage, .context = &earlyMemory};
@@ -466,6 +538,7 @@ void memoryStartPages(const struct BootInfo *info, struct KernelMemory *memory) 
     startKmalloc(memory);
     startVmallocArea(memory);
     checkTlbFlush(memory);
+    startVmalloc(memory);
 }
 
 void memoryLogSwitch(const struct KernelMemory *memory) {

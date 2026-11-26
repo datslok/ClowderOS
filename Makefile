@@ -74,7 +74,7 @@ boot-test_RUN := --expect "[    0.000000] ClowderOS, kernel Whisker $(VERSION) (
     --expect "] boot: page tables: switched; no-execute, write protection, global pages on" \
     --expect "] boot: page array: " --expect "] boot: loader memory: " --expect "] boot: buddy: " \
     --expect "] random: ChaCha20 generator seeded from " --expect "] boot: slab: " \
-    --expect "] boot: vmalloc area: 32 TiB, 1 mapping of the boot's taken over, 4004 KiB in use"     --expect "] boot: TLB: flushed a page at a time up to 33 pages, whole above; both checked"
+    --expect "] boot: vmalloc area: 32 TiB, 1 mapping of the boot's taken over, 4004 KiB in use"     --expect "] boot: TLB: flushed a page at a time up to 33 pages, whole above; both checked"     --expect "] boot: vmalloc: 2 MiB pages where they fit, 4 KiB the rest; vzalloc and vfree checked"
 # QEMU's fullest CPU, with what its default lacks: 1 GiB pages, SMEP, SMAP, UMIP, so the kernel's paths for them run.
 boot-cpu-max-test_COMMAND_LINE := test-exit
 boot-cpu-max-test_RUN := --cpu max --expect ", pages up to 1 GiB" \

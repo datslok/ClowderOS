@@ -12,6 +12,12 @@
 
 #include <stdint.h>
 
+// What a range handed out holds, set by its owner: a vfree of anything but vmalloc's pages is refused.
+enum VmallocUse : uint8_t {
+    VMALLOC_USE_NONE,
+    VMALLOC_USE_PAGES,
+};
+
 // A range of the area, free or handed out, its guard page included: [start, end).
 struct VmallocRange {
     struct RbNode node;
@@ -19,6 +25,9 @@ struct VmallocRange {
     uint64_t end;
     // In the free tree: the largest free range's size in this node's subtree, its own included.
     uint64_t largestBelow;
+    // Handed out: what it holds and its owner's record of it (mm/vmalloc.h's page list), none until set.
+    enum VmallocUse use;
+    void *owner;
 };
 
 struct VmallocSetup {
@@ -55,6 +64,9 @@ int vmallocAreaReserve(struct VmallocArea *area, uint64_t size, uint64_t align, 
 // existed. -EINVAL for start not page-aligned, a size of 0 or a range outside the area; -EBUSY when any of it is not
 // free; -ENOMEM for no record.
 int vmallocAreaTake(struct VmallocArea *area, uint64_t start, uint64_t size);
+
+// The range handed out at address, or nullptr: for its owner's use and record.
+struct VmallocRange *vmallocAreaFind(const struct VmallocArea *area, uint64_t address);
 
 // Takes back the range handed out at address, merged with the free ranges beside it: returns its size, the guard
 // page not counted. Anything else goes to setup's badFree and returns 0.

@@ -1,8 +1,8 @@
 # The vmalloc area
 
-Covers: `src/mm/vmalloc_area.c`, `src/mm/vmalloc_area.h`, `src/mm/tlb.c`, `src/mm/tlb.h`
+Covers: `src/mm/vmalloc_area.c`, `src/mm/vmalloc_area.h`, `src/mm/tlb.c`, `src/mm/tlb.h`, `src/mm/vmalloc.c`, `src/mm/vmalloc.h`
 
-The vmalloc area is 32 TiB of kernel addresses at `ffffc00000000000` (`memory.md`) for mappings outside the direct map: device memory now, buffers of scattered pages and kernel stacks later. This part hands its addresses out and takes them back, as Linux's vmap areas; it maps nothing itself. Why this design and not vmem's lists: `docs/research/VMALLOC.md`. Tests: `tests/vmalloc_area_test.c`.
+The vmalloc area is 32 TiB of kernel addresses at `ffffc00000000000` (`memory.md`) for mappings outside the direct map: device memory now, buffers of scattered pages and kernel stacks later. `vmalloc_area.c` hands its addresses out and takes them back, as Linux's vmap areas; `vmalloc.c` maps pages there. Why this design and not vmem's lists: `docs/research/VMALLOC.md`. Tests: `tests/vmalloc_area_test.c`.
 
 ## Two trees
 
@@ -30,6 +30,16 @@ The boot maps the screen before `kmalloc` exists, so `io_map.c` places its first
 
 - **At boot,** both kinds checked: a page is mapped and read, so the TLB holds it, then remapped to another and flushed, once by itself and once in a 34-page range; the read must see the new page, as the TLB (QEMU's too) keeps the old entry until flushed. Logs `boot: TLB: flushed a page at a time up to 33 pages, whole above; both checked`; with either flush left out, the kernel panics (planted).
 - **One core** until phase 3; then a flush goes to every core (the roadmap's TLB shootdowns).
+
+## vmalloc
+
+`mm/vmalloc.c`: `vmalloc`, `vzalloc` and `vfree`, Linux's names, for memory contiguous in the area made of pages from the buddy that need not be. Writable, never executable, global (Linux's `PAGE_KERNEL`). Tests: `tests/vmalloc_test.c`.
+
+- **2 MiB pages where they fit:** each whole 2 MiB piece is one 2 MiB block mapped as a huge page, the buffer then 2 MiB-aligned; the rest are 4 KiB pages. Without a 2 MiB block, the whole buffer is made again of 4 KiB pages, Linux's fallback. Linux maps huge only for callers who ask (`VM_ALLOW_HUGE_VMAP`); nothing of ours expects small pages, so every buffer gets them. Unlike Linux, the tail is not rounded up to 2 MiB.
+- **The page list,** Linux's `vm_struct.pages`: a block an entry, 8 bytes, its order in the low bits; from `kmalloc`, held by the range's record (`owner`, with `use` saying it is vmalloc's).
+- **vfree:** unmaps, flushes, and only then gives back the pages, the list and the range, as Managarm; Linux gives the pages back before its flush. A free of anything else, a range of another use included, goes to `badFree`: `bad vfree of <address>: not a buffer vmalloc handed out`. `nullptr` is ignored, as Linux's.
+- **Running out** of lists, pages, addresses or table pages returns `nullptr`, with everything taken given back; a mapping failing part way is unmapped and flushed first.
+- **At boot,** checked: a zeroed buffer of 2 MiB and a page lies in a huge page and a small one, holds what is written, and freed gives back every page and its range (the tables made stay). Logs `boot: vmalloc: 2 MiB pages where they fit, 4 KiB the rest; vzalloc and vfree checked`.
 
 ## Refused
 
