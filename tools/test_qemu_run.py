@@ -72,6 +72,13 @@ class Command(unittest.TestCase):
                                                 screen=(2560, 1440)))
         self.assertIn("-device VGA,xres=2560,yres=1440", line)
 
+    # QEMU's default CPU unless one is named: --cpu max has what the default lacks (1 GiB pages, SMEP, SMAP), so
+    # the kernel's paths for them run too.
+    def test_the_cpu_is_qemus_default_unless_named(self):
+        self.assertNotIn("-cpu", self.line)
+        line = " ".join(qemu_run.qemu_arguments("max", Path("b"), Path("b.log"), 4444, Path("fw.fd"), cpu="max"))
+        self.assertIn("-cpu max", line)
+
     # The boot folder as a read-only virtio disk: q35's IDE disk refuses a read-only folder.
     def test_boot_folder_is_a_read_only_virtio_disk(self):
         self.assertIn("file=fat:build/boot,readonly=on", self.line)
@@ -192,13 +199,13 @@ class Running(unittest.TestCase):
         outcome, _ = self.run_stand_in("serve", timeout_s=0.5, screendump=self.folder / "s.ppm", screen_when="drawn")
         self.assertEqual(outcome, qemu_run.Outcome("timed out"))
 
-    # The screen's size and the window reach QEMU's arguments.
-    def test_the_screen_and_window_reach_qemu(self):
+    # The screen's size, the window and the CPU reach QEMU's arguments.
+    def test_the_screen_window_and_cpu_reach_qemu(self):
         os.environ["FAKE_QEMU"] = f"exit:{0x21}"
         with unittest.mock.patch.object(qemu_run, "qemu_arguments", wraps=qemu_run.qemu_arguments) as arguments:
             qemu_run.run([sys.executable, "-I", str(self.stand_in)], "test", self.folder, self.folder / "log",
-                         Path("fw.fd"), 1.0, screen=(2560, 1440), visible=True)
-        self.assertEqual(arguments.call_args.args[5:], (True, (2560, 1440)))
+                         Path("fw.fd"), 1.0, screen=(2560, 1440), visible=True, cpu="max")
+        self.assertEqual(arguments.call_args.args[5:], (True, (2560, 1440), "max"))
 
     # The kernel's code, through QEMU's exit status, before the time limit.
     def test_a_kernel_exit_is_decoded(self):

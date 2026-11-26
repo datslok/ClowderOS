@@ -63,13 +63,18 @@ BOOT_FILES := $(BOOT_FOLDER)/EFI/BOOT/BOOTX64.EFI $(BOOT_FOLDER)/limine.conf $(B
 # folder, build/<name>/: the boot folder with switches added to the kernel's command line, and passes when the kernel
 # ends as wanted and these lines are in its serial log, so the log and the panic are checked on QEMU's own hardware.
 BOOT_TESTS := boot-test boot-panic-test boot-nested-panic-test boot-panic-screen-test boot-screen-test \
-    boot-screen-large-test boot-settings-test
+    boot-screen-large-test boot-settings-test boot-cpu-max-test
 boot-test_COMMAND_LINE := test-exit
 boot-test_RUN := --expect "[    0.000000] ClowderOS, kernel Whisker $(VERSION) (clang " --expect "] Hello!" \
     --expect "[    0.000000] boot: serial console on COM1 at 115200 baud" --expect "] boot: memory map: " \
     --expect "] boot: screen console: 160x50 cells of 8x16" --expect "] boot: early allocator: " \
     --expect "] boot: direct map: " --expect "] boot: kernel image: " --expect "] boot: screen mapped: " \
-    --expect "] boot: page tables: "
+    --expect "] boot: page tables: " \
+    --expect "] boot: page tables: switched; no-execute, write protection, global pages on"
+# QEMU's fullest CPU, with what its default lacks: 1 GiB pages, SMEP, SMAP, UMIP, so the kernel's paths for them run.
+boot-cpu-max-test_COMMAND_LINE := test-exit
+boot-cpu-max-test_RUN := --cpu max --expect ", pages up to 1 GiB" \
+    --expect "] boot: page tables: switched; no-execute, write protection, global pages, SMEP, SMAP, UMIP on"
 # The screen read back from QEMU's picture: lines at three levels, each in its colour; yellow's red and blue differ,
 # so swapped channels fail too. The kernel waits, so the runner takes the picture and closes QEMU.
 boot-screen-test_COMMAND_LINE := test-screen
@@ -97,7 +102,8 @@ boot-settings-test_RUN := --expect "] Booting kernel: \`abc' invalid for paramet
 boot-panic-test_COMMAND_LINE := test-exit test-panic
 boot-panic-test_RUN := --want panicked --expect "] Kernel panic - not syncing: test-panic on the command line" \
     --expect "( o.o )" --expect "] Call trace:" --expect "]  \#0 ffffffff8" --expect " runPanicTests+0x" \
-    --expect "]  \#1 ffffffff8" --expect " kernelMain+0x" \
+    --expect "]  \#1 ffffffff8" --expect " kernelMainOnOwnStack+0x" --expect "]  \#2 ffffffff8" \
+    --expect " kernelMain+0x" \
     --expect "] ---[ end Kernel panic - not syncing: test-panic on the command line ]---"
 # The panic screen read back: the title, the reason and the call stack's first line. Without test-exit the kernel
 # halts after the panic, so the runner takes the picture once the end line is on the serial port, which comes after

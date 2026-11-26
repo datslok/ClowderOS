@@ -78,6 +78,9 @@ void consoleWrite(struct Console *console, const char *text, size_t length);
 // Draws every cell that differs from what the screen shows.
 void consoleFlush(struct Console *console);
 
+// The screen's pixels now reached offset bytes away (screenMove); what it shows is unchanged, so nothing is redrawn.
+void consoleMoveScreen(struct Console *console, ptrdiff_t offset);
+
 // Every cell blank in the current colours and the cursor at the top left, for the panic screen; drawn at the next
 // flush.
 void consoleClear(struct Console *console);
