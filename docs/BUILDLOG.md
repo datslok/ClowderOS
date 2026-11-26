@@ -164,3 +164,13 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 - Seen to fail: Fisher-Yates in place of Sattolo (no single cycle, slots lost), no swaps, a fixed cut, one fixed cycle a cache (Linux's rotation), a biased pick.
 - First missed and then fixed: the test of two slabs compared their first 8 slots, which a rotation also changes; it now counts which slot follows which, nearly all shared by a rotation. Two tests crashed on their own helpers: a freed last slot sends the slab back to the buddy, and a full slab is off the list the helper read.
 
+
+### `slab-reclaim` (Nov 26, 2026)
+
+- Slab stage 5, after reading how Linux, FreeBSD, Haiku, illumos, Asterinas and frigg give slab memory back (`docs/research/MEMORY.md`).
+- Empty slabs kept, Linux's `min_partial` a class (5, 6 for 4 and 8 KiB), on a list of their own used after the partly used. Linux counts partly used slabs in it too, so a busy cache keeps none; ours counts only the empty.
+- The buddy got reclaimers, as Linux's shrinkers: out of blocks, it asks each, then drains its caches, then tries once more. The slab is one, so any page request gets the magazines' and kept slabs' pages back, as FreeBSD and Haiku do; Linux never reaches its slab. No timer, unlike FreeBSD's 20 s and illumos' 15 s.
+- `BUDDY_NO_RECLAIM` for the slab's own slabs: reclaiming there drained the magazine being filled, and the slab wrote into it (planted, the test program crashed).
+- `slabDrain` gives back the kept slabs too and returns the pages; three old tests now drain where they expected a slab gone at once, and the shuffle test drains each round for a fresh slab.
+- Seen to fail: no reclaimer asked, only the first, the flag ignored, the caches drained before the reclaimers, reclaimers asked on every request (crashed), one slab too many kept, none kept, an empty slab before a partly used one, the kept ones not drained, `min_partial` not by the size's log.
+- First missed and then fixed: a planted bug and its undo in the same second left make's build stale, so two bugs looked uncaught; the script now waits before each build. 4 KiB keeps 6, not 5, by the formula: my first note was wrong.

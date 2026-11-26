@@ -9,7 +9,8 @@
 // In front, a cache per core and pool for orders 0-3, as Linux's per_cpu_pages: most allocations and frees touch only
 // the core's own lists, never the shared ones (on 224 cores Linux's shared lock took 43.6% of cycles). A cache fills
 // from the buddy a batch at a time and gives back a batch, its oldest blocks, past its high mark. No timer drains
-// them, unlike Linux, so idle costs nothing: a request that finds no block drains every cache and tries once more.
+// them, unlike Linux, so idle costs nothing: a request that finds no block asks the reclaimers (the slab) for pages,
+// drains every cache and tries once more.
 #pragma once
 
 #include "mm/page_array.h"
@@ -27,6 +28,17 @@ enum : unsigned {
     BUDDY_LOW = 1u << 0,
     // Zeroed, whatever zeroEverything says (Linux's __GFP_ZERO).
     BUDDY_ZERO = 1u << 1,
+    // No reclaimer asked when no block is free: for a reclaimer's own requests, as asked inside one it could give back
+    // what it is working on (ours; Linux's slab is never asked).
+    BUDDY_NO_RECLAIM = 1u << 2,
+};
+
+// Linux's shrinker at its simplest: asked, when no block is free, to give back what it can; returns the pages it gave
+// back. Linked through itself, so registering takes no memory.
+struct BuddyReclaimer {
+    uint64_t (*reclaim)(void *context);
+    void *context;
+    struct BuddyReclaimer *next;
 };
 
 // What was wrong with a free the buddy refused.
@@ -83,6 +95,7 @@ struct Buddy {
     // The first free block of each order, nullptr for none.
     struct Page *free[BUDDY_POOLS][PAGE_MAX_ORDER + 1];
     uint64_t freePages[BUDDY_POOLS];
+    struct BuddyReclaimer *reclaimers;
 };
 
 // Empty, over the array setup names.
@@ -95,8 +108,11 @@ void buddyAdd(struct Buddy *buddy, uint64_t base, uint64_t end);
 
 // A block of 2^order pages at a multiple of its size, from above 4 GiB first, or only below it with BUDDY_LOW; zeroed
 // with BUDDY_ZERO or zeroEverything: 0 and its physical address; -EINVAL for an order past 10 or an unknown flag;
-// -ENOMEM when no block is free, the caches drained.
+// -ENOMEM when no block is free, every reclaimer asked (unless BUDDY_NO_RECLAIM) and the caches drained.
 int buddyAllocate(struct Buddy *buddy, unsigned order, unsigned flags, uint64_t *physical);
+
+// Asked, once a request that finds no free block, before the caches are drained; once each.
+void buddyAddReclaimer(struct Buddy *buddy, struct BuddyReclaimer *reclaimer);
 
 // Gives back a block buddyAllocate handed out, with the same order. Anything else (a double free, a page inside a
 // block, the wrong order, memory never the buddy's) goes to setup's badFree and frees nothing, as Haiku and Asterinas
