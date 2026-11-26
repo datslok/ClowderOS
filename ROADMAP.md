@@ -82,7 +82,7 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
 - [x] `memset`, `memcpy`, `memmove`, `memcmp` in `lib/`: `rep stosb`, and `rep movsq` as Xen on Zen 3 and 4 (`lib-memory`)
 - [ ] Our own page tables, 4-level, Asterinas's layout ([plan](docs/research/MEMORY.md))
   - [x] 1. An early allocator taking pages from the memory map, as Linux's memblock (`memory-early`)
-  - [ ] 2. The direct map of RAM only, in 1 GiB, 2 MiB, 4 KiB pages; never executable
+  - [x] 2. The direct map of RAM only, in 1 GiB, 2 MiB, 4 KiB pages; never executable (`paging-direct-map`)
   - [ ] 3. The kernel W^X; Linux's PAT, the framebuffer write-combining; NX, SMEP, SMAP, UMIP, PGE; switched to
 - [ ] Physical memory: the buddy allocator ([plan](docs/research/MEMORY.md))
   - [ ] 1. The per-page array (64 bytes a page or less), mapped only where RAM is

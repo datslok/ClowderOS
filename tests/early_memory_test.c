@@ -148,3 +148,24 @@ TEST(aPageBetweenTwoTakenRangesJoinsThem) {
     CHECK_EQUAL(early.taken[0].base, 2 * MIB);
     CHECK_EQUAL(early.taken[0].size, 3 * PAGE_SIZE);
 }
+
+// Page-table pages from the early allocator: a buffer stands in for the direct map, the offset leading from each
+// physical address to it.
+TEST(tablePagesComeZeroedFromTheTop) {
+    static alignas(PAGE_SIZE) unsigned char ram[4][PAGE_SIZE];
+    for (size_t page = 0; page < 4; page++) {
+        for (size_t index = 0; index < PAGE_SIZE; index++) {
+            ram[page][index] = 0xff;
+        }
+    }
+    initOne(2 * MIB, 4 * PAGE_SIZE);
+    struct EarlyTables tables = {.early = &early, .directMapOffset = (uint64_t)(uintptr_t)ram - 2 * MIB};
+    struct PageTableMemory memory = earlyPageTableMemory(&tables);
+    uint64_t physical = 0;
+    REQUIRE_EQUAL(memory.allocate(memory.context, &physical), 0);
+    CHECK_EQUAL(physical, 2 * MIB + 3 * PAGE_SIZE);
+    CHECK_EQUAL(memory.reach(memory.context, physical), (void *)ram[3]);
+    CHECK_EQUAL(ram[3][0], 0);
+    CHECK_EQUAL(ram[3][PAGE_SIZE - 1], 0);
+    CHECK_EQUAL(ram[2][PAGE_SIZE - 1], 0xff);
+}

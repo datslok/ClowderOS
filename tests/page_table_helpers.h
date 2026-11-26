@@ -1,0 +1,25 @@
+// Physical pages for page-table tests: a buffer of pages, each given a made-up physical address, handed out zeroed
+// through a PageTableMemory, with a limit so running out can be tested.
+#pragma once
+
+#include "arch/page.h"
+#include "mm/page_table.h"
+
+#include <stddef.h>
+#include <stdint.h>
+
+static constexpr size_t FAKE_PHYSICAL_PAGES = 128;
+// The first page's made-up physical address: above 4 GiB, so an address cut to 32 bits shows.
+static constexpr uint64_t FAKE_PHYSICAL_BASE = 0x100000000;
+
+struct FakePhysical {
+    alignas(PAGE_SIZE) unsigned char pages[FAKE_PHYSICAL_PAGES][PAGE_SIZE];
+    size_t used;
+    size_t most;
+};
+
+// Empty, handing out at most most pages (at most FAKE_PHYSICAL_PAGES).
+void fakePhysicalInit(struct FakePhysical *fake, size_t most);
+struct PageTableMemory fakePhysicalMemory(struct FakePhysical *fake);
+// The raw entry at index of the table at physical.
+uint64_t fakeEntry(struct FakePhysical *fake, uint64_t table, size_t index);

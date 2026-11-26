@@ -1,0 +1,21 @@
+// The direct map: every byte of RAM at DIRECT_MAP_START plus its physical address (mm/layout.h), so the kernel reaches
+// any page without mapping it first.
+#pragma once
+
+#include "boot/boot.h"
+#include "mm/page_table.h"
+
+#include <stddef.h>
+#include <stdint.h>
+
+// Whether a memory map entry is RAM for the direct map: usable, the loader's reclaimable memory, the kernel and its
+// modules. Not ACPI's, the framebuffer or other device memory, as Linux maps only RAM: a hole may be device memory,
+// and the same page under two memory types is undefined (docs/research/MEMORY.md).
+bool directMapHolds(enum BootMemoryType type);
+
+// Maps the RAM of a checked memory map (sorted, not overlapping) into the tables at root: writable, global, never
+// executable, in pages up to largestPage. Touching RAM regions are joined first, so a huge page may span them; each
+// region is cut inward to whole pages. 0 and the bytes mapped; -ERANGE for RAM past the direct map's 64 TiB;
+// pageTableMap's errors.
+int directMapBuild(const struct PageTableMemory *memory, uint64_t root, const struct BootMemoryRegion *regions,
+                   size_t regionCount, uint64_t largestPage, uint64_t *mappedBytes);

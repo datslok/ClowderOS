@@ -4,6 +4,7 @@
 #pragma once
 
 #include "boot/boot.h"
+#include "mm/page_table.h"
 
 #include <stddef.h>
 #include <stdint.h>
@@ -39,3 +40,12 @@ int earlyMemoryAllocate(struct EarlyMemory *early, uint64_t size, uint64_t align
 
 // The usable bytes not taken.
 uint64_t earlyMemoryFreeBytes(const struct EarlyMemory *early);
+
+// Page-table pages from the early allocator, reached and zeroed at directMapOffset plus their physical address: the
+// loader's direct map while the kernel builds its own.
+struct EarlyTables {
+    struct EarlyMemory *early;
+    uint64_t directMapOffset;
+};
+
+struct PageTableMemory earlyPageTableMemory(struct EarlyTables *tables);

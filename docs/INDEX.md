@@ -20,7 +20,7 @@ Every doc, one line each.
 | `docs/architecture/personal-check.md` | The git hooks refusing a commit with personal details: home folders, emails, the private list |
 | `docs/architecture/qemu-runner.md` | The QEMU runner: hidden boots, the kernel's exit codes, the time limit, QMP's screendump and quit |
 | `docs/architecture/hooks.md` | The Claude Code hooks: what each checks, how it is registered and tested |
-| `docs/architecture/memory.md` | Memory: the kernel's `memset`, `memcpy`, `memmove`, `memcmp` in `src/lib/` and why each is built so; the early allocator in `src/mm/` |
+| `docs/architecture/memory.md` | Memory: the kernel's `memset`, `memcpy`, `memmove`, `memcmp` in `src/lib/` and why each is built so; the early allocator, the layout, page tables and the direct map in `src/mm/` |
 | `docs/architecture/text-format.md` | The kernel's own printf in `src/lib/`: conversions, flags, widths, lengths, bounds |
 | `docs/architecture/log.md` | The log in `src/log/`: writing a line, Linux's levels, the ring, consoles, the serial port, the panic and its call stack |
 | `docs/architecture/console.md` | The screen console in `src/log/`: fonts drawn as text, the script turning them into C, the glyph lookup, both fonts and Linux's rule picking one, the cell grid, the panic screen |

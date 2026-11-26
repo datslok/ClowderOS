@@ -1,0 +1,133 @@
+#include "mm/page_table.h"
+
+#include "arch/paging.h"
+#include "lib/errno.h"
+
+#include <stddef.h>
+
+// Levels counted from the top: 0 the top table, 1 the 1 GiB entries, 2 the 2 MiB entries, 3 the 4 KiB ones.
+static constexpr unsigned LEVEL_1G = 1;
+static constexpr unsigned LEVEL_4K = 3;
+
+// The most physical address an entry holds: 52 bits.
+static constexpr uint64_t PHYSICAL_LIMIT = 1ull << 52;
+
+static uint64_t *tableAt(const struct PageTableMemory *memory, uint64_t physical) {
+    return memory->reach(memory->context, physical);
+}
+
+static size_t indexAt(uint64_t virtual, unsigned level) {
+    return (virtual >> PAGE_LEVEL_SHIFTS[level]) & (PAGE_TABLE_ENTRIES - 1);
+}
+
+static uint64_t pageSizeAt(unsigned level) {
+    return 1ull << PAGE_LEVEL_SHIFTS[level];
+}
+
+int pageTableCreate(const struct PageTableMemory *memory, uint64_t *root) {
+    return memory->allocate(memory->context, root);
+}
+
+// The entry at level leafLevel for virtual, making the tables above it as needed; -EEXIST when a huge page already
+// covers it.
+static int entryFor(const struct PageTableMemory *memory, uint64_t root, uint64_t virtual, unsigned leafLevel,
+                    uint64_t **entry) {
+    uint64_t table = root;
+    for (unsigned level = 0; level < leafLevel; level++) {
+        uint64_t *slot = &tableAt(memory, table)[indexAt(virtual, level)];
+        if ((*slot & PAGE_PRESENT) == 0) {
+            uint64_t physical = 0;
+            int error = memory->allocate(memory->context, &physical);
+            if (error != 0) {
+                return error;
+            }
+            *slot = physical | PAGE_PRESENT | PAGE_WRITE;
+        } else if ((*slot & PAGE_HUGE) != 0) {
+            return -EEXIST;
+        }
+        table = *slot & PAGE_ADDRESS_MASK;
+    }
+    *entry = &tableAt(memory, table)[indexAt(virtual, leafLevel)];
+    return 0;
+}
+
+// The level of the largest page that fits at these addresses with size bytes left.
+static unsigned leafLevelFor(uint64_t virtual, uint64_t physical, uint64_t size, uint64_t largestPage) {
+    for (unsigned level = LEVEL_1G; level < LEVEL_4K; level++) {
+        uint64_t pageSize = pageSizeAt(level);
+        if (pageSize <= largestPage && (virtual | physical) % pageSize == 0 && size >= pageSize) {
+            return level;
+        }
+    }
+    return LEVEL_4K;
+}
+
+static bool rangeIsValid(uint64_t virtual, uint64_t physical, uint64_t size, uint64_t flags, uint64_t largestPage) {
+    if ((virtual | physical | size) % PAGE_SIZE != 0 || size == 0 || (flags & (PAGE_ADDRESS_MASK | PAGE_HUGE)) != 0) {
+        return false;
+    }
+    if (largestPage != PAGE_SIZE && largestPage != PAGE_SIZE_2M && largestPage != PAGE_SIZE_1G) {
+        return false;
+    }
+    if (physical >= PHYSICAL_LIMIT || size > PHYSICAL_LIMIT - physical) {
+        return false;
+    }
+    // No wrap past the top, both ends canonical. A range from one half to the other would span the hole between them,
+    // longer than the physical limit above allows, so both ends canonical means one half.
+    uint64_t last = virtual + (size - 1);
+    return last >= virtual && pageIsCanonical(virtual) && pageIsCanonical(last);
+}
+
+int pageTableMap(const struct PageTableMemory *memory, uint64_t root, uint64_t virtual, uint64_t physical,
+                 uint64_t size, uint64_t flags, uint64_t largestPage) {
+    if (!rangeIsValid(virtual, physical, size, flags, largestPage)) {
+        return -EINVAL;
+    }
+    while (size > 0) {
+        unsigned level = leafLevelFor(virtual, physical, size, largestPage);
+        uint64_t *entry = nullptr;
+        int error = entryFor(memory, root, virtual, level, &entry);
+        if (error != 0) {
+            return error;
+        }
+        if ((*entry & PAGE_PRESENT) != 0) {
+            return -EEXIST;
+        }
+        uint64_t huge = level == LEVEL_4K ? 0 : PAGE_HUGE;
+        *entry = physical | flags | huge | PAGE_PRESENT | PAGE_ACCESSED | PAGE_DIRTY;
+        uint64_t pageSize = pageSizeAt(level);
+        virtual += pageSize;
+        physical += pageSize;
+        size -= pageSize;
+    }
+    return 0;
+}
+
+int pageTableTranslate(const struct PageTableMemory *memory, uint64_t root, uint64_t virtual,
+                       struct PageTranslation *translation) {
+    if (!pageIsCanonical(virtual)) {
+        return -EFAULT;
+    }
+    uint64_t table = root;
+    for (unsigned level = 0; level < PAGE_LEVELS; level++) {
+        uint64_t entry = tableAt(memory, table)[indexAt(virtual, level)];
+        if ((entry & PAGE_PRESENT) == 0) {
+            return -EFAULT;
+        }
+        bool leaf = level == LEVEL_4K || (level != 0 && (entry & PAGE_HUGE) != 0);
+        if (!leaf) {
+            table = entry & PAGE_ADDRESS_MASK;
+            continue;
+        }
+        // A huge page's address is aligned to its size; the bits below it, bit 12 among them, are flags (PAT).
+        uint64_t pageSize = pageSizeAt(level);
+        uint64_t addressBits = PAGE_ADDRESS_MASK & ~(pageSize - 1);
+        *translation = (struct PageTranslation){
+            .physical = (entry & addressBits) + (virtual & (pageSize - 1)),
+            .pageSize = pageSize,
+            .flags = entry & ~addressBits,
+        };
+        return 0;
+    }
+    return -EFAULT;
+}

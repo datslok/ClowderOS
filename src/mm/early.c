@@ -2,6 +2,7 @@
 
 #include "arch/page.h"
 #include "lib/errno.h"
+#include "lib/memory.h"
 
 void earlyMemoryInit(struct EarlyMemory *early, const struct BootMemoryRegion *regions, size_t regionCount) {
     early->memoryCount = 0;
@@ -107,6 +108,25 @@ int earlyMemoryAllocate(struct EarlyMemory *early, uint64_t size, uint64_t align
         }
     }
     return -ENOMEM;
+}
+
+static void *reachTable(void *context, uint64_t physical) {
+    const struct EarlyTables *tables = context;
+    return (void *)(uintptr_t)(tables->directMapOffset + physical);
+}
+
+static int allocateTable(void *context, uint64_t *physical) {
+    struct EarlyTables *tables = context;
+    int error = earlyMemoryAllocate(tables->early, PAGE_SIZE, PAGE_SIZE, physical);
+    if (error != 0) {
+        return error;
+    }
+    memset(reachTable(context, *physical), 0, PAGE_SIZE);
+    return 0;
+}
+
+struct PageTableMemory earlyPageTableMemory(struct EarlyTables *tables) {
+    return (struct PageTableMemory){.allocate = allocateTable, .reach = reachTable, .context = tables};
 }
 
 uint64_t earlyMemoryFreeBytes(const struct EarlyMemory *early) {
