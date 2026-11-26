@@ -93,3 +93,14 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 - The early allocator hands what it left to the buddy (`earlyMemoryNextFree`), then closes. The 1 MiB limit moved to `mm/layout.h`, shared by both.
 - At boot a page is taken, written and read back through the direct map, and given back. QEMU: 197 MiB free of 249 MiB of RAM; the array is 1536 KiB. Worked on the first boot.
 - Seen to fail: no merging, the buddy's order not compared, a merged buddy still saying free, the first MiB handed out, the low pool first, the low flag ignored, unknown flags, the count not lowered, a list's back link not fixed, the pool's bound off by a page, runs not widened, a taken range not skipped, a closed allocator keeping its memory; each failed named tests. Adding a range in smaller blocks changed nothing anyone sees, as merging rebuilds the same blocks. The boot test panicked with an empty buddy.
+
+### `buddy-checks` (Nov 26, 2026)
+
+- Buddy stage 3: every free checked, as Haiku and Asterinas; a bad one goes to the setup's `badFree`, which panics in the kernel and records in the tests, so the buddy stays pure logic.
+- Found while planning: a merge left the upper half's first record saying handed out, so freeing that page again would have passed. Now every page of the buddy's that is not a block's first is `PAGE_INSIDE`.
+- A bogus address far from RAM would read an unmapped record and fault, with no interrupt table yet a reboot. The array's gaps now show one zero page read-only (the user's choice over Linux's section table, Nov 26, 2026), so one bound suffices. Mapped 4 KiB at a time a 64 GiB gap took 180 tables, over the test's 128; `pageTableMapRepeated` shares one table a level, so any gap costs a few.
+- A guard refusing to map into a shared table was dead code: every entry of one is present, so `pageTableMap` already refuses (`-EEXIST`); the planted bug passed, so the guard went, the bit stays as a marker for freeing tables.
+- `init_on_alloc` (Linux's name) on by default, zeroing through the direct map; `BUDDY_ZERO` for one block.
+- Loader-reclaimable memory joins the buddy after the switch: 46900 KiB in QEMU, 197 to 243 MiB free. If phase 3 finds Limine left something it needs there (it should not: the RSDP is firmware's), it must be copied first.
+- `boot-double-free-test`: the real kernel frees a page twice and panics, `already free`.
+- Seen to fail: the merged half not marked, an added block's inside not marked, no bound, one page zeroed of a bigger block, the zero flag ignored, `init_on_alloc` off by default, shared tables not reused (out of tables), writable repeats accepted, the gaps unmapped, the record count one block short, a silent bad-free handler (the boot test failed).

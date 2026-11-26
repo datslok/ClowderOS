@@ -1,6 +1,7 @@
 #include "log/font.h"
 #include "log/log.h"
 #include "log_helpers.h"
+#include "mm/buddy.h"
 #include "settings/settings.h"
 #include "test.h"
 
@@ -63,7 +64,16 @@ TEST(theConsolesFontCanBeChosen) {
     CHECK_EQUAL(fontForScreen(3440, 1440), &font16x32);
 }
 
+// Linux's init_on_alloc= takes a boolean; on by default here (Linux's CONFIG_INIT_ON_ALLOC_DEFAULT_ON).
+TEST(initOnAllocIsOnUnlessTurnedOff) {
+    CHECK(buddyInitOnAlloc());
+    apply(&buddySettings, "init_on_alloc=0");
+    CHECK(!buddyInitOnAlloc());
+    apply(&buddySettings, "init_on_alloc=1");
+    CHECK(buddyInitOnAlloc());
+}
+
 TEST(theKernelsTablesNameEachSettingOnce) {
-    const struct SettingsTable tables[] = {logSettings, fontSettings};
-    CHECK_EQUAL(settingsCheckTables(tables, 2), 0);
+    const struct SettingsTable tables[] = {logSettings, fontSettings, buddySettings};
+    CHECK_EQUAL(settingsCheckTables(tables, 3), 0);
 }

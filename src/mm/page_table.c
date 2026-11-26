@@ -103,6 +103,72 @@ int pageTableMap(const struct PageTableMemory *memory, uint64_t root, uint64_t v
     return 0;
 }
 
+// The shared table whose entries are level's (LEVEL_4K: each the leaf; above it: each the shared table below), made
+// on first use and kept in shared.
+static int sharedTable(const struct PageTableMemory *memory, uint64_t shared[PAGE_LEVELS], unsigned level,
+                       uint64_t leaf, uint64_t *table) {
+    if (shared[level] != 0) {
+        *table = shared[level];
+        return 0;
+    }
+    uint64_t entry = leaf;
+    if (level < LEVEL_4K) {
+        uint64_t below = 0;
+        int error = sharedTable(memory, shared, level + 1, leaf, &below);
+        if (error != 0) {
+            return error;
+        }
+        entry = below | PAGE_PRESENT | PAGE_SHARED_TABLE;
+    }
+    int error = memory->allocate(memory->context, &shared[level]);
+    if (error != 0) {
+        return error;
+    }
+    uint64_t *entries = tableAt(memory, shared[level]);
+    for (size_t index = 0; index < PAGE_TABLE_ENTRIES; index++) {
+        entries[index] = entry;
+    }
+    *table = shared[level];
+    return 0;
+}
+
+int pageTableMapRepeated(const struct PageTableMemory *memory, uint64_t root, uint64_t virtual, uint64_t size,
+                         uint64_t physical, uint64_t flags) {
+    bool pageIsValid = physical % PAGE_SIZE == 0 && physical < PHYSICAL_LIMIT;
+    if (!rangeIsValid(virtual, 0, size, flags, PAGE_SIZE) || !pageIsValid || (flags & PAGE_WRITE) != 0) {
+        return -EINVAL;
+    }
+    // shared[level]: the shared table at that level, 0 until made. Entries pointing to them are present only, not
+    // writable, so no level allows a write.
+    uint64_t shared[PAGE_LEVELS] = {};
+    uint64_t leaf = physical | flags | PAGE_PRESENT | PAGE_ACCESSED | PAGE_DIRTY;
+    while (size > 0) {
+        unsigned level = leafLevelFor(virtual, 0, size, PAGE_SIZE_1G);
+        uint64_t *entry = nullptr;
+        int error = entryFor(memory, root, virtual, level, &entry);
+        if (error != 0) {
+            return error;
+        }
+        if ((*entry & PAGE_PRESENT) != 0) {
+            return -EEXIST;
+        }
+        if (level == LEVEL_4K) {
+            *entry = leaf;
+        } else {
+            uint64_t table = 0;
+            error = sharedTable(memory, shared, level + 1, leaf, &table);
+            if (error != 0) {
+                return error;
+            }
+            *entry = table | PAGE_PRESENT | PAGE_SHARED_TABLE;
+        }
+        uint64_t pageSize = pageSizeAt(level);
+        virtual += pageSize;
+        size -= pageSize;
+    }
+    return 0;
+}
+
 int pageTableTranslate(const struct PageTableMemory *memory, uint64_t root, uint64_t virtual,
                        struct PageTranslation *translation) {
     if (!pageIsCanonical(virtual)) {

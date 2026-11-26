@@ -20,11 +20,12 @@ enum PageState : uint8_t {
     PAGE_ABSENT = 0,
     // RAM the buddy allocator does not hand out: the kernel, the loader's, what the early allocator took.
     PAGE_RESERVED,
-    // The first page of a free block of the buddy's, as Linux's PageBuddy: only it says so; the pages inside keep
-    // whatever state they last had.
+    // The first page of a free block of the buddy's, as Linux's PageBuddy: only it says so.
     PAGE_FREE,
-    // The first page of a block the buddy handed out, or a block merged into a free one before it.
+    // The first page of a block the buddy handed out.
     PAGE_USED,
+    // Any other page of the buddy's: inside a free or handed-out block, so a free of it is refused.
+    PAGE_INSIDE,
 };
 
 // What the kernel knows of one page; the slab adds its fields. 64 bytes at most (the user's choice, Nov 26, 2026):
@@ -52,12 +53,17 @@ struct PageArrayMemory {
 // Maps the array's pages holding the records of a checked memory map's RAM (mm/direct_map.h's kinds) at start in the
 // tables at root, each run of RAM widened to whole 4 MiB blocks (PAGE_BLOCK_PAGES), so the buddy reads any block's
 // buddy without a range check; writable, global, never executable. A 2 MiB page where the records fill one, as
-// Linux's huge vmemmap, else 4 KiB pages; a 2 MiB page memory cannot give falls back to 4 KiB ones. 0 and the bytes
-// mapped; -ERANGE for RAM past the direct map's 64 TiB; -ENOMEM; pageTableMap's errors. On an error the pages mapped
-// before it stay mapped.
+// Linux's huge vmemmap, else 4 KiB pages; a 2 MiB page memory cannot give falls back to 4 KiB ones. The gaps between
+// runs, and below the first, show one zeroed page from tables, read-only (pageTableMapRepeated): their records read
+// PAGE_ABSENT, so any page below pageArrayRecords has a record to check, for a few tables whatever the gaps' size.
+// 0 and the bytes mapped from memory; -ERANGE for RAM past the direct map's 64 TiB; -ENOMEM; pageTableMap's errors.
+// On an error the pages mapped before it stay mapped.
 int pageArrayMap(const struct PageTableMemory *tables, uint64_t root, const struct PageArrayMemory *memory,
                  uint64_t start, const struct BootMemoryRegion *regions, size_t regionCount, uint64_t *mappedBytes);
 
 // Fills the array at pages, mapped by pageArrayMap for the same map: each of RAM's whole pages reserved, the other
 // records in the same 4 MiB blocks absent; array pages holding no such record are never touched. Returns RAM's pages.
 uint64_t pageArrayInit(struct Page *pages, const struct BootMemoryRegion *regions, size_t regionCount);
+
+// How many records pageArrayMap makes readable for the same map: up to the end of the last run's last block.
+uint64_t pageArrayRecords(const struct BootMemoryRegion *regions, size_t regionCount);

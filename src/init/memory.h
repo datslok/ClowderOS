@@ -37,6 +37,7 @@ void memorySwitch(struct BootInfo *info, struct KernelMemory *memory);
 void memoryLogSwitch(const struct KernelMemory *memory);
 
 // On the kernel's tables: maps the per-page array (mm/page_array.h) from the early allocator and fills it, every RAM
-// page reserved; then hands what the early allocator left to the buddy (mm/buddy.h) and closes the early allocator.
-// Reads back a record and a page from the buddy; logs the array's size and the free memory.
+// page reserved; then hands what the early allocator left to the buddy (mm/buddy.h), zeroing as init_on_alloc says and
+// panicking on a bad free, closes the early allocator and adds the loader's reclaimable memory. Reads back a record
+// and a page from the buddy; logs the array's size, the memory reclaimed and the free memory.
 void memoryStartPages(const struct BootInfo *info, struct KernelMemory *memory);

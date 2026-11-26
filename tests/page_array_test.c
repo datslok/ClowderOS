@@ -66,8 +66,9 @@ static struct PageTranslation recordOf(uint64_t physical) {
     return translation;
 }
 
+// A record of its own: mapped writable, not the gaps' shared zero page.
 static bool hasRecord(uint64_t physical) {
-    return recordOf(physical).pageSize != 0;
+    return (recordOf(physical).flags & PAGE_WRITE) != 0;
 }
 
 #define COUNT(array) (sizeof(array) / sizeof((array)[0]))
@@ -95,6 +96,42 @@ TEST(eachRamPageHasARecordAndOtherMemoryNone) {
     CHECK(!hasRecord(0xfee00000));
     CHECK(!hasRecord(32 * GIB));
     CHECK(!hasRecord(64 * GIB + 16 * MIB));
+}
+
+// Below the last block every record can be read: the gaps' (first of all below the first run) all show one zeroed
+// page, read-only, which says PAGE_ABSENT, so the buddy needs only an upper bound; past the last block nothing.
+TEST(gapsShowOneZeroPageAndNothingIsMappedPastTheLastBlock) {
+    start();
+    const struct BootMemoryRegion regions[] = {
+        {.base = 64 * MIB, .length = 4 * MIB, .type = BOOT_MEMORY_USABLE},
+        {.base = 64 * GIB, .length = 0x1000, .type = BOOT_MEMORY_USABLE},
+    };
+    REQUIRE_EQUAL(map(regions, COUNT(regions)), 0);
+    const uint64_t gaps[] = {0, 64 * MIB - PAGE_SIZE, 68 * MIB, GIB, 32 * GIB, 64 * GIB - PAGE_SIZE};
+    const struct PageTranslation first = recordOf(0);
+    REQUIRE_EQUAL(first.pageSize, PAGE_SIZE);
+    for (size_t index = 0; index < COUNT(gaps); index++) {
+        struct PageTranslation translation = recordOf(gaps[index]);
+        CHECK_EQUAL(translation.physical & ~(PAGE_SIZE - 1), first.physical);
+        CHECK_EQUAL(translation.flags & (PAGE_WRITE | PAGE_NO_EXECUTE), PAGE_NO_EXECUTE);
+    }
+    const unsigned char *zero = tables.reach(tables.context, first.physical);
+    for (size_t index = 0; index < PAGE_SIZE; index++) {
+        REQUIRE_EQUAL(zero[index], 0);
+    }
+    CHECK_EQUAL(recordOf(64 * GIB + BLOCK_RAM).pageSize, 0u);
+    CHECK_EQUAL(pageArrayRecords(regions, COUNT(regions)), (64 * GIB + BLOCK_RAM) / PAGE_SIZE);
+}
+
+// The 64 GiB gap's 384 MiB of records cost a few tables: whole 2 MiB pieces share one.
+TEST(gapsCostAFewTables) {
+    start();
+    const struct BootMemoryRegion regions[] = {
+        {.base = 0, .length = 4 * MIB, .type = BOOT_MEMORY_USABLE},
+        {.base = 64 * GIB, .length = 0x1000, .type = BOOT_MEMORY_USABLE},
+    };
+    REQUIRE_EQUAL(map(regions, COUNT(regions)), 0);
+    CHECK(fake.used <= 8u);
 }
 
 // A run's records are widened to whole 4 MiB blocks, so the buddy can read any block's buddy.
