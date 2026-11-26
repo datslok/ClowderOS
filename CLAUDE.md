@@ -12,7 +12,7 @@ From PowerShell, prefix build commands with `$env:PATH = "C:\msys64\ucrt64\bin;C
 |---|---|
 | `make` | The kernel `build/whisker.elf`, its boot folder `build/boot/` and the Windows test program `build/tests.exe` |
 | `make test` | Builds and runs the unit tests, the format and docs checks, the tools' tests and the boot test |
-| `powershell -File tools/visible_tests.ps1` | The same suite in a window the user sees: the routine run before committing (`-Arguments "--times page"`) |
+| `powershell -File tools/visible_tests.ps1` | The same suite in a window the user sees: the routine run before committing (`-Arguments "--times"` lists the slowest tests) |
 
 Tools, versions, flags: `docs/architecture/build.md`.
 
