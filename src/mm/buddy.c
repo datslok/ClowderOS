@@ -45,9 +45,11 @@ static void push(struct Buddy *buddy, enum BuddyPool pool, uint64_t page, unsign
         first->previous = record;
     }
     buddy->free[pool][order] = record;
+    buddy->freeBlocks[pool][order]++;
 }
 
 static void unlink(struct Buddy *buddy, enum BuddyPool pool, struct Page *record) {
+    buddy->freeBlocks[pool][record->order]--;
     if (record->previous != nullptr) {
         record->previous->next = record->next;
     } else {
@@ -225,6 +227,7 @@ void buddyAdd(struct Buddy *buddy, uint64_t base, uint64_t end) {
         for (uint64_t inside = page + 1; inside < page + (1ull << order); inside++) {
             buddy->setup.pages[inside].state = PAGE_INSIDE;
         }
+        buddy->managedPages[poolOf(page)] += 1ull << order;
         freeBlock(buddy, page, order);
         page += 1ull << order;
     }
@@ -362,4 +365,12 @@ uint64_t buddyFreeLowPages(const struct Buddy *buddy) {
 
 uint64_t buddyCachedPages(const struct Buddy *buddy) {
     return cachedIn(buddy, BUDDY_POOL_HIGH) + cachedIn(buddy, BUDDY_POOL_LOW);
+}
+
+uint64_t buddyFreeBlocks(const struct Buddy *buddy, enum BuddyPool pool, unsigned order) {
+    return buddy->freeBlocks[pool][order];
+}
+
+uint64_t buddyManagedPages(const struct Buddy *buddy, enum BuddyPool pool) {
+    return buddy->managedPages[pool];
 }

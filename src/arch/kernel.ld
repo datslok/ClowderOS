@@ -42,8 +42,10 @@ SECTIONS {
     } :data
 
     .bss : {
+        kernelBssStart = .;
         *(.bss .bss.*)
         *(COMMON)
+        kernelBssEnd = .;
         . = ALIGN(CONSTANT(MAXPAGESIZE));
         kernelDataEnd = .;
     } :data

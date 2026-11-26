@@ -128,3 +128,13 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 - `ioUnmap` on the cursor drops the record, so the area never takes it; the last one moves the cursor back.
 - The boot maps the screen's first page a second time and takes it back, checking it unmapped and its range free. `boot-bad-vfree-test` frees a vmalloc buffer twice and expects the panic.
 - Seen to fail: no undo on failure, the range kept, the range released before the flush, a range of any use unmapped, the taken-over ranges without their use, the tables not handed over, a record not dropped, the cursor not moved back, `nullptr` not ignored, and `vfree` taking a device's range.
+
+### `memory-stats` (Nov 26, 2026)
+
+- Research first, for the whole stress-test step: how Linux, FreeBSD, Haiku, Managarm, Asterinas and mimalloc stress their allocators, and Linux's memory formats, saved in `docs/research/STRESS.md`; the step split into three stages on the roadmap (the user's go).
+- Stage 1 of 3: the buddy counts the blocks on each list and pool (Linux's `nr_free`) and the pages it was given (managed pages), one add a list change; the slab already counted its slabs and slots.
+- `mm/memory_stats.c` prints Linux's own text from them: `mem_init_print_info`'s `Memory:` line and `/proc/buddyinfo`'s line a pool, the low pool named DMA32 and the high Normal. Phase 4's `/proc` files will print the same.
+- The free count is the lists only, as Linux's `nr_free_pages` leaves out the per-cpu pages; so the line says 246324K where `boot: buddy:` says 240 MiB with the 63 cached pages.
+- `kernelBssStart` and `kernelBssEnd` added to the linker script for the line's rwdata and bss.
+- Seen to fail: no count on a list push or unlink, managed pages not counted or in the wrong pool, the pool names swapped, reserved taken from free, an order left out, a cut text's length wrong.
+- First missed and then fixed: the test's expected columns were one space too wide (`%6lu` is five spaces and a digit); adjacent string literals in the format were re-split by clang-format, so the line is appended in three pieces.

@@ -73,6 +73,7 @@ boot-test_RUN := --expect "[    0.000000] ClowderOS, kernel Whisker $(VERSION) (
     --expect "] boot: page tables: " \
     --expect "] boot: page tables: switched; no-execute, write protection, global pages on" \
     --expect "] boot: page array: " --expect "] boot: loader memory: " --expect "] boot: buddy: " \
+    --expect "] Memory: " --expect " reserved, 0K cma-reserved)" --expect "] Node 0, zone    DMA32 " \
     --expect "] random: ChaCha20 generator seeded from " --expect "] boot: slab: " \
     --expect "] boot: vmalloc area: 32 TiB, 1 mapping of the boot's taken over, 4004 KiB in use" \
     --expect "] boot: TLB: flushed a page at a time up to 33 pages, whole above; both checked" \
