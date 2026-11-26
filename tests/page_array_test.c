@@ -10,10 +10,14 @@
 static constexpr uint64_t MIB = 1024 * 1024;
 static constexpr uint64_t GIB = 1024 * MIB;
 static constexpr uint64_t RECORD = sizeof(struct Page);
-// The RAM whose records fill one 2 MiB page of the array: 8 GiB at a byte a record, 128 MiB at 64.
-static constexpr uint64_t CHUNK_RAM = PAGE_SIZE_2M / RECORD * PAGE_SIZE;
-// The records one array page holds.
-static constexpr uint64_t RECORDS_PER_PAGE = PAGE_SIZE / RECORD;
+// A 4 MiB block's records: what each run of RAM is widened to.
+static constexpr uint64_t BLOCK_BYTES = PAGE_BLOCK_PAGES * RECORD;
+static constexpr uint64_t BLOCK_RAM = PAGE_BLOCK_PAGES * PAGE_SIZE;
+
+// The tests below count array pages in whole blocks.
+static_assert(BLOCK_BYTES % PAGE_SIZE == 0);
+// 1 GiB of RAM: its records fill whole 2 MiB pieces of the array (6 MiB at 24 bytes a record).
+static_assert(GIB / PAGE_SIZE * RECORD % PAGE_SIZE_2M == 0);
 
 // The array's own pages, at made-up addresses far from the tables' (FAKE_PHYSICAL_BASE): never written by the map.
 struct FakeBacking {
@@ -55,7 +59,7 @@ static int map(const struct BootMemoryRegion *regions, size_t count) {
     return pageArrayMap(&tables, root, &arrayMemory, PAGE_ARRAY_START, regions, count, &mappedBytes);
 }
 
-// The translation of the array's byte holding physical's record; pageSize 0 when unmapped.
+// The translation of the array's first byte of physical's record; pageSize 0 when unmapped.
 static struct PageTranslation recordOf(uint64_t physical) {
     struct PageTranslation translation = {};
     pageTableTranslate(&tables, root, PAGE_ARRAY_START + physical / PAGE_SIZE * RECORD, &translation);
@@ -93,16 +97,28 @@ TEST(eachRamPageHasARecordAndOtherMemoryNone) {
     CHECK(!hasRecord(64 * GIB + 16 * MIB));
 }
 
-// Records of RAM only: what is mapped is the array pages holding them, each counted once.
-TEST(theBytesMappedAreTheRecordsRoundedToPages) {
+// A run's records are widened to whole 4 MiB blocks, so the buddy can read any block's buddy.
+TEST(eachRunIsWidenedToWholeBlocks) {
+    start();
+    const struct BootMemoryRegion regions[] = {
+        {.base = 64 * GIB + 0x5000, .length = 0x1000, .type = BOOT_MEMORY_USABLE}};
+    REQUIRE_EQUAL(map(regions, COUNT(regions)), 0);
+    CHECK(hasRecord(64 * GIB));
+    CHECK(hasRecord(64 * GIB + BLOCK_RAM - PAGE_SIZE));
+    CHECK(!hasRecord(64 * GIB - PAGE_SIZE * PAGE_SIZE / RECORD));
+    CHECK(!hasRecord(64 * GIB + BLOCK_RAM + PAGE_SIZE * PAGE_SIZE / RECORD));
+    CHECK_EQUAL(mappedBytes, BLOCK_BYTES);
+}
+
+// What is mapped is the blocks' records, each counted once.
+TEST(theBytesMappedAreTheBlocksRecords) {
     start();
     const struct BootMemoryRegion regions[] = {
         {.base = 4 * GIB, .length = 16 * MIB, .type = BOOT_MEMORY_USABLE},
         {.base = 64 * GIB, .length = 0x1000, .type = BOOT_MEMORY_USABLE},
     };
     REQUIRE_EQUAL(map(regions, COUNT(regions)), 0);
-    uint64_t first = (16 * MIB / PAGE_SIZE * RECORD + PAGE_SIZE - 1) / PAGE_SIZE * PAGE_SIZE;
-    CHECK_EQUAL(mappedBytes, first + PAGE_SIZE);
+    CHECK_EQUAL(mappedBytes, 16 * MIB / BLOCK_RAM * BLOCK_BYTES + BLOCK_BYTES);
     CHECK_EQUAL(backing.used, mappedBytes);
 }
 
@@ -114,42 +130,41 @@ TEST(theArrayIsWritableGlobalAndNeverExecutable) {
     CHECK_EQUAL(recordOf(0x100000).flags & rights, PAGE_WRITE | PAGE_GLOBAL | PAGE_NO_EXECUTE);
 }
 
-// Records filling a 2 MiB piece of the array get one 2 MiB page; the partly filled piece after them 4 KiB ones.
-TEST(recordsFillingTwoMibGetAHugePage) {
+// Records filling 2 MiB pieces of the array get 2 MiB pages; a partly filled piece after them 4 KiB ones.
+TEST(recordsFillingTwoMibGetHugePages) {
     start();
-    const struct BootMemoryRegion regions[] = {
-        {.base = 0, .length = CHUNK_RAM + 16 * PAGE_SIZE, .type = BOOT_MEMORY_USABLE}};
+    const struct BootMemoryRegion regions[] = {{.base = 0, .length = GIB + BLOCK_RAM, .type = BOOT_MEMORY_USABLE}};
     REQUIRE_EQUAL(map(regions, COUNT(regions)), 0);
     CHECK_EQUAL(recordOf(0).pageSize, PAGE_SIZE_2M);
-    CHECK_EQUAL(recordOf(CHUNK_RAM - PAGE_SIZE).pageSize, PAGE_SIZE_2M);
-    CHECK_EQUAL(recordOf(CHUNK_RAM).pageSize, PAGE_SIZE);
-    CHECK_EQUAL(mappedBytes, PAGE_SIZE_2M + PAGE_SIZE);
+    CHECK_EQUAL(recordOf(GIB - PAGE_SIZE).pageSize, PAGE_SIZE_2M);
+    CHECK_EQUAL(recordOf(GIB).pageSize, PAGE_SIZE);
+    CHECK_EQUAL(mappedBytes, GIB / PAGE_SIZE * RECORD + BLOCK_BYTES);
 }
 
 // Touching RAM regions of different kinds are one run, so a 2 MiB piece across their edge is still filled.
 TEST(touchingRegionsShareAHugePage) {
     start();
     const struct BootMemoryRegion regions[] = {
-        {.base = 0, .length = CHUNK_RAM / 2, .type = BOOT_MEMORY_USABLE},
-        {.base = CHUNK_RAM / 2, .length = CHUNK_RAM / 2, .type = BOOT_MEMORY_LOADER_RECLAIMABLE},
+        {.base = 0, .length = GIB / 2, .type = BOOT_MEMORY_USABLE},
+        {.base = GIB / 2, .length = GIB / 2, .type = BOOT_MEMORY_LOADER_RECLAIMABLE},
     };
     REQUIRE_EQUAL(map(regions, COUNT(regions)), 0);
-    CHECK_EQUAL(recordOf(CHUNK_RAM / 2).pageSize, PAGE_SIZE_2M);
-    CHECK_EQUAL(mappedBytes, PAGE_SIZE_2M);
+    CHECK_EQUAL(recordOf(GIB / 2).pageSize, PAGE_SIZE_2M);
+    CHECK_EQUAL(mappedBytes, GIB / PAGE_SIZE * RECORD);
 }
 
 TEST(aHugePageMemoryCannotGiveFallsBackToSmallOnes) {
     start();
     backing.refuseHuge = true;
-    const struct BootMemoryRegion regions[] = {{.base = 0, .length = CHUNK_RAM, .type = BOOT_MEMORY_USABLE}};
+    const struct BootMemoryRegion regions[] = {{.base = 0, .length = GIB, .type = BOOT_MEMORY_USABLE}};
     REQUIRE_EQUAL(map(regions, COUNT(regions)), 0);
     CHECK_EQUAL(recordOf(0).pageSize, PAGE_SIZE);
-    CHECK_EQUAL(recordOf(CHUNK_RAM - PAGE_SIZE).pageSize, PAGE_SIZE);
-    CHECK_EQUAL(mappedBytes, PAGE_SIZE_2M);
+    CHECK_EQUAL(recordOf(GIB - PAGE_SIZE).pageSize, PAGE_SIZE);
+    CHECK_EQUAL(mappedBytes, GIB / PAGE_SIZE * RECORD);
 }
 
-// Two runs a one-page hole apart: their records share an array page, mapped once.
-TEST(runsSharingAnArrayPageMapItOnce) {
+// Two runs in one block: its records are mapped once.
+TEST(runsSharingABlockMapItOnce) {
     start();
     const struct BootMemoryRegion regions[] = {
         {.base = 0x1000, .length = 0x9e000, .type = BOOT_MEMORY_USABLE},
@@ -158,7 +173,7 @@ TEST(runsSharingAnArrayPageMapItOnce) {
     };
     REQUIRE_EQUAL(map(regions, COUNT(regions)), 0);
     CHECK(hasRecord(0xa0000));
-    CHECK_EQUAL(recordOf(0x9e000).physical / PAGE_SIZE, recordOf(0xa0000).physical / PAGE_SIZE);
+    CHECK_EQUAL(mappedBytes, BLOCK_BYTES);
 }
 
 // Linux's direct map stops at the same 64 TiB (mm/direct_map.h); the array has room for nothing past it.
@@ -172,13 +187,12 @@ TEST(ramPastTheDirectMapIsRefused) {
 TEST(runningOutOfMemoryIsAnError) {
     start();
     backing.most = PAGE_SIZE;
-    const struct BootMemoryRegion regions[] = {
-        {.base = 0, .length = 2 * RECORDS_PER_PAGE * PAGE_SIZE, .type = BOOT_MEMORY_USABLE}};
+    const struct BootMemoryRegion regions[] = {{.base = 0, .length = PAGE_SIZE, .type = BOOT_MEMORY_USABLE}};
     CHECK_EQUAL(map(regions, COUNT(regions)), -ENOMEM);
 }
 
-// The array filled in a buffer: 5 array pages of records, set to 0xaa first so what is left untouched shows.
-static alignas(PAGE_SIZE) unsigned char array[5 * PAGE_SIZE];
+// The array filled in a buffer of 4 blocks' records, set to 0xaa first so what is left untouched shows.
+static alignas(PAGE_SIZE) unsigned char array[4 * BLOCK_BYTES];
 static struct Page *const pages = (struct Page *)array;
 
 static uint64_t fill(const struct BootMemoryRegion *regions, size_t count) {
@@ -190,17 +204,17 @@ static uint64_t pageAt(uint64_t number) {
     return number * PAGE_SIZE;
 }
 
-static bool untouched(uint64_t arrayPage) {
-    for (uint64_t index = 0; index < PAGE_SIZE; index++) {
-        if (array[arrayPage * PAGE_SIZE + index] != 0xaa) {
+static bool blockUntouched(uint64_t block) {
+    for (uint64_t index = block * BLOCK_BYTES; index < (block + 1) * BLOCK_BYTES; index++) {
+        if (array[index] != 0xaa) {
             return false;
         }
     }
     return true;
 }
 
-TEST(ramPagesAreReservedAndTheirNeighboursAbsent) {
-    const uint64_t far = 3 * RECORDS_PER_PAGE;
+TEST(ramPagesAreReservedAndTheirBlocksOthersAbsent) {
+    const uint64_t far = 2 * PAGE_BLOCK_PAGES;
     const struct BootMemoryRegion regions[] = {
         {.base = pageAt(2), .length = pageAt(3), .type = BOOT_MEMORY_USABLE},
         {.base = pageAt(5), .length = pageAt(1), .type = BOOT_MEMORY_ACPI_NVS},
@@ -211,26 +225,25 @@ TEST(ramPagesAreReservedAndTheirNeighboursAbsent) {
     CHECK_EQUAL(pages[2].state, PAGE_RESERVED);
     CHECK_EQUAL(pages[4].state, PAGE_RESERVED);
     CHECK_EQUAL(pages[5].state, PAGE_ABSENT);
-    CHECK_EQUAL(pages[RECORDS_PER_PAGE - 1].state, PAGE_ABSENT);
+    CHECK_EQUAL(pages[PAGE_BLOCK_PAGES - 1].state, PAGE_ABSENT);
     CHECK_EQUAL(pages[far].state, PAGE_ABSENT);
     CHECK_EQUAL(pages[far + 1].state, PAGE_RESERVED);
     CHECK_EQUAL(pages[far + 3].state, PAGE_RESERVED);
-    CHECK_EQUAL(pages[far + 4].state, PAGE_ABSENT);
+    CHECK_EQUAL(pages[far + PAGE_BLOCK_PAGES - 1].state, PAGE_ABSENT);
 }
 
-// In the kernel the array pages without RAM's records are not mapped: touching them would fault.
-TEST(arrayPagesWithoutRamRecordsAreNeverTouched) {
+// In the kernel the blocks without RAM are not mapped: touching their records would fault.
+TEST(blocksWithoutRamAreNeverTouched) {
     const struct BootMemoryRegion regions[] = {
         {.base = pageAt(2), .length = pageAt(3), .type = BOOT_MEMORY_USABLE},
-        {.base = pageAt(3 * RECORDS_PER_PAGE + 1), .length = pageAt(3), .type = BOOT_MEMORY_USABLE},
+        {.base = pageAt(2 * PAGE_BLOCK_PAGES + 1), .length = pageAt(3), .type = BOOT_MEMORY_USABLE},
     };
     fill(regions, COUNT(regions));
-    CHECK(untouched(1));
-    CHECK(untouched(2));
-    CHECK(untouched(4));
+    CHECK(blockUntouched(1));
+    CHECK(blockUntouched(3));
 }
 
-// A run whose records share an array page with an earlier run's must not clear them.
+// A run whose records share a block with an earlier run's must not clear them.
 TEST(aLaterRunKeepsTheRecordsBeforeIt) {
     const struct BootMemoryRegion regions[] = {
         {.base = pageAt(2), .length = pageAt(3), .type = BOOT_MEMORY_USABLE},

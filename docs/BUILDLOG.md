@@ -83,3 +83,13 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 - The direct map's loop joining touching RAM regions became `directMapNextRun`, shared by both.
 - Worked on the first boot in QEMU.
 - Seen to fail: a shared array page mapped twice, a later run clearing earlier records, clearing from the array's start, a huge page for a partial piece, no fallback when a huge page is refused, no range check, the global bit dropped, the last page not reserved, touching runs not joined; each failed named tests. The boot test failed without the array's line.
+
+### `buddy-orders` (Nov 26, 2026)
+
+- Buddy stage 2: orders 0-10, a free list per order linked through the blocks' first records, merging with free buddies up to 4 MiB, as Linux; the most recently freed block goes out first.
+- Full pointers for the links (the user's choice, Nov 26, 2026), as Linux's `list_head`: a 24-byte record, 0.6% of RAM, over 32-bit page numbers (16 bytes, an add on every list step).
+- The per-page array now holds whole 4 MiB blocks around each run of RAM, so a buddy's record is always mapped and freeing needs no range check; a hole's or a reserved page's record never says free, so nothing merges across them.
+- No zones: memory below 4 GiB is a second pool, handed out last and the only one `BUDDY_LOW` gets (Managarm's choice). 4 GiB is a multiple of 4 MiB, so no block straddles it.
+- The early allocator hands what it left to the buddy (`earlyMemoryNextFree`), then closes. The 1 MiB limit moved to `mm/layout.h`, shared by both.
+- At boot a page is taken, written and read back through the direct map, and given back. QEMU: 197 MiB free of 249 MiB of RAM; the array is 1536 KiB. Worked on the first boot.
+- Seen to fail: no merging, the buddy's order not compared, a merged buddy still saying free, the first MiB handed out, the low pool first, the low flag ignored, unknown flags, the count not lowered, a list's back link not fixed, the pool's bound off by a page, runs not widened, a taken range not skipped, a closed allocator keeping its memory; each failed named tests. Adding a range in smaller blocks changed nothing anyone sees, as merging rebuilds the same blocks. The boot test panicked with an empty buddy.

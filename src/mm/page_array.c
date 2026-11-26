@@ -7,8 +7,8 @@
 
 static constexpr uint64_t ARRAY_FLAGS = PAGE_WRITE | PAGE_GLOBAL | PAGE_NO_EXECUTE;
 
-// A run of RAM: its whole pages as page numbers [firstPage, endPage), and the array's bytes [from, to) holding their
-// records, widened to whole array pages.
+// A run of RAM: its whole pages as page numbers [firstPage, endPage), and the array's bytes [from, to) holding the
+// records of the 4 MiB blocks around them, widened to whole array pages.
 struct Run {
     uint64_t firstPage;
     uint64_t endPage;
@@ -28,8 +28,10 @@ static bool nextRun(const struct BootMemoryRegion *regions, size_t regionCount, 
         run->firstPage = (base + PAGE_SIZE - 1) / PAGE_SIZE;
         run->endPage = end / PAGE_SIZE;
         if (run->firstPage < run->endPage) {
-            run->from = run->firstPage * sizeof(struct Page) / PAGE_SIZE * PAGE_SIZE;
-            run->to = (run->endPage * sizeof(struct Page) + PAGE_SIZE - 1) / PAGE_SIZE * PAGE_SIZE;
+            uint64_t firstBlock = run->firstPage / PAGE_BLOCK_PAGES;
+            uint64_t endBlock = (run->endPage + PAGE_BLOCK_PAGES - 1) / PAGE_BLOCK_PAGES;
+            run->from = firstBlock * PAGE_BLOCK_PAGES * sizeof(struct Page) / PAGE_SIZE * PAGE_SIZE;
+            run->to = (endBlock * PAGE_BLOCK_PAGES * sizeof(struct Page) + PAGE_SIZE - 1) / PAGE_SIZE * PAGE_SIZE;
             return true;
         }
     }
@@ -67,7 +69,7 @@ int pageArrayMap(const struct PageTableMemory *tables, uint64_t root, const stru
     *mappedBytes = 0;
     size_t index = 0;
     struct Run run = {};
-    // Runs' records may share an array page: the one before mapped it.
+    // Runs may share a block or an array page: the one before mapped it.
     uint64_t mappedEnd = 0;
     while (nextRun(regions, regionCount, &index, &run)) {
         if (run.endPage > DIRECT_MAP_SIZE / PAGE_SIZE) {
@@ -86,12 +88,12 @@ uint64_t pageArrayInit(struct Page *pages, const struct BootMemoryRegion *region
     uint64_t ramPages = 0;
     size_t index = 0;
     struct Run run = {};
-    // Cleared up to here: a run sharing an array page with the one before keeps that one's records.
+    // Cleared up to here: a run sharing a block or an array page with the one before keeps that one's records.
     uint64_t clearedEnd = 0;
     while (nextRun(regions, regionCount, &index, &run)) {
         uint64_t from = larger(run.from, clearedEnd);
         if (from < run.to) {
-            // Zero is PAGE_ABSENT: the holes' records on these pages.
+            // Zero is PAGE_ABSENT: the holes' records in these blocks.
             memset((char *)pages + from, 0, run.to - from);
         }
         clearedEnd = larger(clearedEnd, run.to);

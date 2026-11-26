@@ -4,6 +4,10 @@
 
 #include <stdint.h>
 
+// Physical memory below it is never handed out: Linux reserves the whole first 1 MiB ("some BIOSes corrupt low
+// memory"; docs/research/BOOT.md).
+static constexpr uint64_t LOWEST_USABLE_ADDRESS = 1024 * 1024;
+
 // All of RAM, physical address p at DIRECT_MAP_START + p: 64 TiB, a quarter of the kernel's half.
 static constexpr uint64_t DIRECT_MAP_START = 0xffff800000000000;
 static constexpr uint64_t DIRECT_MAP_SIZE = 64ull << 40;

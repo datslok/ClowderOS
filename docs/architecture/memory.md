@@ -2,7 +2,7 @@
 
 Covers: `src/lib/memory.c`, `src/lib/memory.h`, `src/mm/`, `src/arch/paging.h`, `src/arch/sections.h`, `src/init/memory.c`, `src/init/memory.h`
 
-How the kernel handles memory. So far: the four functions every C compiler expects, the early allocator, the kernel's own page tables (the direct map, the kernel's image, the screen), which it runs on, and the per-page array. Why each choice: `docs/research/MEMORY.md`.
+How the kernel handles memory. So far: the four functions every C compiler expects, the early allocator, the kernel's own page tables (the direct map, the kernel's image, the screen), which it runs on, the per-page array and the buddy allocator. Why each choice: `docs/research/MEMORY.md`.
 
 ## memset, memcpy, memmove, memcmp
 
@@ -22,10 +22,11 @@ Clang and GCC call these on their own, even with `-ffreestanding -fno-builtin`: 
 
 `mm/early.c` hands out physical pages straight from the memory map, before the buddy allocator exists, as Linux's memblock: for our own page tables and the per-page array. Tests: `tests/early_memory_test.c`.
 
-- **What it keeps:** the usable regions of the checked memory map (`boot/check.c`: sorted, page-aligned, not overlapping), less everything below 1 MiB, which is never handed out. Loader-reclaimable memory is not among them: it holds the page tables in use until ours are live.
+- **What it keeps:** the usable regions of the checked memory map (`boot/check.c`: sorted, page-aligned, not overlapping), less everything below 1 MiB (`LOWEST_USABLE_ADDRESS` in `mm/layout.h`, shared with the buddy), which is never handed out. Loader-reclaimable memory is not among them: it holds the page tables in use until ours are live.
 - **What was taken:** a sorted list of ranges, at most 128 (`EARLY_MAX_TAKEN`); a range touching a neighbour joins it, so allocations next to each other take one entry.
 - **Top down:** `earlyMemoryAllocate(early, size, alignment, &address)` takes whole pages at a multiple of the alignment (a power of two, at least a page), as high as they fit, scanning each usable region's gaps from the top. Memory below 4 GiB so stays for devices that need it.
-- **Exact:** the pages an alignment skips stay free, and a later allocation fits in them. Nothing is ever given back: the buddy allocator takes over what is left.
+- **Exact:** the pages an alignment skips stay free, and a later allocation fits in them. Nothing is ever given back.
+- **Handing over:** `earlyMemoryNextFree` walks what is left, lowest first: each usable region's gaps between taken ranges. The buddy gets them, then `earlyMemoryClose` empties the allocator, so every later allocation is `-ENOMEM` and no page is owned twice.
 - **Errors:** `-EINVAL` for a size of 0 or not whole pages, or a bad alignment; `-ENOMEM` when nothing fits, or when the highest fit needs a new entry and the list is full. On an error nothing is taken.
 - **Page-table pages:** `earlyPageTableMemory` hands them out one at a time, zeroed through the loader's direct map, for `mm/page_table.c`.
 
@@ -60,12 +61,31 @@ Clang and GCC call these on their own, even with `-ffreestanding -fno-builtin`: 
 
 ## The per-page array
 
-`mm/page_array.c` keeps one record (`struct Page`) for each 4 KiB page of RAM, page number `n` at `PAGE_ARRAY_START + n * sizeof(struct Page)`, as Linux's vmemmap and Asterinas: a lookup is a multiply and an add. The record is 64 bytes at most (a `static_assert`); for now it holds the page's state only, and the buddy and the slab add their fields. Tests: `tests/page_array_test.c`.
+`mm/page_array.c` keeps one record (`struct Page`) for each 4 KiB page of RAM, page number `n` at `PAGE_ARRAY_START + n * sizeof(struct Page)`, as Linux's vmemmap and Asterinas: a lookup is a multiply and an add. Tests: `tests/page_array_test.c`.
 
-- **Only RAM's records mapped:** the RAM kinds are the direct map's (`directMapHolds`); touching regions are one run (`directMapNextRun`, shared with the direct map). Array pages holding no RAM record stay unmapped, so the memory map's holes cost nothing and the array's cost grows with RAM alone.
-- **2 MiB pages** where a run's records fill an aligned 2 MiB piece (128 MiB of RAM at 64 bytes a record), as Linux's huge vmemmap, for fewer TLB misses; else 4 KiB pages, and 4 KiB ones when memory cannot give a 2 MiB piece. Writable, global, never executable; RAM past the direct map's 64 TiB is refused (`-ERANGE`).
-- **States:** `PAGE_RESERVED` for each whole page of RAM until the buddy takes over; `PAGE_ABSENT` (zero) for the holes' records on the same array pages. Runs sharing an array page map and clear it once, so a later run keeps the records before it.
-- **At boot:** `memoryStartPages`, right after the switch, on the kernel's own tables: the array's pages come from the early allocator, aligned to their size; the record of the kernel's first page is read back. It logs `boot: page array: 64 KiB for 249 MiB of RAM, 1 B a page` in QEMU.
+- **The record:** 24 bytes, under a 64-byte cap (a `static_assert`): the free lists' two links (full pointers, the user's choice), the state and a block's order. The slab adds its fields later.
+- **Only RAM's blocks mapped:** the RAM kinds are the direct map's (`directMapHolds`); touching regions are one run (`directMapNextRun`, shared with the direct map). Each run is widened to whole 4 MiB blocks (`PAGE_BLOCK_PAGES`, the buddy's largest), so any block's buddy has a mapped record and the buddy needs no range check. Blocks without RAM stay unmapped, so the array's cost grows with RAM alone (at most 48 KiB more a run).
+- **2 MiB pages** where a run's records fill an aligned 2 MiB piece, as Linux's huge vmemmap, for fewer TLB misses; else 4 KiB pages, and 4 KiB ones when memory cannot give a 2 MiB piece. Writable, global, never executable; RAM past the direct map's 64 TiB is refused (`-ERANGE`).
+- **States:** `PAGE_RESERVED` for each whole page of RAM; `PAGE_ABSENT` (zero) for the holes' records in the same blocks. Runs sharing a block or an array page map and clear it once, so a later run keeps the records before it. The buddy adds `PAGE_FREE` and `PAGE_USED` (below).
+
+## The buddy allocator
+
+`mm/buddy.c` hands out physical memory in blocks of 2^order pages, orders 0-10 (4 KiB to 4 MiB), as Linux, FreeBSD, Asterinas and Haiku. Tests: `tests/buddy_test.c`, over a made-up memory map with the array in a buffer.
+
+- **Free lists:** one per order and pool, doubly linked through the blocks' first records. Only a free block's first record says `PAGE_FREE`, with its order, as Linux's `PageBuddy`; the pages inside keep whatever state they last had.
+- **Allocating** takes the first block of the smallest order that has one and splits it down, freeing the upper halves; the block handed out is marked `PAGE_USED`. The most recently freed block goes out first, likeliest in the caches.
+- **Freeing** merges with the buddy (the block's page number with the order's bit flipped) while it is a free block of the same order, up to 4 MiB. A hole's record is absent and a reserved page's is reserved, so nothing merges across them.
+- **Two pools, no zones:** memory below 4 GiB (`BUDDY_LOW_END`) is handed out last and is the only memory `BUDDY_LOW` gets, for devices that address 32 bits (Managarm's choice; Linux's `GFP_DMA32`). No block straddles 4 GiB, a multiple of 4 MiB.
+- **Adding memory:** `buddyAdd` cuts a range into the largest blocks its pages' alignment allows, each freed and merged; nothing below 1 MiB.
+- **Refused:** `-EINVAL` for an order past 10 or an unknown flag; `-ENOMEM` when no block is free, taking nothing.
+- **Cost:** at most 11 split or merge steps an allocation or free; idle costs nothing. One core until phase 3, which adds the lock; double and bad frees are caught in stage 3.
+
+## At boot, after the switch
+
+`memoryStartPages`, on the kernel's own tables:
+
+- **The array:** its pages from the early allocator, aligned to their size; filled, and the record of the kernel's first page read back. It logs `boot: page array: 1536 KiB for 249 MiB of RAM, 24 B a page` in QEMU.
+- **The buddy:** gets what the early allocator left, which is then closed. A page is taken, written and read back through the direct map, and given back, the count checked. It logs `boot: buddy: 197 MiB free, 197 MiB of it below 4 GiB` in QEMU.
 
 ## The kernel's image
 
