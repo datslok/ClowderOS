@@ -72,10 +72,8 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
 - [x] Function names for call stacks, from the kernel ELF's own symbol table, for the real PC ([plan](docs/research/LOGGING.md))
   - [x] 1. The ELF's symbol table checked as untrusted input and copied into a sorted table; the search (`symbols-table`)
   - [x] 2. Limine's file in the hand-over; names in the panic's call stack, as Linux's `%pB`; a boot test (`symbols-panic`)
-- [ ] A USB stick image; BitLocker's recovery key checked before Secure Boot goes off
-- [ ] The first boot on the real PC from the stick (asked first)
 
-**Milestone:** "Hello" on screen in QEMU, then on the real PC from a USB stick.
+**Milestone:** "Hello" on screen in QEMU. The real PC waits for phase 3, where real hardware first differs.
 
 ## Phase 2: Memory
 
@@ -88,13 +86,15 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
 
 ## Phase 3: Interrupts, time, cores
 
+- [ ] A USB stick image; BitLocker's recovery key checked before Secure Boot goes off
+- [ ] The first boot on the real PC from the stick (asked first)
 - [ ] Exceptions and the interrupt table, with the panic screen on faults
 - [ ] ACPI tables by our own code; uACPI boxed in `src/acpi/`, pinned in `external/`
 - [ ] x2APIC, IOAPIC; the invariant TSC as the clock, the deadline timer or the APIC timer
 - [ ] All cores started, per-core data, locks; no timer ticks on idle cores
 - [ ] The clock interface (real and fake); a command channel over serial
 
-**Milestone:** a clock and a counter per core, all 16 threads running.
+**Milestone:** a clock and a counter per core, all 16 threads running, in QEMU and on the real PC.
 
 ## Phase 4: Processes and system calls
 
