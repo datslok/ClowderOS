@@ -333,3 +333,132 @@ TEST(badFreesHaveNames) {
     CHECK_EQUAL(buddyBadFreeName(BUDDY_INSIDE_A_BLOCK), "not a block's first page");
     CHECK_EQUAL(buddyBadFreeName((enum BuddyBadFree)99), "unknown");
 }
+
+// Per-core caches: two cores, which one is running set by the test.
+static struct BuddyCache caches[2];
+static unsigned runningCore;
+
+static unsigned coreNow(void *) {
+    return runningCore;
+}
+
+// Caches in front of the buddy already started, with small numbers so a test sees them fill and empty.
+static void useCaches(unsigned batch, unsigned high) {
+    memset(caches, 0, sizeof(caches));
+    runningCore = 0;
+    buddy.setup.caches = caches;
+    buddy.setup.cacheCount = COUNT(caches);
+    buddy.setup.core = coreNow;
+    buddy.setup.cacheBatch = batch;
+    buddy.setup.cacheHigh = high;
+}
+
+TEST(aFreedPageWaitsInTheCoresCache) {
+    startWith(4 * MIB, 8 * MIB);
+    useCaches(4, 8);
+    uint64_t physical = allocate(0, 0);
+    buddyFree(&buddy, physical, 0);
+    CHECK_EQUAL(pages[physical / PAGE_SIZE].state, PAGE_CACHED);
+    CHECK_EQUAL(buddyFreePages(&buddy), PAGE_BLOCK_PAGES);
+    CHECK_EQUAL(allocate(0, 0), physical);
+}
+
+// As Linux's rmqueue_bulk: a batch of pages, at least two blocks, max(batch >> order, 2).
+TEST(anEmptyCacheTakesABatch) {
+    startWith(4 * MIB, 8 * MIB);
+    useCaches(4, 16);
+    allocate(0, 0);
+    CHECK_EQUAL(buddyCachedPages(&buddy), 3u);
+    allocate(2, 0);
+    CHECK_EQUAL(buddyCachedPages(&buddy), 3u + 4);
+    allocate(3, 0);
+    CHECK_EQUAL(buddyCachedPages(&buddy), 3u + 4 + 8);
+    CHECK_EQUAL(buddyFreePages(&buddy), PAGE_BLOCK_PAGES - 1 - 4 - 8);
+}
+
+TEST(aFullCacheGivesItsOldestBack) {
+    startWith(4 * MIB, 8 * MIB);
+    useCaches(4, 8);
+    uint64_t handedOut[16];
+    for (unsigned index = 0; index < COUNT(handedOut); index++) {
+        handedOut[index] = allocate(0, 0);
+    }
+    CHECK_EQUAL(buddyCachedPages(&buddy), 0u);
+    for (unsigned index = 0; index < 8; index++) {
+        buddyFree(&buddy, handedOut[index], 0);
+    }
+    CHECK_EQUAL(buddyCachedPages(&buddy), 4u);
+    CHECK(pages[handedOut[0] / PAGE_SIZE].state != PAGE_CACHED);
+    CHECK(pages[handedOut[3] / PAGE_SIZE].state != PAGE_CACHED);
+    CHECK_EQUAL(pages[handedOut[4] / PAGE_SIZE].state, PAGE_CACHED);
+    CHECK_EQUAL(pages[handedOut[7] / PAGE_SIZE].state, PAGE_CACHED);
+    CHECK_EQUAL(buddyFreePages(&buddy), PAGE_BLOCK_PAGES - 8);
+}
+
+TEST(eachCoreHasItsOwnCache) {
+    startWith(4 * MIB, 8 * MIB);
+    useCaches(4, 8);
+    uint64_t physical = allocate(0, 0);
+    buddyFree(&buddy, physical, 0);
+    runningCore = 1;
+    CHECK(allocate(0, 0) != physical);
+    runningCore = 0;
+    CHECK_EQUAL(allocate(0, 0), physical);
+}
+
+// No timer empties the caches: a request that finds nothing drains them all and tries again.
+TEST(runningOutDrainsEveryCache) {
+    startWith(4 * MIB, 8 * MIB);
+    useCaches(4, 8);
+    buddyFree(&buddy, allocate(0, 0), 0);
+    runningCore = 1;
+    buddyFree(&buddy, allocate(1, 0), 1);
+    CHECK(buddyCachedPages(&buddy) > 0);
+    CHECK_EQUAL(allocate(PAGE_MAX_ORDER, 0), 4 * MIB);
+    CHECK_EQUAL(buddyCachedPages(&buddy), 0u);
+    CHECK(fails(0, 0));
+}
+
+TEST(freeingACachedBlockTwiceIsCaught) {
+    startWith(4 * MIB, 8 * MIB);
+    useCaches(4, 8);
+    uint64_t physical = allocate(1, 0);
+    buddyFree(&buddy, physical, 1);
+    uint64_t cachedBefore = buddyCachedPages(&buddy);
+    checkBadFree(physical, 1, BUDDY_ALREADY_FREE);
+    checkBadFree(physical, 0, BUDDY_ALREADY_FREE);
+    CHECK_EQUAL(buddyCachedPages(&buddy), cachedBefore);
+}
+
+TEST(blocksPastOrder3SkipTheCache) {
+    startWith(4 * MIB, 8 * MIB);
+    useCaches(4, 8);
+    uint64_t physical = allocate(BUDDY_CACHE_ORDERS, 0);
+    CHECK_EQUAL(buddyCachedPages(&buddy), 0u);
+    buddyFree(&buddy, physical, BUDDY_CACHE_ORDERS);
+    CHECK_EQUAL(buddyCachedPages(&buddy), 0u);
+    CHECK_EQUAL(pages[physical / PAGE_SIZE].state, PAGE_FREE);
+}
+
+// A low page freed waits in the low pool's cache: ordinary requests still get memory above 4 GiB first.
+TEST(theLowPoolHasItsOwnCache) {
+    startLowAndHigh();
+    useCaches(4, 8);
+    uint64_t low = allocate(0, BUDDY_LOW);
+    REQUIRE(low < 4 * GIB);
+    buddyFree(&buddy, low, 0);
+    CHECK_EQUAL(buddyFreeLowPages(&buddy), PAGE_BLOCK_PAGES);
+    CHECK(allocate(0, 0) >= 4 * GIB);
+    CHECK_EQUAL(allocate(0, BUDDY_LOW), low);
+}
+
+TEST(aBlockFromTheCacheIsZeroedToo) {
+    startWith(ZEROING_BASE, ZEROING_BASE + sizeof(ram));
+    useCaches(4, 8);
+    buddy.setup.zeroEverything = true;
+    uint64_t physical = allocate(0, 0);
+    buddyFree(&buddy, physical, 0);
+    fillRam();
+    REQUIRE_EQUAL(allocate(0, 0), physical);
+    CHECK(zeroed(physical, PAGE_SIZE));
+}

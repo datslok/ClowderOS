@@ -5,14 +5,31 @@
 #include "mm/layout.h"
 
 static bool initOnAlloc = true;
+static int cacheBatch = BUDDY_CACHE_BATCH;
+static int cacheHigh = BUDDY_CACHE_HIGH;
 
+// A batch up to 4 MiB, a whole block; a cache's high mark up to 256 MiB.
 static const struct Setting BUDDY_SETTINGS[] = {
     {.name = "init_on_alloc", .type = SETTING_BOOL, .variable = &initOnAlloc},
+    {.name = "pcp_batch", .type = SETTING_INTEGER, .variable = &cacheBatch, .minimum = 1, .maximum = PAGE_BLOCK_PAGES},
+    {.name = "pcp_high",
+     .type = SETTING_INTEGER,
+     .variable = &cacheHigh,
+     .minimum = 0,
+     .maximum = 64 * PAGE_BLOCK_PAGES},
 };
 const struct SettingsTable buddySettings = SETTINGS_TABLE(BUDDY_SETTINGS);
 
 bool buddyInitOnAlloc(void) {
     return initOnAlloc;
+}
+
+unsigned buddyCacheBatch(void) {
+    return (unsigned)cacheBatch;
+}
+
+unsigned buddyCacheHigh(void) {
+    return (unsigned)cacheHigh;
 }
 
 static enum BuddyPool poolOf(uint64_t page) {
@@ -83,6 +100,113 @@ static int take(struct Buddy *buddy, enum BuddyPool pool, unsigned order, uint64
     return 0;
 }
 
+// The running core's cache; nullptr without caches.
+static struct BuddyCache *cacheNow(const struct Buddy *buddy) {
+    if (buddy->setup.cacheCount == 0) {
+        return nullptr;
+    }
+    return &buddy->setup.caches[buddy->setup.core(buddy->setup.context)];
+}
+
+static void cachePush(struct BuddyCache *cache, enum BuddyPool pool, struct Page *record, unsigned order) {
+    struct Page *newest = cache->newest[pool][order];
+    *record = (struct Page){.next = newest, .previous = nullptr, .state = PAGE_CACHED, .order = (uint8_t)order};
+    if (newest != nullptr) {
+        newest->previous = record;
+    } else {
+        cache->oldest[pool][order] = record;
+    }
+    cache->newest[pool][order] = record;
+    cache->pages[pool] += 1u << order;
+}
+
+static void cacheUnlink(struct BuddyCache *cache, enum BuddyPool pool, struct Page *record) {
+    unsigned order = record->order;
+    if (record->previous != nullptr) {
+        record->previous->next = record->next;
+    } else {
+        cache->newest[pool][order] = record->next;
+    }
+    if (record->next != nullptr) {
+        record->next->previous = record->previous;
+    } else {
+        cache->oldest[pool][order] = record->previous;
+    }
+    cache->pages[pool] -= 1u << order;
+}
+
+// As Linux's rmqueue_bulk: max(batch >> order, 2) blocks from the pool's lists, fewer when they run out.
+static void cacheFill(struct Buddy *buddy, struct BuddyCache *cache, enum BuddyPool pool, unsigned order) {
+    unsigned blocks = buddy->setup.cacheBatch >> order;
+    if (blocks < 2) {
+        blocks = 2;
+    }
+    for (unsigned block = 0; block < blocks; block++) {
+        uint64_t physical = 0;
+        if (take(buddy, pool, order, &physical) != 0) {
+            return;
+        }
+        cachePush(cache, pool, &buddy->setup.pages[physical / PAGE_SIZE], order);
+    }
+}
+
+static int cacheTake(struct Buddy *buddy, struct BuddyCache *cache, enum BuddyPool pool, unsigned order,
+                     uint64_t *physical) {
+    if (cache->newest[pool][order] == nullptr) {
+        cacheFill(buddy, cache, pool, order);
+    }
+    struct Page *record = cache->newest[pool][order];
+    if (record == nullptr) {
+        return -ENOMEM;
+    }
+    cacheUnlink(cache, pool, record);
+    record->state = PAGE_USED;
+    *physical = (uint64_t)(record - buddy->setup.pages) * PAGE_SIZE;
+    return 0;
+}
+
+// Gives the cache's oldest blocks in pool back to the buddy, an order at a time in turn as Linux's
+// free_pcppages_bulk, until it holds keep pages or fewer.
+static void cacheDrain(struct Buddy *buddy, struct BuddyCache *cache, enum BuddyPool pool, uint64_t keep) {
+    for (unsigned order = 0; cache->pages[pool] > keep; order = (order + 1) % BUDDY_CACHE_ORDERS) {
+        struct Page *record = cache->oldest[pool][order];
+        if (record != nullptr) {
+            cacheUnlink(cache, pool, record);
+            freeBlock(buddy, (uint64_t)(record - buddy->setup.pages), order);
+        }
+    }
+}
+
+// Every core's caches back to the buddy, so their blocks can merge: whether any held a page. Until phase 3 starts
+// the other cores only one runs; then another core's cache is drained on that core, as Linux's drain_all_pages.
+static bool drainCaches(struct Buddy *buddy) {
+    bool drained = false;
+    for (unsigned core = 0; core < buddy->setup.cacheCount; core++) {
+        for (unsigned pool = 0; pool < BUDDY_POOLS; pool++) {
+            drained |= buddy->setup.caches[core].pages[pool] != 0;
+            cacheDrain(buddy, &buddy->setup.caches[core], pool, 0);
+        }
+    }
+    return drained;
+}
+
+// From pool, through the running core's cache for the orders it holds.
+static int takeFrom(struct Buddy *buddy, enum BuddyPool pool, unsigned order, uint64_t *physical) {
+    struct BuddyCache *cache = cacheNow(buddy);
+    if (cache != nullptr && order < BUDDY_CACHE_ORDERS) {
+        return cacheTake(buddy, cache, pool, order, physical);
+    }
+    return take(buddy, pool, order, physical);
+}
+
+// Above 4 GiB first, unless the flags ask for below.
+static int takeAny(struct Buddy *buddy, unsigned order, unsigned flags, uint64_t *physical) {
+    if ((flags & BUDDY_LOW) == 0 && takeFrom(buddy, BUDDY_POOL_HIGH, order, physical) == 0) {
+        return 0;
+    }
+    return takeFrom(buddy, BUDDY_POOL_LOW, order, physical);
+}
+
 void buddyInit(struct Buddy *buddy, const struct BuddySetup *setup) {
     *buddy = (struct Buddy){.setup = *setup};
 }
@@ -110,12 +234,12 @@ int buddyAllocate(struct Buddy *buddy, unsigned order, unsigned flags, uint64_t 
     if (order > PAGE_MAX_ORDER || (flags & ~(BUDDY_LOW | BUDDY_ZERO)) != 0) {
         return -EINVAL;
     }
-    bool taken = (flags & BUDDY_LOW) == 0 && take(buddy, BUDDY_POOL_HIGH, order, physical) == 0;
-    if (!taken) {
-        int error = take(buddy, BUDDY_POOL_LOW, order, physical);
-        if (error != 0) {
-            return error;
-        }
+    int error = takeAny(buddy, order, flags, physical);
+    if (error != 0 && drainCaches(buddy)) {
+        error = takeAny(buddy, order, flags, physical);
+    }
+    if (error != 0) {
+        return error;
     }
     if (buddy->setup.zeroEverything || (flags & BUDDY_ZERO) != 0) {
         memset(buddy->setup.reach(buddy->setup.context, *physical), 0, PAGE_SIZE << order);
@@ -144,7 +268,7 @@ static bool freeIsGood(const struct Buddy *buddy, uint64_t physical, unsigned or
         *why = BUDDY_NOT_RAM;
     } else if (record->state == PAGE_RESERVED) {
         *why = BUDDY_RESERVED;
-    } else if (record->state == PAGE_FREE) {
+    } else if (record->state == PAGE_FREE || record->state == PAGE_CACHED) {
         *why = BUDDY_ALREADY_FREE;
     } else if (record->state == PAGE_INSIDE) {
         *why = BUDDY_INSIDE_A_BLOCK;
@@ -162,7 +286,18 @@ void buddyFree(struct Buddy *buddy, uint64_t physical, unsigned order) {
         buddy->setup.badFree(buddy->setup.context, physical, order, why);
         return;
     }
-    freeBlock(buddy, physical / PAGE_SIZE, order);
+    uint64_t page = physical / PAGE_SIZE;
+    struct BuddyCache *cache = cacheNow(buddy);
+    if (cache == nullptr || order >= BUDDY_CACHE_ORDERS) {
+        freeBlock(buddy, page, order);
+        return;
+    }
+    enum BuddyPool pool = poolOf(page);
+    cachePush(cache, pool, &buddy->setup.pages[page], order);
+    uint64_t held = cache->pages[pool];
+    if (held >= buddy->setup.cacheHigh) {
+        cacheDrain(buddy, cache, pool, held > buddy->setup.cacheBatch ? held - buddy->setup.cacheBatch : 0);
+    }
 }
 
 const char *buddyBadFreeName(enum BuddyBadFree why) {
@@ -185,10 +320,22 @@ const char *buddyBadFreeName(enum BuddyBadFree why) {
     return "unknown";
 }
 
+static uint64_t cachedIn(const struct Buddy *buddy, enum BuddyPool pool) {
+    uint64_t pages = 0;
+    for (unsigned core = 0; core < buddy->setup.cacheCount; core++) {
+        pages += buddy->setup.caches[core].pages[pool];
+    }
+    return pages;
+}
+
 uint64_t buddyFreePages(const struct Buddy *buddy) {
-    return buddy->freePages[BUDDY_POOL_HIGH] + buddy->freePages[BUDDY_POOL_LOW];
+    return buddyFreeLowPages(buddy) + buddy->freePages[BUDDY_POOL_HIGH] + cachedIn(buddy, BUDDY_POOL_HIGH);
 }
 
 uint64_t buddyFreeLowPages(const struct Buddy *buddy) {
-    return buddy->freePages[BUDDY_POOL_LOW];
+    return buddy->freePages[BUDDY_POOL_LOW] + cachedIn(buddy, BUDDY_POOL_LOW);
+}
+
+uint64_t buddyCachedPages(const struct Buddy *buddy) {
+    return cachedIn(buddy, BUDDY_POOL_HIGH) + cachedIn(buddy, BUDDY_POOL_LOW);
 }

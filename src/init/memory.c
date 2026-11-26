@@ -182,6 +182,14 @@ static void panicOnBadFree(void *context, uint64_t physical, unsigned order, enu
     panic("bad free of the block at %llx, order %u: %s", (unsigned long long)physical, order, buddyBadFreeName(why));
 }
 
+// One page cache per core; one core runs until phase 3 starts the others and gives each its own.
+static struct BuddyCache pageCaches[1];
+
+static unsigned runningCore(void *context) {
+    (void)context;
+    return 0;
+}
+
 // What the early allocator left goes to the buddy; the early allocator then hands out nothing more.
 static void startBuddy(const struct BootInfo *info, struct Buddy *buddy, struct Page *pages) {
     const struct BuddySetup setup = {
@@ -190,6 +198,11 @@ static void startBuddy(const struct BootInfo *info, struct Buddy *buddy, struct 
         .reach = reachPhysical,
         .badFree = panicOnBadFree,
         .zeroEverything = buddyInitOnAlloc(),
+        .caches = pageCaches,
+        .cacheCount = sizeof(pageCaches) / sizeof(pageCaches[0]),
+        .core = runningCore,
+        .cacheBatch = buddyCacheBatch(),
+        .cacheHigh = buddyCacheHigh(),
     };
     buddyInit(buddy, &setup);
     struct PhysicalRange range = {};
@@ -253,9 +266,10 @@ void memoryStartPages(const struct BootInfo *info, struct KernelMemory *memory) 
     uint64_t reclaimed = reclaimLoaderMemory(info, &memory->buddy);
     logInfo("loader memory: %llu KiB reclaimed", (unsigned long long)(reclaimed / BYTES_PER_KIB));
     checkBuddy(&memory->buddy);
-    logInfo("buddy: %llu MiB free, %llu MiB of it below 4 GiB",
+    logInfo("buddy: %llu MiB free, %llu MiB of it below 4 GiB; %llu pages in the cores' caches",
             (unsigned long long)(buddyFreePages(&memory->buddy) * PAGE_SIZE / BYTES_PER_MIB),
-            (unsigned long long)(buddyFreeLowPages(&memory->buddy) * PAGE_SIZE / BYTES_PER_MIB));
+            (unsigned long long)(buddyFreeLowPages(&memory->buddy) * PAGE_SIZE / BYTES_PER_MIB),
+            (unsigned long long)buddyCachedPages(&memory->buddy));
 }
 
 void memoryLogSwitch(const struct KernelMemory *memory) {

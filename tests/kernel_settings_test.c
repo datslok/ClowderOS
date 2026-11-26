@@ -73,6 +73,19 @@ TEST(initOnAllocIsOnUnlessTurnedOff) {
     CHECK(buddyInitOnAlloc());
 }
 
+// Linux's per_cpu_pages numbers by default: a batch of 63 pages, 252 held at most.
+TEST(theCachesNumbersCanBeSet) {
+    CHECK_EQUAL(buddyCacheBatch(), 63u);
+    CHECK_EQUAL(buddyCacheHigh(), 252u);
+    apply(&buddySettings, "pcp_batch=31 pcp_high=124");
+    CHECK_EQUAL(buddyCacheBatch(), 31u);
+    CHECK_EQUAL(buddyCacheHigh(), 124u);
+    apply(&buddySettings, "pcp_batch=0");
+    CHECK_EQUAL(buddyCacheBatch(), 31u);
+    apply(&buddySettings, "pcp_batch=63 pcp_high=252");
+    CHECK_EQUAL(buddyCacheBatch(), 63u);
+}
+
 TEST(theKernelsTablesNameEachSettingOnce) {
     const struct SettingsTable tables[] = {logSettings, fontSettings, buddySettings};
     CHECK_EQUAL(settingsCheckTables(tables, 3), 0);

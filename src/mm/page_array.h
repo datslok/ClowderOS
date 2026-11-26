@@ -26,6 +26,8 @@ enum PageState : uint8_t {
     PAGE_USED,
     // Any other page of the buddy's: inside a free or handed-out block, so a free of it is refused.
     PAGE_INSIDE,
+    // The first page of a free block in a core's cache: free, so a second free is caught, but never merged.
+    PAGE_CACHED,
 };
 
 // What the kernel knows of one page; the slab adds its fields. 64 bytes at most (the user's choice, Nov 26, 2026):
