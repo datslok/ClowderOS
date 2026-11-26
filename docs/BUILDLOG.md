@@ -73,3 +73,13 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 - The panic screen keeps 3 blank rows between the reason and the log (`PANIC_SCREEN_GAP_ROWS`, the user's choice, Nov 26, 2026), so a long log never crowds the picture; it used to climb to one blank row under the reason. Linux's drm_panic keeps none.
 - A screen too short for the gap and one log line keeps fewer blank rows, so a line of the log always shows.
 - Seen to fail: the old code failed the gap's three tests; the gap without its cap on short screens failed `aScreenTooShortForThePictureHasNone`.
+
+### `page-array` (Nov 26, 2026)
+
+- Buddy stage 1: the per-page array, a `struct Page` for each 4 KiB page of RAM at `PAGE_ARRAY_START`, as Linux's vmemmap. Only the array pages holding RAM's records are mapped; holes cost nothing.
+- 2 MiB pages where a run's records fill one, as Linux's huge vmemmap (its 128 MiB sections make each section's records exactly 2 MiB at 64 bytes); else 4 KiB, so a small hole or a short run never takes 2 MiB.
+- The record holds only its state for now (1 byte): QEMU's 249 MiB of RAM take 64 KiB of array. The buddy's fields come in stage 2, under the 64-byte cap a `static_assert` keeps.
+- Built after the switch, on the kernel's own tables, so the records are written at their real address; the early allocator still hands out the pages.
+- The direct map's loop joining touching RAM regions became `directMapNextRun`, shared by both.
+- Worked on the first boot in QEMU.
+- Seen to fail: a shared array page mapped twice, a later run clearing earlier records, clearing from the array's start, a huge page for a partial piece, no fallback when a huge page is refused, no range check, the global bit dropped, the last page not reserved, touching runs not joined; each failed named tests. The boot test failed without the array's line.

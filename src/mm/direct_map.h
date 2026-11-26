@@ -13,6 +13,11 @@
 // and the same page under two memory types is undefined (docs/research/MEMORY.md).
 bool directMapHolds(enum BootMemoryType type);
 
+// The next run of touching RAM regions of a checked memory map from *index on, as [*base, *end): false when none is
+// left. *index moves past the run.
+bool directMapNextRun(const struct BootMemoryRegion *regions, size_t regionCount, size_t *index, uint64_t *base,
+                      uint64_t *end);
+
 // Maps the RAM of a checked memory map (sorted, not overlapping) into the tables at root: writable, global, never
 // executable, in pages up to largestPage. Touching RAM regions are joined first, so a huge page may span them; each
 // region is cut inward to whole pages. 0 and the bytes mapped; -ERANGE for RAM past the direct map's 64 TiB;

@@ -87,7 +87,7 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
   - [x] 3. The kernel W^X, its boot stack with a guard page; device memory (the framebuffer WC) in the vmalloc area (`paging-kernel-image`)
   - [x] 4. Linux's PAT; NX, WP, SMEP, SMAP, UMIP, PGE; switched to, on our own stack, the console moved (`paging-switch`)
 - [ ] Physical memory: the buddy allocator ([plan](docs/research/MEMORY.md))
-  - [ ] 1. The per-page array (64 bytes a page or less), mapped only where RAM is
+  - [x] 1. The per-page array (64 bytes a page or less), mapped only where RAM is (`page-array`)
   - [ ] 2. Orders 0-10, merging inside regions; the first 1 MiB never handed out; below 4 GiB kept for devices
   - [ ] 3. Double and bad frees panic; zeroed by `init_on_alloc`, on by default; loader memory reclaimed
   - [ ] 4. Per-core caches for orders 0-3, as Linux's, an array per core from the start

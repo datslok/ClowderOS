@@ -12,6 +12,7 @@
 #include "mm/io_map.h"
 #include "mm/kernel_image.h"
 #include "mm/layout.h"
+#include "mm/page_array.h"
 
 static constexpr uint64_t BYTES_PER_KIB = 1024;
 static constexpr uint64_t BYTES_PER_MIB = 1024 * 1024;
@@ -160,6 +161,30 @@ void memorySwitch(struct BootInfo *info, struct KernelMemory *memory) {
     if (info->hasFramebuffer) {
         info->framebuffer.address = memory->framebuffer;
     }
+}
+
+// The array's pages from the early allocator, aligned to their size so a 2 MiB one can be a huge page.
+static int allocateArrayPage(void *context, uint64_t size, uint64_t *physical) {
+    return earlyMemoryAllocate(context, size, size, physical);
+}
+
+void memoryStartPages(const struct BootInfo *info, const struct KernelMemory *memory) {
+    struct PageTableMemory tables = earlyPageTableMemory(&earlyTables);
+    const struct PageArrayMemory arrayMemory = {.allocate = allocateArrayPage, .context = &earlyMemory};
+    uint64_t mappedBytes = 0;
+    int error = pageArrayMap(&tables, memory->pageTable, &arrayMemory, PAGE_ARRAY_START, info->memoryRegions,
+                             info->memoryRegionCount, &mappedBytes);
+    if (error != 0) {
+        panic("per-page array not mapped (error %d)", error);
+    }
+    struct Page *pages = (struct Page *)PAGE_ARRAY_START;
+    uint64_t ramPages = pageArrayInit(pages, info->memoryRegions, info->memoryRegionCount);
+    // Read back: the kernel's own first page is RAM, so its record is mapped and reserved.
+    if (pages[info->kernelPhysicalBase / PAGE_SIZE].state != PAGE_RESERVED) {
+        panic("the per-page array has no record of the kernel's first page");
+    }
+    logInfo("page array: %llu KiB for %llu MiB of RAM, %zu B a page", (unsigned long long)(mappedBytes / BYTES_PER_KIB),
+            (unsigned long long)(ramPages * PAGE_SIZE / BYTES_PER_MIB), sizeof(struct Page));
 }
 
 void memoryLogSwitch(const struct KernelMemory *memory) {

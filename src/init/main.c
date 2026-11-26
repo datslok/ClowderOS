@@ -219,6 +219,7 @@ static bool screenStarted;
         consoleMoveScreen(&screen, screenOffset);
     }
     memoryLogSwitch(&kernelMemory);
+    memoryStartPages(&bootInfo, &kernelMemory);
     runPanicTests();
     runScreenTest();
     if (serialStarted && screenStarted && panicSettings.exitsQemu) {
