@@ -16,3 +16,11 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 ---
 
 ## Phase 2: Memory
+
+### `research-memory` (Nov 26, 2026)
+
+- The research first (`docs/research/MEMORY.md`): Linux, FreeBSD, Managarm, Asterinas and Haiku read in their sources for physical pages, paging and the slab; Bonwick's magazines paper for the per-core fast path.
+- Four of the five use a buddy allocator; three put a per-core cache in front. All five build their own page tables; Limine's direct map is read-write-execute and its tables live in reclaimable memory.
+- A surprise: on Zen 3 and 4, `rep movsb` drops to about 4 GB/s when source and destination are close within a page (glibc bug 30994); Xen moved to `rep movsq` in Jan 2026, and so do we.
+- Per-page data of 64 bytes or less, as Linux and Asterinas (the user's choice, Nov 26, 2026): 1.6% of RAM, rather than Managarm's 2 bytes, since shared pages and the file cache need it later.
+- The roadmap's phase 2 split into stages; KASLR and TLB shootdowns added to phase 3, PCID and user-sized slab caches to phase 4.
