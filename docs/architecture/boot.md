@@ -67,9 +67,9 @@ The kernel's settings come to the command line in phase 1, each in one named pla
 
 ## The boot test's switch
 
-With `test-exit` on the command line, `kernelMain` writes the pass code `0x10` to port `0x501`, QEMU's `isa-debug-exit`, which ends QEMU with status `0x21`, once the hand-over passed its checks and kept its screen (QEMU always has one, hidden or not, so a lost screen there is a check refusing a good one); the runner reports `passed` (`docs/architecture/qemu-runner.md`). Without it, nothing is written: on a real PC, port `0x501` may belong to another device. Only `build/boot-test/`'s `limine.conf` has the switch (`docs/architecture/external.md`).
+With `test-exit` on the command line, `kernelMain` writes the pass code `0x10` to port `0x501`, QEMU's `isa-debug-exit`, which ends QEMU with status `0x21`, once the serial port started (`docs/architecture/log.md`) and the hand-over passed its checks and kept its screen (QEMU always has both, hidden or not, so a lost one there is a check refusing a good one); the boot test also needs the kernel's `Whisker: serial port up` in the serial log (`--expect`); the runner reports `passed` (`docs/architecture/qemu-runner.md`). Without it, nothing is written: on a real PC, port `0x501` may belong to another device. Only `build/boot-test/`'s `limine.conf` has the switch (`docs/architecture/external.md`).
 
-Port I/O is `portWriteByte` in `src/arch/io.h`: x86's `outb`, inline.
+Port I/O is `portWriteByte` and `portReadByte` in `src/arch/io.h`: x86's `outb` and `inb`, inline. The unit tests swap in `tests/fake/arch/io.h` (`docs/architecture/tests.md`).
 
 The device answers a two-byte range, `0x501` and `0x502` (its default size), so a write to `0x502` also ends QEMU.
 

@@ -237,3 +237,13 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 - Bounded as `vsnprintf`: always ended, the needed length returned; padding past the buffer counted, not written, so a huge `*` width costs nothing; widths stop growing at `INT32_MAX`.
 - The kernel's object has no undefined symbols (`nm -u`): Clang emitted no `memset` or `memcpy` calls.
 - Seen to fail: the tests against a stub, then 29 planted bugs. Missed at first: a width too long to count, octal's `#` with a precision, a string read one byte past its precision (now a test with an address that crashes if read); fixed by three checks. One plant was the same code (clamping a negative `*` precision to -1), so the clamp went. `-value` for the most negative number is undefined behaviour no test on this machine can see; the code negates as unsigned.
+
+### `log-serial` (Nov 26, 2026)
+
+- Logging stage 2: the 16550 serial port in `src/log/serial.c`, COM1 at 115200 started first in `kernelMain`; Linux's earlyprintk's order and bounded wait, the OSDev wiki's FIFO setting and loopback check.
+- The loopback check sends two opposite patterns (`0xAE`, `0x51`), so a line stuck at one value fails as well as an empty bus (`0xFF`). A transmitter that stays busy for `0xFFFF` polls turns the port off: Linux then writes anyway and pays the wait on every byte.
+- A port is a `struct SerialPort`, not hidden state, so COM2 can come later and each test starts fresh.
+- The unit tests reach the driver through a fake 16550: `tests/fake` comes before `src` on the test build's include path, so its `arch/io.h` replaces the kernel's and the driver compiles unchanged.
+- The boot test now needs the serial port started and `--expect "Whisker: serial port up"` in QEMU's serial log, a new runner option, so the port is checked on QEMU's real 16550 too.
+- Seen to fail: the tests against a stub, then 19 planted bugs in the driver, a kernel not writing its line (the boot test: `serial text missing`) and a runner ignoring `--expect`. Missed at first: skipping "interrupts off", since the fake started with them off; the test now starts with them on, as firmware may leave them.
+- The roadmap's stage 2 line, written through the shell in `logging-research`, held a real carriage return and line break where `\r` and `\n` were meant; rewritten whole (the docs check did not catch it: a line ending in a backtick is valid Markdown).

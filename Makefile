@@ -25,15 +25,16 @@ KERNEL_CFLAGS := -target x86_64-unknown-none-elf -std=c23 $(WARNINGS) -O2 -g \
 KERNEL_LDFLAGS := -m elf_x86_64 -nostdlib -static -z max-page-size=0x1000 --gc-sections \
     --defsym=KERNEL_VIRTUAL_BASE=$(KERNEL_VIRTUAL_BASE) -T src/arch/kernel.ld
 
-TEST_CFLAGS := -std=c23 $(WARNINGS) -O2 -g -Isrc -isystem external/limine-protocol/include \
+# tests/fake first: its arch/io.h stands in for the kernel's, as Windows programs cannot touch I/O ports.
+TEST_CFLAGS := -std=c23 $(WARNINGS) -O2 -g -Itests/fake -Isrc -isystem external/limine-protocol/include \
     -DKERNEL_VIRTUAL_BASE=$(KERNEL_VIRTUAL_BASE) -MMD -MP
 TEST_LDFLAGS := -fuse-ld=lld
 
 KERNEL_SOURCES := $(call findFiles,src,*.c)
 KERNEL_OBJECTS := $(KERNEL_SOURCES:%.c=$(BUILD)/kernel/%.o)
-# The tests build the kernel's lib/ and boot/ too: they need no hardware, so their functions are tested on Windows.
-# Not boot/limine.c: it holds the requests a real Limine answers.
-TEST_SOURCES := $(call findFiles,tests,*.c) $(call findFiles,src/lib,*.c) \
+# The tests build the kernel's lib/, boot/ and log/ too: they need no hardware, or reach it through the fake ports
+# (tests/fake), so their functions are tested on Windows. Not boot/limine.c: it holds the requests a real Limine answers.
+TEST_SOURCES := $(call findFiles,tests,*.c) $(call findFiles,src/lib,*.c) $(call findFiles,src/log,*.c) \
     $(filter-out src/boot/limine.c,$(call findFiles,src/boot,*.c))
 TEST_OBJECTS := $(TEST_SOURCES:%.c=$(BUILD)/tests/%.o)
 
@@ -57,7 +58,7 @@ boot: $(BOOT_FILES)
 
 # Boots the kernel in a hidden QEMU, which passes when the kernel writes its pass code (seconds).
 boot-test: $(BOOT_TEST_FILES)
-	python -I tools/qemu_run.py boot-test --boot $(BOOT_TEST_FOLDER)
+	python -I tools/qemu_run.py boot-test --boot $(BOOT_TEST_FOLDER) --expect "Whisker: serial port up"
 
 tests: $(TESTS)
 

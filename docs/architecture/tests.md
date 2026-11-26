@@ -2,14 +2,16 @@
 
 Covers: `tests/`, `tools/visible_tests.ps1`, `.claude/skills/add-test/SKILL.md`
 
-Our own small C framework, after Ocelot's C++ one, built into `build/tests.exe` by `make tests` with the kernel's `src/lib/` and `src/boot/` but `src/boot/limine.c` (no hardware there, so their functions are tested on Windows; `limine.c` holds the requests only a real Limine answers). The test build sees Limine's header too, for the boot tests' made-up hand-overs. How to write a test: the `add-test` skill. The boot test, which boots the kernel in QEMU, is in `docs/architecture/boot.md`.
+Our own small C framework, after Ocelot's C++ one, built into `build/tests.exe` by `make tests` with the kernel's `src/lib/`, `src/boot/` and `src/log/` but `src/boot/limine.c` (no hardware there, so their functions are tested on Windows; `limine.c` holds the requests only a real Limine answers).
+
+**Fake devices:** Windows programs cannot touch I/O ports, so the test build puts `tests/fake` before `src` on its include path and `tests/fake/arch/io.h` stands in for the kernel's: port reads and writes go to `tests/fake_uart.c`, a 16550 with its registers, divisor latch, loopback, a transmitter busy for a set number of polls, and switches for a missing chip, a broken loopback, a line stuck at one value and a dead transmitter. Unclaimed ports read `0xFF`, as on a PC's bus. The kernel's code is compiled unchanged. The test build sees Limine's header too, for the boot tests' made-up hand-overs. How to write a test: the `add-test` skill. The boot test, which boots the kernel in QEMU, is in `docs/architecture/boot.md`.
 
 | Command | Does |
 |---|---|
 | `build/tests.exe` | Runs every test; prints each failed test with its messages, then `N tests passed` or `F of N tests failed` |
 | `build/tests.exe page slab` | Runs the tests whose names contain `page` or `slab` (case matters) |
 | `build/tests.exe --times` | Then lists the 30 slowest tests of this run, with their share of it |
-| `powershell -File tools/visible_tests.ps1` | The whole suite (`make test`) in a window the user sees, with the progress bar (`-Arguments "--times page"`) |
+| `powershell -File tools/visible_tests.ps1` | The whole suite (`make test`) in a window the user sees, with the progress bar (`-Arguments "--times"`) |
 
 Exit code 1 on any failure, and when no test matches the names given (a typo, not a pass); 2 when the test program itself breaks (out of memory, a check outside a test).
 
