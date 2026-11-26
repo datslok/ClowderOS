@@ -175,9 +175,9 @@ Each ends in something you can run and see.
 | Phase | Builds | Milestone |
 |---|---|---|
 | 0 | Repo, Clang build, C test framework, docs check, hooks, visible runner, QEMU runner, `drive-qemu` | A test kernel boots hidden in QEMU, logs over serial, exits with a code |
-| 1 | Boot with Limine, framebuffer console with our own font, serial log, panic screen | "Hello" on screen in QEMU, then on the real PC from a USB stick |
+| 1 | Boot with Limine, framebuffer console with our own font, serial log, panic screen | "Hello" on screen in QEMU |
 | 2 | Memory map, buddy allocator, paging, slab, kernel heap | Memory stats on screen; stress tests pass |
-| 3 | Interrupts and exceptions, ACPI, x2APIC, IOAPIC, TSC timer, all 16 threads | A clock and a counter per core |
+| 3 | The first real-PC boot from a USB stick; interrupts and exceptions, ACPI, x2APIC, IOAPIC, TSC timer, all 16 threads | A clock and a counter per core, in QEMU and on the real PC |
 | 4 | Threads, scheduler, user mode, system calls, ELF loading | A static Linux "hello world" runs unchanged |
 | 5 | Files: VFS, initramfs, tmpfs, `/dev`, `/proc`, pipes, `fork`, `exec` | A static busybox shell |
 | 6 | PCI, xHCI, USB keyboard and mouse | Typing into the shell on the real PC |

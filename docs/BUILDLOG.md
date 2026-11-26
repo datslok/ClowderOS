@@ -119,3 +119,7 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 - The made-up ELF moved from the ELF's tests to `tests/elf_helpers.h`, shared with the hand-over's.
 - Seen to fail: 9 planted bugs, one in `kernelMain` (the symbols never given to the panic: the boot test found no names); a missing file left unchecked crashed the test program. Missed at first: the reason not cleared at a later copy (now read after a failed one).
 
+
+### `roadmap-stick-later` (Nov 26, 2026)
+
+- The USB stick and the first real-PC boot moved from phase 1's end to phase 3's start (the user's choice). Everything so far (the hand-over, the console, the log, settings, the panic) QEMU imitates faithfully; real hardware first differs in phase 3: the board's ACPI tables, the APIC timers, all 16 threads. Phase 1's milestone is now "Hello" in QEMU.

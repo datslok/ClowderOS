@@ -74,4 +74,4 @@ Each file we take is checked against its *SHA-256 hash*, a 64-digit fingerprint 
 
 ### Looking ahead
 
-Phase 1 makes the kernel speak: its own messages on the serial port, then "Hello" drawn on the screen with a font of our own, in QEMU first and then, when the user asks, on the real PC from a USB stick. The laboratory is ready for it.
+Phase 1 makes the kernel speak: its own messages on the serial port, then "Hello" drawn on the screen with a font of our own, in QEMU. The real PC comes in phase 3, when the kernel first meets hardware QEMU does not imitate. The laboratory is ready for it.
