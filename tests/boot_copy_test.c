@@ -1,4 +1,5 @@
 #include "boot/limine_copy.h"
+#include "elf_helpers.h"
 #include "lib/errno.h"
 #include "test.h"
 
@@ -14,6 +15,8 @@ static struct {
     struct limine_framebuffer_response framebuffers;
     char commandLineText[COMMAND_LINE_SIZE + 1];
     struct limine_executable_cmdline_response commandLine;
+    struct limine_file kernelFile;
+    struct limine_executable_file_response executableFile;
     struct LimineAnswers answers;
 } fake;
 
@@ -58,6 +61,9 @@ static struct LimineAnswers *fakeHandOver(void) {
         fake.commandLineText[index] = line[index];
     }
     fake.commandLine = (struct limine_executable_cmdline_response){.cmdline = fake.commandLineText};
+    elfFakeMake();
+    fake.kernelFile = (struct limine_file){.address = elfFake, .size = ELF_FAKE_SIZE};
+    fake.executableFile = (struct limine_executable_file_response){.executable_file = &fake.kernelFile};
     fake.answers = (struct LimineAnswers){
         .revisionSupported = true,
         .memoryMap = &fake.memoryMap,
@@ -65,6 +71,7 @@ static struct LimineAnswers *fakeHandOver(void) {
         .kernelAddress = &fake.kernelAddress,
         .framebuffers = &fake.framebuffers,
         .commandLine = &fake.commandLine,
+        .executableFile = &fake.executableFile,
     };
     return &fake.answers;
 }
@@ -287,4 +294,36 @@ TEST(anUnknownPixelLayoutIsOther) {
     fake.framebuffer.memory_model = 2;
     REQUIRE_EQUAL(limineCopy(answers, &info), 0);
     CHECK_EQUAL(info.framebuffer.pixels, BOOT_PIXELS_OTHER);
+}
+
+// The kernel's own ELF, as Limine hands it over, names its functions and data (lib/elf.h), copied out of the file.
+TEST(theKernelsSymbolsComeFromItsFile) {
+    struct LimineAnswers *answers = fakeHandOver();
+    answers->executableFile = nullptr;
+    REQUIRE_EQUAL(limineCopy(answers, &info), 0);
+    REQUIRE_EQUAL(limineCopy(fakeHandOver(), &info), 0);
+    CHECK(info.symbolsRefusal == nullptr);
+    CHECK_EQUAL(info.symbols.count, 2u);
+    elfFakeMake();
+    const struct Symbol *main = symbolsFind(&info.symbols, 0xffffffff80001000);
+    REQUIRE(main != nullptr);
+    CHECK_EQUAL(symbolsName(&info.symbols, main), "main");
+}
+
+// No file, or one the kernel cannot read: no names, said why, and the boot goes on.
+TEST(withoutAReadableKernelFileThereAreNoNames) {
+    struct LimineAnswers *answers = fakeHandOver();
+    answers->executableFile = nullptr;
+    REQUIRE_EQUAL(limineCopy(answers, &info), 0);
+    CHECK_EQUAL(info.symbolsRefusal, "Limine gave no kernel file");
+    CHECK_EQUAL(info.symbols.count, 0u);
+    fakeHandOver();
+    fake.executableFile.executable_file = nullptr;
+    REQUIRE_EQUAL(limineCopy(&fake.answers, &info), 0);
+    CHECK_EQUAL(info.symbolsRefusal, "Limine gave no kernel file");
+    fakeHandOver();
+    elfFake[0] = 0;
+    REQUIRE_EQUAL(limineCopy(&fake.answers, &info), 0);
+    CHECK_EQUAL(info.symbolsRefusal, "the kernel file is not an ELF whose symbols the kernel can read");
+    CHECK_EQUAL(info.symbols.count, 0u);
 }

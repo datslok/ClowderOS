@@ -29,8 +29,20 @@ void panicSetup(const struct PanicSetup *setup) {
     settings = *setup;
 }
 
+// Linux's %pB: the return address less 1 is looked up, as a call that is a function's last instruction returns to
+// the next function's first byte; the offset printed is the address's own.
+static void writeFrame(struct Log *log, size_t frame, uintptr_t address, const struct SymbolTable *symbols) {
+    const struct Symbol *symbol = symbols != nullptr && address != 0 ? symbolsFind(symbols, address - 1) : nullptr;
+    if (symbol == nullptr) {
+        logWriteTo(log, LOG_EMERG, " #%zu %p", frame, (void *)address);
+        return;
+    }
+    logWriteTo(log, LOG_EMERG, " #%zu %p %s+%#llx/%#llx", frame, (void *)address, symbolsName(symbols, symbol),
+               (unsigned long long)(address - symbol->address), (unsigned long long)symbol->size);
+}
+
 void panicReport(struct Log *log, const char *text, const uintptr_t *returnAddresses, size_t frameCount,
-                 const struct PanicScreen *screen) {
+                 const struct SymbolTable *symbols, const struct PanicScreen *screen) {
     logPanicMode(log);
     logWriteTo(log, LOG_EMERG, "Kernel panic - not syncing: %s", text);
     uint64_t catFrom = log->buffer.nextSequence;
@@ -44,7 +56,7 @@ void panicReport(struct Log *log, const char *text, const uintptr_t *returnAddre
         logWriteTo(log, LOG_EMERG, "Call trace:");
     }
     for (size_t frame = 0; frame < frameCount; frame++) {
-        logWriteTo(log, LOG_EMERG, " #%zu %p", frame, (void *)returnAddresses[frame]);
+        writeFrame(log, frame, returnAddresses[frame], symbols);
     }
     if (screen != nullptr) {
         panicScreenShow(screen, log, text, catFrom, catTo);
@@ -101,6 +113,6 @@ void panic(const char *format, ...) {
     };
     uintptr_t returnAddresses[PANIC_FRAMES_MAX];
     size_t frameCount = framesWalk(framePointer, &bounds, returnAddresses, PANIC_FRAMES_MAX);
-    panicReport(&kernelLog, message, returnAddresses, frameCount, settings.screen);
+    panicReport(&kernelLog, message, returnAddresses, frameCount, settings.symbols, settings.screen);
     stop();
 }

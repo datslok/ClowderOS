@@ -96,7 +96,7 @@ Researched again Nov 26, 2026, for the phase 1 step, in Linux's `scripts/link-vm
 - **FreeBSD, the loader's table:** the loader hands over the kernel ELF's own symbol and string tables (`MODINFOMD_SSYM`, `MODINFOMD_ESYM`); a module's come from its file's `SHT_SYMTAB`; no second link [read]. The nearest symbol below wins; printed `#0 0x... at name+0x...`, `??` when none [read].
 - **Haiku, the same:** its boot loader reads the kernel ELF's `SHT_SYMTAB` and the string table its `sh_link` names; the kernel copies both into its heap (`insert_preloaded_image`); printed `<addr> = name + 0x<off> (image)`, ` (nearest)` past a symbol's size [read]. Its search is linear [unverified].
 - **Managarm** prints raw addresses only (`PanicSink::finalize`, "Stacktrace:") [read].
-- **On the host:** raw addresses turn into function, file and line from the ELF's DWARF (`addr2line`); MSYS2's GNU `addr2line` and `nm` read our ELF [read].
+- **On the host:** raw addresses turn into function, file and line from the ELF's DWARF (`llvm-symbolizer`, `llvm-addr2line`, `addr2line`); LLVM's are not installed with our MSYS2 Clang, but MSYS2's GNU `addr2line` and `nm` read our ELF [read].
 - **Limine hands over the file:** its Executable File feature gives the whole kernel ELF as loaded (`struct limine_file`: address, size, 4 KiB aligned) [read]. Which memory type holds it is not promised, so the kernel copies what it needs at boot, before it reuses the loader's memory [inf].
 - **Ours, measured:** `build/whisker.elf` is 185 KB; its `.symtab` holds 138 entries (3.3 KB), 64 of them functions, and `.strtab` 1.7 KB of names (Nov 26, 2026).
 

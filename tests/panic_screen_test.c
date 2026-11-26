@@ -165,7 +165,7 @@ static const uintptr_t FRAMES[] = {0xffffffff80001234, 0xffffffff80000100};
 TEST(aPanicShowsItsReportOnThePanicScreen) {
     start(160, 288);
     logWriteTo(&log, LOG_INFO, "before");
-    panicReport(&log, "boom", FRAMES, 2, &PANIC_SCREEN);
+    panicReport(&log, "boom", FRAMES, 2, nullptr, &PANIC_SCREEN);
     CHECK_EQUAL(rowText(6), "        boom        ");
     CHECK_EQUAL(rowText(8), "[    0.000000] Kerne");
     CHECK_EQUAL(rowText(15), "[    0.000000]  #1 f");

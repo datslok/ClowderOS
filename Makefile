@@ -87,7 +87,8 @@ boot-settings-test_RUN := --expect "] Booting kernel: \`abc' invalid for paramet
 # A panic on purpose, two calls deep, so the call stack shows two of the kernel's frames.
 boot-panic-test_COMMAND_LINE := test-exit test-panic
 boot-panic-test_RUN := --want panicked --expect "] Kernel panic - not syncing: test-panic on the command line" \
-    --expect "( o.o )" --expect "] Call trace:" --expect "]  \#0 ffffffff8" --expect "]  \#1 ffffffff8" \
+    --expect "( o.o )" --expect "] Call trace:" --expect "]  \#0 ffffffff8" --expect " runPanicTests+0x" \
+    --expect "]  \#1 ffffffff8" --expect " kernelMain+0x" \
     --expect "] ---[ end Kernel panic - not syncing: test-panic on the command line ]---"
 # The panic screen read back: the title, the reason and the call stack's first line. Without test-exit the kernel
 # halts after the panic, so the runner takes the picture once the end line is on the serial port, which comes after

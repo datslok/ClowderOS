@@ -1,8 +1,8 @@
 # Symbols
 
-Covers: `src/lib/elf.c`, `src/lib/elf.h`, `src/lib/symbols.c`, `src/lib/symbols.h`
+Covers: `src/lib/elf.c`, `src/lib/elf.h`, `src/lib/symbols.c`, `src/lib/symbols.h`, `tests/elf_helpers.c`, `tests/elf_helpers.h`
 
-How the kernel names addresses: from the kernel ELF's own symbol table, read as untrusted input and copied into a table sorted by address, as FreeBSD and Haiku do, not Linux's table linked in over extra passes. Why, with sources: `docs/research/LOGGING.md`. The panic's call stack uses it from the next stage (`ROADMAP.md`).
+How the kernel names addresses: from the kernel ELF's own symbol table, read as untrusted input and copied into a table sorted by address, as FreeBSD and Haiku do, not Linux's table linked in over extra passes. Why, with sources: `docs/research/LOGGING.md`. The hand-over reads the kernel's own (`docs/architecture/boot.md`); the panic names its call stack with it (`docs/architecture/log.md`).
 
 ## Reading the ELF
 
@@ -31,7 +31,16 @@ How the kernel names addresses: from the kernel ELF's own symbol table, read as 
 - **Sorting:** insertion sort, in place and stable, a few million steps for a few thousand symbols once at boot; a faster one only if a measurement asks for it.
 - **Searching:** binary, read only, no lock, nothing allocated: a panic calls it.
 
+## The kernel's own
+
+- **The file:** Limine's Executable File feature hands over the whole kernel ELF it loaded; `limineCopy` reads its symbols into `BootInfo`'s room, so nothing points into the loader's memory, which the kernel reuses later.
+- **At boot** the log says how many: `boot: symbols: 121` on QEMU (Nov 26, 2026); a missing or unreadable file is a warning (`no names in call stacks: ...`), symbols past the room another.
+- **The ELF keeps its symbol table:** nothing strips it; a release build may strip the debug information alone (`strip --strip-debug`), which keeps it.
+
 ## Tests
 
 - `tests/symbols_test.c`: symbols added out of order found from their first byte to their last and not past them; a symbol without a size reaching the next, the last holding only its own address; kinds kept; the room for symbols and for names at its exact edge; an empty table; a guard before the room catching a search that reads before the first symbol.
+- `tests/boot_copy_test.c`: the hand-over's symbols from a made-up kernel file, the reason cleared when a later copy reads one; no file and an unreadable one leaving no names, said why, the boot going on.
+- `tests/panic_test.c`: frames named as Linux's `%pB` (a return address at a function's end named for that function), and an address no symbol holds keeping only its number.
+- **A made-up ELF** (`tests/elf_helpers.h`), shared by the ELF's and the hand-over's tests.
 - `tests/elf_test.c`: a made-up ELF with every kind of symbol the kernel's has, the kept ones found by name and kind; each magic byte, class, byte order, machine and section header size refused; section headers past the file or wrapping; no symbol table; each bad field of the symbol table (entry size, a part entry, past the file, wrapping by its offset or by its size, a link past the last section, a link to a section that is not a string table); a string table past the file, not ending in `'\0'`, or a name starting past it.

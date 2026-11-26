@@ -86,8 +86,8 @@ Tests: `tests/log_test.c`, `tests/log_buffer_test.c`, and `tests/serial_test.c` 
 [    0.000000]                          |         \
 [    0.000000]                          |       *crash*
 [    0.000000] Call trace:
-[    0.000000]  #0 ffffffff800009d3
-[    0.000000]  #1 ffffffff80000933
+[    0.000000]  #0 ffffffff80000d17 runPanicTests+0x47/0x47
+[    0.000000]  #1 ffffffff80000bbc kernelMain+0x39c/0x45e
 [    0.000000] ---[ end Kernel panic - not syncing: test-panic on the command line ]---
 ```
 
@@ -95,9 +95,9 @@ Tests: `tests/log_test.c`, `tests/log_buffer_test.c`, and `tests/serial_test.c` 
 5. Under the boot tests' `test-exit`, QEMU ends with `0x30`; then the core halts for good.
 
 - **The cat** (the user's idea) pushes the kernel off a table, plain ASCII for any serial terminal; the panic screen draws a pixel-art one instead.
-- **The call trace** is the return addresses, nearest first, at most `PANIC_FRAMES_MAX` (32), raw. To name them: `addr2line -f -e build/whisker.elf <address - 1>` (MSYS2's), the `- 1` landing inside the call. Names in the kernel itself come before the first boot on the real PC (`ROADMAP.md`).
+- **The call trace** is the return addresses, nearest first, at most `PANIC_FRAMES_MAX` (32), each named as Linux's `%pB` names it: the address less 1 looked up in the kernel's symbols (`docs/architecture/symbols.md`), as a call that is a function's last instruction returns to the next function's first byte (runPanicTests+0x47/0x47 above: the call to `panic` ends it); then name+0xoffset/0xsize, the offset of the address itself. An address no symbol holds keeps only its number. File and line: `addr2line -f -e build/whisker.elf <address - 1>` (MSYS2's).
 - **The walk** (`src/arch/frames.h`) follows the frame pointers the kernel keeps (`-fno-omit-frame-pointer -mno-omit-leaf-frame-pointer`; Clang keeps them on this target anyway, the flags make it a promise). It reads a frame only when both its words lie between the panic's own frame and `kernelMain`'s, and stops at a misaligned frame, a return address outside the kernel's code (`kernelCodeStart`, `kernelCodeEnd`, the linker script's), a caller's frame not above its callee's, or 32 frames. So a broken stack ends the trace instead of faulting, and the loader's frames, past `kernelMain`'s, are never read: Limine promises nothing about `rbp` at entry.
 - **A panic in the panic** (a console that panics, the log broken) writes `Kernel panic in the panic: <format>` unformatted, in one write straight to the consoles (`logWriteRaw`), as FreeBSD prints a nested panic's message raw; a third just stops. The message is formatted into a static buffer, as Linux's, since the stack may be nearly full.
-- **`panicSetup`** gives it the code's bounds, the stack's top, the panic screen once the screen console runs, and the QEMU switch; `kernelMain` calls it first, then again once the command line is read. A hand-over the kernel cannot run on is a panic.
+- **`panicSetup`** gives it the code's bounds, the stack's top, the kernel's symbols once the hand-over is read, the panic screen once the screen console runs, and the QEMU switch; `kernelMain` calls it first, then again once the command line is read. A hand-over the kernel cannot run on is a panic.
 
 Tests: `tests/panic_test.c` (the report), `tests/panic_screen_test.c` (the report on the panic screen), `tests/frames_test.c` (the walk on made-up stacks), and the boot tests `boot-panic-test` and `boot-nested-panic-test` (`docs/architecture/boot.md`).

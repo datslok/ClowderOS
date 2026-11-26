@@ -69,9 +69,9 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
   - [x] 1. Linux's command line read to the letter: words, quotes, `=`, `--`; its booleans, numbers, sizes (`settings-parse`)
   - [x] 2. Settings tables in `settings/`: typed, ranged, applied once; bad values and unknown words as Linux (`settings-apply`)
   - [x] 3. The first settings: `loglevel=`, `quiet`, `debug`, `console.font=`, the test switches; a long line cut (`settings-first`)
-- [ ] Function names for call stacks, from the kernel ELF's own symbol table, for the real PC ([plan](docs/research/LOGGING.md))
+- [x] Function names for call stacks, from the kernel ELF's own symbol table, for the real PC ([plan](docs/research/LOGGING.md))
   - [x] 1. The ELF's symbol table checked as untrusted input and copied into a sorted table; the search (`symbols-table`)
-  - [ ] 2. Limine's file in the hand-over; names in the panic's call stack, as Linux's `%pB`; a boot test (`symbols-panic`)
+  - [x] 2. Limine's file in the hand-over; names in the panic's call stack, as Linux's `%pB`; a boot test (`symbols-panic`)
 - [ ] A USB stick image; BitLocker's recovery key checked before Secure Boot goes off
 - [ ] The first boot on the real PC from the stick (asked first)
 

@@ -2,6 +2,8 @@
 // reuses later, and the rest of the kernel never sees Limine's types.
 #include "boot/limine_copy.h"
 
+#include "lib/elf.h"
+
 #include "boot/check.h"
 #include "lib/errno.h"
 
@@ -101,6 +103,21 @@ static void copyCommandLine(const struct limine_executable_cmdline_response *com
     info->commandLineCut = line[length] != '\0';
 }
 
+// The kernel's symbols copied out of its file, which lies in the loader's memory; a file missing or unreadable means
+// no names, not a stop.
+static void copySymbols(const struct limine_executable_file_response *response, struct BootInfo *info) {
+    symbolsInit(&info->symbols, info->symbolRoom, BOOT_MAX_SYMBOLS, info->symbolNames, BOOT_SYMBOL_NAMES_SIZE);
+    info->symbolsRefusal = nullptr;
+    if (response == nullptr || response->executable_file == nullptr) {
+        info->symbolsRefusal = "Limine gave no kernel file";
+        return;
+    }
+    const struct limine_file *file = response->executable_file;
+    if (elfReadSymbols(file->address, file->size, &info->symbols) != 0) {
+        info->symbolsRefusal = "the kernel file is not an ELF whose symbols the kernel can read";
+    }
+}
+
 int limineCopy(const struct LimineAnswers *answers, struct BootInfo *info) {
     info->refusal = nullptr;
     info->screenRefusal = nullptr;
@@ -125,6 +142,7 @@ int limineCopy(const struct LimineAnswers *answers, struct BootInfo *info) {
     info->kernelPhysicalBase = answers->kernelAddress->physical_base;
     info->kernelVirtualBase = answers->kernelAddress->virtual_base;
     copyFramebuffer(answers->framebuffers, info);
+    copySymbols(answers->executableFile, info);
     // Checked here, so no caller gets an unchecked hand-over.
     return bootCheck(info);
 }
