@@ -33,6 +33,9 @@ static constexpr struct CpuFeature CPU_SMEP = {.leaf = 7, .reg = CPUID_EBX, .bit
 static constexpr struct CpuFeature CPU_SMAP = {.leaf = 7, .reg = CPUID_EBX, .bit = 20};
 static constexpr struct CpuFeature CPU_UMIP = {.leaf = 7, .reg = CPUID_ECX, .bit = 2};
 static constexpr struct CpuFeature CPU_NO_EXECUTE = {.leaf = 0x80000001, .reg = CPUID_EDX, .bit = 20};
+// The CPU's random numbers (arch/random.h): on Zen 4 and every x86-64 CPU since 2015, not QEMU's default CPU.
+static constexpr struct CpuFeature CPU_RDRAND = {.leaf = 1, .reg = CPUID_ECX, .bit = 30};
+static constexpr struct CpuFeature CPU_RDSEED = {.leaf = 7, .reg = CPUID_EBX, .bit = 18};
 // On Zen 4 and most CPUs since 2010, not QEMU's default CPU.
 static constexpr struct CpuFeature CPU_1G_PAGES = {.leaf = 0x80000001, .reg = CPUID_EDX, .bit = 26};
 

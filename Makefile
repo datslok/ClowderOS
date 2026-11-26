@@ -63,7 +63,8 @@ BOOT_FILES := $(BOOT_FOLDER)/EFI/BOOT/BOOTX64.EFI $(BOOT_FOLDER)/limine.conf $(B
 # folder, build/<name>/: the boot folder with switches added to the kernel's command line, and passes when the kernel
 # ends as wanted and these lines are in its serial log, so the log and the panic are checked on QEMU's own hardware.
 BOOT_TESTS := boot-test boot-panic-test boot-nested-panic-test boot-panic-screen-test boot-screen-test \
-    boot-screen-large-test boot-settings-test boot-cpu-max-test boot-double-free-test boot-double-kfree-test
+    boot-screen-large-test boot-settings-test boot-cpu-max-test boot-double-free-test boot-double-kfree-test \
+    boot-no-random-test
 boot-test_COMMAND_LINE := test-exit
 boot-test_RUN := --expect "[    0.000000] ClowderOS, kernel Whisker $(VERSION) (clang " --expect "] Hello!" \
     --expect "[    0.000000] boot: serial console on COM1 at 115200 baud" --expect "] boot: memory map: " \
@@ -71,7 +72,7 @@ boot-test_RUN := --expect "[    0.000000] ClowderOS, kernel Whisker $(VERSION) (
     --expect "] boot: direct map: " --expect "] boot: kernel image: " --expect "] boot: screen mapped: " \
     --expect "] boot: page tables: " \
     --expect "] boot: page tables: switched; no-execute, write protection, global pages on" \
-    --expect "] boot: page array: " --expect "] boot: loader memory: " --expect "] boot: buddy: " --expect "] boot: slab: "
+    --expect "] boot: page array: " --expect "] boot: loader memory: " --expect "] boot: buddy: " --expect "] random: ChaCha20 generator seeded from " --expect "] boot: slab: "
 # QEMU's fullest CPU, with what its default lacks: 1 GiB pages, SMEP, SMAP, UMIP, so the kernel's paths for them run.
 boot-cpu-max-test_COMMAND_LINE := test-exit
 boot-cpu-max-test_RUN := --cpu max --expect ", pages up to 1 GiB" \
@@ -117,13 +118,17 @@ boot-panic-screen-test_RUN := --screen-when "] ---[ end Kernel panic" \
 # A page given back to the buddy twice: the kernel's buddy panics, naming the block.
 boot-double-free-test_COMMAND_LINE := test-exit test-double-free
 boot-double-free-test_RUN := --want panicked --expect "] Kernel panic - not syncing: bad free of the block at "     --expect ", order 0: "
-# A console that panics while the panic prints on it: the nested panic's one raw line.
+# A kmalloc block freed twice: the slab panics, saying the slot is free.
 boot-double-kfree-test_COMMAND_LINE := test-exit test-double-kfree
 boot-double-kfree-test_RUN := --want panicked --expect "] Kernel panic - not syncing: bad kfree of " \
     --expect ": already free"
-
+# A console that panics while the panic prints on it: the nested panic's one raw line.
 boot-nested-panic-test_COMMAND_LINE := test-exit test-panic-in-panic
 boot-nested-panic-test_RUN := --want panicked --expect "Kernel panic in the panic: a console panicked"
+# QEMU's plain CPU, with neither RDSEED nor RDRAND: the kernel refuses a guessable seed and panics.
+boot-no-random-test_COMMAND_LINE := test-exit
+boot-no-random-test_RUN := --cpu qemu64 --want panicked \
+    --expect "] Kernel panic - not syncing: no random source: the CPU has no working RDSEED or RDRAND"
 bootTestFiles = $(BOOT_FILES:$(BOOT_FOLDER)/%=$(BUILD)/$(1)/%)
 ALL_BOOT_TEST_FILES := $(foreach test,$(BOOT_TESTS),$(call bootTestFiles,$(test)))
 TESTS := $(BUILD)/tests.exe

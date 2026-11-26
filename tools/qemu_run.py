@@ -86,13 +86,18 @@ def outcome_of(status):
     return known.get(value, Outcome("kernel code", value))
 
 
+# QEMU's default CPU with RDRAND and RDSEED, which the kernel needs to seed its random numbers
+# (docs/research/RANDOM.md); --cpu names another.
+DEFAULT_CPU = "qemu64,+rdrand,+rdseed"
+
+
 # QEMU's arguments (its program comes first): hidden and named as Claude's (CLAUDE.md rule 2), the boot folder as a read-only virtio disk (q35's
 # IDE disk refuses a read-only backing), the serial port to a file, QMP on this machine only.
 def qemu_arguments(name, boot, log, qmp_port, firmware, visible=False, screen=SCREEN, cpu=None):
     if NAME.fullmatch(name) is None:
         raise ValueError(f"a run's name is lowercase letters, digits and dashes: {name!r}")
     display = [] if visible else ["-display", "none"]
-    processor = ["-cpu", cpu] if cpu else []
+    processor = ["-cpu", cpu or DEFAULT_CPU]
     return ["-name", f"claude-{name}"] + display + processor + ["-machine", "q35", "-m", MEMORY, "-no-reboot",
             "-drive", f"if=pflash,format=raw,readonly=on,file={firmware.as_posix()}",
             "-drive", f"if=none,id=boot,format=raw,file=fat:{boot.as_posix()},readonly=on",
