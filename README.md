@@ -8,7 +8,7 @@ Inside, the design is its own. At its edges it speaks Linux's language: programs
 - [docs/OS_GUIDE.md](docs/OS_GUIDE.md): how it works, a chapter per phase, for a reader who is not a programmer
 - [docs/research/OS_PLAN.md](docs/research/OS_PLAN.md): how it is designed and why
 
-**Status:** phase 0, foundations, is done: the toolchain, the tests and checks, and a stub kernel that Limine boots in QEMU. Now phase 1: "Hello" on screen.
+**Status:** phase 1, boot and screen, is done: in QEMU, the kernel checks what its boot loader hands it, logs to the serial port and to the screen in its own font, says hello, and when something goes wrong, panics with the call stack's names and a cat. Now phase 2: memory.
 
 ## Requirements
 
@@ -26,7 +26,7 @@ From the repo root, with MSYS2's `ucrt64\bin` and `usr\bin` on `PATH`:
 |---|---|
 | `make` | Builds the kernel, its boot folder `build/boot/` and the Windows test program |
 | `make test` | Runs every test and check, the boot tests included |
-| `make boot-tests` | Boots the kernel in a hidden QEMU, once per boot test (a normal boot, a panic on purpose), seconds each |
+| `make boot-tests` | Boots the kernel in a hidden QEMU, once per boot test (a normal boot, panics on purpose, the screen read back, settings), seconds each |
 | `python -I tools/qemu_run.py <name> --screendump` | Boots `build/boot/` hidden for 10 s; the serial log in `build/<name>.log`, the screen in `build/<name>.png` |
 
 How the build, the tests and the QEMU runner work: [docs/INDEX.md](docs/INDEX.md).

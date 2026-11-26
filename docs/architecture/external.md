@@ -17,13 +17,13 @@ Code from outside lives in `external/`, unmodified: fetched by a script, pinned 
 | `external/limine/` | `BOOTX64.EFI` (Limine for x86-64 UEFI), `LICENSE`, `external/limine/3RDPARTY.md`, from the release's `limine-binary.tar.xz` | BSD-2-Clause; the third-party file holds the notices of code Limine bundles, which must ship with it |
 | `external/limine-protocol/` | `external/limine-protocol/include/limine.h` (the hand-over the kernel reads), `external/limine-protocol/PROTOCOL.md` (its specification), `LICENSE`, from the release's source archive | 0BSD |
 
-Version: Limine 12.11.1, from github.com/Limine-Bootloader/Limine (its home again since Codeberg's copy was archived). The header comes from the same release's source archive, not the protocol repo, so it matches the loader; the protocol repo has no version tags.
+Version: Limine 12.11.1, from github.com/Limine-Bootloader/Limine. The header comes from the same release's source archive, not the protocol repo, so it matches the loader; the protocol repo has no version tags.
 
 **UEFI only:** the dev PC and QEMU's OVMF both boot UEFI, so Limine's BIOS files and its `limine bios-install` tool are left out, and no image tool (`xorriso`) is needed.
 
 ## Pins and signatures
 
-`ARCHIVES` in `tools/fetch_external.py` holds each archive's URL and SHA-256, and each file's path and SHA-256: one place for every pin. `.gitattributes` marks `external/**` as not text, so git never changes a line ending under the pins.
+`ARCHIVES` in `tools/fetch_external.py` holds each archive's URL and SHA-256, and each file's path and SHA-256: one place for every pin. `.gitattributes` keeps LF in every text file on every OS (`* text=auto eol=lf`), marks pictures and disk images binary, and marks `external/**` as not text, so git never changes a line ending under the pins.
 
 Limine signs its release archives with GPG key `05D29860D0A0668AAEFB9D691F3C021BECA23821`. The signature is checked by hand when the version changes, with `gpgv` (it needs no agent): export the key from a keyserver into a file, then `gpgv --keyring <key file> <archive>.sig <archive>`. The pinned hashes then guard every later fetch.
 

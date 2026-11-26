@@ -32,10 +32,11 @@ How the kernel reads the command line Limine hands over: as Linux reads its own,
 `src/settings/settings.h`, in layer 2, below every system that declares settings (`docs/LAYOUT.md`). Each system keeps one table, `kernelMain` names each table once:
 
 ```c
-static const struct Setting logSettings[] = {
-    {.name = "loglevel", .type = SETTING_INTEGER, .variable = &level, .minimum = 0, .maximum = 15},
-    {.name = "quiet", .type = SETTING_PRESET, .variable = &level, .preset = 4},
+static const struct Setting LOG_SETTINGS[] = {
+    {.name = "loglevel", .type = SETTING_INTEGER, .variable = &level, .minimum = INT_MIN, .maximum = INT_MAX},
+    {.name = "quiet", .type = SETTING_PRESET, .variable = &level, .preset = LOG_CONSOLE_LEVEL_QUIET},
 };
+const struct SettingsTable logSettings = SETTINGS_TABLE(LOG_SETTINGS);
 settingsApply(line, tables, tableCount, &report, &unknown);
 ```
 

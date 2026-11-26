@@ -40,7 +40,7 @@ A name is lowercase letters, digits and dashes, since it goes into QEMU's argume
 
 **The serial log** is searched as bytes, since firmware writes escapes that are not UTF-8, and only after a pass: any other outcome stands as it is. So the boot test checks that the kernel's serial port works, not only its exit code.
 
-**At the time limit** the runner asks QEMU over QMP for the screen (`screendump`, PNG, which QEMU has since 7.1), then sends `quit`. **With `--screen-when`** it reads the serial log every `POLL_S` (50 ms) and does the same once the text is there, in PPM, which the check reads without a decoder. QEMU not gone after `QUIT_GRACE_S` (2 s) is killed. An error inside the runner kills it too: QEMU never outlives the call.
+**At the time limit** the runner asks QEMU over QMP for the screen (`screendump`, PNG), then sends `quit`. **With `--screen-when`** it reads the serial log every `POLL_S` (50 ms) and does the same once the text is there, in PPM, which the check reads without a decoder. QEMU not gone after `QUIT_GRACE_S` (2 s) is killed. An error inside the runner kills it too: QEMU never outlives the call.
 
 ## QEMU's arguments
 
@@ -49,6 +49,7 @@ A name is lowercase letters, digits and dashes, since it goes into QEMU's argume
 - OVMF as read-only flash, from QEMU's own share folder (beside its program folder); no settings store, as nothing is saved between boots.
 - The boot folder as a read-only virtio disk (`fat:build/boot`), from `docs/architecture/external.md`. QEMU runs from the repo root and the paths are relative: in `fat:<folder>`, a drive letter's colon would end the path.
 - `-vga none -device VGA,xres=1280,yres=800`: one screen of a named size (`SCREEN`, or `--screen`'s), not QEMU's default (its EDID prefers 1280x800 today), so the screen tests' pictures stay the same: 160x50 cells of 8x16, filling it exactly.
+- `-device isa-debug-exit,iobase=0x501`: the port the kernel writes its exit code to (above).
 - `-serial file:build/<name>.log`, and `-qmp` on `127.0.0.1` at a free port: this machine only.
 - QEMU's software CPU (TCG), not Windows' WHPX: boots take seconds either way and TCG behaves the same on every machine; a measurement decides if that changes.
 
@@ -60,10 +61,10 @@ QEMU's control channel: JSON, one object a line. The runner reads QEMU's greetin
 
 `tools/screen_check.py` turns QEMU's PPM picture back into text, so a boot test checks what the screen shows, not only the serial port:
 
-- **The grid** is found as the console lays it out: as many 8x16 cells as fit, centred (`docs/architecture/console.md`). The background is the first cell's top-left pixel, empty in every glyph of ours.
+- **The grid** is found as the console lays it out: as many of the font's cells as fit, centred (`docs/architecture/console.md`). The background is the first cell's top-left pixel, empty in every glyph of ours.
 - **Each cell** is matched against a font's glyphs (`src/log/fonts/*.font`, read by `tools/font_build.py`): its pixels background or one colour, in a glyph's shape. The picture is read in every font of the kernel's and the one reading the most characters kept, so the check need not know how the kernel picks its font. A cell matching none, or in two colours, reads as unknown.
 - **An expectation** is a text some row holds, or `#rrggbb <text>`, whose every non-blank cell is that colour. Yellow (`#e0b846`) has unequal red and blue, so a screen with the channels swapped fails it.
-- **Cost:** about 8,000 cells of 128 pixels in Python for each font, about a second.
+- **Cost:** grows with the screen's pixels times the fonts read, in Python.
 - **Printed missing** with `ascii()`, so a text in box drawing cannot crash the runner on a console that cannot show it.
 
 ## Tests

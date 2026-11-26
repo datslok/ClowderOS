@@ -1,7 +1,8 @@
 """Boots the kernel in QEMU, hidden, for seconds, and reports how it ended (docs/architecture/qemu-runner.md).
 
-    python -I tools/qemu_run.py <name> [--boot <folder>] [--timeout <seconds>] [--screendump]
-        [--expect <text>] [--want panicked] [--screen-when <text>] [--expect-screen <text>]
+    python -I tools/qemu_run.py <name> [--boot <folder>] [--timeout <seconds>] [--screendump] [--visible]
+        [--screen <width>x<height>] [--expect <text>] [--want panicked] [--screen-when <text>]
+        [--expect-screen <text>]
 Boots build/boot/ (make boot first), or the folder --boot names, as QEMU named claude-<name>, the serial log in
 build/<name>.log; with --screendump, the screen in build/<name>.png at the time limit; with --screen-when, in
 build/<name>.ppm once the serial log holds the text, read back by --expect-screen. Exit code: 0 the kernel passed,
