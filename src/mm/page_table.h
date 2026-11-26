@@ -1,0 +1,37 @@
+// Building and reading x86-64 page tables (arch/paging.h). The tables' own pages come through PageTableMemory, so the
+// same code runs on the early allocator at boot, the buddy later, and a buffer in the Windows tests.
+#pragma once
+
+#include <stdint.h>
+
+struct PageTableMemory {
+    // A zeroed 4 KiB page for a table: 0 and its physical address, or -ENOMEM.
+    int (*allocate)(void *context, uint64_t *physical);
+    // Where the kernel reaches a table's physical page: the direct map, or the tests' buffer.
+    void *(*reach)(void *context, uint64_t physical);
+    void *context;
+};
+
+// A new empty top-level table: 0 and its physical address, or -ENOMEM.
+int pageTableCreate(const struct PageTableMemory *memory, uint64_t *root);
+
+// Maps [virtual, virtual + size) to [physical, physical + size) with the entry bits flags (PAGE_WRITE, PAGE_GLOBAL,
+// PAGE_NO_EXECUTE, ...), each piece in the largest page up to largestPage (PAGE_SIZE, PAGE_SIZE_2M or PAGE_SIZE_1G)
+// that both addresses' alignment and the size left allow. Leaves are marked accessed and dirty, so the CPU never
+// writes them, as Linux's kernel mappings; tables are present and writable, so the leaf alone decides. 0; -EINVAL
+// for addresses or a size not page-aligned, a range not canonical or wrapping, or a bad largestPage; -EEXIST over a
+// page already mapped; -ENOMEM when a table cannot be had. On an error the pages mapped before it stay mapped.
+int pageTableMap(const struct PageTableMemory *memory, uint64_t root, uint64_t virtual, uint64_t physical,
+                 uint64_t size, uint64_t flags, uint64_t largestPage);
+
+// What one virtual address is mapped to: the physical address it reaches, the size of the page holding it, and the
+// leaf entry's bits other than the address.
+struct PageTranslation {
+    uint64_t physical;
+    uint64_t pageSize;
+    uint64_t flags;
+};
+
+// 0 and the translation, or -EFAULT when the address is not mapped or not canonical.
+int pageTableTranslate(const struct PageTableMemory *memory, uint64_t root, uint64_t virtual,
+                       struct PageTranslation *translation);

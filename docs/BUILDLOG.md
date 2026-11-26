@@ -39,3 +39,12 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 - Exact rather than a cursor per region: a cursor would lose the pages a 2 MiB alignment skips; the list keeps them, and a later page fits in the gap (`theGapAnAlignmentLeftIsUsedLater`).
 - The boot logs its free memory above 1 MiB, and the boot test expects the line.
 - Seen to fail: the first MiB kept, a scan stopping at the first taken range (two allocations overlapped: `everyPageCanBeTakenAndThenNoMore` got a page from a full region), no joining upward, the alignment ignored, sizes not whole pages let through, the list refusing one entry early; each failed named tests. A first plant that did not compile ran the old program and looked caught: the build's error is now read before the results.
+
+### `paging-direct-map` (Nov 26, 2026)
+
+- Page tables stage 2: `mm/page_table.c` builds and walks 4-level tables through a two-function `PageTableMemory` (a zeroed page; where to reach it), so the same code runs on the early allocator at boot and on a buffer of fake pages in the tests. Each piece of a mapping takes the largest page both addresses' alignment allows.
+- `mm/direct_map.c` maps RAM only, as Linux, touching regions joined so huge pages span them; `mm/layout.h` holds Asterinas's layout. ACPI's tables wait for their own mapping in phase 3.
+- The boot builds the kernel's top table and the direct map (not switched to yet), reads back the hand-over copy's physical address, and logs it: QEMU's 256 MiB took 36 KiB of tables with 2 MiB pages, as QEMU's default CPU has no 1 GiB pages (`cpuHas1GPages`, CPUID).
+- The fake memory first crashed the test program when a planted bug followed a huge page as a table; it now stops the test with a named failure (`CHECK(isTable)`), the same bug that in the kernel would write into random memory.
+- A check that a range does not cross the hole between the halves no planted bug could fail: such a range is longer than the 52-bit physical limit allows, so it was removed and the reason written beside the remaining checks.
+- Seen to fail: physical alignment ignored, huge pages followed as tables, no huge bit, regions not joined, ACPI memory mapped, region edges rounded outward, the direct map executable; each failed named tests.

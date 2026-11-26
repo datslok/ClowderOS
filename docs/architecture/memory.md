@@ -1,8 +1,8 @@
 # Memory
 
-Covers: `src/lib/memory.c`, `src/lib/memory.h`, `src/mm/early.c`, `src/mm/early.h`
+Covers: `src/lib/memory.c`, `src/lib/memory.h`, `src/mm/`, `src/arch/paging.h`
 
-How the kernel handles memory. So far: the four functions every C compiler expects, and the early allocator. Why each choice: `docs/research/MEMORY.md`.
+How the kernel handles memory. So far: the four functions every C compiler expects, the early allocator, and the kernel's own page tables with the direct map, built but not yet switched to. Why each choice: `docs/research/MEMORY.md`.
 
 ## memset, memcpy, memmove, memcmp
 
@@ -28,3 +28,34 @@ Clang and GCC call these on their own, even with `-ffreestanding -fno-builtin`: 
 - **Exact:** the pages an alignment skips stay free, and a later allocation fits in them. Nothing is ever given back: the buddy allocator takes over what is left.
 - **Errors:** `-EINVAL` for a size of 0 or not whole pages, or a bad alignment; `-ENOMEM` when nothing fits, or when the highest fit needs a new entry and the list is full. On an error nothing is taken.
 - **At boot:** `kernelMain` sets it up after the screen console and logs the free memory above 1 MiB (`boot: early allocator: N MiB above 1 MiB`), which the boot test expects.
+- **Page-table pages:** `earlyPageTableMemory` hands them out one at a time, zeroed through the loader's direct map, for `mm/page_table.c`.
+
+## The layout
+
+`mm/layout.h`, as Asterinas lays out the kernel's half (4-level paging):
+
+| Area | Start | Size |
+|---|---|---|
+| The direct map: physical `p` at `DIRECT_MAP_START + p` | `ffff800000000000` | 64 TiB |
+| vmalloc: scattered pages made contiguous, device memory (later) | `ffffc00000000000` | 32 TiB |
+| The per-page array (later) | `ffffe00000000000` | 1 TiB |
+| The kernel (`KERNEL_VIRTUAL_BASE`, the Makefile) | `ffffffff80000000` | 2 GiB |
+
+## Page tables
+
+`mm/page_table.c` builds and reads x86-64's 4-level tables; the entry bits are in `arch/paging.h` (Intel SDM vol. 3, 4.5). Tests: `tests/page_table_test.c`, on fake physical pages (`tests/page_table_helpers.c`).
+
+- **Where tables come from:** a `struct PageTableMemory`, two functions: a zeroed page and its physical address, and where the kernel reaches a physical page. At boot the early allocator and the loader's direct map; in the tests a buffer that stops the test when asked to reach a page that is not one of its tables (a huge page followed as a table).
+- **Mapping:** `pageTableMap(memory, root, virtual, physical, size, flags, largestPage)` takes, piece by piece, the largest page (1 GiB, 2 MiB, 4 KiB) up to `largestPage` that both addresses' alignment and the size left allow. Leaves get the caller's bits plus present, accessed and dirty (so the CPU never writes them, as Linux's kernel mappings); tables above them are present and writable only, so the leaf alone decides.
+- **Refused:** `-EINVAL` for addresses or sizes not page-aligned, ranges not canonical or wrapping, physical addresses past 52 bits, flags holding address or huge bits, a bad largest page; `-EEXIST` over a mapped page or inside a huge one; `-ENOMEM` from the memory. On an error the pages mapped before it stay mapped.
+- **Reading:** `pageTableTranslate` walks to the leaf: the physical address, the page's size, its bits (a huge page's bit 12 is a flag, PAT, not address).
+
+## The direct map
+
+`mm/direct_map.c` maps RAM only, as Linux: usable memory, the loader's reclaimable memory, the kernel and its modules. Not ACPI's tables, the framebuffer or other device memory: a hole may be device memory, and one page under two memory types is undefined. ACPI's tables get their own mapping with the device memory (phase 3). Tests: `tests/direct_map_test.c`.
+
+- **Joined:** touching RAM regions of different types are joined first, so a 1 GiB page may span them; each run is cut inward to whole pages.
+- **Bits:** writable, global, never executable.
+- **Pages:** up to 1 GiB when the CPU has them (`cpuHas1GPages`, CPUID 0x80000001 EDX bit 26, in `arch/cpu.h`), else 2 MiB. QEMU's default CPU has no 1 GiB pages, so the boot test runs the 2 MiB path; Zen 4 has them.
+- **Limit:** RAM past 64 TiB is refused (`-ERANGE`).
+- **At boot:** `kernelMain` builds the kernel's top table and the direct map into it, reads back the physical address of the hand-over's copy (in the kernel's own RAM), and logs `boot: direct map: N MiB in K KiB of tables, pages up to ...`; the boot test expects the line. QEMU's 256 MiB took 36 KiB of tables. A failure panics. The tables are not switched to yet: the kernel's own image comes first (stage 3).
