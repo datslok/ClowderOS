@@ -55,6 +55,18 @@ static uint8_t orderFor(uint32_t size, unsigned cores) {
     return order;
 }
 
+static size_t sheafBytes(uint32_t capacity) {
+    return sizeof(struct SlabSheaf) + (size_t)capacity * sizeof(struct SlabEntry);
+}
+
+// Linux's calculate_sheaf_capacity by the slot's size, rounded up to fill a class. A slot keeps its slab beside it,
+// 16 bytes to Linux's 8, so a request sets its bit without the four-record search.
+static uint32_t sheafCapacityFor(uint32_t size) {
+    uint32_t capacity = size >= PAGE_SIZE ? 4 : size >= 1024 ? 12 : size >= 256 ? 26 : 60;
+    uint32_t bytes = CLASS_SIZES[classOf(sheafBytes(capacity))];
+    return (uint32_t)((bytes - sizeof(struct SlabSheaf)) / sizeof(struct SlabEntry));
+}
+
 void slabInit(struct Slab *slab, const struct SlabSetup *setup) {
     *slab = (struct Slab){.setup = *setup};
     for (unsigned index = 0; index < SLAB_CLASSES; index++) {
@@ -65,6 +77,7 @@ void slabInit(struct Slab *slab, const struct SlabSetup *setup) {
             .order = order,
             .slots = slotsFor(PAGE_SIZE << order, size),
             .linkOffset = size / 2 & ~(uint32_t)(sizeof(void *) - 1),
+            .sheafCapacity = sheafCapacityFor(size),
         };
     }
 }
@@ -127,6 +140,255 @@ static bool grow(struct Slab *slab, struct SlabCache *cache) {
     return true;
 }
 
+// A free slot off its slab's list, a new slab grown when none has one: false when memory runs out.
+static bool slabTake(struct Slab *slab, struct SlabCache *cache, struct SlabEntry *entry) {
+    if (cache->partial == nullptr && !grow(slab, cache)) {
+        return false;
+    }
+    struct Page *head = cache->partial;
+    unsigned char *slot = head->freeSlot;
+    head->freeSlot = *linkOf(cache, slot);
+    if (head->freeSlot == nullptr) {
+        removePartial(cache, head);
+    }
+    head->slotsUsed++;
+    *entry = (struct SlabEntry){.slot = slot, .head = head};
+    return true;
+}
+
+// A slot back on its slab's list; an empty slab back to the buddy.
+static void slabGive(struct Slab *slab, struct SlabEntry entry) {
+    struct Page *head = entry.head;
+    struct SlabCache *cache = head->cache;
+    if (--head->slotsUsed == 0) {
+        if (head->freeSlot != nullptr) {
+            removePartial(cache, head);
+        }
+        uint64_t physical = 0;
+        slab->setup.physicalOf(slab->setup.context, head->start, &physical);
+        head->owner = PAGE_OWNER_NONE;
+        cache->slabs--;
+        buddyFree(slab->setup.buddy, physical, cache->order);
+        return;
+    }
+    if (head->freeSlot == nullptr) {
+        addPartial(cache, head);
+    }
+    *linkOf(cache, entry.slot) = head->freeSlot;
+    head->freeSlot = entry.slot;
+}
+
+// The word holding a slot's bit, and the bit.
+static uint64_t *bitWordOf(const struct SlabCache *cache, struct SlabEntry entry, uint64_t *bit) {
+    uint32_t index = (uint32_t)((uint64_t)(entry.slot - entry.head->start) / cache->size);
+    *bit = 1ull << (index % BITS_PER_WORD);
+    return &usedBits(cache, entry.head)[index / BITS_PER_WORD];
+}
+
+static void markHandedOut(struct SlabCache *cache, struct SlabEntry entry) {
+    uint64_t bit = 0;
+    uint64_t *word = bitWordOf(cache, entry, &bit);
+    *word |= bit;
+    cache->slotsUsed++;
+}
+
+static void markFree(struct SlabCache *cache, struct SlabEntry entry) {
+    uint64_t bit = 0;
+    uint64_t *word = bitWordOf(cache, entry, &bit);
+    *word &= ~bit;
+    cache->slotsUsed--;
+}
+
+// The first record of the slab holding the page at page, nullptr for none: a slab of order k starts at a multiple of
+// 2^k pages, so at most four records are read, with no mark on the slab's other pages to keep up.
+static struct Page *slabHolding(const struct Buddy *buddy, uint64_t page) {
+    for (unsigned order = 0; order <= SLAB_MAX_ORDER; order++) {
+        uint64_t first = page & ~((1ull << order) - 1);
+        struct Page *head = buddyPage(buddy, first * PAGE_SIZE);
+        if (head != nullptr && head->state == PAGE_USED && head->owner == PAGE_OWNER_SLAB &&
+            first + (1ull << head->order) > page) {
+            return head;
+        }
+    }
+    return nullptr;
+}
+
+// The handed-out slot at address, physical in a slab, or why it is not one.
+static bool slotAt(const struct Slab *slab, const void *address, uint64_t physical, struct SlabEntry *entry,
+                   enum SlabBadFree *why) {
+    struct Page *head = slabHolding(slab->setup.buddy, physical / PAGE_SIZE);
+    if (head == nullptr) {
+        *why = SLAB_NOT_KMALLOC;
+        return false;
+    }
+    const struct SlabCache *cache = head->cache;
+    uint64_t offset = (uint64_t)((const unsigned char *)address - head->start);
+    if (offset % cache->size != 0 || offset / cache->size >= cache->slots) {
+        *why = SLAB_NOT_A_SLOT;
+        return false;
+    }
+    *entry = (struct SlabEntry){.slot = head->start + offset, .head = head};
+    uint64_t bit = 0;
+    const uint64_t *word = bitWordOf(cache, *entry, &bit);
+    if ((*word & bit) == 0) {
+        *why = SLAB_ALREADY_FREE;
+        return false;
+    }
+    return true;
+}
+
+// A new empty magazine: a slot of its class taken from the slabs straight, past every magazine, so it never asks for
+// a magazine itself.
+static struct SlabSheaf *sheafNew(struct Slab *slab, const struct SlabCache *cache) {
+    struct SlabCache *holder = &slab->caches[classOf(sheafBytes(cache->sheafCapacity))];
+    struct SlabEntry entry = {};
+    if (!slabTake(slab, holder, &entry)) {
+        return nullptr;
+    }
+    markHandedOut(holder, entry);
+    struct SlabSheaf *sheaf = (struct SlabSheaf *)entry.slot;
+    *sheaf = (struct SlabSheaf){};
+    return sheaf;
+}
+
+// A magazine's slots back to their slabs.
+static void sheafEmptyOut(struct Slab *slab, struct SlabSheaf *sheaf) {
+    for (uint32_t index = 0; index < sheaf->count; index++) {
+        slabGive(slab, sheaf->entries[index]);
+    }
+    sheaf->count = 0;
+}
+
+// A magazine's slots back to their slabs, and the magazine to its own.
+static void sheafRelease(struct Slab *slab, struct SlabSheaf *sheaf) {
+    if (sheaf == nullptr) {
+        return;
+    }
+    sheafEmptyOut(slab, sheaf);
+    uint64_t physical = 0;
+    struct SlabEntry entry = {};
+    enum SlabBadFree why = SLAB_NOT_KMALLOC;
+    slab->setup.physicalOf(slab->setup.context, sheaf, &physical);
+    slotAt(slab, sheaf, physical, &entry, &why);
+    markFree(entry.head->cache, entry);
+    slabGive(slab, entry);
+}
+
+static void storePut(struct SlabSheaf **list, uint32_t *count, struct SlabSheaf *sheaf) {
+    sheaf->next = *list;
+    *list = sheaf;
+    (*count)++;
+}
+
+static struct SlabSheaf *storeTake(struct SlabSheaf **list, uint32_t *count) {
+    struct SlabSheaf *sheaf = *list;
+    if (sheaf != nullptr) {
+        *list = sheaf->next;
+        (*count)--;
+    }
+    return sheaf;
+}
+
+// An empty magazine, from the store or new; nullptr when memory runs out.
+static struct SlabSheaf *sheafEmpty(struct Slab *slab, struct SlabCache *cache) {
+    struct SlabSheaf *sheaf = storeTake(&cache->emptySheaves, &cache->emptyCount);
+    return sheaf != nullptr ? sheaf : sheafNew(slab, cache);
+}
+
+static void swapSheaves(struct SlabSheaf **first, struct SlabSheaf **second) {
+    struct SlabSheaf *kept = *first;
+    *first = *second;
+    *second = kept;
+}
+
+// The running core's magazines; nullptr without them.
+static struct SlabMagazines *magazinesNow(const struct Slab *slab) {
+    if (slab->setup.magazineCount == 0) {
+        return nullptr;
+    }
+    return &slab->setup.magazines[slab->setup.core(slab->setup.context)];
+}
+
+// A free slot from the core's main magazine, Linux's alloc_from_pcs. An empty main swaps with a spare holding slots,
+// else trades itself for a full one in the store, else fills from the slabs, all it holds, as Linux's refill_sheaf.
+// With no magazine to be had, a slot from the slabs straight. False when memory runs out.
+static bool magazineTake(struct Slab *slab, struct SlabCache *cache, struct SlabMagazines *core, unsigned class,
+                         struct SlabEntry *entry) {
+    struct SlabSheaf **current = &core->main[class];
+    struct SlabSheaf **spare = &core->spare[class];
+    if (*current == nullptr || (*current)->count == 0) {
+        if (*spare != nullptr && (*spare)->count != 0) {
+            swapSheaves(current, spare);
+        } else if (cache->fullSheaves != nullptr) {
+            struct SlabSheaf *full = storeTake(&cache->fullSheaves, &cache->fullCount);
+            if (*current != nullptr) {
+                storePut(&cache->emptySheaves, &cache->emptyCount, *current);
+            }
+            *current = full;
+        } else {
+            if (*current == nullptr) {
+                swapSheaves(current, spare);
+            }
+            if (*current == nullptr && (*current = sheafEmpty(slab, cache)) == nullptr) {
+                return slabTake(slab, cache, entry);
+            }
+            struct SlabSheaf *sheaf = *current;
+            while (sheaf->count < cache->sheafCapacity && slabTake(slab, cache, &sheaf->entries[sheaf->count])) {
+                sheaf->count++;
+            }
+            if (sheaf->count == 0) {
+                return false;
+            }
+        }
+    }
+    *entry = (*current)->entries[--(*current)->count];
+    return true;
+}
+
+// A freed slot onto the core's main magazine, Linux's free_to_pcs. A full main swaps with a spare with room, else
+// becomes the spare, else goes to the store for an empty one; with the store full, the spare's slots go back to their
+// slabs and it swaps in. False when no magazine can be had: the slot goes to its slab.
+static bool magazineGive(struct Slab *slab, struct SlabCache *cache, struct SlabMagazines *core, unsigned class,
+                         struct SlabEntry entry) {
+    struct SlabSheaf **current = &core->main[class];
+    struct SlabSheaf **spare = &core->spare[class];
+    uint32_t capacity = cache->sheafCapacity;
+    if (*current == nullptr || (*current)->count == capacity) {
+        if (*spare != nullptr && (*spare)->count < capacity) {
+            swapSheaves(current, spare);
+        } else if (*current == nullptr) {
+            if ((*current = sheafEmpty(slab, cache)) == nullptr) {
+                return false;
+            }
+        } else if (*spare == nullptr || cache->fullCount < SLAB_STORE_FULL) {
+            struct SlabSheaf *empty = sheafEmpty(slab, cache);
+            if (empty == nullptr) {
+                return false;
+            }
+            if (*spare == nullptr) {
+                *spare = *current;
+            } else {
+                storePut(&cache->fullSheaves, &cache->fullCount, *current);
+            }
+            *current = empty;
+        } else {
+            sheafEmptyOut(slab, *spare);
+            swapSheaves(current, spare);
+        }
+    }
+    (*current)->entries[(*current)->count++] = entry;
+    return true;
+}
+
+// A free slot of cache's, through the core's magazine when there are magazines.
+static bool take(struct Slab *slab, struct SlabCache *cache, struct SlabEntry *entry) {
+    struct SlabMagazines *core = magazinesNow(slab);
+    if (core == nullptr) {
+        return slabTake(slab, cache, entry);
+    }
+    return magazineTake(slab, cache, core, (unsigned)(cache - slab->caches), entry);
+}
+
 // Past the largest class: a block of the buddy's, as Linux's kmalloc_large. Past KMALLOC_MAX_SIZE the order is past
 // 10, which the buddy refuses.
 static void *allocateLarge(struct Slab *slab, size_t size, gfp_t flags) {
@@ -151,66 +413,24 @@ void *slabAllocate(struct Slab *slab, size_t size, gfp_t flags) {
         return allocateLarge(slab, size, flags);
     }
     struct SlabCache *cache = &slab->caches[classOf(size)];
-    if (cache->partial == nullptr && !grow(slab, cache)) {
-        return nullptr;
-    }
-    struct Page *head = cache->partial;
-    unsigned char *slot = head->freeSlot;
-    head->freeSlot = *linkOf(cache, slot);
-    if (head->freeSlot == nullptr) {
-        removePartial(cache, head);
-    }
-    uint32_t index = (uint32_t)((uint64_t)(slot - head->start) / cache->size);
-    usedBits(cache, head)[index / BITS_PER_WORD] |= 1ull << (index % BITS_PER_WORD);
-    head->slotsUsed++;
-    cache->slotsUsed++;
-    if (slab->setup.zeroEverything || (flags & __GFP_ZERO) != 0) {
-        memset(slot, 0, cache->size);
-    }
-    return slot;
-}
-
-// The first record of the slab holding the page at page, nullptr for none: a slab of order k starts at a multiple of
-// 2^k pages, so at most four records are read, with no mark on the slab's other pages to keep up.
-static struct Page *slabHolding(const struct Buddy *buddy, uint64_t page) {
-    for (unsigned order = 0; order <= SLAB_MAX_ORDER; order++) {
-        uint64_t first = page & ~((1ull << order) - 1);
-        struct Page *head = buddyPage(buddy, first * PAGE_SIZE);
-        if (head != nullptr && head->state == PAGE_USED && head->owner == PAGE_OWNER_SLAB &&
-            first + (1ull << head->order) > page) {
-            return head;
+    struct SlabEntry entry = {};
+    if (!take(slab, cache, &entry)) {
+        slabDrain(slab);
+        if (!take(slab, cache, &entry)) {
+            return nullptr;
         }
     }
-    return nullptr;
+    markHandedOut(cache, entry);
+    if (slab->setup.zeroEverything || (flags & __GFP_ZERO) != 0) {
+        memset(entry.slot, 0, cache->size);
+    }
+    return entry.slot;
 }
 
 static void freeLarge(struct Slab *slab, struct Page *record, uint64_t physical) {
     record->owner = PAGE_OWNER_NONE;
     slab->largePages -= 1ull << record->order;
     buddyFree(slab->setup.buddy, physical, record->order);
-}
-
-// The slot back on its slab's list; an empty slab back to the buddy.
-static void freeSlot(struct Slab *slab, struct Page *head, uint64_t headPhysical, uint32_t index) {
-    struct SlabCache *cache = head->cache;
-    unsigned char *slot = head->start + (uint64_t)index * cache->size;
-    usedBits(cache, head)[index / BITS_PER_WORD] &= ~(1ull << (index % BITS_PER_WORD));
-    head->slotsUsed--;
-    cache->slotsUsed--;
-    if (head->slotsUsed == 0) {
-        if (head->freeSlot != nullptr) {
-            removePartial(cache, head);
-        }
-        head->owner = PAGE_OWNER_NONE;
-        cache->slabs--;
-        buddyFree(slab->setup.buddy, headPhysical, cache->order);
-        return;
-    }
-    if (head->freeSlot == nullptr) {
-        addPartial(cache, head);
-    }
-    *linkOf(cache, slot) = head->freeSlot;
-    head->freeSlot = slot;
 }
 
 // Checks a free and gives it back, or says why not.
@@ -220,7 +440,6 @@ static bool freeIsGood(struct Slab *slab, const void *address, enum SlabBadFree 
         *why = SLAB_NOT_KMALLOC;
         return false;
     }
-    uint64_t page = physical / PAGE_SIZE;
     struct Page *record = buddyPage(slab->setup.buddy, physical);
     if (record != nullptr && record->state == PAGE_USED && record->owner == PAGE_OWNER_KMALLOC) {
         if (physical % PAGE_SIZE != 0) {
@@ -230,24 +449,16 @@ static bool freeIsGood(struct Slab *slab, const void *address, enum SlabBadFree 
         freeLarge(slab, record, physical);
         return true;
     }
-    struct Page *head = slabHolding(slab->setup.buddy, page);
-    if (head == nullptr) {
-        *why = SLAB_NOT_KMALLOC;
+    struct SlabEntry entry = {};
+    if (!slotAt(slab, address, physical, &entry, why)) {
         return false;
     }
-    const struct SlabCache *cache = head->cache;
-    uint64_t offset = (uint64_t)((const unsigned char *)address - head->start);
-    uint64_t index = offset / cache->size;
-    if (offset % cache->size != 0 || index >= cache->slots) {
-        *why = SLAB_NOT_A_SLOT;
-        return false;
+    struct SlabCache *cache = entry.head->cache;
+    markFree(cache, entry);
+    struct SlabMagazines *core = magazinesNow(slab);
+    if (core == nullptr || !magazineGive(slab, cache, core, (unsigned)(cache - slab->caches), entry)) {
+        slabGive(slab, entry);
     }
-    if ((usedBits(cache, head)[index / BITS_PER_WORD] & 1ull << (index % BITS_PER_WORD)) == 0) {
-        *why = SLAB_ALREADY_FREE;
-        return false;
-    }
-    uint64_t headPhysical = physical - offset;
-    freeSlot(slab, head, headPhysical, (uint32_t)index);
     return true;
 }
 
@@ -261,6 +472,27 @@ void slabFree(struct Slab *slab, const void *address) {
     }
 }
 
+void slabDrain(struct Slab *slab) {
+    for (unsigned core = 0; core < slab->setup.magazineCount; core++) {
+        struct SlabMagazines *magazines = &slab->setup.magazines[core];
+        for (unsigned class = 0; class < SLAB_CLASSES; class++) {
+            sheafRelease(slab, magazines->main[class]);
+            sheafRelease(slab, magazines->spare[class]);
+            magazines->main[class] = nullptr;
+            magazines->spare[class] = nullptr;
+        }
+    }
+    for (unsigned class = 0; class < SLAB_CLASSES; class++) {
+        struct SlabCache *cache = &slab->caches[class];
+        while (cache->fullSheaves != nullptr) {
+            sheafRelease(slab, storeTake(&cache->fullSheaves, &cache->fullCount));
+        }
+        while (cache->emptySheaves != nullptr) {
+            sheafRelease(slab, storeTake(&cache->emptySheaves, &cache->emptyCount));
+        }
+    }
+}
+
 const char *slabBadFreeName(enum SlabBadFree why) {
     switch (why) {
     case SLAB_NOT_KMALLOC:
@@ -271,6 +503,24 @@ const char *slabBadFreeName(enum SlabBadFree why) {
         return "already free";
     }
     return "unknown";
+}
+
+static uint64_t slotsIn(const struct SlabSheaf *sheaf) {
+    return sheaf != nullptr ? sheaf->count : 0;
+}
+
+uint64_t slabCachedSlots(const struct Slab *slab) {
+    uint64_t slots = 0;
+    for (unsigned class = 0; class < SLAB_CLASSES; class++) {
+        for (unsigned core = 0; core < slab->setup.magazineCount; core++) {
+            const struct SlabMagazines *magazines = &slab->setup.magazines[core];
+            slots += slotsIn(magazines->main[class]) + slotsIn(magazines->spare[class]);
+        }
+        for (const struct SlabSheaf *sheaf = slab->caches[class].fullSheaves; sheaf != nullptr; sheaf = sheaf->next) {
+            slots += sheaf->count;
+        }
+    }
+    return slots;
 }
 
 uint64_t slabPages(const struct Slab *slab) {

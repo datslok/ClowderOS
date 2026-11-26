@@ -17,8 +17,21 @@ The kernel's heap: `kmalloc`, `kzalloc` and `kfree`, with Linux's names and beha
 - **The first page's record** (`struct Page`, now 56 bytes under the 64-byte cap) holds the slab's: its cache, where its bytes are, its first free slot, how many slots are handed out, and which ones when there are at most 64. Its owner says `PAGE_OWNER_SLAB`; a big block's first record `PAGE_OWNER_KMALLOC`. The buddy writes a whole record as it frees or splits a block, so a block it hands out again belongs to nobody.
 - **The free list** runs through the free slots themselves: each keeps the next one's address at Linux's offset, its middle rounded down to 8 bytes, so a small overflow from the slot before does not reach it. A new slab links its slots in address order.
 - **One bit a slot** says it is handed out (the user's choice, Nov 26, 2026): in the record's 64 bits up to 64 slots, else in the slab's last words. Only the 8, 16 and 32 B classes have more, and give up 8, 2 and 1 slots to their bits (under 2%).
-- **Slabs with a free slot** are on their cache's list, linked through their first records; a full slab is off it, and goes back on when a slot comes back. An empty slab goes back to the buddy at once; stage 2 keeps up to 5 a cache.
+- **Slabs with a free slot** are on their cache's list, linked through their first records; a full slab is off it, and goes back on when a slot comes back. An empty slab goes back to the buddy at once; stage 4 keeps up to 5 a cache (`ROADMAP.md`).
 - **Finding a slot's slab:** a slab of order k starts at a multiple of 2^k pages, so `kfree` reads at most four records, the page's own and those at its 2-, 4- and 8-page boundaries, and takes the first slab that reaches the page. No mark on a slab's other pages, so nothing to clear when it goes back.
+
+## Magazines
+
+In front of the slabs, per-core magazines, Bonwick's (2001) and Linux's sheaves (6.18 on): most requests and frees touch only the running core's own stacks, never a slab or anything shared.
+
+- **A core's:** a main and a spare magazine a class (`struct SlabMagazines`, 208 bytes a core), `nullptr` until first used; the setup's `core` callback names the running core, as the buddy's page caches. Touched by its own core only, so no lock; interrupts go off around them once phase 3 brings interrupts, as FreeBSD and Haiku do.
+- **A magazine** (`struct SlabSheaf`) is a stack of free slots, each kept with its slab's first record, 16 bytes a slot to Linux's 8, so a request sets the slot's bit without the four-record search. Its size is Linux's `calculate_sheaf_capacity`, rounded up so a magazine fills a class: 63 slots up to 192 B (a 1024 B magazine), 31 for 256 and 512, 15 for 1 and 2 KiB, 5 for 4 and 8 KiB (96 B). Linux's are 60, 28, 12 and 4.
+- **Magazines are slots** of those classes, taken from the slabs straight, past every magazine, so a magazine never asks for one itself (Linux's `SLAB_ALLOC_NO_RECURSE`). They count in their class's `slotsUsed`.
+- **A request** pops the main. An empty main swaps with a spare holding slots, else trades itself for a full one in the class's store, else fills from the slabs, all it holds (Linux's `refill_sheaf`). With no magazine to be had, the slot comes from the slab straight.
+- **A free** pushes onto the main. A full main swaps with a spare with room, else becomes the spare, else goes to the store for an empty one; with the store at its 10 full ones (Linux's `MAX_FULL_SHEAVES`), the spare's slots go back to their slabs and it swaps in. With no magazine to be had, the slot goes to its slab.
+- **The store** (Bonwick's depot, Linux's barn) is a class's lists of full and empty magazines, shared by every core: slots freed on one core reach another through it. It gets a lock in phase 3. No cap on empty ones, unlike Linux's 10: an empty one comes in only for a full one taken, so the two together stay within 10.
+- **Bits:** a slot in a magazine has its bit clear, so a second free of it is caught on any core, as before.
+- **`slabDrain`** gives every magazine's slots and every store's back to their slabs and frees the magazines, so empty slabs go back to the buddy. No timer drains them, so idle costs nothing: a request that finds no memory drains and tries once more, as the page caches. `slabCachedSlots` counts the slots in magazines.
 
 ## Bad frees caught, always
 
@@ -37,8 +50,8 @@ The kernel's heap: `kmalloc`, `kzalloc` and `kfree`, with Linux's names and beha
 
 ## Cost
 
-A request is a table lookup, a pop and a bit; a free up to four record reads, three checks, a bit and a push. A new slab costs a buddy request and a pass over its slots. Memory grows with what is in use, plus 32 bytes more a page of RAM in the per-page array (3584 KiB for QEMU's 249 MiB). Idle costs nothing. One core until phase 3; stage 2 adds per-core magazines.
+A request is a table lookup, a pop from the core's magazine and a bit; a free up to four record reads, three checks, a bit and a push. A magazine running empty or full costs a swap, a trip to the store, or a refill or flush of up to 63 slots. A new slab costs a buddy request and a pass over its slots. Memory grows with what is in use, plus 32 bytes more a page of RAM in the per-page array (3584 KiB for QEMU's 249 MiB), plus the magazines: 208 bytes a core, and up to 26 magazines a core (about 13 KiB) and 10 full ones a class in the store, with the free slots they hold. Idle costs nothing.
 
 ## At boot
 
-After the buddy, `memoryStartPages` starts `kmalloc` on it, a block of every class and one of 24 KiB written, read back and freed, and every slab back: `boot: slab: 13 classes, 8 B to 8192 B, slabs of up to 8 pages; kmalloc checked`. A double `kfree` panics: `bad kfree of ffff80000fe4e000: already free` (`boot-double-kfree-test`).
+After the buddy, `memoryStartPages` starts `kmalloc` on it, with a core's magazines (one core until phase 3), a block of every class and one of 24 KiB written, read back and freed, the magazines drained, and every slab back: `boot: slab: 13 classes, 8 B to 8192 B, slabs of up to 8 pages, magazines of 5 to 63 slots; kmalloc checked`. A double `kfree` panics: `bad kfree of ffff80000fe4e000: already free` (`boot-double-kfree-test`).

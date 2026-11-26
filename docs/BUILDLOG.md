@@ -125,3 +125,14 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 - `boot-double-kfree-test`: the kernel frees a `kmalloc` block twice, a second block keeping the slab, and panics, `already free`.
 - Seen to fail (30 plants): wrong classes for 65-96 B and the powers, no + 1 in Linux's rule, slabs past 8 pages, no room for the bits, the link at the start, 64 slots' bits at the slab's end, no bit set, no zeroing either way or for big blocks, big blocks an order short, the search stopping at 4 pages, a slab not checked to reach the page, big blocks' owner, count and inside check, a full slab not back on its list, empty slabs kept, the slab count, past the slots, inside a slot, double frees, `nullptr`, zero size, unknown flags, `kzalloc`, a name, a silent bad-kfree handler (the boot test failed).
 - First missed and then fixed: a test writing slots but never freeing them, one checking the only byte the free list leaves zero, one whose memory was never dirty.
+
+### `slab-magazines` (Nov 26, 2026)
+
+- Slab stage 2: per-core magazines as Linux's sheaves, read from today's `mm/slub.c`: a main and a spare a core and class, a shared store a class with at most 10 full ones (`MAX_FULL_SHEAVES`). Refill fills the whole magazine, as `refill_sheaf`; a full store makes the spare flush, as `sheaf_flush_unused`.
+- A magazine keeps each slot's slab with it, 16 bytes a slot: a request sets the slot's bit without searching four records, so every double free stays caught (the user's choice from stage 1), also of slots sitting in magazines. Sizes by Linux's `calculate_sheaf_capacity`, rounded up to a class: 63, 31, 15, 5 (Linux's 60, 28, 12, 4).
+- Linux's cap of 10 empty magazines is left out: one comes into the store only for a full one taken, so it could never be reached (a test for it could not fail).
+- Magazines are slots taken from the slabs straight, so they never ask for magazines. With none to be had, requests and frees go to the slabs.
+- No timer: a request that finds no memory drains every magazine and store and tries once more. The boot check drains before counting the slabs.
+- A bug of our own: `*bitWordOf(..., &bit) |= bit` read `bit` before the call set it (unsequenced in C), so no bit was ever set; split into two statements.
+- Seen to fail: magazine sizes, a refill one short, one magazine for every core, no store, an 11th full magazine, no bit cleared on a free into a magazine, empty magazines left in the store by a drain, no drain on running out, no fallback to the slabs, no zeroing from a magazine.
+- First missed and then fixed: the drain test never left an empty magazine in the store.
