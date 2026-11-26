@@ -193,3 +193,8 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 - `commandLineHas` now reads words by the same rules, so a switch in quotes or with an underscore counts, as Linux's would.
 - Seen to fail: 25 planted bugs. Missed at first: the first `=` against the last (`a=b=c` printed the same either way; the test now checks the name's length). Two checks no test could fail were dead and went: a hex digit after `0x` (Linux refuses the value either way) and a guard on a value of one quote.
 
+### `tests-progress-share` (Nov 26, 2026)
+
+- The user saw the bar at 0% for the whole run, then 100%: the times file kept milliseconds, every test now takes less than one, so all were 0 and the expected total was 0. It keeps microseconds now (the slowest test, 1.3 ms), and with no time expected the bar fills by the tests done.
+- Seen to fail: both tests failed on the old code, 0.000 written and an empty bar.
+

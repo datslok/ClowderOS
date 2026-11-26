@@ -13,7 +13,7 @@ How the kernel reads the command line Limine hands over: as Linux reads its own,
 - **Quotes** protect white space: `param="spaces in here"` is one word, its value without the quotes. A quote is taken off a value's ends and a word's that starts with one, and stays anywhere else (`a"b c"d`). There is no escape; a quote never closed runs to the line's end.
 - **`--`** bare ends the kernel's words: `commandLineNext` returns false and leaves `line` at what follows, init's arguments. `--=1` is an ordinary word.
 - **Names:** `commandLineNameIs` compares exactly, case and all, but a dash and an underscore count as the same: `ignore-loglevel` is `ignore_loglevel`.
-- `commandLineHas(line, word)`: whether a word without a value is on the line; the boot tests' switches (`test-exit`) use it until they become settings.
+- `commandLineHas(line, word)`: whether a word without a value is on the line, whole: `test-exit2`, `no-test-exit` and `test-exit=0` are not `test-exit`; the boot tests' switches (`test-exit`) use it until they become settings.
 
 ## The values
 

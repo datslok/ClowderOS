@@ -32,14 +32,15 @@ TEST(aRepeatedNameKeepsItsLastTime) {
     testTimesFree(&times);
 }
 
+// In microseconds: most tests take less than a millisecond, which milliseconds would keep as 0.
 TEST(writtenTimesReadBack) {
     struct TestTimes times = {};
-    testTimesSet(&times, "fast", 0.001);
+    testTimesSet(&times, "fast", 0.000004);
     testTimesSet(&times, "slow", 2.5);
     struct TestText text = testTimesFormat(&times);
-    CHECK_EQUAL(text.characters, "0.001 fast\n2.500 slow\n");
+    CHECK_EQUAL(text.characters, "0.000004 fast\n2.500000 slow\n");
     struct TestTimes readBack = testTimesParse(text.characters);
-    CHECK_EQUAL(testTimesFind(&readBack, "fast"), 0.001);
+    CHECK_EQUAL(testTimesFind(&readBack, "fast"), 0.000004);
     CHECK_EQUAL(testTimesFind(&readBack, "slow"), 2.5);
     testTimesFree(&readBack);
     testTextFree(&text);
@@ -79,6 +80,14 @@ TEST(atTheStartTheTimeLeftIsAllOfIt) {
     struct TestProgress state = {.total = 2, .expectedTotal = 3.0, .current = "first"};
     struct TestText line = testProgressLine(&state, 4);
     CHECK_EQUAL(line.characters, "[----]   0%  0/2  ~3 s left  first");
+    testTextFree(&line);
+}
+
+// With no time expected (every test faster than the times file keeps), the bar fills by the tests done.
+TEST(withNoTimeExpectedTheBarCountsTests) {
+    struct TestProgress state = {.done = 1, .total = 4, .elapsed = 0.5, .current = "second"};
+    struct TestText line = testProgressLine(&state, 8);
+    CHECK_EQUAL(line.characters, "[##------]  25%  1/4  ~0 s left  second");
     testTextFree(&line);
 }
 

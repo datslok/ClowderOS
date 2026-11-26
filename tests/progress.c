@@ -84,7 +84,7 @@ struct TestTimes testTimesParse(const char *text) {
 struct TestText testTimesFormat(const struct TestTimes *times) {
     struct TestText text = {};
     for (int index = 0; index < times->count; index++) {
-        testTextAppend(&text, "%.3f %s\n", times->entries[index].seconds, times->entries[index].name);
+        testTextAppend(&text, "%.6f %s\n", times->entries[index].seconds, times->entries[index].name);
     }
     return text;
 }
@@ -116,9 +116,12 @@ static void appendBar(struct TestText *text, double share, int barWidth) {
     testTextAppend(text, "]");
 }
 
-// The pace so far scales the expected rest: a run going slower than last time (a busy machine) says so.
+// The pace so far scales the expected rest: a run going slower than last time (a busy machine) says so. With no time
+// expected (every test faster than the times file keeps), the share is of the tests done.
 struct TestText testProgressLine(const struct TestProgress *state, int barWidth) {
-    double share = state->expectedTotal > 0.0 ? state->expectedDone / state->expectedTotal : 0.0;
+    double share = state->expectedTotal > 0.0 ? state->expectedDone / state->expectedTotal
+                   : state->total > 0         ? (double)state->done / state->total
+                                              : 0.0;
     share = share < 0.0 ? 0.0 : (share > 1.0 ? 1.0 : share);
     double rest = fmax(state->expectedTotal - state->expectedDone, 0.0);
     double secondsLeft = state->expectedDone > 0.0 ? rest * state->elapsed / state->expectedDone : rest;
