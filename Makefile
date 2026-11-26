@@ -17,6 +17,9 @@ WARNINGS := -Wall -Wextra -Werror
 # that checks Limine put it there (both builds, so the tests check it too).
 KERNEL_VIRTUAL_BASE := 0xffffffff80000000
 
+# The kernel's version, its one home; the boot banner shows it (src/init/version.c).
+VERSION := 0.1.0
+
 # Frame pointers kept, leaf functions' too, so a panic can walk its call stack (src/arch/frames.h); about 3% more code,
 # by Linux's measure (docs/research/LOGGING.md).
 KERNEL_CFLAGS := -target x86_64-unknown-none-elf -std=c23 $(WARNINGS) -O2 -g \
@@ -61,12 +64,15 @@ BOOT_FILES := $(BOOT_FOLDER)/EFI/BOOT/BOOTX64.EFI $(BOOT_FOLDER)/limine.conf $(B
 BOOT_TESTS := boot-test boot-panic-test boot-nested-panic-test boot-panic-screen-test boot-screen-test \
     boot-screen-large-test boot-settings-test
 boot-test_COMMAND_LINE := test-exit
-boot-test_RUN := --expect "[    0.000000] boot: serial console on COM1 at 115200 baud" --expect "] boot: memory map: " \
+boot-test_RUN := --expect "[    0.000000] ClowderOS, kernel Whisker $(VERSION) (clang " --expect "] Hello!" \
+    --expect "[    0.000000] boot: serial console on COM1 at 115200 baud" --expect "] boot: memory map: " \
     --expect "] boot: screen console: 160x50 cells of 8x16"
 # The screen read back from QEMU's picture: lines at three levels, each in its colour; yellow's red and blue differ,
 # so swapped channels fail too. The kernel waits, so the runner takes the picture and closes QEMU.
 boot-screen-test_COMMAND_LINE := test-screen
 boot-screen-test_RUN := --screen-when "] boot: test-screen: drawn" \
+    --expect-screen "[    0.000000] ClowderOS, kernel Whisker $(VERSION) (clang " \
+    --expect-screen "\#ffffff [    0.000000] Hello!" \
     --expect-screen "[    0.000000] boot: screen console: 160x50 cells of 8x16" \
     --expect-screen "\#d94f4f boot: test-screen: an error, in red" \
     --expect-screen "\#e0b846 boot: test-screen: a warning, in yellow" \
@@ -106,7 +112,7 @@ ALL_BOOT_TEST_FILES := $(foreach test,$(BOOT_TESTS),$(call bootTestFiles,$(test)
 TESTS := $(BUILD)/tests.exe
 COMPILE_COMMANDS := compile_commands.json
 
-.PHONY: all kernel boot boot-tests $(BOOT_TESTS) tests test clean
+.PHONY: all kernel boot boot-tests $(BOOT_TESTS) tests test clean FORCE
 
 all: kernel boot tests $(COMPILE_COMMANDS)
 
@@ -166,6 +172,19 @@ $(BUILD)/generated/%.c: src/%.font tools/font_build.py tools/font_lines.py tools
 
 $(BUILD)/generated/%.c: src/%.picture tools/picture_build.py tools/png.py
 	python -I tools/picture_build.py $< $@
+
+# The banner's values (src/init/version.c): the version and the last commit's date. Checked on every build but
+# rewritten only when they change, so a new commit rebuilds one file, and an unchanged tree nothing.
+COMMIT_DATE := $(or $(shell git log -1 --format=%cd --date=format:"%b %d %Y" 2>/dev/null),no commit date)
+VERSION_VALUES := $(BUILD)/generated/init/version_values.h
+$(VERSION_VALUES): FORCE
+	@mkdir -p $(dir $@)
+	@printf '#define KERNEL_VERSION "%s"\n#define KERNEL_DATE "%s"\n' "$(VERSION)" "$(COMMIT_DATE)" > $@.new
+	@if [ "$$(cat $@.new)" = "$$(cat $@ 2>/dev/null)" ]; then rm $@.new; else mv $@.new $@; fi
+FORCE:
+
+$(BUILD)/kernel/src/init/version.o: KERNEL_CFLAGS += -I$(BUILD)/generated
+$(BUILD)/kernel/src/init/version.o: $(VERSION_VALUES)
 
 $(BUILD)/kernel/%.o: %.c
 	@mkdir -p $(dir $@)

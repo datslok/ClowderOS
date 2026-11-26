@@ -1,6 +1,6 @@
 # Build
 
-Covers: `Makefile`, `src/arch/kernel.ld`, `src/init/main.c` (the kernel's entry), `tools/msys.py`, the toolchain.
+Covers: `Makefile`, `src/arch/kernel.ld`, `src/init/main.c` (the kernel's entry), `src/init/version.c` and `src/init/version.h` (its banner), `tools/msys.py`, the toolchain.
 
 ## The tools
 
@@ -46,10 +46,16 @@ Each compile also writes its exact command with Clang's `-MJ` (`build/**/*.o.jso
 - `-O2 -g`: one build, optimised, with debug information for QEMU's GDB stub. Never `-DNDEBUG` or `-ffast-math`.
 - `-Wall -Wextra -Werror`, both outputs: a warning stops the build.
 
+## The banner
+
+`ClowderOS, kernel Whisker 0.1.0 (clang 23.1.3) Nov 26 2026`, `kernelBanner` in `src/init/version.c`, as Linux's `linux_banner`; `/proc/version`'s text once there is one. The version's one home is the Makefile's `VERSION`; the compiler's is Clang's own `__clang_major__` and the rest. The date is the last commit's (`git log -1`), not the build's, so the same code gives the same kernel file byte for byte, as Linux's `KBUILD_BUILD_TIMESTAMP` allows. Linux's `user@host` is left out: no personal information (CLAUDE.md rule 1).
+
+The Makefile writes the two values to `build/generated/init/version_values.h` on every build, but replaces the file only when they change (compared with the shell's own test: MSYS2 has no `cmp`), so a new commit rebuilds `version.c` alone and an unchanged tree nothing.
+
 ## Linking
 
 `ld.lld -m elf_x86_64 -nostdlib -static -z max-page-size=0x1000 --gc-sections -T src/arch/kernel.ld`. The linker script puts code, read-only data and writable data in three program headers, each starting on a 4 KB page, so each gets its own page protection (execute, read, read-write). `.eh_frame` and notes are discarded.
 
 The test program is linked with `-fuse-ld=lld`, the same linker as the kernel, against MinGW's C library.
 
-The kernel, `src/init/main.c`, starts the serial console (`docs/architecture/log.md`), copies Limine's hand-over and logs it (the memory map's size, the screen, the command line), writes the boot test's pass code when asked, and halts with interrupts off (`docs/architecture/boot.md`). Limine's requests are kept by the linker script, and its header is found with `-isystem external/limine-protocol/include`, by the test program's build too.
+The kernel, `src/init/main.c`, first logs its banner and `Hello!` at the notice level, as Linux's `start_kernel` logs `linux_banner`, without the `boot:` prefix; they wait in the log's ring until a console starts. Then it starts the serial console (`docs/architecture/log.md`), copies Limine's hand-over and logs it (the memory map's size, the screen, the command line), writes the boot test's pass code when asked, and halts with interrupts off (`docs/architecture/boot.md`). Limine's requests are kept by the linker script, and its header is found with `-isystem external/limine-protocol/include`, by the test program's build too.

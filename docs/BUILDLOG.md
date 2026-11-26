@@ -123,3 +123,11 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 ### `roadmap-stick-later` (Nov 26, 2026)
 
 - The USB stick and the first real-PC boot moved from phase 1's end to phase 3's start (the user's choice). Everything so far (the hand-over, the console, the log, settings, the panic) QEMU imitates faithfully; real hardware first differs in phase 3: the board's ACPI tables, the APIC timers, all 16 threads. Phase 1's milestone is now "Hello" in QEMU.
+
+### `hello-banner` (Nov 26, 2026)
+
+- The user, seeing the boot in a window, asked where phase 1's "Hello" was: there was none. Now the first two lines are a banner as Linux's `linux_banner`, `ClowderOS, kernel Whisker 0.1.0 (clang 23.1.3) Nov 26 2026`, and `Hello!`, at the notice level, in white.
+- The date is the last commit's, so the same code gives the same kernel file; Linux's `user@host` left out (rule 1). The version's one home is the Makefile's `VERSION`.
+- The values' header is rewritten only when they change. The first try compared with `cmp`, which MSYS2's shell lacks: the header was rewritten on every build, so every `make` relinked the kernel; the shell's own test now.
+- Later: Steam and glibc refuse a kernel version that looks too old, so `uname` must answer a Linux-like number (phase 14); the banner keeps our own.
+- Seen to fail: both boot tests before the code; a planted bug (`Hello!` at the info level, grey) caught by the screen test's colour.
