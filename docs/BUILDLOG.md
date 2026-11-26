@@ -224,3 +224,9 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 - The copy now names the pixel layout ours (`BOOT_PIXELS_RGB` or `_OTHER`), so no Limine number leaves `boot/`.
 - The boot test now passes only if the screen was kept: with the screen optional, it could not tell a check refusing QEMU's good screen. A too-strict check planted (7 bits a colour) made it time out; restored, it passes.
 - Seen to fail: the tests against a stub, then eighteen planted bugs. Two were missed at first: the wrapped size test's product (height 2^52) was still too big to fit, so the end check caught it (now 2^54, which wraps to 0); and no test had padded rows near the top of memory, so sizing by width passed (one does now).
+
+### `logging-research` (Nov 26, 2026)
+
+- Researched logging and panics in Linux, FreeBSD, Haiku, Managarm and Asterinas (`docs/research/LOGGING.md`); the step split into four stages on the roadmap.
+- The panic draws a cat pushing the kernel off a table (the user's idea): ASCII over serial in this step, pixel art on screen with the console, an animated one later.
+- Call stacks print raw addresses for now (the user's go): LLVM's symbol tools are not installed with MSYS2's Clang. Names in a table linked into the kernel go on phase 1 before the first real-PC boot.

@@ -53,9 +53,15 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
   - [x] 2. The memory map checked: sorted, no wrap, usable entries aligned and apart, some usable memory (`boot-check-memory-map`)
   - [x] 3. The kernel's address and the direct map's offset checked (`boot-check-addresses`)
   - [x] 4. The framebuffer checked, sized by its pitch; a bad one means no screen, not a stop (`boot-check-framebuffer`)
-- [ ] Serial logging with levels; a panic screen with the message and the call stack
-- [ ] A framebuffer console with our own bitmap font
+- [ ] Serial logging with levels; a panic with the message, the call stack and an ASCII cat, over serial ([plan](docs/research/LOGGING.md))
+  - [ ] 1. Our own formatter in `lib/`: Linux's printf subset, no floats, raw `%p`
+  - [ ] 2. The serial port: COM1 at 115200, checked by loopback, bounded waits, `` before `
+`
+  - [ ] 3. Linux's eight levels, the 64 KiB log buffer, the `[time] boot:` prefix; boot stops print their reason
+  - [ ] 4. The panic: message, ASCII cat, frame-pointer call stack, a guard; a boot test that panics on purpose
+- [ ] A framebuffer console with our own bitmap font; the panic screen: a pixel-art cat pushing the kernel off a table
 - [ ] Kernel settings in one named place each, set from the kernel's command line
+- [ ] Function names for call stacks, in a table linked into the kernel, for the real PC
 - [ ] A USB stick image; BitLocker's recovery key checked before Secure Boot goes off
 - [ ] The first boot on the real PC from the stick (asked first)
 
@@ -195,3 +201,4 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
 - [ ] Our own UEFI boot loader, handing over as Limine does
 - [ ] Secure Boot with our own key
 - [ ] USB webcams (UVC)
+- [ ] An animated panic cat: the kernel nudged a few times before it falls, frames timed by the clock
