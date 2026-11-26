@@ -39,6 +39,13 @@ static volatile struct limine_executable_cmdline_request commandLineRequest = {
     .revision = 0,
 };
 
+// The kernel's own file, for its symbol table: names in a panic's call stack.
+[[gnu::used, gnu::section(".limine_requests")]]
+static volatile struct limine_executable_file_request kernelFileRequest = {
+    .id = LIMINE_EXECUTABLE_FILE_REQUEST_ID,
+    .revision = 0,
+};
+
 [[gnu::used, gnu::section(".limine_requests_start")]]
 static volatile uint64_t requestsStart[] = LIMINE_REQUESTS_START_MARKER;
 
@@ -53,6 +60,7 @@ int bootReadHandOver(struct BootInfo *info) {
         .kernelAddress = kernelAddressRequest.response,
         .framebuffers = framebufferRequest.response,
         .commandLine = commandLineRequest.response,
+        .executableFile = kernelFileRequest.response,
     };
     return limineCopy(&answers, info);
 }

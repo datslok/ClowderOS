@@ -5,6 +5,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "lib/symbols.h"
 #include "log/log.h"
 #include "log/panic_screen.h"
 
@@ -19,6 +20,8 @@ struct PanicSetup {
     uintptr_t stackTop;
     // The screen the panic takes over, once the screen console runs; none before.
     const struct PanicScreen *screen;
+    // The kernel's symbols, naming the call stack's addresses, once the hand-over is read; none before.
+    const struct SymbolTable *symbols;
     // The boot tests' switch: a panic ends QEMU with QEMU_EXIT_PANICKED (arch/qemu.h).
     bool exitsQemu;
 };
@@ -27,11 +30,12 @@ struct PanicSetup {
 void panicSetup(const struct PanicSetup *setup);
 
 // What a panic prints on log, every line an emergency: "Kernel panic - not syncing: <message>", the cat, the call
-// stack's return addresses nearest first, "---[ end Kernel panic - not syncing: <message> ]---". Every line prints
-// from here on (logPanicMode). With a screen, the panic screen is drawn before the end line, as Linux's drm_panic,
-// without the ASCII cat: the picture stands for it.
+// stack's return addresses nearest first, each named from symbols when one holds it, as Linux's %pB
+// ("runPanicTests+0x23/0x60"), "---[ end Kernel panic - not syncing: <message> ]---". Every line prints from here
+// on (logPanicMode). With a screen, the panic screen is drawn before the end line, as Linux's drm_panic, without the
+// ASCII cat: the picture stands for it.
 void panicReport(struct Log *log, const char *message, const uintptr_t *returnAddresses, size_t frameCount,
-                 const struct PanicScreen *screen);
+                 const struct SymbolTable *symbols, const struct PanicScreen *screen);
 
 // Interrupts off, the report on the kernel's log with the caller's call stack, then the core halts for good. A panic
 // inside the panic writes its format unformatted straight to the consoles, once, and halts.

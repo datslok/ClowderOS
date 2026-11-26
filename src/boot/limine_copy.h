@@ -14,9 +14,10 @@ struct LimineAnswers {
     const struct limine_executable_address_response *kernelAddress;
     const struct limine_framebuffer_response *framebuffers;
     const struct limine_executable_cmdline_response *commandLine;
+    const struct limine_executable_file_response *executableFile;
 };
 
 // Copies the answers into info, then checks it (boot/check.h): 0, or bootCheck's error, or -EOPNOTSUPP for an
 // unsupported revision, -ENODATA for a missing memory map, direct map or kernel address, -E2BIG for a memory map or
-// command line past its roof. No framebuffer is no error.
+// command line past its roof. No framebuffer is no error, nor a kernel file without readable symbols.
 int limineCopy(const struct LimineAnswers *answers, struct BootInfo *info);

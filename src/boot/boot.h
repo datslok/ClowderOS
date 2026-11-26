@@ -2,12 +2,18 @@
 #pragma once
 
 #include "lib/command_line.h"
+#include "lib/symbols.h"
 
 #include <stddef.h>
 #include <stdint.h>
 
 // The most memory map entries kept: a UEFI PC has 100-200; Asterinas allows 512 (docs/research/BOOT.md).
 static constexpr size_t BOOT_MAX_MEMORY_REGIONS = 512;
+
+// Room for the kernel's own symbols until phase 2's allocator (docs/research/LOGGING.md): 2,048 of them, 48 KiB,
+// and 32 KiB of names; the kernel has about 90.
+static constexpr size_t BOOT_MAX_SYMBOLS = 2048;
+static constexpr size_t BOOT_SYMBOL_NAMES_SIZE = 32 * 1024;
 
 enum BootMemoryType : uint8_t {
     BOOT_MEMORY_USABLE,
@@ -74,10 +80,16 @@ struct BootInfo {
     char commandLine[COMMAND_LINE_SIZE];
     // The loader's line was longer and is cut, as Linux cuts it; the kernel warns, where Linux is silent.
     bool commandLineCut;
+    // The kernel's own functions and data, from its ELF file (lib/elf.h), on the two arrays below; empty when
+    // symbolsRefusal says why.
+    struct SymbolTable symbols;
+    struct Symbol symbolRoom[BOOT_MAX_SYMBOLS];
+    char symbolNames[BOOT_SYMBOL_NAMES_SIZE];
     // Why, in plain words for the log: the hand-over was refused (bootReadHandOver failed), or the loader's screen
     // was dropped (hasFramebuffer false). nullptr otherwise.
     const char *refusal;
     const char *screenRefusal;
+    const char *symbolsRefusal;
 };
 
 // Copies the hand-over into info: 0, or a negative Linux error code when the kernel cannot run on it, with

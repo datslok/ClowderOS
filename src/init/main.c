@@ -125,6 +125,14 @@ static void logHandOver(const struct BootInfo *info) {
         logWarning("no screen: %s", info->screenRefusal);
     }
     logInfo("command line: %s", info->commandLine);
+    if (info->symbolsRefusal != nullptr) {
+        logWarning("no names in call stacks: %s", info->symbolsRefusal);
+    } else {
+        logInfo("symbols: %zu", info->symbols.count);
+    }
+    if (info->symbols.dropped != 0) {
+        logWarning("symbols: %zu past the room, not named", info->symbols.dropped);
+    }
 }
 
 // The font console.font= chose, else by the upright screen's size (8x16, or 16x32 on big screens); the boot's lines so
@@ -206,6 +214,8 @@ static struct LogConsole panickingConsole = {.write = panickingConsoleWrite};
     if (error != 0) {
         panic("hand-over refused: %s (error %d)", bootInfo.refusal, error);
     }
+    setup.symbols = &bootInfo.symbols;
+    panicSetup(&setup);
     logHandOver(&bootInfo);
     int settingsError = applySettings(&bootInfo);
     bool screenStarted = startScreenConsole(&bootInfo);

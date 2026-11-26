@@ -112,3 +112,10 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 - The roadmap's line said a table linked into the kernel; it now says the ELF's own table.
 - Seen to fail: 25 planted bugs. Missed at first, each now tested: a magic byte other than the second (one loop now breaks each), the name room's exact edge, a search before the first symbol (it read memory before the array and found nothing by luck: a guard symbol sits there now), a wrapping table end (the old test's wrap landed on garbage that was refused anyway), a section index one past the last (a real string table sits there now), and a link to a section that is not a string table.
 
+### `symbols-panic` (Nov 26, 2026)
+
+- Symbols stage 2, the last: the hand-over asks Limine for the kernel's own file and copies its symbols into `BootInfo` (2,048 symbols and 32 KiB of names until phase 2's allocator); the panic names each frame as Linux's `%pB`. The step is done.
+- QEMU's trace: `#0 ffffffff80000d17 runPanicTests+0x47/0x47`, `#1 ffffffff80000bbc kernelMain+0x39c/0x45e`; 121 symbols. The first frame is the case the "less 1" is for: the call to `panic` is `runPanicTests`'s last instruction, so its return address is the next function's first byte.
+- The made-up ELF moved from the ELF's tests to `tests/elf_helpers.h`, shared with the hand-over's.
+- Seen to fail: 9 planted bugs, one in `kernelMain` (the symbols never given to the panic: the boot test found no names); a missing file left unchecked crashed the test program. Missed at first: the reason not cleared at a later copy (now read after a failed one).
+

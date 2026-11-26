@@ -1,5 +1,6 @@
 #include <string.h>
 
+#include "lib/symbols.h"
 #include "log/panic.h"
 #include "log_helpers.h"
 #include "test.h"
@@ -14,18 +15,18 @@ static struct LogConsole console;
 
 static const uintptr_t FRAMES[] = {0xffffffff80001234, 0xffffffff80000100};
 
-static const char *report(const uintptr_t *frames, size_t count) {
+static const char *report(const uintptr_t *frames, size_t count, const struct SymbolTable *names) {
     log = (struct Log){.buffer = {.storage = storage, .size = sizeof(storage)},
                        .consoleLevel = LOG_CONSOLE_LEVEL_DEFAULT};
     screen = (struct Collected){0};
     console = (struct LogConsole){.write = collectWrite, .context = &screen};
     logAddConsole(&log, &console);
-    panicReport(&log, "boom", frames, count, nullptr);
+    panicReport(&log, "boom", frames, count, names, nullptr);
     return screen.text;
 }
 
 TEST(aPanicSaysLinuxsWordsFirstAndLast) {
-    const char *text = report(FRAMES, 2);
+    const char *text = report(FRAMES, 2, nullptr);
     CHECK(strncmp(text, "[    0.000000] Kernel panic - not syncing: boom\n", 48) == 0);
     const char *end = "[    0.000000] ---[ end Kernel panic - not syncing: boom ]---\n";
     CHECK_EQUAL(text + strlen(text) - strlen(end), end);
@@ -33,7 +34,7 @@ TEST(aPanicSaysLinuxsWordsFirstAndLast) {
 
 // Raw addresses, nearest first, numbered: build/whisker.elf turns them into names (docs/architecture/log.md).
 TEST(theCallStackListsEachReturnAddress) {
-    const char *text = report(FRAMES, 2);
+    const char *text = report(FRAMES, 2, nullptr);
     const char *lines[] = {"] Call trace:\n", "]  #0 ffffffff80001234\n", "]  #1 ffffffff80000100\n", "] ---[ end"};
     const char *at = text;
     for (size_t line = 0; line < sizeof(lines) / sizeof(lines[0]); line++) {
@@ -43,14 +44,14 @@ TEST(theCallStackListsEachReturnAddress) {
 }
 
 TEST(aStackWithNoFramesSaysSo) {
-    const char *text = report(FRAMES, 0);
+    const char *text = report(FRAMES, 0, nullptr);
     CHECK(strstr(text, "] Call trace: none found\n[    0.000000] ---[ end") != nullptr);
     CHECK(strstr(text, " #0 ") == nullptr);
 }
 
 // The cat pushing the kernel off the table, between the message and the stack.
 TEST(theCatComesBetweenTheMessageAndTheStack) {
-    const char *text = report(FRAMES, 2);
+    const char *text = report(FRAMES, 2, nullptr);
     const char *cat = strstr(text, "( o.o )");
     const char *kernel = strstr(text, "[ kernel ]");
     const char *crash = strstr(text, "*crash*");
@@ -63,7 +64,7 @@ TEST(theCatComesBetweenTheMessageAndTheStack) {
 
 // Every line of it is an emergency, kept in the ring too: the screen console replays it.
 TEST(thePanicIsKeptAsEmergencies) {
-    report(FRAMES, 2);
+    report(FRAMES, 2, nullptr);
     struct LogCursor cursor = logBufferOldest(&log.buffer);
     struct LogRecord record;
     uint64_t dropped = 0;
@@ -81,7 +82,39 @@ TEST(aPanicPrintsAtAnyConsoleLevel) {
     screen = (struct Collected){0};
     console = (struct LogConsole){.write = collectWrite, .context = &screen};
     logAddConsole(&log, &console);
-    panicReport(&log, "boom", FRAMES, 2, nullptr);
+    panicReport(&log, "boom", FRAMES, 2, nullptr, nullptr);
     logWriteTo(&log, LOG_DEBUG, "after");
     CHECK(strstr(screen.text, "] after\n") != nullptr);
+}
+
+static struct Symbol symbolRoom[4];
+static char symbolNames[64];
+static struct SymbolTable symbols;
+
+// Two functions: the first frame inside the one, the second at the other's end, as a call that is a function's last
+// instruction returns to the next one's first byte.
+static const struct SymbolTable *twoFunctions(void) {
+    symbolsInit(&symbols, symbolRoom, 4, symbolNames, sizeof(symbolNames));
+    symbolsAdd(&symbols, 0xffffffff80001200, 0x40, SYMBOL_FUNCTION, "runPanicTests", 13);
+    symbolsAdd(&symbols, 0xffffffff800000f0, 0x10, SYMBOL_FUNCTION, "first", 5);
+    symbolsFinish(&symbols);
+    return &symbols;
+}
+
+// Linux's %pB: the return address less 1 looked up, so the second frame is first's, not whatever starts at its
+// address; then name+0xoffset/0xsize, the offset of the address itself.
+TEST(eachFrameIsNamedAsLinuxNamesIt) {
+    const char *text = report(FRAMES, 2, twoFunctions());
+    CHECK(strstr(text, "]  #0 ffffffff80001234 runPanicTests+0x34/0x40\n") != nullptr);
+    CHECK(strstr(text, "]  #1 ffffffff80000100 first+0x10/0x10\n") != nullptr);
+}
+
+// An address no symbol holds keeps only its number.
+TEST(aFrameNoSymbolHoldsHasNoName) {
+    symbolsInit(&symbols, symbolRoom, 4, symbolNames, sizeof(symbolNames));
+    symbolsAdd(&symbols, 0xffffffff80002000, 0x10, SYMBOL_FUNCTION, "elsewhere", 9);
+    symbolsFinish(&symbols);
+    const char *text = report(FRAMES, 2, &symbols);
+    CHECK(strstr(text, "]  #0 ffffffff80001234\n") != nullptr);
+    CHECK(strstr(text, "]  #1 ffffffff80000100\n") != nullptr);
 }
