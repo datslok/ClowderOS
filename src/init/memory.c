@@ -264,7 +264,8 @@ static void panicOnBadKfree(void *context, const void *address, enum SlabBadFree
 // The sizes the boot's check asks kmalloc for: every class's largest, and one past the largest class.
 static constexpr size_t SLAB_CHECK_SIZES[] = {8, 16, 32, 64, 96, 128, 192, 256, 512, 1024, 2048, 4096, 8192, 3 * 8192};
 
-// Read back: a block of every class and a big one holds what is written to it; freed, every slab goes back.
+// Read back: a block of every class and a big one holds what is written to it; freed and the magazines drained,
+// every slab goes back.
 static void checkKmalloc(struct Slab *slab) {
     for (size_t index = 0; index < sizeof(SLAB_CHECK_SIZES) / sizeof(SLAB_CHECK_SIZES[0]); index++) {
         size_t size = SLAB_CHECK_SIZES[index];
@@ -279,10 +280,14 @@ static void checkKmalloc(struct Slab *slab) {
         }
         kfree((void *)bytes);
     }
+    slabDrain(slab);
     if (slabPages(slab) != 0) {
         panic("the slab kept %llu pages after every block came back", (unsigned long long)slabPages(slab));
     }
 }
+
+// Magazines a core, as the page caches.
+static struct SlabMagazines slabMagazines[1];
 
 // kmalloc on the buddy, sized for one core until phase 3 counts them.
 static void startKmalloc(struct KernelMemory *memory) {
@@ -293,12 +298,17 @@ static void startKmalloc(struct KernelMemory *memory) {
         .badFree = panicOnBadKfree,
         .zeroEverything = buddyInitOnAlloc(),
         .cores = 1,
+        .magazines = slabMagazines,
+        .magazineCount = sizeof(slabMagazines) / sizeof(slabMagazines[0]),
+        .core = runningCore,
     };
     slabInit(&memory->slab, &setup);
     kmallocUse(&memory->slab);
     checkKmalloc(&memory->slab);
-    logInfo("slab: %u classes, %zu B to %zu B, slabs of up to %u pages; kmalloc checked", SLAB_CLASSES,
-            (size_t)memory->slab.caches[0].size, SLAB_LARGEST_CLASS, 1u << SLAB_MAX_ORDER);
+    const struct SlabCache *caches = memory->slab.caches;
+    logInfo("slab: %u classes, %zu B to %zu B, slabs of up to %u pages, magazines of %u to %u slots; kmalloc checked",
+            SLAB_CLASSES, (size_t)caches[0].size, SLAB_LARGEST_CLASS, 1u << SLAB_MAX_ORDER,
+            caches[SLAB_CLASSES - 1].sheafCapacity, caches[0].sheafCapacity);
 }
 
 void memoryStartPages(const struct BootInfo *info, struct KernelMemory *memory) {

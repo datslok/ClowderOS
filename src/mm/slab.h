@@ -2,8 +2,13 @@
 // Bonwick's slab, Linux's SLUB, FreeBSD's UMA and Haiku (docs/research/MEMORY.md). Linux's classes: powers of two from
 // 8 B to 8 KiB, and 96 and 192; anything bigger is a block of the buddy's, up to its 4 MiB. A free slot holds the
 // address of the next free one, near its middle as Linux's; one bit a slot says whether it is handed out, so every
-// bad or double free is caught (the user's choice, Nov 26, 2026). A request is a pop and a bit, a free a few checks,
-// a push and a bit; idle costs nothing. One core until phase 3, which adds per-core magazines.
+// bad or double free is caught (the user's choice, Nov 26, 2026).
+//
+// In front, per-core magazines, Bonwick's and Linux's sheaves: a core keeps a main and a spare stack of free slots a
+// class, so most requests and frees touch only its own stacks. Behind them each class keeps a store of at most 10 full
+// stacks and the empty ones, Bonwick's depot and Linux's barn, through which slots move between cores. A request is a
+// pop and a bit, a free a few checks, a bit and a push; idle costs nothing, as nothing drains on a timer: running out
+// drains every magazine and tries once more.
 #pragma once
 
 #include "mm/buddy.h"
@@ -37,6 +42,31 @@ enum SlabBadFree {
     SLAB_ALREADY_FREE,
 };
 
+// Linux's MAX_FULL_SHEAVES: the full stacks a class's store keeps. Linux's MAX_EMPTY_SHEAVES, also 10, is left out:
+// an empty one comes to the store only for a full one taken, so the two together stay within 10.
+static constexpr unsigned SLAB_STORE_FULL = 10;
+
+// A free slot in a magazine, with its slab's first record, so a request sets its bit without looking the slab up.
+struct SlabEntry {
+    unsigned char *slot;
+    struct Page *head;
+};
+
+// A magazine: a stack of free slots of one class, Linux's slab_sheaf, itself a slot of a class.
+struct SlabSheaf {
+    struct SlabSheaf *next;
+    uint32_t count;
+    struct SlabEntry entries[];
+};
+
+// One core's magazines, Linux's slub_percpu_sheaves: a main and a spare a class, nullptr until first used, the spare
+// empty, full or nullptr. Touched by its own core only, so no lock; with interrupts off once phase 3 brings them, as
+// FreeBSD's and Haiku's; 208 bytes.
+struct SlabMagazines {
+    struct SlabSheaf *main[SLAB_CLASSES];
+    struct SlabSheaf *spare[SLAB_CLASSES];
+};
+
 // One class's slabs.
 struct SlabCache {
     uint32_t size;
@@ -48,7 +78,15 @@ struct SlabCache {
     // The slabs with a free slot, linked through their first records.
     struct Page *partial;
     uint64_t slabs;
+    // Slots handed out by slabAllocate (the magazines' own included), their bit set; in magazines, theirs clear.
     uint64_t slotsUsed;
+    // A magazine's slots: Linux's calculate_sheaf_capacity, rounded up so a magazine fills a class.
+    uint32_t sheafCapacity;
+    // The class's store, linked through the magazines' next: shared by every core, under a lock from phase 3.
+    struct SlabSheaf *fullSheaves;
+    struct SlabSheaf *emptySheaves;
+    uint32_t fullCount;
+    uint32_t emptyCount;
 };
 
 struct SlabSetup {
@@ -64,6 +102,11 @@ struct SlabSetup {
     bool zeroEverything;
     // The cores, for Linux's slab sizes: room for 4 × (fls(cores) + 1) slots, or a slab of 8 pages (calculate_order).
     unsigned cores;
+    // Magazines a core, zeroed, and the core running now, an index into them. Without them every request and free
+    // goes to the slabs.
+    struct SlabMagazines *magazines;
+    unsigned magazineCount;
+    unsigned (*core)(void *context);
 };
 
 struct Slab {
@@ -77,20 +120,27 @@ struct Slab {
 // and wastes at most a sixteenth.
 void slabInit(struct Slab *slab, const struct SlabSetup *setup);
 
-// size bytes, aligned to the class's size when a power of two (to 32 for 96, 64 for 192); a block of the buddy's,
-// page-aligned, past 8 KiB. ZERO_SIZE_PTR for 0; nullptr past KMALLOC_MAX_SIZE, for an unknown flag or when memory
-// runs out. Zeroed with __GFP_ZERO or zeroEverything.
+// size bytes, from the running core's magazine, aligned to the class's size when a power of two (to 32 for 96, 64 for
+// 192); a block of the buddy's, page-aligned, past 8 KiB. ZERO_SIZE_PTR for 0; nullptr past KMALLOC_MAX_SIZE, for an
+// unknown flag or when memory runs out. Zeroed with __GFP_ZERO or zeroEverything.
 void *slabAllocate(struct Slab *slab, size_t size, gfp_t flags);
 
 // Gives back what slabAllocate handed out; nullptr and ZERO_SIZE_PTR are ignored, as Linux's. Anything else goes to
-// setup's badFree and frees nothing. A slab whose last slot comes back goes back to the buddy.
+// setup's badFree and frees nothing. A slot goes to the running core's magazine; one coming back to its slab, the
+// slab's last, sends the slab back to the buddy.
 void slabFree(struct Slab *slab, const void *address);
 
 // What a bad free was, for a panic's message.
 const char *slabBadFreeName(enum SlabBadFree why);
 
+// Every core's magazines and every store back to the slabs, and the magazines freed, so empty slabs go back to the
+// buddy. Until phase 3 starts the other cores only one runs; then each core drains its own.
+void slabDrain(struct Slab *slab);
+
 // The pages held in slabs and kmalloc blocks.
 uint64_t slabPages(const struct Slab *slab);
+// The free slots in magazines, every core's and the stores': for statistics, as it reads them all.
+uint64_t slabCachedSlots(const struct Slab *slab);
 
 // The kernel's heap, Linux's names, on the slab kmallocUse names: nullptr from kmalloc before it is named.
 void kmallocUse(struct Slab *slab);

@@ -93,8 +93,10 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
   - [x] 4. Per-core caches for orders 0-3, as Linux's, an array per core from the start (`buddy-cache`)
 - [ ] The slab and the kernel heap ([plan](docs/research/MEMORY.md))
   - [x] 1. Linux's classes (8 B-8 KiB, 96, 192), bigger to the buddy; `kmalloc`, `kfree`; every double free caught (`slab-classes`)
-  - [ ] 2. Per-core magazines; free pointers XORed, slabs shuffled; empty slabs back past 5 a cache
-  - [ ] 3. The vmalloc area: allocating and freeing its addresses, in place of the boot's bump cursor
+  - [x] 2. Per-core magazines as Linux's sheaves: a main and a spare a core and class; a shared store, 10 full at most (`slab-magazines`)
+  - [ ] 3. Hardening: a free slot's link XORed with a secret and its address; each new slab's slots shuffled; RDRAND
+  - [ ] 4. Empty slabs back past 5 a cache; the buddy, out of pages, has the slab drain its magazines first
+  - [ ] 5. The vmalloc area: allocating and freeing its addresses, in place of the boot's bump cursor
 - [ ] Stress tests on Windows (allocator logic) and in QEMU (real pages); memory stats on screen
 
 **Milestone:** memory stats on screen; stress tests pass.

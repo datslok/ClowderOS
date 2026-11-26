@@ -433,3 +433,202 @@ TEST(slabBadFreesHaveNames) {
     CHECK_EQUAL(slabBadFreeName(SLAB_NOT_KMALLOC), "not kmalloc's");
     CHECK_EQUAL(slabBadFreeName((enum SlabBadFree)99), "unknown");
 }
+
+// Magazines for four cores, the running one in runningCore.
+static struct SlabMagazines magazines[4];
+static unsigned runningCore;
+
+static unsigned coreNow(void *) {
+    return runningCore;
+}
+
+static void startWithMagazines(void) {
+    start();
+    memset(magazines, 0, sizeof(magazines));
+    runningCore = 0;
+    slab.setup.magazines = magazines;
+    slab.setup.magazineCount = COUNT(magazines);
+    slab.setup.core = coreNow;
+}
+
+// Linux's calculate_sheaf_capacity: 60 slots below 256 B, 26 below 1 KiB, 12 below a page, else 4; rounded up so a
+// magazine fills a class. Ours keep each slot's slab too, 16 bytes a slot, so the classes are 1024, 512, 256 and 96.
+TEST(magazineSizesFollowLinuxsRule) {
+    start();
+    for (unsigned index = 0; index < SLAB_CLASSES; index++) {
+        uint32_t size = slab.caches[index].size;
+        uint32_t expected = size < 256 ? 63 : size < 1024 ? 31 : size < 4096 ? 15 : 5;
+        CHECK_EQUAL(slab.caches[index].sheafCapacity, expected);
+        uint64_t bytes = sizeof(struct SlabSheaf) + (uint64_t)expected * sizeof(struct SlabEntry);
+        CHECK(bytes == 1024 || bytes == 512 || bytes == 256 || bytes == 96);
+    }
+}
+
+// The first request fills a magazine from the slab, whose own slots come from the 1024 B class.
+TEST(aRequestFillsTheCoresMagazine) {
+    startWithMagazines();
+    allocate(64);
+    CHECK_EQUAL(slabCachedSlots(&slab), 62u);
+    CHECK_EQUAL(cacheOf(64)->slotsUsed, 1u);
+    CHECK_EQUAL(cacheOf(1024)->slotsUsed, 1u);
+    CHECK_EQUAL(magazines[0].main[3]->count, 62u);
+}
+
+// Freed slots come back newest first, from the core's own magazine: no other core sees them.
+TEST(eachCoreHasItsOwnMagazine) {
+    startWithMagazines();
+    void *first = allocate(64);
+    void *second = allocate(64);
+    slabFree(&slab, first);
+    slabFree(&slab, second);
+    runningCore = 1;
+    void *elsewhere = allocate(64);
+    CHECK(elsewhere != first && elsewhere != second);
+    runningCore = 0;
+    CHECK_EQUAL(allocate(64), second);
+    CHECK_EQUAL(allocate(64), first);
+    CHECK_EQUAL(badFrees, 0u);
+}
+
+// Frees on one core of what another took: main and spare fill, then full magazines go to the store, from which a
+// third core takes without a new slab.
+TEST(fullMagazinesMoveBetweenCoresThroughTheStore) {
+    startWithMagazines();
+    static void *slots[4 * 63];
+    for (unsigned index = 0; index < COUNT(slots); index++) {
+        slots[index] = allocate(64);
+    }
+    runningCore = 1;
+    for (unsigned index = 0; index < COUNT(slots); index++) {
+        slabFree(&slab, slots[index]);
+    }
+    CHECK_EQUAL(cacheOf(64)->fullCount, 2u);
+    uint64_t slabsBefore = cacheOf(64)->slabs;
+    runningCore = 2;
+    for (unsigned index = 0; index < 63; index++) {
+        allocate(64);
+    }
+    CHECK_EQUAL(cacheOf(64)->fullCount, 1u);
+    CHECK_EQUAL(cacheOf(64)->slabs, slabsBefore);
+    CHECK_EQUAL(badFrees, 0u);
+}
+
+// Past 10 full magazines in the store, a free gives a magazine's slots back to their slabs.
+TEST(theStoreKeepsAtMostTenFullMagazines) {
+    startWithMagazines();
+    static void *slots[14 * 63];
+    for (unsigned index = 0; index < COUNT(slots); index++) {
+        slots[index] = allocate(64);
+    }
+    runningCore = 1;
+    for (unsigned index = 0; index < COUNT(slots); index++) {
+        slabFree(&slab, slots[index]);
+    }
+    CHECK_EQUAL(cacheOf(64)->fullCount, SLAB_STORE_FULL);
+    CHECK(slabCachedSlots(&slab) <= (SLAB_STORE_FULL + 4) * 63);
+    CHECK_EQUAL(cacheOf(64)->slotsUsed, 0u);
+}
+
+// A slot in a magazine has its bit clear, so freeing it again is caught, on any core.
+TEST(aDoubleFreeIntoAMagazineIsCaught) {
+    startWithMagazines();
+    void *first = allocate(64);
+    allocate(64);
+    slabFree(&slab, first);
+    checkBadFree(first, SLAB_ALREADY_FREE);
+    runningCore = 3;
+    checkBadFree(first, SLAB_ALREADY_FREE);
+    CHECK_EQUAL(cacheOf(64)->slotsUsed, 1u);
+}
+
+// Draining gives every magazine's slots back, frees the magazines, and every slab with them.
+TEST(drainingGivesEverySlabBack) {
+    startWithMagazines();
+    const uint32_t sizes[] = {8, 64, 192, 1024, 8192};
+    static void *slots[100];
+    for (unsigned core = 0; core < 3; core++) {
+        runningCore = core;
+        for (size_t size = 0; size < COUNT(sizes); size++) {
+            for (unsigned index = 0; index < COUNT(slots); index++) {
+                slots[index] = allocate(sizes[size]);
+            }
+            runningCore = (core + 1) % 3;
+            for (unsigned index = 0; index < COUNT(slots); index++) {
+                slabFree(&slab, slots[index]);
+            }
+            runningCore = core;
+        }
+    }
+    // Full magazines from core 1 taken on core 2, which leaves its empty ones in the store; core 2's slots kept.
+    static void *more[4 * 63];
+    for (unsigned index = 0; index < COUNT(more); index++) {
+        more[index] = allocate(64);
+    }
+    runningCore = 1;
+    for (unsigned index = 0; index < COUNT(more); index++) {
+        slabFree(&slab, more[index]);
+    }
+    runningCore = 2;
+    for (unsigned index = 0; index < COUNT(more); index++) {
+        more[index] = allocate(64);
+    }
+    CHECK(cacheOf(64)->emptyCount > 0);
+    CHECK(slabCachedSlots(&slab) > 0);
+    slabDrain(&slab);
+    CHECK_EQUAL(slabCachedSlots(&slab), 0u);
+    for (unsigned index = 0; index < SLAB_CLASSES; index++) {
+        CHECK_EQUAL(slab.caches[index].fullCount, 0u);
+        CHECK_EQUAL(slab.caches[index].emptyCount, 0u);
+        CHECK_EQUAL(slab.caches[index].slotsUsed, slab.caches[index].size == 64 ? COUNT(more) : 0u);
+    }
+    for (unsigned index = 0; index < COUNT(more); index++) {
+        slabFree(&slab, more[index]);
+    }
+    slabDrain(&slab);
+    CHECK_EQUAL(slabPages(&slab), 0u);
+    CHECK_EQUAL(badFrees, 0u);
+    allocate(64);
+}
+
+// With the buddy out of pages, a request drains the magazines, whose slabs go back, and tries once more.
+TEST(runningOutDrainsTheMagazinesFirst) {
+    startWithMagazines();
+    void *slot = allocate(64);
+    slabFree(&slab, slot);
+    uint64_t physical = 0;
+    while (buddyAllocate(&buddy, 0, 0, &physical) == 0) {
+    }
+    CHECK(slabAllocate(&slab, 32, GFP_KERNEL) != nullptr);
+    CHECK_EQUAL(badFrees, 0u);
+}
+
+// With no page for a magazine, requests and frees go to the slabs straight.
+TEST(withoutRoomForAMagazineTheSlabsServe) {
+    startWithMagazines();
+    uint64_t physical = 0;
+    while (buddyAllocate(&buddy, 0, 0, &physical) == 0) {
+    }
+    buddyFree(&buddy, physical, 0);
+    void *first = slabAllocate(&slab, 32, GFP_KERNEL);
+    REQUIRE(first != nullptr);
+    CHECK_EQUAL(slabCachedSlots(&slab), 0u);
+    void *second = allocate(32);
+    slabFree(&slab, second);
+    CHECK_EQUAL(slabCachedSlots(&slab), 0u);
+    checkBadFree(second, SLAB_ALREADY_FREE);
+    slabFree(&slab, first);
+    CHECK_EQUAL(slabPages(&slab), 0u);
+}
+
+// init_on_alloc zeroes a slot from a magazine too.
+TEST(aSlotFromAMagazineIsZeroed) {
+    startWithMagazines();
+    slab.setup.zeroEverything = true;
+    unsigned char *address = allocate(64);
+    memset(address, 0xaa, 64);
+    slabFree(&slab, address);
+    REQUIRE_EQUAL(allocate(64), address);
+    for (unsigned byte = 0; byte < 64; byte++) {
+        REQUIRE_EQUAL(address[byte], 0);
+    }
+}
