@@ -95,6 +95,40 @@ class Decoding(unittest.TestCase):
             self.assertEqual(qemu_run.Outcome(kind).exit_code(), 1, kind)
 
 
+class SerialLog(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.log = Path(folder.name) / "boot.log"
+
+    # A passed run still fails when a text the kernel should have written is not in its serial log.
+    def test_a_passed_run_needs_every_expected_text(self):
+        self.log.write_bytes(b"BdsDxe: loading\r\nWhisker\r\nmore\r\n")
+        passed = qemu_run.Outcome("passed")
+        self.assertEqual(qemu_run.judged(passed, self.log, ["Whisker", "more"]), passed)
+        self.assertEqual(qemu_run.judged(passed, self.log, []), passed)
+        self.assertEqual(qemu_run.judged(passed, self.log, ["Whisker", "Kernel panic"]),
+                         qemu_run.Outcome("serial text missing"))
+        self.assertEqual(qemu_run.missing_texts(self.log, ["Whisker", "Kernel panic", "none"]),
+                         ["Kernel panic", "none"])
+
+    # Bytes that are not UTF-8 (firmware's escapes) do not stop the search.
+    def test_any_bytes_are_searched(self):
+        self.log.write_bytes(b"\x1b[2J\xff\xfeWhisker\r\n")
+        self.assertEqual(qemu_run.missing_texts(self.log, ["Whisker"]), [])
+
+    def test_a_missing_log_has_no_text(self):
+        self.assertEqual(qemu_run.missing_texts(self.log, ["Whisker"]), ["Whisker"])
+
+    # A run that did not pass keeps its own outcome: the log is only judged after a pass.
+    def test_only_a_passed_run_is_judged(self):
+        failed = qemu_run.Outcome("failed")
+        self.assertEqual(qemu_run.judged(failed, self.log, ["Whisker"]), failed)
+
+    def test_a_missing_text_fails_the_run(self):
+        self.assertEqual(qemu_run.Outcome("serial text missing").exit_code(), 1)
+
+
 class Running(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()

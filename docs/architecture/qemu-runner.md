@@ -10,6 +10,7 @@ One script boots the kernel in QEMU the way CLAUDE.md rule 2 asks: hidden, named
 | `... --boot <folder>` | Boots another boot folder: `build/boot-test/` for the boot test |
 | `... --timeout <seconds>` | The time limit, 10 s by default (`TIMEOUT_S`) |
 | `... --screendump` | At the time limit, the screen in `build/<name>.png` |
+| `... --expect <text>` | A pass needs the text in the serial log too; repeatable, each missing one printed |
 | `python -I tools/test_qemu_run.py` | Its tests, also run by `make test`; no real QEMU starts |
 
 A name is lowercase letters, digits and dashes, since it goes into QEMU's arguments and file names.
@@ -19,6 +20,7 @@ A name is lowercase letters, digits and dashes, since it goes into QEMU's argume
 | Way | Reported as | Exit code |
 |---|---|---|
 | The kernel writes `0x10` to `isa-debug-exit` | `passed` | 0 |
+| The same, but an `--expect` text is not in the serial log | `serial text missing` | 1 |
 | The kernel writes `0x20` | `failed` | 1 |
 | The kernel writes another value `v` | `kernel code v` | 1 |
 | The time limit | `timed out` (the screen saved first when asked) | 2 |
@@ -26,6 +28,8 @@ A name is lowercase letters, digits and dashes, since it goes into QEMU's argume
 | QEMU closed with status 0 (the guest powered off) | `QEMU closed` | 1 |
 
 **`isa-debug-exit`** sits at QEMU's default port, `0x501` (`EXIT_PORT`). A value `v` written there ends QEMU at once with status `(v << 1) | 1` (QEMU's source, debugexit.c), always odd. QEMU's own errors exit with 1, which is `v = 0`, so the kernel never writes 0. Pass `0x10` and fail `0x20` are Asterinas's values (its OSDK reads them the same way and never decodes a 1).
+
+**The serial log** is searched as bytes, since firmware writes escapes that are not UTF-8, and only after a pass: any other outcome stands as it is. So the boot test checks that the kernel's serial port works, not only its exit code.
 
 **At the time limit** the runner asks QEMU over QMP for the screen (`screendump`, PNG, which QEMU has since 7.1), then sends `quit`. QEMU not gone after `QUIT_GRACE_S` (2 s) is killed. An error inside the runner kills it too: QEMU never outlives the call.
 
@@ -44,7 +48,7 @@ QEMU's control channel: JSON, one object a line. The runner reads QEMU's greetin
 
 ## Tests
 
-`tools/test_qemu_run.py` checks the arguments, the decoding of every status, and runs against a stand-in: a small Python program given QEMU's arguments that serves QMP and exits, waits for `quit`, or ignores it. It checks the kernel's code arriving before the limit, the screen saved and `quit` at the limit, a QEMU deaf to `quit` killed, and QEMU killed when the runner fails.
+`tools/test_qemu_run.py` checks the arguments, the decoding of every status, the search of the serial log, and runs against a stand-in: a small Python program given QEMU's arguments that serves QMP and exits, waits for `quit`, or ignores it. It checks the kernel's code arriving before the limit, the screen saved and `quit` at the limit, a QEMU deaf to `quit` killed, and QEMU killed when the runner fails.
 
 ## Cost
 

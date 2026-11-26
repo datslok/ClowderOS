@@ -170,12 +170,31 @@ def run(program, name, boot, log, firmware, timeout_s=TIMEOUT_S, screendump=None
             process.wait()
 
 
+# The texts not in the serial log; read as bytes, since firmware writes escapes that are not UTF-8.
+def missing_texts(log, expected):
+    try:
+        found = log.read_bytes()
+    except OSError:
+        found = b""
+    return [text for text in expected if text.encode() not in found]
+
+
+# A pass counts only when the kernel also wrote every expected text, so the serial port is checked, not only the
+# exit code; any other outcome stands as it is.
+def judged(outcome, log, expected):
+    if outcome.kind == "passed" and missing_texts(log, expected):
+        return Outcome("serial text missing")
+    return outcome
+
+
 def main(arguments):
     parser = argparse.ArgumentParser(description="Boots a boot folder in a hidden QEMU.")
     parser.add_argument("name")
     parser.add_argument("--boot", type=Path, default=Path("build/boot"))
     parser.add_argument("--timeout", type=float, default=TIMEOUT_S)
     parser.add_argument("--screendump", action="store_true")
+    parser.add_argument("--expect", action="append", default=[], metavar="TEXT",
+                        help="a text the serial log must hold for a pass (repeatable)")
     options = parser.parse_args(arguments)
     qemu = msys.program("qemu-system-x86_64")
     if qemu is None:
@@ -189,7 +208,10 @@ def main(arguments):
     screendump = REPO_ROOT / f"build/{options.name}.png" if options.screendump else None
     firmware = Path(qemu).resolve().parents[1] / FIRMWARE
     # QEMU runs from the repo root with relative paths: in fat:<folder>, a drive letter's colon would end the path.
-    outcome = run([qemu], options.name, boot, log, firmware, options.timeout, screendump, REPO_ROOT)
+    outcome = judged(run([qemu], options.name, boot, log, firmware, options.timeout, screendump, REPO_ROOT), log,
+                     options.expect)
+    for text in missing_texts(log, options.expect) if outcome.kind == "serial text missing" else []:
+        print(f"qemu: not in the serial log: {text!r}")
     print(f"qemu: {outcome}; serial log {log.as_posix()}" + (f"; screen {screendump}" if screendump else ""))
     return outcome.exit_code()
 

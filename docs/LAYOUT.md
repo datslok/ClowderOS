@@ -31,4 +31,4 @@ The kernel's folders under `src/`, lowest layer first. A folder includes only fr
 
 Outside `src/`: `external/` (Limine, uACPI, later NVIDIA's module; vendored unmodified), `tests/` (unit tests on Windows, boot tests in QEMU), `tools/` (scripts), `docs/`.
 
-Planned from `docs/research/OS_PLAN.md` and changed as code shows a better order; each change says why in `docs/BUILDLOG.md`. Folders are created as phases need them: `lib/`, `arch/`, `boot/` and `init/` exist so far. `tools/docs_check.py` checks includes against this table.
+Planned from `docs/research/OS_PLAN.md` and changed as code shows a better order; each change says why in `docs/BUILDLOG.md`. Folders are created as phases need them: `lib/`, `arch/`, `boot/`, `log/` and `init/` exist so far. `tools/docs_check.py` checks includes against this table.
