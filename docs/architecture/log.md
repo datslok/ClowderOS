@@ -2,7 +2,7 @@
 
 Covers: `src/log/`, `src/arch/frames.c`, `src/arch/frames.h`, `src/arch/cpu.h`
 
-How the kernel tells what it does: lines with Linux's levels, kept in a ring, printed on the serial console, and the panic; the screen console comes next in phase 1. Why it is built so, with sources: `docs/research/LOGGING.md`.
+How the kernel tells what it does: lines with Linux's levels, kept in a ring, printed on the serial and screen consoles, and the panic. Why it is built so, with sources: `docs/research/LOGGING.md`.
 
 ## Writing a line
 
@@ -40,15 +40,15 @@ logInfo("memory map: %zu regions", count);
 
 ## Consoles
 
-A `struct LogConsole` is a write function and its context (`.write = serialConsoleWrite, .context = &com1`), added with `logAddConsole`. Each keeps its own cursor:
+A `struct LogConsole` is a write function and its context (`.write = serialConsoleWrite, .context = &com1`), added with `logAddConsole`. Two hooks are optional: `level`, told each line's level just before it (the dropped notice's is a warning), so the screen colours by level; and `flush`, told once a pass has sent it lines, and after raw text, so the screen draws a batch at once. Each keeps its own cursor:
 
-- **Added later, it replays the ring**, as Linux's `CON_PRINTBUFFER`: the screen console will show the boot's lines.
+- **Added later, it replays the ring**, as Linux's `CON_PRINTBUFFER`: the screen console shows the boot's lines from before it started.
 - **Behind by more than the ring holds**, it prints `** N log lines dropped **`, as Linux's `** N printk messages dropped **`, and goes on from the oldest kept.
 - **A console that logs while it writes** (an interrupt handler, later) does not recurse: the new line is kept and printed after the line in hand, the pass over the consoles repeating until no line was added.
 - Added twice, a console is moved to the end and replays once; `logRemoveConsole` takes one out.
 - **No lock yet:** one core. With more, one spinlock with interrupts off, never taken by a panic.
 
-`kernelMain` adds the serial console first and logs `boot: serial console on COM1 at 115200 baud`, or, with no port, a warning kept for the screen console.
+`kernelMain` adds the serial console first and logs `boot: serial console on COM1 at 115200 baud`, or, with no port, a warning kept for the screen console. Once the hand-over is read it adds the screen console (`docs/architecture/console.md`) and logs `boot: screen console: 160x50 cells of 8x16`.
 
 ## The serial port
 

@@ -31,9 +31,13 @@ static constexpr int LOG_CONSOLE_LEVEL_EVERYTHING = 15;
 // The kernel log's ring: Linux's default is 128 KiB, FreeBSD's 96, Haiku's 64; 64 KiB holds a boot of ~1000 lines.
 static constexpr size_t LOG_BUFFER_SIZE = 64 * 1024;
 
-// Where lines go: the serial port, later the screen. A console plugs in with its write function.
+// Where lines go: the serial port, the screen. A console plugs in with its write function.
 struct LogConsole {
     void (*write)(void *context, const char *text, size_t length);
+    // Optional: told each line's level just before the line, so a console can colour by level.
+    void (*level)(void *context, int level);
+    // Optional: told when the log has sent all it had, so a console that batches (the screen) draws once.
+    void (*flush)(void *context);
     void *context;
     // The log's own: this console's place in the ring and the next console.
     struct LogCursor cursor;

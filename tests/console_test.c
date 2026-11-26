@@ -1,5 +1,6 @@
 #include "lib/errno.h"
 #include "log/console.h"
+#include "log/log.h"
 #include "screen_helpers.h"
 #include "test.h"
 
@@ -182,4 +183,36 @@ TEST(aTurnedPanelGetsTheUprightGrid) {
     consoleFlush(&console);
     CHECK(shows(&console, 0, 0, 'H', CONSOLE_GREY, CONSOLE_BLACK));
     CHECK(fakePaddingUntouched(&fake));
+}
+
+// As a log console: each line in its level's colour, as Managarm's screen colours them. Emergencies to critical
+// bright red, errors red, warnings yellow, notices white, information grey, debugging dark grey.
+TEST(asALogConsoleEachLineTakesItsLevelsColour) {
+    const int levels[] = {LOG_EMERG, LOG_ALERT, LOG_CRIT, LOG_ERR, LOG_WARNING, LOG_NOTICE, LOG_INFO, LOG_DEBUG, 99};
+    const enum ConsoleColour colours[] = {CONSOLE_BRIGHT_RED, CONSOLE_BRIGHT_RED, CONSOLE_BRIGHT_RED,
+                                          CONSOLE_RED,        CONSOLE_YELLOW,     CONSOLE_WHITE,
+                                          CONSOLE_GREY,       CONSOLE_DARK_GREY,  CONSOLE_GREY};
+    for (size_t index = 0; index < sizeof levels / sizeof levels[0]; index++) {
+        struct Console *on = smallConsole();
+        consoleLogLevel(on, levels[index]);
+        consoleLogWrite(on, "x", 1);
+        CHECK_EQUAL(cellAt(on, 0, 0).foreground, colours[index]);
+        CHECK_EQUAL(cellAt(on, 0, 0).background, CONSOLE_BLACK);
+    }
+}
+
+// Through a real log: the ring's earlier lines replay when the console is added, drawn at the pass's end.
+TEST(asALogConsoleTheScreenShowsTheLog) {
+    static char storage[512];
+    struct Log log = {.buffer = {.storage = storage, .size = sizeof(storage)},
+                      .consoleLevel = LOG_CONSOLE_LEVEL_DEFAULT};
+    logWriteTo(&log, LOG_WARNING, "w");
+    REQUIRE_EQUAL(consoleInit(&console, fakeScreen(&fake, 160, 64, FAKE_RED_HIGH), &font8x16, cells, shown, CELLS), 0);
+    struct LogConsole logConsole = {
+        .write = consoleLogWrite, .level = consoleLogLevel, .flush = consoleLogFlush, .context = &console};
+    logAddConsole(&log, &logConsole);
+    CHECK(shows(&console, 15, 0, 'w', CONSOLE_YELLOW, CONSOLE_BLACK));
+    logWriteTo(&log, LOG_INFO, "i");
+    CHECK(shows(&console, 15, 1, 'i', CONSOLE_GREY, CONSOLE_BLACK));
+    CHECK(shows(&console, 0, 1, '[', CONSOLE_GREY, CONSOLE_BLACK));
 }

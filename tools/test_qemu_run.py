@@ -58,6 +58,10 @@ class Command(unittest.TestCase):
         self.assertIn("-display none", self.line)
         self.assertIn("-name claude-boot", self.line)
 
+    # One screen of a named size, not QEMU's default, so the screen tests' pictures stay the same.
+    def test_the_screen_has_a_named_size(self):
+        self.assertIn("-vga none -device VGA,xres=1280,yres=800", self.line)
+
     # The boot folder as a read-only virtio disk: q35's IDE disk refuses a read-only folder.
     def test_boot_folder_is_a_read_only_virtio_disk(self):
         self.assertIn("file=fat:build/boot,readonly=on", self.line)
@@ -155,12 +159,28 @@ class Running(unittest.TestCase):
         self.stand_in.write_text(STAND_IN, encoding="utf-8")
         self.addCleanup(os.environ.pop, "FAKE_QEMU", None)
 
-    def run_stand_in(self, mode, timeout_s=1.0, screendump=None):
+    def run_stand_in(self, mode, timeout_s=1.0, screendump=None, screen_when=None):
         os.environ["FAKE_QEMU"] = mode
         start = time.monotonic()
         outcome = qemu_run.run([sys.executable, "-I", str(self.stand_in)], "test", self.folder, self.folder / "log",
-                               Path("fw.fd"), timeout_s, screendump)
+                               Path("fw.fd"), timeout_s, screendump, screen_when=screen_when)
         return outcome, time.monotonic() - start
+
+    # Once the serial log holds the text, the screen is saved (in the format its name gives) and QEMU closed, well
+    # before the time limit.
+    def test_the_screen_is_taken_when_the_log_shows_the_text(self):
+        (self.folder / "log").write_bytes(b"BdsDxe\r\n[    0.000000] boot: test-screen: drawn\r\n")
+        picture = self.folder / "screen.ppm"
+        outcome, took = self.run_stand_in("serve", timeout_s=5.0, screendump=picture, screen_when="test-screen: drawn")
+        self.assertEqual(outcome, qemu_run.Outcome("screen taken"))
+        self.assertEqual(picture.read_bytes(), b"ppm")
+        self.assertLess(took, 3.0)
+
+    # Without the text, the run waits for the time limit as before.
+    def test_without_the_text_the_run_times_out(self):
+        (self.folder / "log").write_bytes(b"BdsDxe\r\n")
+        outcome, _ = self.run_stand_in("serve", timeout_s=0.5, screendump=self.folder / "s.ppm", screen_when="drawn")
+        self.assertEqual(outcome, qemu_run.Outcome("timed out"))
 
     # The kernel's code, through QEMU's exit status, before the time limit.
     def test_a_kernel_exit_is_decoded(self):
@@ -216,6 +236,24 @@ class Options(unittest.TestCase):
         code, run = self.main("check", "--boot", "build/no-such-folder")
         self.assertEqual(code, 1)
         run.assert_not_called()
+
+    # --screen-when takes the screen as PPM and wants that ending; --expect-screen then checks the picture, and a text
+    # missing from it fails the run.
+    def screen_main(self, screen_missing, *arguments):
+        with unittest.mock.patch.object(qemu_run.msys, "program", lambda name: "qemu"), \
+                unittest.mock.patch.object(qemu_run, "run", return_value=qemu_run.Outcome("screen taken")) as run, \
+                unittest.mock.patch.object(qemu_run, "missing_texts", return_value=[]), \
+                unittest.mock.patch.object(qemu_run.screen_check, "missing_texts", return_value=screen_missing), \
+                unittest.mock.patch("sys.stdout"):
+            return qemu_run.main(list(arguments)), run
+
+    def test_the_screen_options(self):
+        code, run = self.screen_main([], "look", "--screen-when", "drawn", "--expect-screen", "#e0b846 warn")
+        self.assertEqual(run.call_args.args[6], qemu_run.REPO_ROOT / "build/look.ppm")
+        self.assertEqual(run.call_args.kwargs["screen_when"], "drawn")
+        self.assertEqual(code, 0)
+        code, _ = self.screen_main(["#e0b846 warn"], "look", "--screen-when", "drawn", "--expect-screen", "#e0b846 warn")
+        self.assertEqual(code, 1)
 
 
 class Qmp(unittest.TestCase):

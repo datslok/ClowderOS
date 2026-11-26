@@ -17,8 +17,21 @@ static void put(struct LogConsole *console, const char *text, size_t length) {
     console->write(console->context, text, length);
 }
 
+static void tellLevel(struct LogConsole *console, int level) {
+    if (console->level != nullptr) {
+        console->level(console->context, level);
+    }
+}
+
+static void tellFlush(struct LogConsole *console) {
+    if (console->flush != nullptr) {
+        console->flush(console->context);
+    }
+}
+
 // Linux's prefix, seconds and microseconds since boot: "[    1.000250] ".
 static void printRecord(struct LogConsole *console, const struct LogRecord *record) {
+    tellLevel(console, record->level);
     char prefix[32];
     size_t length =
         formatText(prefix, sizeof(prefix), "[%5llu.%06llu] ", (unsigned long long)(record->time_ns / NS_PER_SECOND),
@@ -32,6 +45,7 @@ static void printRecord(struct LogConsole *console, const struct LogRecord *reco
 static void printDropped(struct LogConsole *console, uint64_t dropped) {
     char line[64];
     size_t length = formatText(line, sizeof(line), "** %llu log lines dropped **\n", (unsigned long long)dropped);
+    tellLevel(console, LOG_WARNING);
     put(console, line, length);
 }
 
@@ -40,14 +54,20 @@ static void printDropped(struct LogConsole *console, uint64_t dropped) {
 static void flushConsole(struct Log *log, struct LogConsole *console) {
     struct LogRecord record;
     uint64_t dropped = 0;
+    bool printed = false;
     while (logBufferRead(&log->buffer, &console->cursor, &record, &dropped)) {
         if (dropped != 0) {
             printDropped(console, dropped);
             dropped = 0;
+            printed = true;
         }
         if (record.level < log->consoleLevel) {
             printRecord(console, &record);
+            printed = true;
         }
+    }
+    if (printed) {
+        tellFlush(console);
     }
 }
 
@@ -124,6 +144,7 @@ void logWrite(int level, const char *format, ...) {
 void logWriteRaw(struct Log *log, const char *text, size_t length) {
     for (struct LogConsole *console = log->consoles; console != nullptr; console = console->next) {
         put(console, text, length);
+        tellFlush(console);
     }
 }
 

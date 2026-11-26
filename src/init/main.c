@@ -7,6 +7,7 @@
 #include "boot/boot.h"
 #include "lib/command_line.h"
 #define LOG_PREFIX "boot: "
+#include "log/console.h"
 #include "log/log.h"
 #include "log/panic.h"
 #include "log/serial.h"
@@ -17,6 +18,8 @@
 static constexpr char TEST_EXIT_SETTING[] = "test-exit";
 static constexpr char TEST_PANIC_SETTING[] = "test-panic";
 static constexpr char TEST_PANIC_IN_PANIC_SETTING[] = "test-panic-in-panic";
+// test-screen logs a line at three levels and waits, not exiting, so the runner can take the screen's picture.
+static constexpr char TEST_SCREEN_SETTING[] = "test-screen";
 
 static constexpr uint64_t BYTES_PER_MIB = 1024 * 1024;
 
@@ -28,6 +31,17 @@ extern const char kernelCodeEnd[];
 static struct BootInfo bootInfo;
 static struct SerialPort com1;
 static struct LogConsole serialConsole = {.write = serialConsoleWrite, .context = &com1};
+
+// The screen's grids: static, as there is no allocator until phase 2 (about 4 MiB of .bss, zeroed by Limine).
+static struct Console screen;
+static struct ConsoleCell screenCells[CONSOLE_KERNEL_CELLS];
+static struct ConsoleCell screenShown[CONSOLE_KERNEL_CELLS];
+static struct LogConsole screenConsole = {
+    .write = consoleLogWrite,
+    .level = consoleLogLevel,
+    .flush = consoleLogFlush,
+    .context = &screen,
+};
 
 // Lines logged before this wait in the log's ring and are sent when the console is added.
 static bool startSerialConsole(void) {
@@ -59,6 +73,35 @@ static void logHandOver(const struct BootInfo *info) {
     logInfo("command line: %s", info->commandLine);
 }
 
+// The boot's lines so far replay from the log's ring when the screen is added, as on the serial port.
+static bool startScreenConsole(const struct BootInfo *info) {
+    if (!info->hasFramebuffer) {
+        return false;
+    }
+    int error = consoleInit(&screen, &info->framebuffer, &font8x16, screenCells, screenShown, CONSOLE_KERNEL_CELLS);
+    if (error != 0) {
+        logWarning("no screen console (error %d)", error);
+        return false;
+    }
+    logAddConsole(&kernelLog, &screenConsole);
+    logInfo("screen console: %ux%u cells of %ux%u", (unsigned)screen.columns, (unsigned)screen.rows,
+            (unsigned)screen.font->width, (unsigned)screen.font->height);
+    return true;
+}
+
+// The last line is the one the runner waits for: the lines before it are drawn by then, as the screen draws each
+// line before the kernel goes on.
+static void runScreenTest(const char *commandLine) {
+    if (!commandLineHas(commandLine, TEST_SCREEN_SETTING)) {
+        return;
+    }
+    logError("test-screen: an error, in red");
+    logWarning("test-screen: a warning, in yellow");
+    logInfo("test-screen: information, in grey");
+    logInfo("test-screen: drawn");
+    cpuHaltForever();
+}
+
 static bool startsWith(const char *text, size_t length, const char *start) {
     size_t index = 0;
     while (start[index] != '\0' && index < length && text[index] == start[index]) {
@@ -88,8 +131,8 @@ static struct LogConsole panickingConsole = {.write = panickingConsoleWrite};
     }
 }
 
-// The boot test passes when the serial console started, the hand-over passed its checks and kept its screen: QEMU
-// always has both, so a lost one there is a check refusing a good one.
+// The boot test passes when the serial and screen consoles started, so the hand-over passed its checks and kept its
+// screen: QEMU always has both, so a lost one there is a check refusing a good one.
 [[noreturn]] void kernelMain(void) {
     // The walk's top is this frame: its two words are the loader's frame pointer and return address, never read.
     struct PanicSetup setup = {
@@ -104,10 +147,12 @@ static struct LogConsole panickingConsole = {.write = panickingConsoleWrite};
         panic("hand-over refused: %s (error %d)", bootInfo.refusal, error);
     }
     logHandOver(&bootInfo);
+    bool screenStarted = startScreenConsole(&bootInfo);
     setup.exitsQemu = commandLineHas(bootInfo.commandLine, TEST_EXIT_SETTING);
     panicSetup(&setup);
     runPanicTests(bootInfo.commandLine);
-    if (serialStarted && bootInfo.hasFramebuffer && setup.exitsQemu) {
+    runScreenTest(bootInfo.commandLine);
+    if (serialStarted && screenStarted && setup.exitsQemu) {
         qemuExit(QEMU_EXIT_PASSED);
     }
     cpuHaltForever();
