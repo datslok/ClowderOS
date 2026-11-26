@@ -18,16 +18,19 @@
 
 // The boot tests' switches (the Makefile's BOOT_TESTS), as settings. test-exit ends QEMU with a code the runner reads
 // (arch/qemu.h); only then, as on a real PC the port may be another device's. test-panic panics on purpose;
-// test-panic-in-panic adds a console that panics while the panic prints on it. test-screen logs a line at three
+// test-panic-in-panic adds a console that panics while the panic prints on it; test-double-free frees a page from the
+// buddy twice, which must panic. test-screen logs a line at three
 // levels and waits, not exiting, so the runner can take the screen's picture.
 static bool testExit;
 static bool testPanic;
 static bool testPanicInPanic;
+static bool testDoubleFree;
 static bool testScreen;
 static const struct Setting TEST_SETTINGS[] = {
     {.name = "test-exit", .type = SETTING_BOOL, .variable = &testExit},
     {.name = "test-panic", .type = SETTING_BOOL, .variable = &testPanic},
     {.name = "test-panic-in-panic", .type = SETTING_BOOL, .variable = &testPanicInPanic},
+    {.name = "test-double-free", .type = SETTING_BOOL, .variable = &testDoubleFree},
     {.name = "test-screen", .type = SETTING_BOOL, .variable = &testScreen},
 };
 
@@ -80,7 +83,7 @@ static int applySettings(const struct BootInfo *info) {
     if (info->commandLineCut) {
         logWarning("command line cut at %zu bytes, Linux's limit", COMMAND_LINE_SIZE - 1);
     }
-    const struct SettingsTable tables[] = {logSettings, fontSettings, SETTINGS_TABLE(TEST_SETTINGS)};
+    const struct SettingsTable tables[] = {logSettings, fontSettings, buddySettings, SETTINGS_TABLE(TEST_SETTINGS)};
     size_t tableCount = sizeof(tables) / sizeof(tables[0]);
     if (settingsCheckTables(tables, tableCount) != 0) {
         panic("a setting's name is declared twice");
@@ -198,6 +201,11 @@ static struct LogConsole panickingConsole = {.write = panickingConsoleWrite};
     }
     if (testPanic) {
         panic("test-panic on the command line");
+    }
+    uint64_t physical = 0;
+    if (testDoubleFree && buddyAllocate(&kernelMemory.buddy, 0, 0, &physical) == 0) {
+        buddyFree(&kernelMemory.buddy, physical, 0);
+        buddyFree(&kernelMemory.buddy, physical, 0);
     }
 }
 

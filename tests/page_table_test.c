@@ -151,3 +151,57 @@ TEST(theTopPageOfTheAddressSpaceIsMapped) {
     REQUIRE_EQUAL(pageTableMap(&memory, root, 0xfffffffffffff000, PHYSICAL, PAGE_SIZE, KERNEL_FLAGS, PAGE_SIZE), 0);
     CHECK_EQUAL(translate(0xffffffffffffffff).physical, PHYSICAL + PAGE_SIZE - 1);
 }
+
+static constexpr uint64_t READ_ONLY = PAGE_GLOBAL | PAGE_NO_EXECUTE;
+
+// Every page of a repeated range, unaligned at both ends, reaches the one page, read-only.
+TEST(everyPageOfARepeatedRangeReachesTheOnePage) {
+    start(FAKE_PHYSICAL_PAGES);
+    const uint64_t from = VIRTUAL + PAGE_SIZE_2M - PAGE_SIZE;
+    const uint64_t size = PAGE_SIZE_1G + 2 * PAGE_SIZE_2M;
+    REQUIRE_EQUAL(pageTableMapRepeated(&memory, root, from, size, PHYSICAL, READ_ONLY), 0);
+    const uint64_t probes[] = {from, from + PAGE_SIZE, from + PAGE_SIZE_2M + 0x123, from + PAGE_SIZE_1G,
+                               from + size - PAGE_SIZE};
+    for (size_t index = 0; index < sizeof(probes) / sizeof(probes[0]); index++) {
+        struct PageTranslation translation = translate(probes[index]);
+        CHECK_EQUAL(translation.physical, PHYSICAL + (probes[index] & (PAGE_SIZE - 1)));
+        CHECK_EQUAL(translation.pageSize, PAGE_SIZE);
+        CHECK_EQUAL(translation.flags, READ_ONLY | PAGE_PRESENT | PAGE_ACCESSED | PAGE_DIRTY);
+    }
+    struct PageTranslation translation = {};
+    CHECK_EQUAL(pageTableTranslate(&memory, root, from - PAGE_SIZE, &translation), -EFAULT);
+    CHECK_EQUAL(pageTableTranslate(&memory, root, from + size, &translation), -EFAULT);
+}
+
+// Whole 2 MiB and 1 GiB pieces share one table a level, so 64 GiB costs the top table, one table of 1 GiB entries,
+// the shared one of 2 MiB entries and the shared one of pages.
+TEST(aRepeatedRangeCostsATableALevel) {
+    start(FAKE_PHYSICAL_PAGES);
+    REQUIRE_EQUAL(pageTableMapRepeated(&memory, root, VIRTUAL, 64 * PAGE_SIZE_1G, PHYSICAL, READ_ONLY), 0);
+    CHECK_EQUAL(fake.used, 4u);
+    CHECK_EQUAL(translate(VIRTUAL + 63 * PAGE_SIZE_1G + 0x5000).physical, PHYSICAL);
+}
+
+// Mapping into a shared table would map at every address sharing it.
+TEST(mappingBelowASharedTableIsEexist) {
+    start(FAKE_PHYSICAL_PAGES);
+    REQUIRE_EQUAL(pageTableMapRepeated(&memory, root, VIRTUAL, 2 * PAGE_SIZE_2M, PHYSICAL, READ_ONLY), 0);
+    CHECK_EQUAL(pageTableMap(&memory, root, VIRTUAL + PAGE_SIZE, PHYSICAL, PAGE_SIZE, KERNEL_FLAGS, PAGE_SIZE),
+                -EEXIST);
+    CHECK_EQUAL(translate(VIRTUAL + PAGE_SIZE_2M + PAGE_SIZE).physical, PHYSICAL);
+}
+
+TEST(aRepeatedRangeOverAMappedPageIsEexist) {
+    start(FAKE_PHYSICAL_PAGES);
+    REQUIRE_EQUAL(pageTableMap(&memory, root, VIRTUAL + PAGE_SIZE, PHYSICAL, PAGE_SIZE, KERNEL_FLAGS, PAGE_SIZE), 0);
+    CHECK_EQUAL(pageTableMapRepeated(&memory, root, VIRTUAL, PAGE_SIZE_2M, PHYSICAL, READ_ONLY), -EEXIST);
+}
+
+// One page seen at many addresses is for reading only.
+TEST(badRepeatedRangesAreEinval) {
+    start(FAKE_PHYSICAL_PAGES);
+    CHECK_EQUAL(pageTableMapRepeated(&memory, root, VIRTUAL, PAGE_SIZE, PHYSICAL, READ_ONLY | PAGE_WRITE), -EINVAL);
+    CHECK_EQUAL(pageTableMapRepeated(&memory, root, VIRTUAL, PAGE_SIZE, PHYSICAL + 1, READ_ONLY), -EINVAL);
+    CHECK_EQUAL(pageTableMapRepeated(&memory, root, VIRTUAL + 1, PAGE_SIZE, PHYSICAL, READ_ONLY), -EINVAL);
+    CHECK_EQUAL(pageTableMapRepeated(&memory, root, VIRTUAL, 0, PHYSICAL, READ_ONLY), -EINVAL);
+}

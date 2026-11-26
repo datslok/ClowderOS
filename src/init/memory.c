@@ -170,14 +170,47 @@ static int allocateArrayPage(void *context, uint64_t size, uint64_t *physical) {
     return earlyMemoryAllocate(context, size, size, physical);
 }
 
+// A block's bytes for zeroing, through the kernel's direct map.
+static void *reachPhysical(void *context, uint64_t physical) {
+    (void)context;
+    return (void *)(DIRECT_MAP_START + physical);
+}
+
+// A free of memory the buddy did not hand out, or twice: memory is corrupt, or soon will be.
+static void panicOnBadFree(void *context, uint64_t physical, unsigned order, enum BuddyBadFree why) {
+    (void)context;
+    panic("bad free of the block at %llx, order %u: %s", (unsigned long long)physical, order, buddyBadFreeName(why));
+}
+
 // What the early allocator left goes to the buddy; the early allocator then hands out nothing more.
-static void startBuddy(struct Buddy *buddy, struct Page *pages) {
-    buddyInit(buddy, pages);
+static void startBuddy(const struct BootInfo *info, struct Buddy *buddy, struct Page *pages) {
+    const struct BuddySetup setup = {
+        .pages = pages,
+        .records = pageArrayRecords(info->memoryRegions, info->memoryRegionCount),
+        .reach = reachPhysical,
+        .badFree = panicOnBadFree,
+        .zeroEverything = buddyInitOnAlloc(),
+    };
+    buddyInit(buddy, &setup);
     struct PhysicalRange range = {};
     for (uint64_t from = 0; earlyMemoryNextFree(&earlyMemory, from, &range); from = range.base + range.size) {
         buddyAdd(buddy, range.base, range.base + range.size);
     }
     earlyMemoryClose(&earlyMemory);
+}
+
+// The loader's reclaimable memory to the buddy: on the kernel's own tables and stack, with the hand-over copied, none
+// of it is read again. Returns its bytes.
+static uint64_t reclaimLoaderMemory(const struct BootInfo *info, struct Buddy *buddy) {
+    uint64_t bytes = 0;
+    for (size_t index = 0; index < info->memoryRegionCount; index++) {
+        const struct BootMemoryRegion *region = &info->memoryRegions[index];
+        if (region->type == BOOT_MEMORY_LOADER_RECLAIMABLE) {
+            buddyAdd(buddy, region->base, region->base + region->length);
+            bytes += region->length;
+        }
+    }
+    return bytes;
 }
 
 // Read back: a page from the buddy holds what is written to it through the direct map, and its return restores the
@@ -216,7 +249,9 @@ void memoryStartPages(const struct BootInfo *info, struct KernelMemory *memory) 
     }
     logInfo("page array: %llu KiB for %llu MiB of RAM, %zu B a page", (unsigned long long)(mappedBytes / BYTES_PER_KIB),
             (unsigned long long)(ramPages * PAGE_SIZE / BYTES_PER_MIB), sizeof(struct Page));
-    startBuddy(&memory->buddy, pages);
+    startBuddy(info, &memory->buddy, pages);
+    uint64_t reclaimed = reclaimLoaderMemory(info, &memory->buddy);
+    logInfo("loader memory: %llu KiB reclaimed", (unsigned long long)(reclaimed / BYTES_PER_KIB));
     checkBuddy(&memory->buddy);
     logInfo("buddy: %llu MiB free, %llu MiB of it below 4 GiB",
             (unsigned long long)(buddyFreePages(&memory->buddy) * PAGE_SIZE / BYTES_PER_MIB),

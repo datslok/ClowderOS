@@ -24,6 +24,17 @@ int pageTableCreate(const struct PageTableMemory *memory, uint64_t *root);
 int pageTableMap(const struct PageTableMemory *memory, uint64_t root, uint64_t virtual, uint64_t physical,
                  uint64_t size, uint64_t flags, uint64_t largestPage);
 
+// Maps every page of [virtual, virtual + size) to the one 4 KiB page at physical, with flags, never PAGE_WRITE: one
+// page seen at many addresses is for reading (the per-page array's gaps, mm/page_array.h). Whole aligned 2 MiB and
+// 1 GiB pieces point to one shared table a level, made on first use, so any size costs at most two tables beyond the
+// ones above them; entries pointing to one carry PAGE_SHARED_TABLE. Every entry of a shared table is present, so
+// pageTableMap finds anything below one mapped (-EEXIST). 0;
+// -EINVAL for addresses or a size not page-aligned, a range not canonical or wrapping, or flags as pageTableMap
+// refuses them or with PAGE_WRITE; -EEXIST over anything mapped; -ENOMEM. On an error the pages mapped before it stay
+// mapped. Shared tables must never be freed with one of the entries pointing to them.
+int pageTableMapRepeated(const struct PageTableMemory *memory, uint64_t root, uint64_t virtual, uint64_t size,
+                         uint64_t physical, uint64_t flags);
+
 // What one virtual address is mapped to: the physical address it reaches, the size of the page holding it, and the
 // leaf entry's bits other than the address.
 struct PageTranslation {

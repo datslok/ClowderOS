@@ -6,6 +6,7 @@
 #include "mm/direct_map.h"
 
 static constexpr uint64_t ARRAY_FLAGS = PAGE_WRITE | PAGE_GLOBAL | PAGE_NO_EXECUTE;
+static constexpr uint64_t GAP_FLAGS = PAGE_GLOBAL | PAGE_NO_EXECUTE;
 
 // A run of RAM: its whole pages as page numbers [firstPage, endPage), and the array's bytes [from, to) holding the
 // records of the 4 MiB blocks around them, widened to whole array pages.
@@ -71,9 +72,21 @@ int pageArrayMap(const struct PageTableMemory *tables, uint64_t root, const stru
     struct Run run = {};
     // Runs may share a block or an array page: the one before mapped it.
     uint64_t mappedEnd = 0;
+    // The gaps' zeroed page, taken at the first gap.
+    uint64_t zeroPage = 0;
     while (nextRun(regions, regionCount, &index, &run)) {
         if (run.endPage > DIRECT_MAP_SIZE / PAGE_SIZE) {
             return -ERANGE;
+        }
+        if (run.from > mappedEnd) {
+            int error = zeroPage != 0 ? 0 : tables->allocate(tables->context, &zeroPage);
+            if (error == 0) {
+                error =
+                    pageTableMapRepeated(tables, root, start + mappedEnd, run.from - mappedEnd, zeroPage, GAP_FLAGS);
+            }
+            if (error != 0) {
+                return error;
+            }
         }
         int error = mapPieces(tables, root, memory, start, larger(run.from, mappedEnd), run.to, mappedBytes);
         if (error != 0) {
@@ -103,4 +116,14 @@ uint64_t pageArrayInit(struct Page *pages, const struct BootMemoryRegion *region
         ramPages += run.endPage - run.firstPage;
     }
     return ramPages;
+}
+
+uint64_t pageArrayRecords(const struct BootMemoryRegion *regions, size_t regionCount) {
+    uint64_t records = 0;
+    size_t index = 0;
+    struct Run run = {};
+    while (nextRun(regions, regionCount, &index, &run)) {
+        records = (run.endPage + PAGE_BLOCK_PAGES - 1) / PAGE_BLOCK_PAGES * PAGE_BLOCK_PAGES;
+    }
+    return records;
 }

@@ -67,11 +67,12 @@ settingsApply(line, tables, tableCount, &report, &unknown);
 | | `quiet`, `debug` | The console level 4, 10 |
 | | `ignore_loglevel` | Every line prints, whatever the level |
 | `fontSettings` (`src/log/font.c`) | `console.font=` | `auto`, `8x16` or `16x32` (`docs/architecture/console.md`) |
-| `TEST_SETTINGS` (`src/init/main.c`) | `test-exit`, `test-panic`, `test-panic-in-panic`, `test-screen` | The boot tests' switches (`docs/architecture/boot.md`) |
+| `buddySettings` (`src/mm/buddy.c`) | `init_on_alloc` | Every block zeroed as the buddy hands it out; on by default, `init_on_alloc=0` off (`docs/architecture/memory.md`) |
+| `TEST_SETTINGS` (`src/init/main.c`) | `test-exit`, `test-panic`, `test-panic-in-panic`, `test-double-free`, `test-screen` | The boot tests' switches (`docs/architecture/boot.md`) |
 
 ## Tests
 
 - `tests/command_line_test.c`: white space, `=` (first, empty, none, a leading one), quotes (around a value, a word, inside a word, never closed, a lone one), `--` (bare, with a value, at the end), names (dashes, case, prefixes).
 - `tests/settings_test.c`: each type's value, a bare boolean, the last value winning, a preset ignoring its value, dashes, strings with quotes and at their room; each refused value and its message, ranges, a string too large; unknown words to init's arguments and environment, a repeated environment name, modules' and boot loaders' words dropped, `--`, init's two limits; names declared twice.
-- `tests/kernel_settings_test.c`: the log's levels by `loglevel=`, `quiet` and `debug`, any number, a refused one; `ignore_loglevel` printing a debug line at level 0; `console.font=` against the screen's rule and back to `auto`; the kernel's tables naming each setting once.
+- `tests/kernel_settings_test.c`: the log's levels by `loglevel=`, `quiet` and `debug`, any number, a refused one; `ignore_loglevel` printing a debug line at level 0; `console.font=` against the screen's rule and back to `auto`; `init_on_alloc` on, off and on; the kernel's tables naming each setting once.
 - `tests/value_test.c`: every boolean Linux takes and some it refuses, the length respected; each base, signs, the newline, malformed numbers, the exact 64-bit edges; each size suffix, malformed sizes, sizes past 64 bits.

@@ -14,11 +14,32 @@ static struct Buddy buddy;
 
 #define COUNT(array) (sizeof(array) / sizeof((array)[0]))
 
-// The array filled for the map, as at boot, and an empty buddy over it.
+// RAM [ZEROING_BASE, + 4 MiB) has bytes, for the zeroing tests; reaching any other page fails the test.
+static constexpr uint64_t ZEROING_BASE = 4 * MIB;
+static alignas(PAGE_SIZE) unsigned char ram[PAGE_BLOCK_PAGES * PAGE_SIZE];
+
+static void *reach(void *, uint64_t physical) {
+    REQUIRE(physical >= ZEROING_BASE && physical - ZEROING_BASE < sizeof(ram));
+    return ram + (physical - ZEROING_BASE);
+}
+
+// The bad frees told, the last one's reason kept.
+static unsigned badFrees;
+static enum BuddyBadFree lastBadFree;
+
+static void recordBadFree(void *, uint64_t, unsigned, enum BuddyBadFree why) {
+    badFrees++;
+    lastBadFree = why;
+}
+
+// The array filled for the map, as at boot, and an empty buddy over it, zeroing only when asked.
 static void start(const struct BootMemoryRegion *regions, size_t count) {
     memset(pages, 0, sizeof(pages));
     pageArrayInit(pages, regions, count);
-    buddyInit(&buddy, pages);
+    const struct BuddySetup setup = {
+        .pages = pages, .records = pageArrayRecords(regions, count), .reach = reach, .badFree = recordBadFree};
+    buddyInit(&buddy, &setup);
+    badFrees = 0;
 }
 
 // One usable region, handed to the buddy whole.
@@ -92,8 +113,8 @@ TEST(freeingEverythingMergesBackIntoWholeBlocks) {
     CHECK(fails(0, 0));
 }
 
-// Only a free block's first page says free: a buddy merged into a bigger block no longer does, so a later check of
-// that page (a free of it, stage 3) cannot take it for a free block of its own.
+// Only a free block's first page says free: a buddy merged into a bigger block no longer does, so a later free of
+// that page cannot take it for a free block of its own.
 TEST(aMergedBuddyNoLongerSaysFree) {
     startWith(4 * MIB, 8 * MIB);
     uint64_t physical = allocate(0, 0);
@@ -196,4 +217,119 @@ TEST(anUnalignedRangeIsCutIntoAlignedBlocks) {
     CHECK_EQUAL(buddyFreePages(&buddy), PAGE_BLOCK_PAGES - 3);
     CHECK_EQUAL(allocate(PAGE_MAX_ORDER - 1, 0), 6 * MIB);
     CHECK_EQUAL(allocate(0, 0), 4 * MIB + 3 * PAGE_SIZE);
+}
+
+// A bad free is told why and frees nothing.
+static void checkBadFree(uint64_t physical, unsigned order, enum BuddyBadFree why) {
+    uint64_t freeBefore = buddyFreePages(&buddy);
+    unsigned badBefore = badFrees;
+    buddyFree(&buddy, physical, order);
+    CHECK_EQUAL(badFrees, badBefore + 1);
+    CHECK_EQUAL(lastBadFree, why);
+    CHECK_EQUAL(buddyFreePages(&buddy), freeBefore);
+}
+
+TEST(aGoodFreeIsNotABadOne) {
+    startWith(4 * MIB, 8 * MIB);
+    buddyFree(&buddy, allocate(3, 0), 3);
+    CHECK_EQUAL(badFrees, 0u);
+}
+
+TEST(freeingABlockTwiceIsCaught) {
+    startWith(4 * MIB, 8 * MIB);
+    uint64_t first = allocate(0, 0);
+    allocate(0, 0);
+    buddyFree(&buddy, first, 0);
+    checkBadFree(first, 0, BUDDY_ALREADY_FREE);
+}
+
+// The page merged away stops being a block's first page: freeing it again is caught, not taken for a handed-out
+// block.
+TEST(freeingAPageMergedAwayIsCaught) {
+    startWith(4 * MIB, 8 * MIB);
+    uint64_t first = allocate(0, 0);
+    uint64_t second = allocate(0, 0);
+    REQUIRE_EQUAL(second, first + PAGE_SIZE);
+    buddyFree(&buddy, second, 0);
+    buddyFree(&buddy, first, 0);
+    checkBadFree(second, 0, BUDDY_INSIDE_A_BLOCK);
+    checkBadFree(first, 0, BUDDY_ALREADY_FREE);
+}
+
+TEST(freeingAPageInsideAHandedOutBlockIsCaught) {
+    startWith(4 * MIB, 8 * MIB);
+    uint64_t physical = allocate(3, 0);
+    checkBadFree(physical + PAGE_SIZE, 0, BUDDY_INSIDE_A_BLOCK);
+    checkBadFree(physical + 4 * PAGE_SIZE, 2, BUDDY_INSIDE_A_BLOCK);
+}
+
+TEST(freeingWithTheWrongOrderIsCaught) {
+    startWith(4 * MIB, 8 * MIB);
+    uint64_t physical = allocate(2, 0);
+    checkBadFree(physical, 1, BUDDY_WRONG_ORDER);
+    checkBadFree(physical, PAGE_MAX_ORDER + 1, BUDDY_BAD_ORDER);
+    checkBadFree(physical + PAGE_SIZE, 1, BUDDY_MISALIGNED);
+    checkBadFree(physical + 1, 0, BUDDY_MISALIGNED);
+}
+
+TEST(freeingMemoryNeverTheBuddysIsCaught) {
+    const struct BootMemoryRegion regions[] = {
+        {.base = 4 * MIB, .length = 2 * MIB, .type = BOOT_MEMORY_USABLE},
+        {.base = 6 * MIB, .length = PAGE_SIZE, .type = BOOT_MEMORY_KERNEL_AND_MODULES},
+    };
+    start(regions, COUNT(regions));
+    buddyAdd(&buddy, 4 * MIB, 6 * MIB);
+    checkBadFree(6 * MIB, 0, BUDDY_RESERVED);
+    checkBadFree(6 * MIB + PAGE_SIZE, 0, BUDDY_NOT_RAM);
+    checkBadFree(MIB / 2, 0, BUDDY_NOT_RAM);
+}
+
+// Past the array's readable records nothing is read: in the kernel nothing is mapped there.
+TEST(freeingPastTheRecordsIsCaughtWithoutReadingThem) {
+    startWith(4 * MIB, 8 * MIB);
+    pages[8 * MIB / PAGE_SIZE] = (struct Page){.state = PAGE_USED, .order = 0};
+    checkBadFree(8 * MIB, 0, BUDDY_NOT_RAM);
+}
+
+static void fillRam(void) {
+    memset(ram, 0xaa, sizeof(ram));
+}
+
+static bool zeroed(uint64_t physical, uint64_t size) {
+    for (uint64_t index = 0; index < size; index++) {
+        if (ram[physical - ZEROING_BASE + index] != 0) {
+            return false;
+        }
+    }
+    return true;
+}
+
+TEST(theZeroFlagZeroesTheWholeBlock) {
+    startWith(ZEROING_BASE, ZEROING_BASE + sizeof(ram));
+    fillRam();
+    uint64_t physical = allocate(2, BUDDY_ZERO);
+    CHECK(zeroed(physical, 4 * PAGE_SIZE));
+    CHECK_EQUAL(ram[physical - ZEROING_BASE + 4 * PAGE_SIZE], 0xaa);
+}
+
+TEST(withoutTheFlagNothingIsZeroed) {
+    startWith(ZEROING_BASE, ZEROING_BASE + sizeof(ram));
+    fillRam();
+    uint64_t physical = allocate(0, 0);
+    CHECK_EQUAL(ram[physical - ZEROING_BASE], 0xaa);
+}
+
+// Linux's init_on_alloc: every block, flag or not.
+TEST(zeroingEverythingZeroesEveryBlock) {
+    startWith(ZEROING_BASE, ZEROING_BASE + sizeof(ram));
+    buddy.setup.zeroEverything = true;
+    fillRam();
+    uint64_t physical = allocate(1, 0);
+    CHECK(zeroed(physical, 2 * PAGE_SIZE));
+}
+
+TEST(badFreesHaveNames) {
+    CHECK_EQUAL(buddyBadFreeName(BUDDY_ALREADY_FREE), "already free");
+    CHECK_EQUAL(buddyBadFreeName(BUDDY_INSIDE_A_BLOCK), "not a block's first page");
+    CHECK_EQUAL(buddyBadFreeName((enum BuddyBadFree)99), "unknown");
 }

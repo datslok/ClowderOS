@@ -22,6 +22,9 @@ static constexpr uint64_t PAGE_DIRTY = 1ull << 6;
 static constexpr uint64_t PAGE_HUGE = 1ull << 7;
 // Kept in the TLB across address-space switches: for the kernel's half, which every address space shares.
 static constexpr uint64_t PAGE_GLOBAL = 1ull << 8;
+// Bit 9, which the CPU leaves to software: the table this entry points to is shared by other entries
+// (mm/page_table.h's pageTableMapRepeated), so freeing tables must keep it.
+static constexpr uint64_t PAGE_SHARED_TABLE = 1ull << 9;
 static constexpr uint64_t PAGE_NO_EXECUTE = 1ull << 63;
 // Bits 12-51: the physical address of the page or table (52 bits, the most x86-64 allows).
 static constexpr uint64_t PAGE_ADDRESS_MASK = 0x000ffffffffff000;
