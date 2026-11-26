@@ -96,7 +96,7 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
   - [x] 1. Linux's classes (8 B-8 KiB, 96, 192), bigger to the buddy; `kmalloc`, `kfree`; every double free caught (`slab-classes`)
   - [x] 2. Per-core magazines as Linux's sheaves: a main and a spare a core and class; a shared store, 10 full at most (`slab-magazines`)
   - [x] 3. A free slot's link XORed with a secret and its address, as Linux's; every decoded link checked to be a slot (`slab-encoded-links`)
-  - [ ] 4. Each new slab's slots in a fresh random order, not a rotation of one order as Linux's ([plan](docs/research/RANDOM.md))
+  - [x] 4. Each new slab's slots in a fresh random order, not a rotation of one order as Linux's ([plan](docs/research/RANDOM.md)) (`slab-shuffle`)
   - [ ] 5. Empty slabs back past 5 a cache; the buddy, out of pages, has the slab drain its magazines first
   - [ ] 6. The vmalloc area: allocating and freeing its addresses, in place of the boot's bump cursor
 - [ ] Stress tests on Windows (allocator logic) and in QEMU (real pages); memory stats on screen
