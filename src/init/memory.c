@@ -1,0 +1,136 @@
+#include "init/memory.h"
+
+#include "arch/cpu.h"
+#include "arch/paging.h"
+#include "arch/sections.h"
+#include "lib/errno.h"
+#define LOG_PREFIX "boot: "
+#include "log/log.h"
+#include "log/panic.h"
+#include "mm/direct_map.h"
+#include "mm/early.h"
+#include "mm/io_map.h"
+#include "mm/kernel_image.h"
+#include "mm/layout.h"
+
+static constexpr uint64_t BYTES_PER_KIB = 1024;
+static constexpr uint64_t BYTES_PER_MIB = 1024 * 1024;
+
+// The kernel's boot stack: 16 KiB, Linux's THREAD_SIZE on x86-64, above a guard page the tables leave unmapped, so an
+// overflow faults instead of writing over the data below. Static: Limine's stack lies in its reclaimable memory.
+static constexpr size_t BOOT_STACK_SIZE = 16 * 1024;
+static alignas(PAGE_SIZE) unsigned char bootStack[PAGE_SIZE + BOOT_STACK_SIZE];
+
+// The early allocator's lists, static: about 10 KB.
+static struct EarlyMemory earlyMemory;
+static struct EarlyTables earlyTables = {.early = &earlyMemory};
+static struct IoMap ioMapArea;
+
+static uint64_t alignUp(uint64_t value) {
+    return (value + PAGE_SIZE - 1) & ~(PAGE_SIZE - 1);
+}
+
+// The image's physical address for one of its virtual ones: the loader placed it in one piece.
+static uint64_t imagePhysical(const struct BootInfo *info, uintptr_t virtual) {
+    return info->kernelPhysicalBase + (virtual - info->kernelVirtualBase);
+}
+
+// Reads virtual back from the tables: it must reach physical with bits & mask == wanted, or the kernel panics, saying
+// what was checked.
+static void expectMapped(const struct PageTableMemory *memory, uint64_t root, uint64_t virtual, uint64_t physical,
+                         uint64_t mask, uint64_t wanted, const char *what) {
+    struct PageTranslation translation = {};
+    int error = pageTableTranslate(memory, root, virtual, &translation);
+    if (error != 0 || translation.physical != physical || (translation.flags & mask) != wanted) {
+        panic("page tables wrong for %s at %llx (error %d, flags %llx)", what, (unsigned long long)virtual, error,
+              (unsigned long long)translation.flags);
+    }
+}
+
+static void buildDirectMap(const struct BootInfo *info, const struct PageTableMemory *memory, uint64_t root) {
+    uint64_t largestPage = cpuHas1GPages() ? PAGE_SIZE_1G : PAGE_SIZE_2M;
+    uint64_t mappedBytes = 0;
+    int error = directMapBuild(memory, root, info->memoryRegions, info->memoryRegionCount, largestPage, &mappedBytes);
+    if (error != 0) {
+        panic("direct map not built (error %d)", error);
+    }
+    // The hand-over's copy lies in the kernel's own RAM, so it is in the direct map.
+    uint64_t physical = imagePhysical(info, (uintptr_t)info);
+    expectMapped(memory, root, DIRECT_MAP_START + physical, physical, PAGE_WRITE | PAGE_NO_EXECUTE,
+                 PAGE_WRITE | PAGE_NO_EXECUTE, "the direct map");
+    logInfo("direct map: %llu MiB, pages up to %s", (unsigned long long)(mappedBytes / BYTES_PER_MIB),
+            largestPage == PAGE_SIZE_1G ? "1 GiB" : "2 MiB");
+}
+
+static void mapKernelImage(const struct BootInfo *info, const struct PageTableMemory *memory, uint64_t root) {
+    const struct KernelImage image = {
+        .virtualBase = info->kernelVirtualBase,
+        .physicalBase = info->kernelPhysicalBase,
+        .textStart = (uintptr_t)kernelCodeStart,
+        .textEnd = alignUp((uintptr_t)kernelCodeEnd),
+        .rodataStart = (uintptr_t)kernelRodataStart,
+        .rodataEnd = (uintptr_t)kernelRodataEnd,
+        .dataStart = (uintptr_t)kernelDataStart,
+        .dataEnd = (uintptr_t)kernelDataEnd,
+        .guardPage = (uintptr_t)bootStack,
+    };
+    int error = kernelImageMap(memory, root, &image);
+    if (error != 0) {
+        panic("kernel image not mapped (error %d)", error);
+    }
+    const uint64_t rights = PAGE_WRITE | PAGE_NO_EXECUTE;
+    uintptr_t code = (uintptr_t)memoryStart;
+    expectMapped(memory, root, code, imagePhysical(info, code), rights, 0, "the kernel's code");
+    expectMapped(memory, root, image.rodataStart, imagePhysical(info, image.rodataStart), rights, PAGE_NO_EXECUTE,
+                 "the kernel's read-only data");
+    uintptr_t stack = image.guardPage + PAGE_SIZE;
+    expectMapped(memory, root, stack, imagePhysical(info, stack), rights, rights, "the boot stack");
+    struct PageTranslation translation = {};
+    if (pageTableTranslate(memory, root, image.guardPage, &translation) != -EFAULT) {
+        panic("the boot stack's guard page is mapped");
+    }
+    logInfo("kernel image: %llu KiB code, %llu KiB read-only, %llu KiB data; never writable and executable",
+            (unsigned long long)((image.textEnd - image.textStart) / BYTES_PER_KIB),
+            (unsigned long long)((image.rodataEnd - image.rodataStart) / BYTES_PER_KIB),
+            (unsigned long long)((image.dataEnd - image.dataStart) / BYTES_PER_KIB));
+}
+
+// Limine's framebuffer address lies in its direct map; ours holds only RAM, so the screen gets its own mapping.
+static void *mapScreen(const struct BootInfo *info, const struct PageTableMemory *memory, uint64_t root) {
+    if (!info->hasFramebuffer) {
+        return nullptr;
+    }
+    const struct BootFramebuffer *framebuffer = &info->framebuffer;
+    uint64_t physical = (uintptr_t)framebuffer->address - info->directMapOffset;
+    uint64_t size = framebuffer->pitch * framebuffer->height;
+    void *address = nullptr;
+    int error = ioMap(&ioMapArea, memory, root, physical, size, PAGE_TYPE_WRITE_COMBINING, &address);
+    if (error != 0) {
+        panic("screen not mapped (error %d)", error);
+    }
+    const uint64_t type = PAGE_WRITE_THROUGH | PAGE_CACHE_DISABLE;
+    expectMapped(memory, root, (uintptr_t)address, physical, type, PAGE_TYPE_WRITE_COMBINING, "the screen");
+    logInfo("screen mapped: %llu KiB write-combining at %p", (unsigned long long)(alignUp(size) / BYTES_PER_KIB),
+            address);
+    return address;
+}
+
+void memoryStart(const struct BootInfo *info, struct KernelMemory *memory) {
+    earlyMemoryInit(&earlyMemory, info->memoryRegions, info->memoryRegionCount);
+    logInfo("early allocator: %llu MiB above 1 MiB",
+            (unsigned long long)(earlyMemoryFreeBytes(&earlyMemory) / BYTES_PER_MIB));
+    // Built through the loader's direct map, which is live until the switch.
+    earlyTables.directMapOffset = info->directMapOffset;
+    struct PageTableMemory tables = earlyPageTableMemory(&earlyTables);
+    uint64_t freeBefore = earlyMemoryFreeBytes(&earlyMemory);
+    if (pageTableCreate(&tables, &memory->pageTable) != 0) {
+        panic("no page for the kernel's top-level table");
+    }
+    ioMapInit(&ioMapArea, VMALLOC_START, VMALLOC_SIZE);
+    buildDirectMap(info, &tables, memory->pageTable);
+    mapKernelImage(info, &tables, memory->pageTable);
+    memory->framebuffer = mapScreen(info, &tables, memory->pageTable);
+    memory->bootStackTop = (uintptr_t)bootStack + sizeof(bootStack);
+    logInfo("page tables: %llu KiB, not yet switched to",
+            (unsigned long long)((freeBefore - earlyMemoryFreeBytes(&earlyMemory)) / BYTES_PER_KIB));
+}

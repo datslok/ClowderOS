@@ -13,6 +13,9 @@ static constexpr uint64_t PAGE_SIZE_1G = 1024 * 1024 * 1024;
 static constexpr uint64_t PAGE_PRESENT = 1ull << 0;
 static constexpr uint64_t PAGE_WRITE = 1ull << 1;
 static constexpr uint64_t PAGE_USER = 1ull << 2;
+// With the PAT bit, an index into the PAT register's eight memory types (Intel SDM vol. 3, 13.12.3).
+static constexpr uint64_t PAGE_WRITE_THROUGH = 1ull << 3;
+static constexpr uint64_t PAGE_CACHE_DISABLE = 1ull << 4;
 static constexpr uint64_t PAGE_ACCESSED = 1ull << 5;
 static constexpr uint64_t PAGE_DIRTY = 1ull << 6;
 // In a level-3 or level-2 entry: the entry maps a 1 GiB or 2 MiB page itself instead of pointing to a table.
@@ -32,3 +35,13 @@ static inline bool pageIsCanonical(uint64_t address) {
     uint64_t top = address >> 47;
     return top == 0 || top == 0x1ffff;
 }
+
+// Linux's PAT layout (arch/x86/mm/pat/memtype.c): 0 WB, 1 WC, 2 UC-, 3 UC, 4 WB, 5 WP, 6 UC-, 7 WT, WT in slot 7 so
+// an erratum dropping the PAT bit lands on UC, slower but correct. One byte a slot, as the IA32_PAT register holds it.
+static constexpr uint64_t PAT_LAYOUT = 0x0407050600070106;
+// The four types the kernel uses sit in slots 0-3, picked by write-through and cache-disable alone, so the same bits
+// work in 4 KiB and huge pages, whose PAT bits sit in different places.
+static constexpr uint64_t PAGE_TYPE_WRITE_BACK = 0;
+static constexpr uint64_t PAGE_TYPE_WRITE_COMBINING = PAGE_WRITE_THROUGH;
+static constexpr uint64_t PAGE_TYPE_UNCACHED_MINUS = PAGE_CACHE_DISABLE;
+static constexpr uint64_t PAGE_TYPE_UNCACHED = PAGE_CACHE_DISABLE | PAGE_WRITE_THROUGH;

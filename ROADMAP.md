@@ -83,7 +83,8 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
 - [ ] Our own page tables, 4-level, Asterinas's layout ([plan](docs/research/MEMORY.md))
   - [x] 1. An early allocator taking pages from the memory map, as Linux's memblock (`memory-early`)
   - [x] 2. The direct map of RAM only, in 1 GiB, 2 MiB, 4 KiB pages; never executable (`paging-direct-map`)
-  - [ ] 3. The kernel W^X; Linux's PAT, the framebuffer write-combining; NX, SMEP, SMAP, UMIP, PGE; switched to
+  - [x] 3. The kernel W^X, its boot stack with a guard page; device memory (the framebuffer WC) in the vmalloc area (`paging-kernel-image`)
+  - [ ] 4. Linux's PAT; NX, WP, SMEP, SMAP, UMIP, PGE; switched to, on our own stack, the console moved
 - [ ] Physical memory: the buddy allocator ([plan](docs/research/MEMORY.md))
   - [ ] 1. The per-page array (64 bytes a page or less), mapped only where RAM is
   - [ ] 2. Orders 0-10, merging inside regions; the first 1 MiB never handed out; below 4 GiB kept for devices
@@ -92,6 +93,7 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
 - [ ] The slab and the kernel heap ([plan](docs/research/MEMORY.md))
   - [ ] 1. Linux's classes (8 B-8 KiB, 96, 192), bigger to the buddy; `kmalloc`, `kfree`
   - [ ] 2. Per-core magazines; free pointers XORed, slabs shuffled; empty slabs back past 5 a cache
+  - [ ] 3. The vmalloc area: allocating and freeing its addresses, in place of the boot's bump cursor
 - [ ] Stress tests on Windows (allocator logic) and in QEMU (real pages); memory stats on screen
 
 **Milestone:** memory stats on screen; stress tests pass.

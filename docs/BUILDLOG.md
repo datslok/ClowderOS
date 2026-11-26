@@ -48,3 +48,12 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 - The fake memory first crashed the test program when a planted bug followed a huge page as a table; it now stops the test with a named failure (`CHECK(isTable)`), the same bug that in the kernel would write into random memory.
 - A check that a range does not cross the hole between the halves no planted bug could fail: such a range is longer than the 52-bit physical limit allows, so it was removed and the reason written beside the remaining checks.
 - Seen to fail: physical alignment ignored, huge pages followed as tables, no huge bit, regions not joined, ACPI memory mapped, region edges rounded outward, the direct map executable; each failed named tests.
+
+### `paging-kernel-image` (Nov 26, 2026)
+
+- Page tables stage 3, split from the switch so the risky part stands alone: `mm/kernel_image.c` maps code, read-only data and data with their own rights, never writable and executable; one page left unmapped below the kernel's own 16 KiB boot stack. The linker script names each section's bounds (`arch/sections.h`).
+- `mm/io_map.c` maps device memory in the vmalloc area with Linux's PAT slots 0-3, picked by write-through and cache-disable alone so 4 KiB and huge pages share the bits; the screen is mapped write-combining there, as our direct map holds only RAM. A cursor for now; the vmalloc area's allocator is on the roadmap.
+- A first rule put every device mapping at a 2 MiB boundary, so a page of registers spent 2 MiB of the area; a test of a full area showed it. Now only mappings of 2 MiB or more keep their place within 2 MiB, as Linux aligns large ioremaps.
+- The memory bring-up moved out of `main.c` into `init/memory.c`; each mapping is read back from the tables at boot, panicking if wrong. QEMU: 32 KiB code, 44 KiB read-only, 4256 KiB data, the screen's 4000 KiB, 68 KiB of tables.
+- The new `screen mapped:` line first read `screen:`, which the hand-over's `screen: 1280x800` line already matched, so the boot test could not tell them apart.
+- Seen to fail: code writable, read-only data executable, the guard mapped, the memory type dropped, no guard after a device mapping, the offset within a page lost; each failed named tests.

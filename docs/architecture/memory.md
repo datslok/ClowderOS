@@ -1,8 +1,8 @@
 # Memory
 
-Covers: `src/lib/memory.c`, `src/lib/memory.h`, `src/mm/`, `src/arch/paging.h`
+Covers: `src/lib/memory.c`, `src/lib/memory.h`, `src/mm/`, `src/arch/paging.h`, `src/arch/sections.h`, `src/init/memory.c`, `src/init/memory.h`
 
-How the kernel handles memory. So far: the four functions every C compiler expects, the early allocator, and the kernel's own page tables with the direct map, built but not yet switched to. Why each choice: `docs/research/MEMORY.md`.
+How the kernel handles memory. So far: the four functions every C compiler expects, the early allocator, and the kernel's own page tables (the direct map, the kernel's image, the screen), built but not yet switched to. Why each choice: `docs/research/MEMORY.md`.
 
 ## memset, memcpy, memmove, memcmp
 
@@ -27,7 +27,6 @@ Clang and GCC call these on their own, even with `-ffreestanding -fno-builtin`: 
 - **Top down:** `earlyMemoryAllocate(early, size, alignment, &address)` takes whole pages at a multiple of the alignment (a power of two, at least a page), as high as they fit, scanning each usable region's gaps from the top. Memory below 4 GiB so stays for devices that need it.
 - **Exact:** the pages an alignment skips stay free, and a later allocation fits in them. Nothing is ever given back: the buddy allocator takes over what is left.
 - **Errors:** `-EINVAL` for a size of 0 or not whole pages, or a bad alignment; `-ENOMEM` when nothing fits, or when the highest fit needs a new entry and the list is full. On an error nothing is taken.
-- **At boot:** `kernelMain` sets it up after the screen console and logs the free memory above 1 MiB (`boot: early allocator: N MiB above 1 MiB`), which the boot test expects.
 - **Page-table pages:** `earlyPageTableMemory` hands them out one at a time, zeroed through the loader's direct map, for `mm/page_table.c`.
 
 ## The layout
@@ -37,7 +36,7 @@ Clang and GCC call these on their own, even with `-ffreestanding -fno-builtin`: 
 | Area | Start | Size |
 |---|---|---|
 | The direct map: physical `p` at `DIRECT_MAP_START + p` | `ffff800000000000` | 64 TiB |
-| vmalloc: scattered pages made contiguous, device memory (later) | `ffffc00000000000` | 32 TiB |
+| vmalloc: device memory now (the screen); scattered pages made contiguous later | `ffffc00000000000` | 32 TiB |
 | The per-page array (later) | `ffffe00000000000` | 1 TiB |
 | The kernel (`KERNEL_VIRTUAL_BASE`, the Makefile) | `ffffffff80000000` | 2 GiB |
 
@@ -58,4 +57,30 @@ Clang and GCC call these on their own, even with `-ffreestanding -fno-builtin`: 
 - **Bits:** writable, global, never executable.
 - **Pages:** up to 1 GiB when the CPU has them (`cpuHas1GPages`, CPUID 0x80000001 EDX bit 26, in `arch/cpu.h`), else 2 MiB. QEMU's default CPU has no 1 GiB pages, so the boot test runs the 2 MiB path; Zen 4 has them.
 - **Limit:** RAM past 64 TiB is refused (`-ERANGE`).
-- **At boot:** `kernelMain` builds the kernel's top table and the direct map into it, reads back the physical address of the hand-over's copy (in the kernel's own RAM), and logs `boot: direct map: N MiB in K KiB of tables, pages up to ...`; the boot test expects the line. QEMU's 256 MiB took 36 KiB of tables. A failure panics. The tables are not switched to yet: the kernel's own image comes first (stage 3).
+
+## The kernel's image
+
+`mm/kernel_image.c` maps the kernel into its own tables, each kind of section with its own rights, as Linux's `mark_rodata_ro`: code read and execute, read-only data read, data and `.bss` read and write, all global, never writable and executable at once. The bounds come from the linker script (`arch/sections.h`), page-aligned; the physical address is the loader's base plus the offset, as Limine places the image in one piece. Pages up to 2 MiB where both addresses allow. Tests: `tests/kernel_image_test.c` (walked page by page: no page writable and executable).
+
+- **The boot stack's guard:** one page of `.bss` is left unmapped, below the kernel's own 16 KiB boot stack (Linux's `THREAD_SIZE` on x86-64), so an overflow faults instead of writing over the data below.
+- **Refused:** `-EINVAL` for bounds not page-aligned, out of order or below the base, or a guard not on a page inside the data.
+
+## Device memory
+
+`mm/io_map.c` maps device memory into the vmalloc area with its memory type, as Linux's `ioremap`: the screen now, MMIO and ACPI's tables in phase 3. Writable, never executable, global; the whole pages around the range, the address returned pointing at the range itself. Tests: `tests/io_map_test.c`.
+
+- **Memory types:** Linux's PAT layout (`PAT_LAYOUT` in `arch/paging.h`): 0 WB, 1 WC, 2 UC-, 3 UC, 4 WB, 5 WP, 6 UC-, 7 WT. The four the kernel uses are slots 0-3, picked by write-through and cache-disable alone (`PAGE_TYPE_*`), so the same bits work in 4 KiB and huge pages, whose PAT bits sit in different places. The register is loaded with the switch (stage 4).
+- **Placing:** a mapping of 2 MiB or more keeps its physical address's place within 2 MiB, so huge pages fit, as Linux aligns large ioremaps; a smaller one takes the next page. An unmapped guard page follows each.
+- **For now a cursor** that only moves up: the boot's few mappings last. The vmalloc area's allocating and freeing replaces it (the roadmap, phase 2).
+- **Refused:** `-EINVAL` for a size of 0, a wrapping range or an unknown type; `-ENOMEM` when the area is used up.
+
+## At boot
+
+`memoryStart` (`init/memory.c`), called by `kernelMain` after the screen console, panics on any failure, as the kernel cannot run on without its tables. The boot test expects each line:
+
+- **The early allocator** over the memory map: `boot: early allocator: N MiB above 1 MiB`.
+- **The kernel's top table,** then into it, through the loader's direct map:
+  - the direct map, read back at the hand-over copy's physical address (`boot: direct map: 249 MiB, pages up to 2 MiB` in QEMU);
+  - the kernel's image, read back at its code, read-only data and boot stack, the guard page checked unmapped (`boot: kernel image: 32 KiB code, 44 KiB read-only, 4256 KiB data; ...`);
+  - the screen, write-combining: Limine's address lies in Limine's direct map, ours holds only RAM (`boot: screen mapped: 4000 KiB write-combining at ffffc00000000000`).
+- **The tables' cost:** `boot: page tables: 68 KiB, not yet switched to` in QEMU.
