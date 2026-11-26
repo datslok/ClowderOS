@@ -15,8 +15,9 @@ What the kernel gets from Limine, and the switch that lets a boot in QEMU end wi
 | `kernelPhysicalBase`, `kernelVirtualBase` | Where the kernel's image is, in physical and virtual memory |
 | `framebuffer`, `hasFramebuffer` | The first screen: its address (a direct-map address), size, pitch (bytes a row) and colour layout (`pixels`: `BOOT_PIXELS_RGB` for Limine's RGB, else `BOOT_PIXELS_OTHER`); none, or one the checks refuse, is no error |
 | `commandLine` | The `cmdline:` of its `limine.conf` entry, at most `BOOT_COMMAND_LINE_SIZE` (2048, Linux's on x86) with its end byte; empty when there is none |
+| `refusal`, `screenRefusal` | Why, in plain words for the log: the hand-over was refused, or the screen dropped ("memory map not sorted", "rows narrower than the picture", "the loader gave none"); `nullptr` otherwise, cleared at each copy |
 
-It returns 0, or a negative Linux error code (`src/lib/errno.h`, Linux's numbers) when the kernel cannot run on the hand-over, and `kernelMain` then halts:
+It returns 0, or a negative Linux error code (`src/lib/errno.h`, Linux's numbers) when the kernel cannot run on the hand-over, with `refusal` saying which check failed, since a code alone is too coarse (`-EFAULT` covers four). `kernelMain` then logs `boot: hand-over refused: <refusal> (error <code>)` and halts; a dropped screen is logged as a warning with its reason. Each check records its reason through `bootRefuse(info, error, reason)` (`src/boot/check.h`), so a failing check is one line:
 
 | Code | When |
 |---|---|
@@ -67,7 +68,7 @@ The kernel's settings come to the command line in phase 1, each in one named pla
 
 ## The boot test's switch
 
-With `test-exit` on the command line, `kernelMain` writes the pass code `0x10` to port `0x501`, QEMU's `isa-debug-exit`, which ends QEMU with status `0x21`, once the serial port started (`docs/architecture/log.md`) and the hand-over passed its checks and kept its screen (QEMU always has both, hidden or not, so a lost one there is a check refusing a good one); the boot test also needs the kernel's `Whisker: serial port up` in the serial log (`--expect`); the runner reports `passed` (`docs/architecture/qemu-runner.md`). Without it, nothing is written: on a real PC, port `0x501` may belong to another device. Only `build/boot-test/`'s `limine.conf` has the switch (`docs/architecture/external.md`).
+With `test-exit` on the command line, `kernelMain` writes the pass code `0x10` to port `0x501`, QEMU's `isa-debug-exit`, which ends QEMU with status `0x21`, once the serial console started (`docs/architecture/log.md`) and the hand-over passed its checks and kept its screen (QEMU always has both, hidden or not, so a lost one there is a check refusing a good one); the boot test also needs the log's `[    0.000000] boot: serial console on COM1 at 115200 baud` and `boot: memory map:` lines in the serial log (`--expect`, the Makefile's `BOOT_TEST_EXPECT`), so the log's prefix and console are checked on QEMU's own port; the runner reports `passed` (`docs/architecture/qemu-runner.md`). Without it, nothing is written: on a real PC, port `0x501` may belong to another device. Only `build/boot-test/`'s `limine.conf` has the switch (`docs/architecture/external.md`).
 
 Port I/O is `portWriteByte` and `portReadByte` in `src/arch/io.h`: x86's `outb` and `inb`, inline. The unit tests swap in `tests/fake/arch/io.h` (`docs/architecture/tests.md`).
 

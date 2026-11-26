@@ -31,7 +31,7 @@ static enum BootMemoryType memoryType(uint64_t limineType) {
 
 static int copyMemoryMap(const struct limine_memmap_response *memoryMap, struct BootInfo *info) {
     if (memoryMap->entry_count > BOOT_MAX_MEMORY_REGIONS) {
-        return -E2BIG;
+        return bootRefuse(info, -E2BIG, "more memory map entries than the kernel keeps");
     }
     for (uint64_t index = 0; index < memoryMap->entry_count; index++) {
         const struct limine_memmap_entry *entry = memoryMap->entries[index];
@@ -49,6 +49,7 @@ static int copyMemoryMap(const struct limine_memmap_response *memoryMap, struct 
 static void copyFramebuffer(const struct limine_framebuffer_response *framebuffers, struct BootInfo *info) {
     info->hasFramebuffer = framebuffers != nullptr && framebuffers->framebuffer_count > 0;
     if (!info->hasFramebuffer) {
+        info->screenRefusal = "the loader gave none";
         return;
     }
     const struct limine_framebuffer *framebuffer = framebuffers->framebuffers[0];
@@ -74,7 +75,7 @@ static int copyCommandLine(const struct limine_executable_cmdline_response *comm
     size_t length = 0;
     while (line[length] != '\0') {
         if (length == BOOT_COMMAND_LINE_SIZE - 1) {
-            return -E2BIG;
+            return bootRefuse(info, -E2BIG, "the command line is longer than the kernel keeps");
         }
         info->commandLine[length] = line[length];
         length++;
@@ -84,11 +85,19 @@ static int copyCommandLine(const struct limine_executable_cmdline_response *comm
 }
 
 int limineCopy(const struct LimineAnswers *answers, struct BootInfo *info) {
+    info->refusal = nullptr;
+    info->screenRefusal = nullptr;
     if (!answers->revisionSupported) {
-        return -EOPNOTSUPP;
+        return bootRefuse(info, -EOPNOTSUPP, "Limine does not speak the protocol revision the kernel asks for");
     }
-    if (answers->memoryMap == nullptr || answers->directMap == nullptr || answers->kernelAddress == nullptr) {
-        return -ENODATA;
+    if (answers->memoryMap == nullptr) {
+        return bootRefuse(info, -ENODATA, "Limine gave no memory map");
+    }
+    if (answers->directMap == nullptr) {
+        return bootRefuse(info, -ENODATA, "Limine gave no direct map");
+    }
+    if (answers->kernelAddress == nullptr) {
+        return bootRefuse(info, -ENODATA, "Limine gave no kernel address");
     }
     int error = copyMemoryMap(answers->memoryMap, info);
     if (error != 0) {

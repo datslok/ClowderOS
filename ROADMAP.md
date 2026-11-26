@@ -56,7 +56,7 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
 - [ ] Serial logging with levels; a panic with the message, the call stack and an ASCII cat, over serial ([plan](docs/research/LOGGING.md))
   - [x] 1. Our own formatter in `lib/`: Linux's printf subset, no floats, raw `%p` (`log-format`)
   - [x] 2. The serial port: COM1 at 115200, checked by loopback, bounded waits, `\r` before `\n` (`log-serial`)
-  - [ ] 3. Linux's eight levels, the 64 KiB log buffer, the `[time] boot:` prefix; boot stops print their reason
+  - [x] 3. Linux's eight levels, the 64 KiB log buffer, the `[time] boot:` prefix; boot stops print their reason (`log-levels`)
   - [ ] 4. The panic: message, ASCII cat, frame-pointer call stack, a guard; a boot test that panics on purpose
 - [ ] A framebuffer console with our own bitmap font; the panic screen: a pixel-art cat pushing the kernel off a table
 - [ ] Kernel settings in one named place each, set from the kernel's command line

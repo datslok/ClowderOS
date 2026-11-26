@@ -159,6 +159,7 @@ TEST(anUnsupportedRevisionStops) {
     struct LimineAnswers *answers = fakeHandOver();
     answers->revisionSupported = false;
     CHECK_EQUAL(limineCopy(answers, &info), -EOPNOTSUPP);
+    CHECK_EQUAL(info.refusal, "Limine does not speak the protocol revision the kernel asks for");
 }
 
 // Limine leaves a response null when it cannot answer; the kernel cannot run without these three.
@@ -166,12 +167,15 @@ TEST(aMissingAnswerStops) {
     struct LimineAnswers *answers = fakeHandOver();
     answers->memoryMap = nullptr;
     CHECK_EQUAL(limineCopy(answers, &info), -ENODATA);
+    CHECK_EQUAL(info.refusal, "Limine gave no memory map");
     answers = fakeHandOver();
     answers->directMap = nullptr;
     CHECK_EQUAL(limineCopy(answers, &info), -ENODATA);
+    CHECK_EQUAL(info.refusal, "Limine gave no direct map");
     answers = fakeHandOver();
     answers->kernelAddress = nullptr;
     CHECK_EQUAL(limineCopy(answers, &info), -ENODATA);
+    CHECK_EQUAL(info.refusal, "Limine gave no kernel address");
 }
 
 TEST(theMemoryMapHasARoof) {
@@ -188,6 +192,7 @@ TEST(theMemoryMapHasARoof) {
     CHECK_EQUAL(info.memoryRegionCount, BOOT_MAX_MEMORY_REGIONS);
     fake.memoryMap.entry_count = BOOT_MAX_MEMORY_REGIONS + 1;
     CHECK_EQUAL(limineCopy(answers, &info), -E2BIG);
+    CHECK_EQUAL(info.refusal, "more memory map entries than the kernel keeps");
 }
 
 // No screen is no reason to stop: the kernel runs on, as Managarm does.
@@ -196,10 +201,12 @@ TEST(noFramebufferMeansNoScreen) {
     answers->framebuffers = nullptr;
     CHECK_EQUAL(limineCopy(answers, &info), 0);
     CHECK_EQUAL(info.hasFramebuffer, false);
+    CHECK_EQUAL(info.screenRefusal, "the loader gave none");
     answers = fakeHandOver();
     fake.framebuffers.framebuffer_count = 0;
     CHECK_EQUAL(limineCopy(answers, &info), 0);
     CHECK_EQUAL(info.hasFramebuffer, false);
+    CHECK_EQUAL(info.screenRefusal, "the loader gave none");
 }
 
 TEST(aMissingCommandLineIsEmpty) {
@@ -218,6 +225,7 @@ TEST(theCommandLineHasARoof) {
     CHECK_EQUAL(info.commandLine[BOOT_COMMAND_LINE_SIZE - 1], '\0');
     fakeCommandLineOfLength(BOOT_COMMAND_LINE_SIZE);
     CHECK_EQUAL(limineCopy(answers, &info), -E2BIG);
+    CHECK_EQUAL(info.refusal, "the command line is longer than the kernel keeps");
 }
 
 // The copy ends with the checks (tests/boot_check_test.c), so no caller gets an unchecked hand-over.
@@ -225,6 +233,20 @@ TEST(theCopyIsChecked) {
     struct LimineAnswers *answers = fakeHandOver();
     fake.entries[0].base = 0x1800;
     CHECK_EQUAL(limineCopy(answers, &info), -EINVAL);
+    CHECK_EQUAL(info.refusal, "usable memory not in whole pages");
+}
+
+// A copy that passes clears the reasons a failed one left, so a stale one is never logged.
+TEST(aPassingCopyLeavesNoReason) {
+    struct LimineAnswers *answers = fakeHandOver();
+    fake.entries[0].base = 0x1800;
+    answers->framebuffers = nullptr;
+    REQUIRE_EQUAL(limineCopy(answers, &info), -EINVAL);
+    REQUIRE(info.screenRefusal != nullptr);
+    answers = fakeHandOver();
+    REQUIRE_EQUAL(limineCopy(answers, &info), 0);
+    CHECK_EQUAL(info.refusal, (const char *)nullptr);
+    CHECK_EQUAL(info.screenRefusal, (const char *)nullptr);
 }
 
 // Only Limine's RGB layout has a name of ours; any other it adds later is "other", which the checks refuse.

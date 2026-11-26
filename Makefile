@@ -56,9 +56,12 @@ kernel: $(KERNEL)
 
 boot: $(BOOT_FILES)
 
-# Boots the kernel in a hidden QEMU, which passes when the kernel writes its pass code (seconds).
+# Boots the kernel in a hidden QEMU, which passes when the kernel writes its pass code and these lines are in its serial
+# log, so the log's prefix and its console are checked on QEMU's own serial port (seconds).
+BOOT_TEST_EXPECT := --expect "[    0.000000] boot: serial console on COM1 at 115200 baud" \
+    --expect "] boot: memory map: "
 boot-test: $(BOOT_TEST_FILES)
-	python -I tools/qemu_run.py boot-test --boot $(BOOT_TEST_FOLDER) --expect "Whisker: serial port up"
+	python -I tools/qemu_run.py boot-test --boot $(BOOT_TEST_FOLDER) $(BOOT_TEST_EXPECT)
 
 tests: $(TESTS)
 

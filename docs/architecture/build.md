@@ -51,4 +51,4 @@ Each compile also writes its exact command with Clang's `-MJ` (`build/**/*.o.jso
 
 The test program is linked with `-fuse-ld=lld`, the same linker as the kernel, against MinGW's C library.
 
-The kernel, `src/init/main.c`, starts the serial port (`docs/architecture/log.md`), copies Limine's hand-over, writes the boot test's pass code when asked, and halts with interrupts off (`docs/architecture/boot.md`). Limine's requests are kept by the linker script, and its header is found with `-isystem external/limine-protocol/include`, by the test program's build too.
+The kernel, `src/init/main.c`, starts the serial console (`docs/architecture/log.md`), copies Limine's hand-over and logs it (the memory map's size, the screen, the command line), writes the boot test's pass code when asked, and halts with interrupts off (`docs/architecture/boot.md`). Limine's requests are kept by the linker script, and its header is found with `-isystem external/limine-protocol/include`, by the test program's build too.

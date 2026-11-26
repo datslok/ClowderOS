@@ -247,3 +247,14 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 - The boot test now needs the serial port started and `--expect "Whisker: serial port up"` in QEMU's serial log, a new runner option, so the port is checked on QEMU's real 16550 too.
 - Seen to fail: the tests against a stub, then 19 planted bugs in the driver, a kernel not writing its line (the boot test: `serial text missing`) and a runner ignoring `--expect`. Missed at first: skipping "interrupts off", since the fake started with them off; the test now starts with them on, as firmware may leave them.
 - The roadmap's stage 2 line, written through the shell in `logging-research`, held a real carriage return and line break where `\r` and `\n` were meant; rewritten whole (the docs check did not catch it: a line ending in a backtick is valid Markdown).
+
+### `log-levels` (Nov 26, 2026)
+
+- Logging stage 3: Linux's eight levels with its numbers and console levels (7, quiet 4, debug 10), filtered when printed, not kept; Linux's `[    0.000000] ` prefix and a per-file `LOG_PREFIX`, as `pr_fmt`.
+- The ring (`src/log/buffer.c`): 64 KiB of records end to end, an 11-byte header each, the oldest dropped when full; readers keep a cursor, so a console added later replays the boot, as Linux's `CON_PRINTBUFFER`.
+- The log is a `struct Log`, the kernel's set up statically, so logging works before any console and tests make their own small ones.
+- Time through a `clock_ns` hook, empty until phase 3's clock (rule 8): lines show 0, as Linux's first lines do.
+- A console that logs while writing (an interrupt handler, later) neither recurses nor splits a line: the pass over the consoles repeats until no line was added; a console lapped by the ring prints `** N log lines dropped **`, as Linux's.
+- Boot stops print why: each failing check records a plain-words reason (`bootRefuse`), as an error code is too coarse (`-EFAULT` covers four checks); a dropped screen logs its reason as a warning. Seen in QEMU with a check broken on purpose: `boot: hand-over refused: no usable memory (error -12)`.
+- The boot test now expects the log's own lines (`BOOT_TEST_EXPECT`), so the prefix and the console are checked on QEMU's serial port; QEMU logs 33 memory regions, 204 MiB usable, a 1280x800 screen.
+- Seen to fail: the log and ring tests against stubs, then 45 planted bugs. Missed at first, each now tested: a ring overfilled by one byte (it overwrites the oldest record's time), a missing re-entry guard (the test console logged only between lines), the repeated pass (matters only for consoles before the one logging), a console added twice (loops the list), the dropped-lines notice. The reasons were written before their tests; planted wrong reasons showed the tests catch them.

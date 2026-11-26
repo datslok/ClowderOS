@@ -279,3 +279,81 @@ TEST(bootCheckDropsABadScreenAndPasses) {
     CHECK_EQUAL(bootCheck(handOver), 0);
     CHECK_EQUAL(handOver->hasFramebuffer, false);
 }
+
+// Each failed check says why in plain words, for the log; the tests above show when each fails.
+static const char *memoryMapRefusal(struct BootInfo *map) {
+    map->refusal = nullptr;
+    bootCheckMemoryMap(map);
+    return map->refusal;
+}
+
+TEST(eachMemoryMapRefusalSaysWhy) {
+    CHECK_EQUAL(memoryMapRefusal(MAP_OF({0x2000, 0x1000, USABLE}, {0x1000, 0x1000, RESERVED})),
+                "memory map not sorted");
+    CHECK_EQUAL(memoryMapRefusal(MAP_OF({0x1000, 0x1000, USABLE}, {0xfffffffffffff000, 0x1000, RESERVED})),
+                "a memory map entry wraps past the top of memory");
+    CHECK_EQUAL(memoryMapRefusal(MAP_OF({0x1000, 0x2000, USABLE}, {0x2000, 0x10, RESERVED})),
+                "a memory map entry overlaps usable memory before it");
+    CHECK_EQUAL(memoryMapRefusal(MAP_OF({0x1800, 0x1000, USABLE})), "usable memory not in whole pages");
+    CHECK_EQUAL(memoryMapRefusal(MAP_OF({0x0, 0x3000, RESERVED}, {0x2000, 0x1000, USABLE})),
+                "usable memory overlaps a memory map entry before it");
+    CHECK_EQUAL(memoryMapRefusal(MAP_OF({0x1000, 0x1000, RESERVED})), "no usable memory");
+    CHECK_EQUAL(memoryMapRefusal(MAP_OF({0x1000, 0x1000, USABLE})), (const char *)nullptr);
+}
+
+TEST(eachKernelAndDirectMapRefusalSaysWhy) {
+    struct BootInfo *handOver = validHandOver();
+    handOver->kernelVirtualBase = KERNEL_VIRTUAL_BASE + 0x200000;
+    bootCheckKernel(handOver);
+    CHECK_EQUAL(handOver->refusal, "the kernel is not at its link address");
+    handOver = validHandOver();
+    handOver->kernelPhysicalBase = 0x200800;
+    bootCheckKernel(handOver);
+    CHECK_EQUAL(handOver->refusal, "the kernel's physical address is not on a page");
+    handOver = validHandOver();
+    handOver->kernelPhysicalBase = 0x300000;
+    bootCheckKernel(handOver);
+    CHECK_EQUAL(handOver->refusal, "the kernel is not in a kernel memory region");
+    handOver = validHandOver();
+    handOver->directMapOffset = 0x00007fffff000000;
+    bootCheckDirectMap(handOver);
+    CHECK_EQUAL(handOver->refusal, "the direct map is not in the top half");
+    handOver = validHandOver();
+    handOver->directMapOffset = 0xffff800000000800;
+    bootCheckDirectMap(handOver);
+    CHECK_EQUAL(handOver->refusal, "the direct map's offset is not on a page");
+}
+
+static const char *screenRefusalAfterCheck(struct BootInfo *screen) {
+    screen->screenRefusal = nullptr;
+    bootCheckFramebuffer(screen);
+    return screen->screenRefusal;
+}
+
+TEST(eachScreenRefusalSaysWhy) {
+    struct BootInfo *screen = validScreen();
+    screen->framebuffer.address = nullptr;
+    CHECK_EQUAL(screenRefusalAfterCheck(screen), "no address");
+    screen = validScreen();
+    screen->framebuffer.bitsPerPixel = 24;
+    CHECK_EQUAL(screenRefusalAfterCheck(screen), "pixels not RGB at 32 bits");
+    screen = validScreen();
+    screen->framebuffer.pixels = BOOT_PIXELS_OTHER;
+    CHECK_EQUAL(screenRefusalAfterCheck(screen), "pixels not RGB at 32 bits");
+    screen = validScreen();
+    screen->framebuffer.height = 0;
+    CHECK_EQUAL(screenRefusalAfterCheck(screen), "no width or height");
+    screen = validScreen();
+    screen->framebuffer.blueShift = 30;
+    CHECK_EQUAL(screenRefusalAfterCheck(screen), "a colour outside its pixel");
+    screen = validScreen();
+    screen->framebuffer.pitch = 5116;
+    CHECK_EQUAL(screenRefusalAfterCheck(screen), "rows narrower than the picture");
+    screen = validScreen();
+    screen->framebuffer.height = 1ull << 54;
+    CHECK_EQUAL(screenRefusalAfterCheck(screen), "its size wraps past the top of memory");
+    screen = validScreen();
+    screen->framebuffer.address = (void *)(UINT64_MAX - 5120 * 799);
+    CHECK_EQUAL(screenRefusalAfterCheck(screen), "its size wraps past the top of memory");
+    CHECK_EQUAL(screenRefusalAfterCheck(validScreen()), (const char *)nullptr);
+}

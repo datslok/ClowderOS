@@ -89,3 +89,7 @@ void serialWrite(struct SerialPort *port, const char *text, size_t length) {
         sendByte(port, text[i]);
     }
 }
+
+void serialConsoleWrite(void *port, const char *text, size_t length) {
+    serialWrite(port, text, length);
+}

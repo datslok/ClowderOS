@@ -63,7 +63,12 @@ struct BootInfo {
     bool hasFramebuffer;
     struct BootFramebuffer framebuffer;
     char commandLine[BOOT_COMMAND_LINE_SIZE];
+    // Why, in plain words for the log: the hand-over was refused (bootReadHandOver failed), or the loader's screen
+    // was dropped (hasFramebuffer false). nullptr otherwise.
+    const char *refusal;
+    const char *screenRefusal;
 };
 
-// Copies the hand-over into info: 0, or a negative Linux error code when the kernel cannot run on it.
+// Copies the hand-over into info: 0, or a negative Linux error code when the kernel cannot run on it, with
+// info->refusal saying why.
 int bootReadHandOver(struct BootInfo *info);
