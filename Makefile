@@ -46,11 +46,12 @@ GENERATED_SOURCES := $(FONT_SOURCES) $(PICTURE_SOURCES)
 
 KERNEL_SOURCES := $(call findFiles,src,*.c) $(GENERATED_SOURCES)
 KERNEL_OBJECTS := $(KERNEL_SOURCES:%.c=$(BUILD)/kernel/%.o)
-# The tests build the kernel's lib/, arch/, boot/, settings/ and log/ too: their C needs no hardware, or reaches it
-# through the fake ports (tests/fake), so it is tested on Windows. Not boot/limine.c: it holds the requests a real
+# The tests build the kernel's lib/, arch/, boot/, settings/, log/ and mm/ too: their C needs no hardware, or reaches
+# it through the fake ports (tests/fake), so it is tested on Windows. Not boot/limine.c: it holds the requests a real
 # Limine answers.
 TEST_SOURCES := $(call findFiles,tests,*.c) $(call findFiles,src/lib,*.c) $(call findFiles,src/arch,*.c) \
-    $(call findFiles,src/settings,*.c) $(call findFiles,src/log,*.c) $(GENERATED_SOURCES) \
+    $(call findFiles,src/settings,*.c) $(call findFiles,src/log,*.c) $(call findFiles,src/mm,*.c) \
+    $(GENERATED_SOURCES) \
     $(filter-out src/boot/limine.c,$(call findFiles,src/boot,*.c))
 TEST_OBJECTS := $(TEST_SOURCES:%.c=$(BUILD)/tests/%.o)
 
@@ -66,7 +67,7 @@ BOOT_TESTS := boot-test boot-panic-test boot-nested-panic-test boot-panic-screen
 boot-test_COMMAND_LINE := test-exit
 boot-test_RUN := --expect "[    0.000000] ClowderOS, kernel Whisker $(VERSION) (clang " --expect "] Hello!" \
     --expect "[    0.000000] boot: serial console on COM1 at 115200 baud" --expect "] boot: memory map: " \
-    --expect "] boot: screen console: 160x50 cells of 8x16"
+    --expect "] boot: screen console: 160x50 cells of 8x16" --expect "] boot: early allocator: "
 # The screen read back from QEMU's picture: lines at three levels, each in its colour; yellow's red and blue differ,
 # so swapped channels fail too. The kernel waits, so the runner takes the picture and closes QEMU.
 boot-screen-test_COMMAND_LINE := test-screen

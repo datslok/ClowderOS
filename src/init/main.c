@@ -12,6 +12,7 @@
 #include "log/panic.h"
 #include "log/picture.h"
 #include "log/serial.h"
+#include "mm/early.h"
 #include "settings/settings.h"
 
 // The boot tests' switches (the Makefile's BOOT_TESTS), as settings. test-exit ends QEMU with a code the runner reads
@@ -56,6 +57,9 @@ static const struct PanicScreen panicScreen = {
     .logConsole = &screenConsole,
     .picture = &panicCat,
 };
+
+// The early allocator's lists, static: about 10 KB.
+static struct EarlyMemory earlyMemory;
 
 // The words no setting took, init's once there is one (phase 5). Static: about 2 KB.
 static struct SettingsUnknown unknownWords;
@@ -230,6 +234,9 @@ static struct LogConsole panickingConsole = {.write = panickingConsoleWrite};
     if (settingsError != 0) {
         panicTooManyWords(&unknownWords);
     }
+    earlyMemoryInit(&earlyMemory, bootInfo.memoryRegions, bootInfo.memoryRegionCount);
+    logInfo("early allocator: %llu MiB above 1 MiB",
+            (unsigned long long)(earlyMemoryFreeBytes(&earlyMemory) / BYTES_PER_MIB));
     runPanicTests();
     runScreenTest();
     if (serialStarted && screenStarted && setup.exitsQemu) {

@@ -32,3 +32,10 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 - The tests' expected results go through `volatile`: a plain byte loop building the expected fill was turned by Clang into a call of our planted-buggy `memset`, so expected and actual agreed and the test passed.
 - Seen to fail: `memset` one byte short, `memcpy`'s tail by `% 4`, `memmove` forward when one byte of overlap, a wrong byte in the backward copy, `memcmp` as signed and reversed, each failed a named test with its size and offsets.
 - Two comments that blamed the missing `memset` rewritten (`settings.c` clears only its counts, as clearing 2 KB would be wasted).
+
+### `memory-early` (Nov 26, 2026)
+
+- Page tables stage 1: the early allocator in a new `src/mm/`, as Linux's memblock: the usable memory above 1 MiB and a sorted list of what was taken (at most 128 ranges, neighbours joined), handing out whole pages top down at any power-of-two alignment.
+- Exact rather than a cursor per region: a cursor would lose the pages a 2 MiB alignment skips; the list keeps them, and a later page fits in the gap (`theGapAnAlignmentLeftIsUsedLater`).
+- The boot logs its free memory above 1 MiB, and the boot test expects the line.
+- Seen to fail: the first MiB kept, a scan stopping at the first taken range (two allocations overlapped: `everyPageCanBeTakenAndThenNoMore` got a page from a full region), no joining upward, the alignment ignored, sizes not whole pages let through, the list refusing one entry early; each failed named tests. A first plant that did not compile ran the old program and looked caught: the build's error is now read before the results.
