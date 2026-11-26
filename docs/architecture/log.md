@@ -28,7 +28,7 @@ logInfo("memory map: %zu regions", count);
 
 - **The format** is `lib/format.h`'s, checked by Clang at each call. A line is cut at `LOG_LINE_MAX - 1` (1023) bytes; one trailing newline is dropped, as the log ends each line itself. A level outside the eight is a warning, Linux's default for a line without one.
 - **Printed** as Linux's: `[    1.000250] boot: memory map: 33 regions`, seconds and microseconds since boot from the log's `clock_ns`. There is no clock until phase 3, so the time is 0, as Linux's first lines (rule 8: the clock interface will set it; tests set a fake one).
-- **Filtered when printed, not when kept:** a line prints when its level is below the console level, Linux's `console_loglevel`: 7 by default (`LOG_CONSOLE_LEVEL_DEFAULT`, all but debug), 4 for `quiet`, 10 for `debug`. Set from the command line with the settings step.
+- **Filtered when printed, not when kept:** a line prints when its level is below the console level, Linux's `console_loglevel`: 7 by default (`LOG_CONSOLE_LEVEL_DEFAULT`, all but debug), 4 for `quiet`, 10 for `debug`. Set from the command line by Linux's `loglevel=` (any number, as Linux's `get_option` takes, but not `7abc`), `quiet` and `debug`, the last one winning (`logSettings`, `docs/architecture/settings.md`). `ignore_loglevel` prints every line whatever the level, as Linux's; it is a boolean, as Linux's `printk.ignore_loglevel=`, where Linux's early `ignore_loglevel` ignores its value.
 
 ## The ring
 

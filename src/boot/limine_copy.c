@@ -89,19 +89,16 @@ static void copyFramebuffer(const struct limine_framebuffer_response *framebuffe
     };
 }
 
-// A line past the roof stops the boot rather than losing the settings at its end.
-static int copyCommandLine(const struct limine_executable_cmdline_response *commandLine, struct BootInfo *info) {
+// A line past the roof is cut there, as Linux's setup_arch cuts it (strscpy), and noted.
+static void copyCommandLine(const struct limine_executable_cmdline_response *commandLine, struct BootInfo *info) {
     const char *line = commandLine == nullptr ? "" : commandLine->cmdline;
     size_t length = 0;
-    while (line[length] != '\0') {
-        if (length == COMMAND_LINE_SIZE - 1) {
-            return bootRefuse(info, -E2BIG, "the command line is longer than the kernel keeps");
-        }
+    while (line[length] != '\0' && length < COMMAND_LINE_SIZE - 1) {
         info->commandLine[length] = line[length];
         length++;
     }
     info->commandLine[length] = '\0';
-    return 0;
+    info->commandLineCut = line[length] != '\0';
 }
 
 int limineCopy(const struct LimineAnswers *answers, struct BootInfo *info) {
@@ -123,10 +120,7 @@ int limineCopy(const struct LimineAnswers *answers, struct BootInfo *info) {
     if (error != 0) {
         return error;
     }
-    error = copyCommandLine(answers->commandLine, info);
-    if (error != 0) {
-        return error;
-    }
+    copyCommandLine(answers->commandLine, info);
     info->directMapOffset = answers->directMap->offset;
     info->kernelPhysicalBase = answers->kernelAddress->physical_base;
     info->kernelVirtualBase = answers->kernelAddress->virtual_base;

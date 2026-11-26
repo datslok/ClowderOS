@@ -231,7 +231,12 @@ static void reportUnknown(const struct SettingsReport *report, const struct Sett
 
 int settingsApply(const char *line, const struct SettingsTable *tables, size_t tableCount,
                   const struct SettingsReport *report, struct SettingsUnknown *unknown) {
-    *unknown = (struct SettingsUnknown){};
+    // Field by field: clearing the whole struct (2 KB) would be a memset call, which the kernel does not have yet.
+    unknown->argumentCount = 0;
+    unknown->environmentCount = 0;
+    unknown->afterDashes = nullptr;
+    unknown->tooMany = (struct CommandLineWord){};
+    unknown->tooManyKind = nullptr;
     const char *at = line;
     struct CommandLineWord word;
     while (commandLineNext(&at, &word)) {

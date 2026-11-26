@@ -30,7 +30,7 @@ consoleFlush(&console);                // onto the screen
 - **Colours by level,** as Managarm's screen: emergency, alert and critical bright red, errors red, warnings yellow, notices white, information grey, debugging dark grey; the background stays near-black.
 - **Drawn per pass:** lines go into the grid as they come, and the screen is drawn when the log's pass ends, so a batch of lines (the boot's earlier lines, replayed when the console is added) scrolls and draws once.
 - **The kernel's room:** `kernelMain` gives it static grids of `CONSOLE_KERNEL_CELLS`, 8x16 cells on an 8K screen (259,200, about 2 MiB each, 4 MiB of `.bss`), as there is no allocator until phase 2; sized to the screen then.
-- **Its font** by the upright screen's size (`fontForScreen`, below): 8x16 on QEMU's 1280x800, 16x32 on 2560x1440 and the user's 3440x1440.
+- **Its font** as `console.font=` chose (`auto`, the default, `8x16`, `16x32`; our own name, as Linux's `fbcon=font:` names Linux's fonts), else by the upright screen's size (`fontForScreen`, below): 8x16 on QEMU's 1280x800, 16x32 on 2560x1440 and the user's 3440x1440.
 - **Checked in QEMU** by `boot-screen-test` (1280x800, 8x16) and `boot-screen-large-test` (2560x1440, 16x32), which read the screen back as text in its colours, Norwegian's letters and box drawing included (`docs/architecture/qemu-runner.md`).
 
 ## Drawing

@@ -23,6 +23,3 @@ bool commandLineNext(const char **line, struct CommandLineWord *word);
 
 // Whether the word's name is name, a dash and an underscore counting as the same (Linux's parameqn).
 bool commandLineNameIs(const struct CommandLineWord *word, const char *name);
-
-// Whether word is one of the line's words, whole and without a value; a missing line (nullptr) has none.
-bool commandLineHas(const char *commandLine, const char *word);

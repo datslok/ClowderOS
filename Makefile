@@ -59,7 +59,7 @@ BOOT_FILES := $(BOOT_FOLDER)/EFI/BOOT/BOOTX64.EFI $(BOOT_FOLDER)/limine.conf $(B
 # folder, build/<name>/: the boot folder with switches added to the kernel's command line, and passes when the kernel
 # ends as wanted and these lines are in its serial log, so the log and the panic are checked on QEMU's own hardware.
 BOOT_TESTS := boot-test boot-panic-test boot-nested-panic-test boot-panic-screen-test boot-screen-test \
-    boot-screen-large-test
+    boot-screen-large-test boot-settings-test
 boot-test_COMMAND_LINE := test-exit
 boot-test_RUN := --expect "[    0.000000] boot: serial console on COM1 at 115200 baud" --expect "] boot: memory map: " \
     --expect "] boot: screen console: 160x50 cells of 8x16"
@@ -78,6 +78,12 @@ boot-screen-large-test_RUN := --screen 2560x1440 --screen-when "] boot: test-scr
     --expect-screen "[    0.000000] boot: screen console: 160x45 cells of 16x32" \
     --expect-screen "\#e0b846 boot: test-screen: a warning, in yellow" \
     --expect-screen "test-screen: æøå ÆØÅ ╔═╗│┼░▓"
+# Settings from the command line, as Linux takes them: a refused value in Linux's words, the unknown words listed for
+# init, and a font chosen against Linux's rule (8x16 on 1280x800).
+boot-settings-test_COMMAND_LINE := test-exit loglevel=abc console.font=16x32 single x=1
+boot-settings-test_RUN := --expect "] Booting kernel: \`abc' invalid for parameter \`loglevel'" \
+    --expect "] Unknown kernel command line parameters \"single x=1\", will be passed to user space." \
+    --expect "] boot: screen console: 80x25 cells of 16x32"
 # A panic on purpose, two calls deep, so the call stack shows two of the kernel's frames.
 boot-panic-test_COMMAND_LINE := test-exit test-panic
 boot-panic-test_RUN := --want panicked --expect "] Kernel panic - not syncing: test-panic on the command line" \

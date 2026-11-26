@@ -72,6 +72,8 @@ struct BootInfo {
     bool hasFramebuffer;
     struct BootFramebuffer framebuffer;
     char commandLine[COMMAND_LINE_SIZE];
+    // The loader's line was longer and is cut, as Linux cuts it; the kernel warns, where Linux is silent.
+    bool commandLineCut;
     // Why, in plain words for the log: the hand-over was refused (bootReadHandOver failed), or the loader's screen
     // was dropped (hasFramebuffer false). nullptr otherwise.
     const char *refusal;

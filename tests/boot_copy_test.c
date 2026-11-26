@@ -244,16 +244,20 @@ TEST(aMissingCommandLineIsEmpty) {
     CHECK_EQUAL(info.commandLine, "");
 }
 
-// Linux's limit on x86 (COMMAND_LINE_SIZE, its end byte included); a longer line stops rather than losing settings.
-TEST(theCommandLineHasARoof) {
+// Linux's limit on x86 (COMMAND_LINE_SIZE, its end byte included). A longer line is cut there, as Linux's strscpy
+// cuts it in setup_arch; unlike Linux, which says nothing, the cut is noted so the kernel can warn.
+TEST(aCommandLinePastLinuxsSizeIsCut) {
     struct LimineAnswers *answers = fakeHandOver();
     fakeCommandLineOfLength(COMMAND_LINE_SIZE - 1);
     REQUIRE_EQUAL(limineCopy(answers, &info), 0);
     CHECK_EQUAL(info.commandLine[COMMAND_LINE_SIZE - 2], 'x');
     CHECK_EQUAL(info.commandLine[COMMAND_LINE_SIZE - 1], '\0');
+    CHECK_EQUAL(info.commandLineCut, false);
     fakeCommandLineOfLength(COMMAND_LINE_SIZE);
-    CHECK_EQUAL(limineCopy(answers, &info), -E2BIG);
-    CHECK_EQUAL(info.refusal, "the command line is longer than the kernel keeps");
+    REQUIRE_EQUAL(limineCopy(answers, &info), 0);
+    CHECK_EQUAL(info.commandLine[COMMAND_LINE_SIZE - 2], 'x');
+    CHECK_EQUAL(info.commandLine[COMMAND_LINE_SIZE - 1], '\0');
+    CHECK_EQUAL(info.commandLineCut, true);
 }
 
 // The copy ends with the checks (tests/boot_check_test.c), so no caller gets an unchecked hand-over.
