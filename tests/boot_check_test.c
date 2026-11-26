@@ -224,6 +224,19 @@ TEST(rowsNarrowerThanThePictureAreDropped) {
     CHECK_EQUAL(screen->hasFramebuffer, false);
 }
 
+// Every pixel on a 4-byte boundary, so the console writes whole pixels at aligned addresses; UEFI's pitch is pixels
+// per line times 4 and its framebuffer starts on a page, so a real screen always passes.
+TEST(pixelsOffTheirBoundaryAreDropped) {
+    struct BootInfo *screen = validScreen();
+    screen->framebuffer.pitch = 5122;
+    bootCheckFramebuffer(screen);
+    CHECK_EQUAL(screen->hasFramebuffer, false);
+    screen = validScreen();
+    screen->framebuffer.address = (void *)0xffff8000fd000002;
+    bootCheckFramebuffer(screen);
+    CHECK_EQUAL(screen->hasFramebuffer, false);
+}
+
 // The size is pitch * height, not width * height * 4 (Asterinas's slip), and no product or end may wrap.
 TEST(aScreenWhoseSizeWrapsIsDropped) {
     struct BootInfo *screen = validScreen();
@@ -237,16 +250,16 @@ TEST(aScreenWhoseSizeWrapsIsDropped) {
     bootCheckFramebuffer(screen);
     CHECK_EQUAL(screen->hasFramebuffer, false);
     screen = validScreen();
-    screen->framebuffer.address = (void *)(UINT64_MAX - 5120 * 799);
+    screen->framebuffer.address = (void *)(UINT64_MAX - 3 - 5120 * 799);
     bootCheckFramebuffer(screen);
     CHECK_EQUAL(screen->hasFramebuffer, false);
     screen = validScreen();
-    screen->framebuffer.address = (void *)(UINT64_MAX - 5120 * 800);
+    screen->framebuffer.address = (void *)(UINT64_MAX - 3 - 5120 * 800);
     bootCheckFramebuffer(screen);
     CHECK_EQUAL(screen->hasFramebuffer, true);
     // Padded rows there: it fits only when sized by width, which it is not.
     screen = validScreen();
-    screen->framebuffer.address = (void *)(UINT64_MAX - 5120 * 800);
+    screen->framebuffer.address = (void *)(UINT64_MAX - 3 - 5120 * 800);
     screen->framebuffer.pitch = 5376;
     bootCheckFramebuffer(screen);
     CHECK_EQUAL(screen->hasFramebuffer, false);
@@ -350,10 +363,13 @@ TEST(eachScreenRefusalSaysWhy) {
     screen->framebuffer.pitch = 5116;
     CHECK_EQUAL(screenRefusalAfterCheck(screen), "rows narrower than the picture");
     screen = validScreen();
+    screen->framebuffer.pitch = 5122;
+    CHECK_EQUAL(screenRefusalAfterCheck(screen), "pixels not on 4-byte boundaries");
+    screen = validScreen();
     screen->framebuffer.height = 1ull << 54;
     CHECK_EQUAL(screenRefusalAfterCheck(screen), "its size wraps past the top of memory");
     screen = validScreen();
-    screen->framebuffer.address = (void *)(UINT64_MAX - 5120 * 799);
+    screen->framebuffer.address = (void *)(UINT64_MAX - 3 - 5120 * 799);
     CHECK_EQUAL(screenRefusalAfterCheck(screen), "its size wraps past the top of memory");
     CHECK_EQUAL(screenRefusalAfterCheck(validScreen()), (const char *)nullptr);
 }

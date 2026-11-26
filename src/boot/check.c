@@ -127,6 +127,9 @@ static const char *whyNotDrawable(const struct BootFramebuffer *screen) {
     if (screen->width > UINT64_MAX / BYTES_PER_PIXEL || screen->pitch < screen->width * BYTES_PER_PIXEL) {
         return "rows narrower than the picture";
     }
+    if (screen->pitch % BYTES_PER_PIXEL != 0 || address % BYTES_PER_PIXEL != 0) {
+        return "pixels not on 4-byte boundaries";
+    }
     if (screen->height > UINT64_MAX / screen->pitch || screen->pitch * screen->height > UINT64_MAX - address) {
         return "its size wraps past the top of memory";
     }
