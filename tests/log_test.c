@@ -1,0 +1,223 @@
+#include <string.h>
+
+#define LOG_PREFIX "test: "
+#include "log/log.h"
+#include "test.h"
+
+// Linux's levels and console levels (include/linux/kern_levels.h, include/linux/printk.h).
+
+static char storage[512];
+static struct Log log;
+
+// A console collecting what it is sent.
+struct Screen {
+    char text[4096];
+    size_t length;
+};
+
+static void screenWrite(void *context, const char *text, size_t length) {
+    struct Screen *screen = context;
+    for (size_t i = 0; i < length && screen->length + 1 < sizeof(screen->text); i++) {
+        screen->text[screen->length++] = text[i];
+    }
+    screen->text[screen->length] = '\0';
+}
+
+static struct Screen screen;
+static struct LogConsole console;
+
+static uint64_t fakeTime_ns;
+static uint64_t fakeClock(void) {
+    return fakeTime_ns;
+}
+
+// A fresh log with the screen as its console, Linux's default console level, no clock.
+static void startLog(void) {
+    memset(storage, 0, sizeof(storage));
+    log = (struct Log){.buffer = {.storage = storage, .size = sizeof(storage)},
+                       .consoleLevel = LOG_CONSOLE_LEVEL_DEFAULT};
+    screen = (struct Screen){0};
+    console = (struct LogConsole){.write = screenWrite, .context = &screen};
+    logAddConsole(&log, &console);
+}
+
+TEST(theLevelsAreLinuxs) {
+    CHECK_EQUAL(LOG_EMERG, 0);
+    CHECK_EQUAL(LOG_ALERT, 1);
+    CHECK_EQUAL(LOG_CRIT, 2);
+    CHECK_EQUAL(LOG_ERR, 3);
+    CHECK_EQUAL(LOG_WARNING, 4);
+    CHECK_EQUAL(LOG_NOTICE, 5);
+    CHECK_EQUAL(LOG_INFO, 6);
+    CHECK_EQUAL(LOG_DEBUG, 7);
+    CHECK_EQUAL(LOG_CONSOLE_LEVEL_DEFAULT, 7);
+    CHECK_EQUAL(LOG_CONSOLE_LEVEL_QUIET, 4);
+    CHECK_EQUAL(LOG_CONSOLE_LEVEL_DEBUG, 10);
+}
+
+// Before there is a clock, the time is 0, as Linux's first lines.
+TEST(aLineGetsLinuxsPrefix) {
+    startLog();
+    logWriteTo(&log, LOG_INFO, "boot: %d regions", 23);
+    CHECK_EQUAL(screen.text, "[    0.000000] boot: 23 regions\n");
+}
+
+TEST(theTimeComesFromTheClock) {
+    startLog();
+    log.clock_ns = fakeClock;
+    fakeTime_ns = 1000250999;
+    logWriteTo(&log, LOG_INFO, "a");
+    fakeTime_ns = 123456789000000000;
+    logWriteTo(&log, LOG_INFO, "b");
+    CHECK_EQUAL(screen.text, "[    1.000250] a\n[123456789.000000] b\n");
+}
+
+// Linux prints a line when its level is below the console level: at 7, all but debug.
+TEST(linesBelowTheConsoleLevelPrint) {
+    startLog();
+    logWriteTo(&log, LOG_INFO, "info");
+    logWriteTo(&log, LOG_DEBUG, "debug");
+    log.consoleLevel = LOG_CONSOLE_LEVEL_QUIET;
+    logWriteTo(&log, LOG_WARNING, "warning");
+    logWriteTo(&log, LOG_ERR, "error");
+    log.consoleLevel = LOG_CONSOLE_LEVEL_DEBUG;
+    logWriteTo(&log, LOG_DEBUG, "debug2");
+    CHECK_EQUAL(screen.text, "[    0.000000] info\n[    0.000000] error\n[    0.000000] debug2\n");
+}
+
+// Every line is kept, printed or not, and a console added later gets them all: the screen console replays the boot.
+TEST(aConsoleAddedLaterGetsEveryEarlierLine) {
+    startLog();
+    logWriteTo(&log, LOG_INFO, "one");
+    logWriteTo(&log, LOG_DEBUG, "hidden");
+    logWriteTo(&log, LOG_ERR, "two");
+    struct Screen later = {0};
+    struct LogConsole laterConsole = {.write = screenWrite, .context = &later};
+    log.consoleLevel = LOG_CONSOLE_LEVEL_DEBUG;
+    logAddConsole(&log, &laterConsole);
+    CHECK_EQUAL(later.text, "[    0.000000] one\n[    0.000000] hidden\n[    0.000000] two\n");
+    logWriteTo(&log, LOG_INFO, "three");
+    CHECK_EQUAL(later.text, "[    0.000000] one\n[    0.000000] hidden\n[    0.000000] two\n[    0.000000] three\n");
+    CHECK_EQUAL(screen.text, "[    0.000000] one\n[    0.000000] two\n[    0.000000] three\n");
+}
+
+TEST(aRemovedConsoleGetsNoMore) {
+    startLog();
+    logWriteTo(&log, LOG_INFO, "kept");
+    logRemoveConsole(&log, &console);
+    logWriteTo(&log, LOG_INFO, "not sent");
+    CHECK_EQUAL(screen.text, "[    0.000000] kept\n");
+    logRemoveConsole(&log, &console);
+}
+
+// The log ends every line itself; a newline the caller wrote is not doubled.
+TEST(aTrailingNewlineIsNotDoubled) {
+    startLog();
+    logWriteTo(&log, LOG_INFO, "done\n");
+    logWriteTo(&log, LOG_INFO, "");
+    CHECK_EQUAL(screen.text, "[    0.000000] done\n[    0.000000] \n");
+}
+
+// As Linux's printk with no level (LOGLEVEL_DEFAULT): a level outside the eight is Linux's default, a warning.
+TEST(aLevelOutsideTheEightIsAWarning) {
+    startLog();
+    log.consoleLevel = LOG_WARNING + 1;
+    logWriteTo(&log, -1, "low");
+    logWriteTo(&log, 8, "high");
+    log.consoleLevel = LOG_WARNING;
+    logWriteTo(&log, 99, "hidden");
+    CHECK_EQUAL(screen.text, "[    0.000000] low\n[    0.000000] high\n");
+}
+
+TEST(aLineTooLongIsCut) {
+    startLog();
+    static char storageBig[8192];
+    log.buffer = (struct LogBuffer){.storage = storageBig, .size = sizeof(storageBig)};
+    static char longText[3000];
+    memset(longText, 'x', sizeof(longText) - 1);
+    longText[sizeof(longText) - 1] = '\0';
+    logWriteTo(&log, LOG_INFO, "%s", longText);
+    CHECK_EQUAL(screen.length, strlen("[    0.000000] ") + (LOG_LINE_MAX - 1) + 1);
+}
+
+TEST(everyConsoleGetsTheLine) {
+    startLog();
+    struct Screen second = {0};
+    struct LogConsole secondConsole = {.write = screenWrite, .context = &second};
+    logAddConsole(&log, &secondConsole);
+    logWriteTo(&log, LOG_INFO, "both");
+    CHECK_EQUAL(screen.text, "[    0.000000] both\n");
+    CHECK_EQUAL(second.text, "[    0.000000] both\n");
+}
+
+// A console that logs while it writes, as an interrupt handler may: lines it adds mid-line wait for the line in
+// hand. How many it adds is set per test.
+static int linesToEcho;
+
+static void loggingWrite(void *context, const char *text, size_t length) {
+    if (text[0] == '[' && linesToEcho > 0) {
+        int count = linesToEcho;
+        linesToEcho = 0;
+        for (int i = 0; i < count; i++) {
+            logWriteTo(&log, LOG_INFO, "echo");
+        }
+    }
+    screenWrite(context, text, length);
+}
+
+static void startLoggingConsole(int lines) {
+    startLog();
+    logRemoveConsole(&log, &console);
+    console = (struct LogConsole){.write = loggingWrite, .context = &screen};
+    logAddConsole(&log, &console);
+    linesToEcho = lines;
+}
+
+TEST(aConsoleThatLogsMidLineDoesNotSplitTheLine) {
+    startLoggingConsole(1);
+    logWriteTo(&log, LOG_INFO, "first");
+    CHECK_EQUAL(screen.text, "[    0.000000] first\n[    0.000000] echo\n");
+}
+
+// A console before the one that logs gets the new line too: the pass over the consoles repeats.
+TEST(consolesBeforeOneThatLogsGetItsLines) {
+    startLog();
+    struct Screen echoing = {0};
+    struct LogConsole echoingConsole = {.write = loggingWrite, .context = &echoing};
+    logAddConsole(&log, &echoingConsole);
+    linesToEcho = 1;
+    logWriteTo(&log, LOG_INFO, "first");
+    CHECK_EQUAL(screen.text, "[    0.000000] first\n[    0.000000] echo\n");
+    CHECK_EQUAL(echoing.text, "[    0.000000] first\n[    0.000000] echo\n");
+}
+
+// A console that falls behind by more than the ring holds says how many lines it missed, as Linux's
+// "** N printk messages dropped **", then goes on from the oldest kept.
+TEST(aConsoleLeftBehindSaysWhatItMissed) {
+    startLoggingConsole(100);
+    logWriteTo(&log, LOG_INFO, "first");
+    CHECK(strstr(screen.text, "[    0.000000] first\n** ") != nullptr);
+    CHECK(strstr(screen.text, " log lines dropped **\n[    0.000000] echo\n") != nullptr);
+}
+
+// Added again, a console is moved, not linked twice, and replays the ring once.
+TEST(aConsoleAddedTwiceIsListedOnce) {
+    startLog();
+    logWriteTo(&log, LOG_INFO, "one");
+    logAddConsole(&log, &console);
+    logWriteTo(&log, LOG_INFO, "two");
+    CHECK_EQUAL(screen.text, "[    0.000000] one\n[    0.000000] one\n[    0.000000] two\n");
+}
+
+// The macros write to the kernel's log with the file's LOG_PREFIX, as Linux's pr_info with pr_fmt.
+TEST(theMacrosWriteToTheKernelLogWithTheFilesPrefix) {
+    struct Screen kernelScreen = {0};
+    struct LogConsole kernelConsole = {.write = screenWrite, .context = &kernelScreen};
+    logAddConsole(&kernelLog, &kernelConsole);
+    kernelScreen = (struct Screen){0};
+    logInfo("up %d", 1);
+    logError("down");
+    logDebug("hidden");
+    logRemoveConsole(&kernelLog, &kernelConsole);
+    CHECK_EQUAL(kernelScreen.text, "[    0.000000] test: up 1\n[    0.000000] test: down\n");
+}

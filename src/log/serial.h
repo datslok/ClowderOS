@@ -25,3 +25,6 @@ int serialStart(struct SerialPort *port, uint16_t base, uint32_t baud);
 
 // Sends text, each "\n" as "\r\n" as terminals expect. Nothing on a port that is off.
 void serialWrite(struct SerialPort *port, const char *text, size_t length);
+
+// serialWrite as a log console's write (log/log.h), its context the port.
+void serialConsoleWrite(void *port, const char *text, size_t length);

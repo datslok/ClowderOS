@@ -1,0 +1,122 @@
+#include "log/log.h"
+
+#include "lib/format.h"
+
+static constexpr uint64_t NS_PER_SECOND = 1000000000;
+static constexpr uint64_t NS_PER_MICROSECOND = 1000;
+
+// No lock yet: one core. With more, one spinlock with interrupts off around the ring and the consoles, never taken
+// by a panic (docs/research/LOGGING.md).
+static char kernelLogStorage[LOG_BUFFER_SIZE];
+struct Log kernelLog = {
+    .buffer = {.storage = kernelLogStorage, .size = sizeof(kernelLogStorage)},
+    .consoleLevel = LOG_CONSOLE_LEVEL_DEFAULT,
+};
+
+static void put(struct LogConsole *console, const char *text, size_t length) {
+    console->write(console->context, text, length);
+}
+
+// Linux's prefix, seconds and microseconds since boot: "[    1.000250] ".
+static void printRecord(struct LogConsole *console, const struct LogRecord *record) {
+    char prefix[32];
+    size_t length =
+        formatText(prefix, sizeof(prefix), "[%5llu.%06llu] ", (unsigned long long)(record->time_ns / NS_PER_SECOND),
+                   (unsigned long long)(record->time_ns % NS_PER_SECOND / NS_PER_MICROSECOND));
+    put(console, prefix, length);
+    put(console, record->text, record->length);
+    put(console, "\n", 1);
+}
+
+// As Linux's "** N printk messages dropped **": a console that fell behind says what it missed.
+static void printDropped(struct LogConsole *console, uint64_t dropped) {
+    char line[64];
+    size_t length = formatText(line, sizeof(line), "** %llu log lines dropped **\n", (unsigned long long)dropped);
+    put(console, line, length);
+}
+
+// The level is applied here, not when the line is kept, so a console added with a higher level sees the lines
+// hidden from the others.
+static void flushConsole(struct Log *log, struct LogConsole *console) {
+    struct LogRecord record;
+    uint64_t dropped = 0;
+    while (logBufferRead(&log->buffer, &console->cursor, &record, &dropped)) {
+        if (dropped != 0) {
+            printDropped(console, dropped);
+            dropped = 0;
+        }
+        if (record.level < log->consoleLevel) {
+            printRecord(console, &record);
+        }
+    }
+}
+
+// A console that logs while printing does not recurse: its line is kept, and the pass repeats until no line was
+// added, so every console gets it.
+static void flush(struct Log *log) {
+    if (log->flushing) {
+        return;
+    }
+    log->flushing = true;
+    uint64_t seen;
+    do {
+        seen = log->buffer.nextSequence;
+        for (struct LogConsole *console = log->consoles; console != nullptr; console = console->next) {
+            flushConsole(log, console);
+        }
+    } while (seen != log->buffer.nextSequence);
+    log->flushing = false;
+}
+
+void logRemoveConsole(struct Log *log, struct LogConsole *console) {
+    for (struct LogConsole **link = &log->consoles; *link != nullptr; link = &(*link)->next) {
+        if (*link == console) {
+            *link = console->next;
+            return;
+        }
+    }
+}
+
+// Consoles print in the order they were added; adding one twice moves it to the end and replays it.
+void logAddConsole(struct Log *log, struct LogConsole *console) {
+    logRemoveConsole(log, console);
+    console->cursor = logBufferOldest(&log->buffer);
+    console->next = nullptr;
+    struct LogConsole **link = &log->consoles;
+    while (*link != nullptr) {
+        link = &(*link)->next;
+    }
+    *link = console;
+    flush(log);
+}
+
+void logWriteListTo(struct Log *log, int level, const char *format, va_list arguments) {
+    char text[LOG_LINE_MAX];
+    size_t length = formatTextList(text, sizeof(text), format, arguments);
+    if (length > sizeof(text) - 1) {
+        length = sizeof(text) - 1;
+    }
+    if (length > 0 && text[length - 1] == '\n') {
+        length--;
+    }
+    if (level < LOG_EMERG || level > LOG_DEBUG) {
+        level = LOG_WARNING;
+    }
+    uint64_t time_ns = log->clock_ns != nullptr ? log->clock_ns() : 0;
+    logBufferAppend(&log->buffer, (uint8_t)level, time_ns, text, length);
+    flush(log);
+}
+
+void logWriteTo(struct Log *log, int level, const char *format, ...) {
+    va_list arguments;
+    va_start(arguments, format);
+    logWriteListTo(log, level, format, arguments);
+    va_end(arguments);
+}
+
+void logWrite(int level, const char *format, ...) {
+    va_list arguments;
+    va_start(arguments, format);
+    logWriteListTo(&kernelLog, level, format, arguments);
+    va_end(arguments);
+}
