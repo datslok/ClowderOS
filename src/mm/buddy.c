@@ -230,13 +230,32 @@ void buddyAdd(struct Buddy *buddy, uint64_t base, uint64_t end) {
     }
 }
 
+void buddyAddReclaimer(struct Buddy *buddy, struct BuddyReclaimer *reclaimer) {
+    reclaimer->next = buddy->reclaimers;
+    buddy->reclaimers = reclaimer;
+}
+
+// Every reclaimer asked: whether any gave a page back.
+static bool reclaim(struct Buddy *buddy) {
+    uint64_t pages = 0;
+    for (struct BuddyReclaimer *reclaimer = buddy->reclaimers; reclaimer != nullptr; reclaimer = reclaimer->next) {
+        pages += reclaimer->reclaim(reclaimer->context);
+    }
+    return pages != 0;
+}
+
+// Out of blocks: the reclaimers first, as FreeBSD's and Haiku's low-memory handlers, whose pages may land in the
+// caches; then the caches drained, so everything merges; then once more.
 int buddyAllocate(struct Buddy *buddy, unsigned order, unsigned flags, uint64_t *physical) {
-    if (order > PAGE_MAX_ORDER || (flags & ~(BUDDY_LOW | BUDDY_ZERO)) != 0) {
+    if (order > PAGE_MAX_ORDER || (flags & ~(BUDDY_LOW | BUDDY_ZERO | BUDDY_NO_RECLAIM)) != 0) {
         return -EINVAL;
     }
     int error = takeAny(buddy, order, flags, physical);
-    if (error != 0 && drainCaches(buddy)) {
-        error = takeAny(buddy, order, flags, physical);
+    if (error != 0) {
+        bool reclaimed = (flags & BUDDY_NO_RECLAIM) == 0 && reclaim(buddy);
+        if (drainCaches(buddy) || reclaimed) {
+            error = takeAny(buddy, order, flags, physical);
+        }
     }
     if (error != 0) {
         return error;

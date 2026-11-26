@@ -462,3 +462,95 @@ TEST(aBlockFromTheCacheIsZeroedToo) {
     REQUIRE_EQUAL(allocate(0, 0), physical);
     CHECK(zeroed(physical, PAGE_SIZE));
 }
+
+// A reclaimer holding blocks of the buddy's, giving them all back when asked, and counting the times it was.
+static uint64_t heldBlocks[PAGE_BLOCK_PAGES];
+static unsigned heldOrders[PAGE_BLOCK_PAGES];
+static unsigned heldCount;
+static unsigned reclaimCalls;
+
+static void hold(unsigned order) {
+    heldOrders[heldCount] = order;
+    heldBlocks[heldCount++] = allocate(order, 0);
+}
+
+static uint64_t giveHeldBack(void *) {
+    reclaimCalls++;
+    uint64_t pages = 0;
+    while (heldCount > 0) {
+        heldCount--;
+        buddyFree(&buddy, heldBlocks[heldCount], heldOrders[heldCount]);
+        pages += 1ull << heldOrders[heldCount];
+    }
+    return pages;
+}
+
+static uint64_t giveNothing(void *) {
+    reclaimCalls++;
+    return 0;
+}
+
+static struct BuddyReclaimer holder;
+static struct BuddyReclaimer empty;
+
+static void addReclaimers(bool withEmpty) {
+    heldCount = 0;
+    reclaimCalls = 0;
+    holder = (struct BuddyReclaimer){.reclaim = giveHeldBack};
+    empty = (struct BuddyReclaimer){.reclaim = giveNothing};
+    buddyAddReclaimer(&buddy, &holder);
+    if (withEmpty) {
+        buddyAddReclaimer(&buddy, &empty);
+    }
+}
+
+// As FreeBSD's and Haiku's low-memory handlers, not Linux's (which never reaches the slab): out of blocks, the buddy
+// asks every reclaimer for pages back, then tries once more.
+TEST(runningOutAsksEveryReclaimer) {
+    startWith(4 * MIB, 8 * MIB);
+    addReclaimers(true);
+    hold(PAGE_MAX_ORDER);
+    CHECK_EQUAL(allocate(0, 0), 4 * MIB);
+    CHECK_EQUAL(reclaimCalls, 2u);
+    CHECK_EQUAL(heldCount, 0u);
+}
+
+TEST(noReclaimerIsAskedWhileBlocksAreFree) {
+    startWith(4 * MIB, 8 * MIB);
+    addReclaimers(true);
+    hold(0);
+    allocate(0, 0);
+    CHECK_EQUAL(reclaimCalls, 0u);
+}
+
+// Reclaimers giving nothing back leave -ENOMEM, asked once a request: no loop.
+TEST(reclaimersWithNothingLeaveENOMEM) {
+    startWith(4 * MIB, 8 * MIB);
+    addReclaimers(true);
+    allocate(PAGE_MAX_ORDER, 0);
+    CHECK(fails(0, 0));
+    CHECK_EQUAL(reclaimCalls, 2u);
+}
+
+// BUDDY_NO_RECLAIM, for a reclaimer's own requests: it could be asked to give back what it is working on.
+TEST(theNoReclaimFlagAsksNoOne) {
+    startWith(4 * MIB, 8 * MIB);
+    addReclaimers(false);
+    hold(PAGE_MAX_ORDER);
+    CHECK(fails(0, BUDDY_NO_RECLAIM));
+    CHECK_EQUAL(reclaimCalls, 0u);
+    CHECK_EQUAL(heldCount, 1u);
+}
+
+// Pages given back land in the core's cache; the caches drained after the reclaimers, they merge into the block asked.
+TEST(reclaimedPagesInTheCachesMerge) {
+    startWith(4 * MIB, 8 * MIB);
+    addReclaimers(false);
+    for (unsigned page = 0; page < PAGE_BLOCK_PAGES; page++) {
+        hold(0);
+    }
+    useCaches(4, 1024);
+    CHECK_EQUAL(allocate(PAGE_MAX_ORDER, 0), 4 * MIB);
+    CHECK_EQUAL(reclaimCalls, 1u);
+    CHECK_EQUAL(buddyCachedPages(&buddy), 0u);
+}

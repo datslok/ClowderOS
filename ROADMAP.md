@@ -97,7 +97,7 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
   - [x] 2. Per-core magazines as Linux's sheaves: a main and a spare a core and class; a shared store, 10 full at most (`slab-magazines`)
   - [x] 3. A free slot's link XORed with a secret and its address, as Linux's; every decoded link checked to be a slot (`slab-encoded-links`)
   - [x] 4. Each new slab's slots in a fresh random order, not a rotation of one order as Linux's ([plan](docs/research/RANDOM.md)) (`slab-shuffle`)
-  - [ ] 5. Empty slabs back past 5 a cache; the buddy, out of pages, has the slab drain its magazines first
+  - [x] 5. Linux's min_partial of empty slabs kept a cache; the buddy, out of pages, asks reclaimers: the slab's drain (`slab-reclaim`)
   - [ ] 6. The vmalloc area: allocating and freeing its addresses, in place of the boot's bump cursor
 - [ ] Stress tests on Windows (allocator logic) and in QEMU (real pages); memory stats on screen
 
@@ -112,6 +112,7 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
 - [ ] ACPI tables by our own code; uACPI boxed in `src/acpi/`, pinned in `external/`
 - [ ] x2APIC, IOAPIC; the invariant TSC as the clock, the deadline timer or the APIC timer
 - [ ] All cores started, per-core data, locks; no timer ticks on idle cores; the slab's sizes from the core count
+- [ ] Each core drains its own page caches and magazines when memory runs out, as FreeBSD's `sched_bind` to each
 - [ ] TLB shootdowns across cores, AMD's `invlpgb` when present; freed pages reused only after every flush
 - [ ] KASLR from RDSEED: the kernel and the direct map, vmalloc and page array at random places
 - [ ] The clock interface (real and fake); a command channel over serial; random numbers reseeded each minute

@@ -67,8 +67,22 @@ static uint32_t sheafCapacityFor(uint32_t size) {
     return (uint32_t)((bytes - sizeof(struct SlabSheaf)) / sizeof(struct SlabEntry));
 }
 
+// Linux's min_partial: max(5, min(10, ilog2(size) / 2)).
+static uint32_t keepEmptyFor(uint32_t size) {
+    uint32_t half = (31 - (uint32_t)__builtin_clz(size)) / 2;
+    if (half < SLAB_KEEP_EMPTY_LEAST) {
+        return SLAB_KEEP_EMPTY_LEAST;
+    }
+    return half > SLAB_KEEP_EMPTY_MOST ? SLAB_KEEP_EMPTY_MOST : half;
+}
+
+static uint64_t reclaimSlab(void *context) {
+    return slabDrain(context);
+}
+
 void slabInit(struct Slab *slab, const struct SlabSetup *setup) {
-    *slab = (struct Slab){.setup = *setup};
+    *slab = (struct Slab){.setup = *setup, .reclaimer = {.reclaim = reclaimSlab, .context = slab}};
+    buddyAddReclaimer(setup->buddy, &slab->reclaimer);
     for (unsigned index = 0; index < SLAB_CLASSES; index++) {
         uint32_t size = CLASS_SIZES[index];
         uint8_t order = orderFor(size, setup->cores);
@@ -78,6 +92,7 @@ void slabInit(struct Slab *slab, const struct SlabSetup *setup) {
             .slots = slotsFor(PAGE_SIZE << order, size),
             .linkOffset = size / 2 & ~(uint32_t)(sizeof(void *) - 1),
             .sheafCapacity = sheafCapacityFor(size),
+            .keepEmpty = keepEmptyFor(size),
             .secret = randomU64(setup->random(setup->context)),
         };
     }
@@ -146,20 +161,21 @@ static bool linkIsGood(const struct SlabCache *cache, struct Page *head, const u
     return bitIsSet(cache, head, next, BITS_LISTED);
 }
 
-static void addPartial(struct SlabCache *cache, struct Page *head) {
+// A cache's list of slabs, partial or empty: a slab is on one at most.
+static void listAdd(struct Page **list, struct Page *head) {
     head->previous = nullptr;
-    head->next = cache->partial;
-    if (cache->partial != nullptr) {
-        cache->partial->previous = head;
+    head->next = *list;
+    if (*list != nullptr) {
+        (*list)->previous = head;
     }
-    cache->partial = head;
+    *list = head;
 }
 
-static void removePartial(struct SlabCache *cache, struct Page *head) {
+static void listRemove(struct Page **list, struct Page *head) {
     if (head->previous != nullptr) {
         head->previous->next = head->next;
     } else {
-        cache->partial = head->next;
+        *list = head->next;
     }
     if (head->next != nullptr) {
         head->next->previous = head->previous;
@@ -197,10 +213,11 @@ static void linkShuffled(struct Slab *slab, const struct SlabCache *cache, struc
     }
 }
 
-// A new slab from the buddy, every slot free and linked in a random order, on the cache's list.
+// A new slab from the buddy, every slot free and linked in a random order, on the cache's list. The buddy reclaims
+// nothing for it: it would drain the magazine a caller is filling. slabAllocate drains and tries again instead.
 static bool grow(struct Slab *slab, struct SlabCache *cache) {
     uint64_t physical = 0;
-    if (buddyAllocate(slab->setup.buddy, cache->order, 0, &physical) != 0) {
+    if (buddyAllocate(slab->setup.buddy, cache->order, BUDDY_NO_RECLAIM, &physical) != 0) {
         return false;
     }
     struct Page *head = buddyPage(slab->setup.buddy, physical);
@@ -217,14 +234,29 @@ static bool grow(struct Slab *slab, struct SlabCache *cache) {
         memset(bitsOf(cache, head, BITS_LISTED), 0xff, bytes);
     }
     linkShuffled(slab, cache, head);
-    addPartial(cache, head);
+    listAdd(&cache->partial, head);
     cache->slabs++;
     return true;
 }
 
-// A free slot off its slab's list, a new slab grown when none has one: false when memory runs out.
+// A partly used slab first, else a kept empty one, else a new one: false when memory runs out.
+static bool slabReady(struct Slab *slab, struct SlabCache *cache) {
+    if (cache->partial != nullptr) {
+        return true;
+    }
+    struct Page *head = cache->emptySlabs;
+    if (head == nullptr) {
+        return grow(slab, cache);
+    }
+    listRemove(&cache->emptySlabs, head);
+    cache->emptySlabCount--;
+    listAdd(&cache->partial, head);
+    return true;
+}
+
+// A free slot off its slab's list: false when memory runs out.
 static bool slabTake(struct Slab *slab, struct SlabCache *cache, struct SlabEntry *entry) {
-    if (cache->partial == nullptr && !grow(slab, cache)) {
+    if (!slabReady(slab, cache)) {
         return false;
     }
     struct Page *head = cache->partial;
@@ -237,34 +269,41 @@ static bool slabTake(struct Slab *slab, struct SlabCache *cache, struct SlabEntr
     setBit(cache, head, slot, BITS_LISTED, false);
     head->freeSlot = next;
     if (head->freeSlot == nullptr) {
-        removePartial(cache, head);
+        listRemove(&cache->partial, head);
     }
     head->slotsUsed++;
     *entry = (struct SlabEntry){.slot = slot, .head = head};
     return true;
 }
 
-// A slot back on its slab's list; an empty slab back to the buddy.
+static void slabRelease(struct Slab *slab, struct SlabCache *cache, struct Page *head) {
+    uint64_t physical = 0;
+    slab->setup.physicalOf(slab->setup.context, head->start, &physical);
+    head->owner = PAGE_OWNER_NONE;
+    cache->slabs--;
+    buddyFree(slab->setup.buddy, physical, cache->order);
+}
+
+// A slot back on its slab's list; a slab left empty kept, past keepEmpty back to the buddy, as Linux's __slab_free.
 static void slabGive(struct Slab *slab, struct SlabEntry entry) {
     struct Page *head = entry.head;
     struct SlabCache *cache = head->cache;
-    if (--head->slotsUsed == 0) {
-        if (head->freeSlot != nullptr) {
-            removePartial(cache, head);
-        }
-        uint64_t physical = 0;
-        slab->setup.physicalOf(slab->setup.context, head->start, &physical);
-        head->owner = PAGE_OWNER_NONE;
-        cache->slabs--;
-        buddyFree(slab->setup.buddy, physical, cache->order);
-        return;
-    }
     if (head->freeSlot == nullptr) {
-        addPartial(cache, head);
+        listAdd(&cache->partial, head);
     }
     setLink(cache, entry.slot, head->freeSlot);
     setBit(cache, head, entry.slot, BITS_LISTED, true);
     head->freeSlot = entry.slot;
+    if (--head->slotsUsed != 0) {
+        return;
+    }
+    listRemove(&cache->partial, head);
+    if (cache->emptySlabCount < cache->keepEmpty) {
+        listAdd(&cache->emptySlabs, head);
+        cache->emptySlabCount++;
+        return;
+    }
+    slabRelease(slab, cache, head);
 }
 
 static void markHandedOut(struct SlabCache *cache, struct SlabEntry entry) {
@@ -548,7 +587,8 @@ void slabFree(struct Slab *slab, const void *address) {
     }
 }
 
-void slabDrain(struct Slab *slab) {
+uint64_t slabDrain(struct Slab *slab) {
+    uint64_t pagesBefore = slabPages(slab);
     for (unsigned core = 0; core < slab->setup.magazineCount; core++) {
         struct SlabMagazines *magazines = &slab->setup.magazines[core];
         for (unsigned class = 0; class < SLAB_CLASSES; class++) {
@@ -567,6 +607,17 @@ void slabDrain(struct Slab *slab) {
             sheafRelease(slab, storeTake(&cache->emptySheaves, &cache->emptyCount));
         }
     }
+    // Last, as a magazine freed above can leave its own class's slab empty.
+    for (unsigned class = 0; class < SLAB_CLASSES; class++) {
+        struct SlabCache *cache = &slab->caches[class];
+        while (cache->emptySlabs != nullptr) {
+            struct Page *head = cache->emptySlabs;
+            listRemove(&cache->emptySlabs, head);
+            cache->emptySlabCount--;
+            slabRelease(slab, cache, head);
+        }
+    }
+    return pagesBefore - slabPages(slab);
 }
 
 const char *slabBadFreeName(enum SlabBadFree why) {

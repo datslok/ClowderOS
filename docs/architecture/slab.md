@@ -17,7 +17,8 @@ The kernel's heap: `kmalloc`, `kzalloc` and `kfree`, with Linux's names and beha
 - **The first page's record** (`struct Page`, now 64 bytes, at its cap) holds the slab's: its cache, where its bytes are, its first free slot, how many slots are off its free list, and when there are at most 64 slots which are handed out and which are on its free list. Its owner says `PAGE_OWNER_SLAB`; a big block's first record `PAGE_OWNER_KMALLOC`. The buddy writes a whole record as it frees or splits a block, so a block it hands out again belongs to nobody.
 - **The free list** runs through the free slots themselves: each keeps the next one's address at Linux's offset, its middle rounded down to 8 bytes, so a small overflow from the slot before does not reach it, encoded (below). A new slab links its slots in a random order of its own (below).
 - **Two bits a slot:** one says it is handed out (the user's choice, Nov 26, 2026), one that it is on its slab's free list; a slot with neither is in a magazine. In the record's two words up to 64 slots, else in the slab's last words. Only the 8, 16 and 32 B classes have more, and give up 16, 4 and 1 slots to their bits (3% at most).
-- **Slabs with a free slot** are on their cache's list, linked through their first records; a full slab is off it, and goes back on when a slot comes back. An empty slab goes back to the buddy at once; stage 4 keeps up to 5 a cache (`ROADMAP.md`).
+- **Slabs with a free slot** are on their cache's list, linked through their first records; a full slab is off it, and goes back on when a slot comes back.
+- **Empty slabs kept:** a slab whose last slot comes back moves to its cache's list of empty ones, up to Linux's `min_partial`, `max(5, min(10, log2(size) / 2))`: 5 a class, 6 for 4 and 8 KiB (`keepEmpty`). Past them it goes back to the buddy, as Linux's `__slab_free`. A request takes a partly used slab first, then a kept one, then a new one, so the kept stay whole to give back. Linux counts the partly used slabs in `min_partial` too, so a busy cache keeps none and goes back and forth to the buddy at a slab's edge; ours counts only the empty. A kept slab hands its slots out in the order they came back, as Linux's; only a new one is shuffled.
 - **Finding a slot's slab:** a slab of order k starts at a multiple of 2^k pages, so `kfree` reads at most four records, the page's own and those at its 2-, 4- and 8-page boundaries, and takes the first slab that reaches the page. No mark on a slab's other pages, so nothing to clear when it goes back.
 
 ## Encoded links
@@ -47,7 +48,13 @@ In front of the slabs, per-core magazines, Bonwick's (2001) and Linux's sheaves 
 - **A free** pushes onto the main. A full main swaps with a spare with room, else becomes the spare, else goes to the store for an empty one; with the store at its 10 full ones (Linux's `MAX_FULL_SHEAVES`), the spare's slots go back to their slabs and it swaps in. With no magazine to be had, the slot goes to its slab.
 - **The store** (Bonwick's depot, Linux's barn) is a class's lists of full and empty magazines, shared by every core: slots freed on one core reach another through it. It gets a lock in phase 3. No cap on empty ones, unlike Linux's 10: an empty one comes in only for a full one taken, so the two together stay within 10.
 - **Bits:** a slot in a magazine has its bit clear, so a second free of it is caught on any core, as before.
-- **`slabDrain`** gives every magazine's slots and every store's back to their slabs and frees the magazines, so empty slabs go back to the buddy. No timer drains them, so idle costs nothing: a request that finds no memory drains and tries once more, as the page caches. `slabCachedSlots` counts the slots in magazines.
+- **`slabDrain`** gives every magazine's slots and every store's back to their slabs and frees the magazines, then gives every empty slab, the kept ones too, back to the buddy, and returns the pages it gave back. No timer drains them, so idle costs nothing: a request that finds no memory drains and tries once more, as the page caches. `slabCachedSlots` counts the slots in magazines.
+
+## Giving pages back to the buddy
+
+- **The slab is the buddy's reclaimer:** `slabInit` registers it (`struct BuddyReclaimer`, `docs/architecture/memory.md`), so a page request anywhere that finds no free block has the slab drain first, as FreeBSD's and Haiku's low-memory handlers. Linux's page allocator never reaches its slab: no shrinker covers the kmalloc caches.
+- **The slab's own pages** come with `BUDDY_NO_RECLAIM`: drained halfway through filling a magazine, it would write into the magazine just freed (planting it crashed the test). When its own request fails, `slabAllocate` drains and tries once more, outside any magazine.
+- **Other cores:** one runs until phase 3; then each core empties its own magazines (`ROADMAP.md`).
 
 ## Bad frees caught, always
 
@@ -66,7 +73,7 @@ In front of the slabs, per-core magazines, Bonwick's (2001) and Linux's sheaves 
 
 ## Cost
 
-A request is a table lookup, a pop from the core's magazine and a bit; a free up to four record reads, three checks, a bit and a push. A magazine running empty or full costs a swap, a trip to the store, or a refill or flush of up to 63 slots. A new slab costs a buddy request, two passes over its slots and a random number a slot. Memory grows with what is in use, plus 40 bytes more a page of RAM in the per-page array (4096 KiB for QEMU's 249 MiB), plus the magazines: 208 bytes a core, and up to 26 magazines a core (about 13 KiB) and 10 full ones a class in the store, with the free slots they hold. Idle costs nothing.
+A request is a table lookup, a pop from the core's magazine and a bit; a free up to four record reads, three checks, a bit and a push, and a compare when a slab empties. A magazine running empty or full costs a swap, a trip to the store, or a refill or flush of up to 63 slots. A new slab costs a buddy request, two passes over its slots and a random number a slot. Memory grows with what is in use, plus 40 bytes more a page of RAM in the per-page array (4096 KiB for QEMU's 249 MiB), plus the magazines: 208 bytes a core, and up to 26 magazines a core (about 13 KiB) and 10 full ones a class in the store, with the free slots they hold, plus 5 or 6 empty slabs a class (at most about 1 MiB on 16 cores, 0.7 MiB on one, most of it the 8-page slabs), all given back when pages run out. Idle costs nothing.
 
 ## At boot
 

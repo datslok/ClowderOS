@@ -8,8 +8,11 @@
 // In front, per-core magazines, Bonwick's and Linux's sheaves: a core keeps a main and a spare stack of free slots a
 // class, so most requests and frees touch only its own stacks. Behind them each class keeps a store of at most 10 full
 // stacks and the empty ones, Bonwick's depot and Linux's barn, through which slots move between cores. A request is a
-// pop and a bit, a free a few checks, a bit and a push; idle costs nothing, as nothing drains on a timer: running out
-// drains every magazine and tries once more.
+// pop and a bit, a free a few checks, a bit and a push.
+//
+// A class keeps Linux's min_partial of empty slabs for the next burst; past them an empty slab goes back to the buddy.
+// Idle costs nothing, as nothing drains on a timer: running out, the slab or the buddy (whose reclaimer it is) drains
+// every magazine and kept slab, and tries once more.
 #pragma once
 
 #include "lib/random.h"
@@ -48,6 +51,10 @@ enum SlabBadFree {
 // an empty one comes to the store only for a full one taken, so the two together stay within 10.
 static constexpr unsigned SLAB_STORE_FULL = 10;
 
+// Linux's MIN_PARTIAL and MAX_PARTIAL: a class keeps max(5, min(10, log2(size) / 2)) empty slabs.
+static constexpr unsigned SLAB_KEEP_EMPTY_LEAST = 5;
+static constexpr unsigned SLAB_KEEP_EMPTY_MOST = 10;
+
 // A free slot in a magazine, with its slab's first record, so a request sets its bit without looking the slab up.
 struct SlabEntry {
     unsigned char *slot;
@@ -80,8 +87,14 @@ struct SlabCache {
     // Linux's s->random: a link is stored XORed with it and its own address, byte-swapped, so an overflow cannot
     // write a usable one.
     uint64_t secret;
-    // The slabs with a free slot, linked through their first records.
+    // The slabs with a slot handed out and a free one, then those with none handed out, linked through their first
+    // records. Requests take from the first, so the empty stay whole to give back.
     struct Page *partial;
+    struct Page *emptySlabs;
+    uint32_t emptySlabCount;
+    // Linux's min_partial, but of empty slabs only: Linux counts the partly used too, so a busy cache keeps none and
+    // goes back and forth to the buddy at a slab's edge.
+    uint32_t keepEmpty;
     uint64_t slabs;
     // Slots handed out by slabAllocate (the magazines' own included), their bit set; in magazines, theirs clear.
     uint64_t slotsUsed;
@@ -121,13 +134,15 @@ struct SlabSetup {
 
 struct Slab {
     struct SlabSetup setup;
+    // Registered with the buddy by slabInit: slabDrain when it runs out.
+    struct BuddyReclaimer reclaimer;
     struct SlabCache caches[SLAB_CLASSES];
     // Pages of kmalloc blocks too big for a class.
     uint64_t largePages;
 };
 
 // Empty caches, each class's slab order and slots by Linux's rule: the smallest order that holds the slots asked for
-// and wastes at most a sixteenth.
+// and wastes at most a sixteenth. The slab becomes one of its buddy's reclaimers: once a buddy, as it stays listed.
 void slabInit(struct Slab *slab, const struct SlabSetup *setup);
 
 // size bytes, from the running core's magazine, aligned to the class's size when a power of two (to 32 for 96, 64 for
@@ -137,15 +152,16 @@ void *slabAllocate(struct Slab *slab, size_t size, gfp_t flags);
 
 // Gives back what slabAllocate handed out; nullptr and ZERO_SIZE_PTR are ignored, as Linux's. Anything else goes to
 // setup's badFree and frees nothing. A slot goes to the running core's magazine; one coming back to its slab, the
-// slab's last, sends the slab back to the buddy.
+// slab's last, leaves the slab empty, kept or past keepEmpty given back to the buddy.
 void slabFree(struct Slab *slab, const void *address);
 
 // What a bad free was, for a panic's message.
 const char *slabBadFreeName(enum SlabBadFree why);
 
-// Every core's magazines and every store back to the slabs, and the magazines freed, so empty slabs go back to the
-// buddy. Until phase 3 starts the other cores only one runs; then each core drains its own.
-void slabDrain(struct Slab *slab);
+// Every core's magazines and every store back to the slabs, and the magazines freed; then every empty slab, the kept
+// ones too, back to the buddy: returns the pages given back. Until phase 3 starts the other cores only one runs; then
+// each core drains its own.
+uint64_t slabDrain(struct Slab *slab);
 
 // The pages held in slabs and kmalloc blocks.
 uint64_t slabPages(const struct Slab *slab);

@@ -230,7 +230,7 @@ TEST(slotsHoldTheirBytesWithoutOverlapping) {
         slabFree(&slab, slots[index]);
     }
     CHECK_EQUAL(badFrees, 0u);
-    CHECK_EQUAL(slabPages(&slab), 0u);
+    CHECK_EQUAL(cacheOf(64)->emptySlabCount, 2u);
 }
 
 TEST(aFreedSlotIsHandedOutNext) {
@@ -267,19 +267,70 @@ TEST(aFullSlabWithAFreedSlotIsUsedAgain) {
     CHECK_EQUAL(cacheOf(64)->slabs, 2u);
 }
 
-// No empty slab is kept yet: its pages go back to the buddy at once.
-TEST(anEmptySlabGoesBackToTheBuddy) {
+// An empty slab is kept for the next request, which takes no page from the buddy; draining gives it back.
+TEST(anEmptySlabIsKeptUntilDrained) {
     start();
     uint64_t freeBefore = buddyFreePages(&buddy);
     void *first = allocate(1024);
     void *second = allocate(1024);
     CHECK_EQUAL(buddyFreePages(&buddy), freeBefore - 8);
-    CHECK_EQUAL(slabPages(&slab), 8u);
     slabFree(&slab, first);
     slabFree(&slab, second);
+    CHECK_EQUAL(cacheOf(1024)->slabs, 1u);
+    CHECK_EQUAL(cacheOf(1024)->emptySlabCount, 1u);
+    CHECK_EQUAL(slabPages(&slab), 8u);
+    void *third = allocate(1024);
+    CHECK_EQUAL(buddyFreePages(&buddy), freeBefore - 8);
+    CHECK_EQUAL(cacheOf(1024)->emptySlabCount, 0u);
+    slabFree(&slab, third);
+    CHECK_EQUAL(slabDrain(&slab), 8u);
     CHECK_EQUAL(buddyFreePages(&buddy), freeBefore);
     CHECK_EQUAL(cacheOf(1024)->slabs, 0u);
-    CHECK_EQUAL(slabPages(&slab), 0u);
+}
+
+// Linux's min_partial, max(5, min(10, log2(size) / 2)): 5 empty slabs a class, 6 for 4 and 8 KiB; past them, back
+// to the buddy. Linux counts partly used slabs in it too, so a busy cache keeps none; ours counts only the empty.
+TEST(eachClassKeepsLinuxsMinPartialOfEmptySlabs) {
+    for (unsigned index = 0; index < SLAB_CLASSES; index++) {
+        start();
+        struct SlabCache *cache = &slab.caches[index];
+        uint32_t kept = cache->size >= 4096 ? 6 : 5;
+        CHECK_EQUAL(cache->keepEmpty, kept);
+        uint64_t slots = (uint64_t)(kept + 3) * cache->slots;
+        static void *handedOut[8 * 512];
+        REQUIRE(slots <= COUNT(handedOut));
+        for (uint64_t slot = 0; slot < slots; slot++) {
+            handedOut[slot] = allocate(cache->size);
+        }
+        REQUIRE_EQUAL(cache->slabs, kept + 3);
+        for (uint64_t slot = 0; slot < slots; slot++) {
+            slabFree(&slab, handedOut[slot]);
+        }
+        CHECK_EQUAL(cache->slabs, kept);
+        CHECK_EQUAL(cache->emptySlabCount, kept);
+        CHECK_EQUAL(slabPages(&slab), (uint64_t)kept << cache->order);
+        CHECK_EQUAL(slabDrain(&slab), (uint64_t)kept << cache->order);
+        CHECK_EQUAL(slabPages(&slab), 0u);
+    }
+}
+
+// A request fills a partly used slab before touching an empty one, so the empty stay whole to give back.
+TEST(aPartlyUsedSlabServesBeforeAnEmptyOne) {
+    start();
+    struct SlabCache *cache = cacheOf(1024);
+    static void *handedOut[2 * 64];
+    REQUIRE(2 * cache->slots <= COUNT(handedOut));
+    for (uint32_t slot = 0; slot < 2 * cache->slots; slot++) {
+        handedOut[slot] = allocate(1024);
+    }
+    for (uint32_t slot = 0; slot < cache->slots; slot++) {
+        slabFree(&slab, handedOut[slot]);
+    }
+    void *partly = handedOut[cache->slots + 3];
+    slabFree(&slab, partly);
+    REQUIRE_EQUAL(cache->emptySlabCount, 1u);
+    CHECK_EQUAL(allocate(1024), partly);
+    CHECK_EQUAL(cache->emptySlabCount, 1u);
 }
 
 // Past 8 KiB, a block of the buddy's, page-aligned, as Linux's kmalloc_large; up to 4 MiB.
@@ -416,6 +467,7 @@ TEST(freeingIntoASlabGivenBackIsCaught) {
     start();
     void *address = allocate(16);
     slabFree(&slab, address);
+    slabDrain(&slab);
     checkBadFree(address, SLAB_NOT_KMALLOC);
 }
 
@@ -483,7 +535,7 @@ TEST(kmallocUsesTheSlabNamed) {
     }
     kfree(zeroed);
     kfree(kept);
-    CHECK_EQUAL(slabPages(&slab), 0u);
+    CHECK_EQUAL(cacheOf(64)->slotsUsed, 0u);
     kmallocUse(nullptr);
     CHECK_EQUAL(kmalloc(8, GFP_KERNEL), nullptr);
 }
@@ -657,10 +709,51 @@ TEST(runningOutDrainsTheMagazinesFirst) {
     void *slot = allocate(64);
     slabFree(&slab, slot);
     uint64_t physical = 0;
-    while (buddyAllocate(&buddy, 0, 0, &physical) == 0) {
+    while (buddyAllocate(&buddy, 0, BUDDY_NO_RECLAIM, &physical) == 0) {
     }
     CHECK(slabAllocate(&slab, 32, GFP_KERNEL) != nullptr);
     CHECK_EQUAL(badFrees, 0u);
+}
+
+// Every page of the buddy's, its last one included: BUDDY_NO_RECLAIM keeps the slab's.
+static unsigned takeEveryPage(unsigned flags) {
+    unsigned taken = 0;
+    uint64_t physical = 0;
+    while (buddyAllocate(&buddy, 0, flags, &physical) == 0) {
+        taken++;
+    }
+    return taken;
+}
+
+// The slab, a reclaimer of the buddy's: with the buddy out of pages, a page request gets every page the slab held in
+// magazines and kept empty slabs.
+TEST(theBuddyRunningOutTakesTheSlabsPagesBack) {
+    startWithMagazines();
+    const uint32_t sizes[] = {8, 64, 1024, 8192};
+    for (size_t size = 0; size < COUNT(sizes); size++) {
+        slabFree(&slab, allocate(sizes[size]));
+    }
+    uint64_t held = slabPages(&slab);
+    REQUIRE(held > 0);
+    CHECK_EQUAL(takeEveryPage(BUDDY_NO_RECLAIM), RAM_SIZE / PAGE_SIZE - held);
+    CHECK_EQUAL(takeEveryPage(0), held);
+    CHECK_EQUAL(slabPages(&slab), 0u);
+    CHECK_EQUAL(badFrees, 0u);
+}
+
+// The slab's own pages come without reclaiming: drained while filling a magazine, it would write into the freed
+// magazine. Its request drains the slab once it holds nothing, and tries once more.
+TEST(runningOutWhileFillingAMagazineIsSafe) {
+    startWithMagazines();
+    slabFree(&slab, allocate(64));
+    takeEveryPage(BUDDY_NO_RECLAIM);
+    void *slot = slabAllocate(&slab, 32, GFP_KERNEL);
+    REQUIRE(slot != nullptr);
+    slabFree(&slab, slot);
+    slabDrain(&slab);
+    CHECK_EQUAL(slabPages(&slab), 0u);
+    CHECK_EQUAL(badFrees, 0u);
+    CHECK_EQUAL(corruptLinks, 0u);
 }
 
 // With no page for a magazine, requests and frees go to the slabs straight.
@@ -678,6 +771,8 @@ TEST(withoutRoomForAMagazineTheSlabsServe) {
     CHECK_EQUAL(slabCachedSlots(&slab), 0u);
     checkBadFree(second, SLAB_ALREADY_FREE);
     slabFree(&slab, first);
+    CHECK_EQUAL(cacheOf(32)->emptySlabCount, 1u);
+    slabDrain(&slab);
     CHECK_EQUAL(slabPages(&slab), 0u);
 }
 
@@ -822,7 +917,8 @@ TEST(slabsGetOrdersOfTheirOwn) {
     CHECK(shared < 6);
 }
 
-// All 24 orders of an 8 KiB slab's 4 slots come up about as often, 2400 fresh slabs: 100 each, within 4 sigma.
+// All 24 orders of an 8 KiB slab's 4 slots come up about as often, 2400 fresh slabs (each drained, as a kept empty
+// slab hands its slots out in the order they came back): 100 each, within 4 sigma.
 TEST(everyOrderOfASlabsSlotsIsAsLikely) {
     start();
     unsigned counts[24] = {};
@@ -855,6 +951,7 @@ TEST(everyOrderOfASlabsSlotsIsAsLikely) {
         for (unsigned place = 0; place < 4; place++) {
             slabFree(&slab, slots[place]);
         }
+        slabDrain(&slab);
     }
     for (unsigned code = 0; code < 24; code++) {
         CHECK(counts[code] > 60 && counts[code] < 140);
