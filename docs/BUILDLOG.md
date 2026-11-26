@@ -67,3 +67,9 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 - The panic's call stack is now three frames deep across the stack move: `runPanicTests`, `kernelMainOnOwnStack`, `kernelMain`, the walk ending at the zeroed frame pointer.
 - The switch worked on the first boot in QEMU. Faulting on purpose (writing code, read-only data, the guard page) needs exception handling, so those boot tests went onto phase 3's roadmap; pinning CR4's bits onto phase 4's.
 - Seen to fail: the runner's `-cpu` dropped (its test), the console not moved (the boot test, QEMU closed).
+
+### `panic-screen-gap` (Nov 26, 2026)
+
+- The panic screen keeps 3 blank rows between the reason and the log (`PANIC_SCREEN_GAP_ROWS`, the user's choice, Nov 26, 2026), so a long log never crowds the picture; it used to climb to one blank row under the reason. Linux's drm_panic keeps none.
+- A screen too short for the gap and one log line keeps fewer blank rows, so a line of the log always shows.
+- Seen to fail: the old code failed the gap's three tests; the gap without its cap on short screens failed `aScreenTooShortForThePictureHasNone`.

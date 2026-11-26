@@ -3,9 +3,12 @@
 // drm_panic's words (drivers/gpu/drm/drm_panic.c).
 static const char TITLE[] = "KERNEL PANIC!";
 
-// The rows besides the picture's: a blank one above it and one below, the title, the message, a blank one, one line
-// of the log at least, and the blank row the log's last newline leaves.
-static constexpr uint32_t ROWS_BESIDES_PICTURE = 7;
+// The rows besides the picture's: a blank one above it and one below, the title, the message, the gap, one line of
+// the log at least, and the blank row the log's last newline leaves.
+static constexpr uint32_t ROWS_BESIDES_PICTURE = 6 + PANIC_SCREEN_GAP_ROWS;
+
+// The log's last line and the blank row its newline leaves, never blanked for the gap.
+static constexpr uint32_t LOG_ROWS_MIN = 2;
 
 static constexpr enum ConsoleColour BACKGROUND = CONSOLE_BLACK;
 
@@ -82,7 +85,7 @@ void panicScreenShow(const struct PanicScreen *screen, struct Log *log, const ch
     struct LogConsole replay = {.write = consoleLogWrite, .level = consoleLogLevel, .context = console};
     logReplay(log, &replay, skipFrom, skipTo);
     uint32_t titleRow = pictureRows == 0 ? 1 : pictureRows + 2;
-    blankRows(console, 0, titleRow + 3);
+    blankRows(console, 0, lesser(titleRow + 2 + PANIC_SCREEN_GAP_ROWS, console->rows - LOG_ROWS_MIN));
     writeCentred(console, titleRow, TITLE, CONSOLE_BRIGHT_RED);
     writeCentred(console, titleRow + 1, message, CONSOLE_WHITE);
     consoleFlush(console);

@@ -65,6 +65,7 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
   - [x] 3. The screen as a log console, colours by level; a boot test reading the screen back as text (`console-boot`)
   - [x] 4. The 16×32 font, the size picked by Linux's rule; Latin-1, box drawing, blocks (`console-font-large`)
   - [x] 5. The panic screen: the pixel-art cat, the reason, the newest log lines (`console-panic`)
+  - [x] 6. The panic screen keeps 3 blank rows between the reason and the log, room for the art (`panic-screen-gap`)
 - [x] Kernel settings in one named place each, set from the kernel's command line ([plan](docs/research/SETTINGS.md))
   - [x] 1. Linux's command line read to the letter: words, quotes, `=`, `--`; its booleans, numbers, sizes (`settings-parse`)
   - [x] 2. Settings tables in `settings/`: typed, ranged, applied once; bad values and unknown words as Linux (`settings-apply`)
