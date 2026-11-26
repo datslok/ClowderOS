@@ -64,7 +64,7 @@ BOOT_FILES := $(BOOT_FOLDER)/EFI/BOOT/BOOTX64.EFI $(BOOT_FOLDER)/limine.conf $(B
 # ends as wanted and these lines are in its serial log, so the log and the panic are checked on QEMU's own hardware.
 BOOT_TESTS := boot-test boot-panic-test boot-nested-panic-test boot-panic-screen-test boot-screen-test \
     boot-screen-large-test boot-settings-test boot-cpu-max-test boot-double-free-test boot-double-kfree-test \
-    boot-no-random-test boot-corrupt-link-test
+    boot-no-random-test boot-corrupt-link-test boot-bad-vfree-test
 boot-test_COMMAND_LINE := test-exit
 boot-test_RUN := --expect "[    0.000000] ClowderOS, kernel Whisker $(VERSION) (clang " --expect "] Hello!" \
     --expect "[    0.000000] boot: serial console on COM1 at 115200 baud" --expect "] boot: memory map: " \
@@ -74,7 +74,10 @@ boot-test_RUN := --expect "[    0.000000] ClowderOS, kernel Whisker $(VERSION) (
     --expect "] boot: page tables: switched; no-execute, write protection, global pages on" \
     --expect "] boot: page array: " --expect "] boot: loader memory: " --expect "] boot: buddy: " \
     --expect "] random: ChaCha20 generator seeded from " --expect "] boot: slab: " \
-    --expect "] boot: vmalloc area: 32 TiB, 1 mapping of the boot's taken over, 4004 KiB in use"     --expect "] boot: TLB: flushed a page at a time up to 33 pages, whole above; both checked"     --expect "] boot: vmalloc: 2 MiB pages where they fit, 4 KiB the rest; vzalloc and vfree checked"
+    --expect "] boot: vmalloc area: 32 TiB, 1 mapping of the boot's taken over, 4004 KiB in use" \
+    --expect "] boot: TLB: flushed a page at a time up to 33 pages, whole above; both checked" \
+    --expect "] boot: vmalloc: 2 MiB pages where they fit, 4 KiB the rest; vzalloc and vfree checked" \
+    --expect "] boot: ioUnmap: a second mapping of the screen's page taken back, checked"
 # QEMU's fullest CPU, with what its default lacks: 1 GiB pages, SMEP, SMAP, UMIP, so the kernel's paths for them run.
 boot-cpu-max-test_COMMAND_LINE := test-exit
 boot-cpu-max-test_RUN := --cpu max --expect ", pages up to 1 GiB" \
@@ -131,6 +134,9 @@ boot-nested-panic-test_RUN := --want panicked --expect "Kernel panic in the pani
 boot-corrupt-link-test_COMMAND_LINE := test-exit test-corrupt-link
 boot-corrupt-link-test_RUN := --want panicked \
     --expect "] Kernel panic - not syncing: slab corrupt: the free slot at " --expect ", no free slot of its slab"
+# A vmalloc buffer freed twice: the second finds no buffer there and the kernel panics.
+boot-bad-vfree-test_COMMAND_LINE := test-exit test-bad-vfree
+boot-bad-vfree-test_RUN := --want panicked --expect "] Kernel panic - not syncing: bad vfree of "     --expect ": not a buffer vmalloc handed out"
 # QEMU's plain CPU, with neither RDSEED nor RDRAND: the kernel refuses a guessable seed and panics.
 boot-no-random-test_COMMAND_LINE := test-exit
 boot-no-random-test_RUN := --cpu qemu64 --want panicked \

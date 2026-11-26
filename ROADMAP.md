@@ -102,7 +102,7 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
   - [x] 7. The vmalloc area's addresses: Linux's lowest fit with alignment, guard pages, the boot's mappings taken over (`vmalloc-addresses`)
   - [x] 8. Unmapping, tables kept as Linux's; the TLB flushed a page at a time up to 33 pages, whole above (`vmalloc-unmap`)
   - [x] 9. `vmalloc`, `vzalloc`, `vfree`: 2 MiB pages where they fit; pages and range freed only after the flush (`vmalloc-pages`)
-  - [ ] 10. `iounmap`; a failed `ioMap` undone; a boot test of a bad `vfree`
+  - [x] 10. `iounmap`; a failed `ioMap` undone; a boot test of a bad `vfree` (`iounmap`)
 - [ ] Stress tests on Windows (allocator logic) and in QEMU (real pages); memory stats on screen
 
 **Milestone:** memory stats on screen; stress tests pass.

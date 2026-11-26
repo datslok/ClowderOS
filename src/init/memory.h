@@ -53,5 +53,6 @@ void memoryLogSwitch(const struct KernelMemory *memory);
 // and a page from the buddy; logs the array's size, the memory reclaimed and the free memory. Then starts kmalloc
 // (mm/slab.h), panicking on a bad kfree, and checks a block of every class and a big one; then the vmalloc area
 // (mm/vmalloc_area.h), handed the boot's mappings, checked with a range reserved and released; the TLB's flush
-// (mm/tlb.h), checked by a page remapped; and vmalloc (mm/vmalloc.h), checked with a huge page and a small one.
+// (mm/tlb.h), checked by a page remapped; vmalloc (mm/vmalloc.h), checked with a huge page and a small one;
+// and ioUnmap (mm/io_map.h), checked with a second mapping of the screen's first page.
 void memoryStartPages(const struct BootInfo *info, struct KernelMemory *memory);

@@ -29,7 +29,26 @@ static alignas(PAGE_SIZE) unsigned char bootStack[PAGE_SIZE + BOOT_STACK_SIZE];
 // The early allocator's lists, static: about 10 KB.
 static struct EarlyMemory earlyMemory;
 static struct EarlyTables earlyTables = {.early = &earlyMemory};
+// The early tables for the boot's device mappings, until the buddy's take over.
+static struct PageTableMemory earlyTableMemory;
 static struct IoMap ioMapArea;
+
+static void flushPage(void *context, uint64_t virtual) {
+    (void)context;
+    cpuInvalidatePage(virtual);
+}
+
+static void flushAll(void *context) {
+    (void)context;
+    cpuFlushAllTlb(cpuReadCr4());
+}
+
+static const struct TlbOps kernelTlb = {.flushPage = flushPage, .flushAll = flushAll};
+
+static void panicOnBadIoUnmap(void *context, const void *address) {
+    (void)context;
+    panic("bad ioUnmap of %p: not a mapping ioMap handed out", address);
+}
 
 static uint64_t alignUp(uint64_t value) {
     return (value + PAGE_SIZE - 1) & ~(PAGE_SIZE - 1);
@@ -109,7 +128,7 @@ static void *mapScreen(const struct BootInfo *info, const struct PageTableMemory
     uint64_t physical = (uintptr_t)framebuffer->address - info->directMapOffset;
     uint64_t size = framebuffer->pitch * framebuffer->height;
     void *address = nullptr;
-    int error = ioMap(&ioMapArea, memory, root, physical, size, PAGE_TYPE_WRITE_COMBINING, &address);
+    int error = ioMap(&ioMapArea, physical, size, PAGE_TYPE_WRITE_COMBINING, &address);
     if (error != 0) {
         panic("screen not mapped (error %d)", error);
     }
@@ -126,15 +145,24 @@ void memoryStart(const struct BootInfo *info, struct KernelMemory *memory) {
             (unsigned long long)(earlyMemoryFreeBytes(&earlyMemory) / BYTES_PER_MIB));
     // Built through the loader's direct map, which is live until the switch.
     earlyTables.directMapOffset = info->directMapOffset;
-    struct PageTableMemory tables = earlyPageTableMemory(&earlyTables);
+    earlyTableMemory = earlyPageTableMemory(&earlyTables);
+    const struct PageTableMemory *tables = &earlyTableMemory;
     uint64_t freeBefore = earlyMemoryFreeBytes(&earlyMemory);
-    if (pageTableCreate(&tables, &memory->pageTable) != 0) {
+    if (pageTableCreate(tables, &memory->pageTable) != 0) {
         panic("no page for the kernel's top-level table");
     }
-    ioMapInit(&ioMapArea, VMALLOC_START, VMALLOC_SIZE);
-    buildDirectMap(info, &tables, memory->pageTable);
-    mapKernelImage(info, &tables, memory->pageTable);
-    memory->framebuffer = mapScreen(info, &tables, memory->pageTable);
+    const struct IoMapSetup ioMapSetup = {
+        .start = VMALLOC_START,
+        .size = VMALLOC_SIZE,
+        .tables = tables,
+        .root = memory->pageTable,
+        .tlb = &kernelTlb,
+        .badUnmap = panicOnBadIoUnmap,
+    };
+    ioMapInit(&ioMapArea, &ioMapSetup);
+    buildDirectMap(info, tables, memory->pageTable);
+    mapKernelImage(info, tables, memory->pageTable);
+    memory->framebuffer = mapScreen(info, tables, memory->pageTable);
     memory->bootStackTop = (uintptr_t)bootStack + sizeof(bootStack);
     logInfo("page tables: %llu KiB, not yet switched to",
             (unsigned long long)((freeBefore - earlyMemoryFreeBytes(&earlyMemory)) / BYTES_PER_KIB));
@@ -353,7 +381,7 @@ static void startVmallocArea(struct KernelMemory *memory) {
     };
     int error = vmallocAreaInit(area, &setup);
     if (error == 0) {
-        error = ioMapUseArea(&ioMapArea, area);
+        error = ioMapUseArea(&ioMapArea, area, &memory->tables);
     }
     if (error != 0) {
         panic("vmalloc area not started (error %d)", error);
@@ -378,18 +406,6 @@ static int allocateTablePage(void *context, uint64_t *physical) {
     tablePagesTaken += error == 0;
     return error;
 }
-
-static void flushPage(void *context, uint64_t virtual) {
-    (void)context;
-    cpuInvalidatePage(virtual);
-}
-
-static void flushAll(void *context) {
-    (void)context;
-    cpuFlushAllTlb(cpuReadCr4());
-}
-
-static const struct TlbOps kernelTlb = {.flushPage = flushPage, .flushAll = flushAll};
 
 // What virtual is mapped to in the kernel's tables; the kernel panics when nothing is.
 static struct PageTranslation translatedAt(const struct KernelMemory *memory, uint64_t virtual) {
@@ -508,11 +524,32 @@ static void startVmalloc(struct KernelMemory *memory) {
     logInfo("vmalloc: 2 MiB pages where they fit, 4 KiB the rest; vzalloc and vfree checked");
 }
 
+// The screen's first page mapped again, write-combining as its first mapping is, then taken back: unmapped, its range
+// free again. Without a screen no device memory is known yet (ACPI's tables come in phase 3).
+static void checkIoUnmap(struct KernelMemory *memory) {
+    if (memory->framebuffer == nullptr) {
+        return;
+    }
+    uint64_t physical = translatedAt(memory, (uintptr_t)memory->framebuffer).physical;
+    uint64_t freeBytes = memory->vmallocArea.freeBytes;
+    void *address = nullptr;
+    if (ioMap(&ioMapArea, physical, PAGE_SIZE, PAGE_TYPE_WRITE_COMBINING, &address) != 0 ||
+        translatedAt(memory, (uintptr_t)address).physical != physical) {
+        panic("the screen's first page not mapped a second time");
+    }
+    ioUnmap(&ioMapArea, address);
+    struct PageTranslation translation = {};
+    if (pageTableTranslate(&memory->tables, memory->pageTable, (uintptr_t)address, &translation) != -EFAULT ||
+        memory->vmallocArea.freeBytes != freeBytes) {
+        panic("after ioUnmap the page at %p is still mapped or its range in use", address);
+    }
+    logInfo("ioUnmap: a second mapping of the screen's page taken back, checked");
+}
+
 void memoryStartPages(const struct BootInfo *info, struct KernelMemory *memory) {
-    struct PageTableMemory tables = earlyPageTableMemory(&earlyTables);
     const struct PageArrayMemory arrayMemory = {.allocate = allocateArrayPage, .context = &earlyMemory};
     uint64_t mappedBytes = 0;
-    int error = pageArrayMap(&tables, memory->pageTable, &arrayMemory, PAGE_ARRAY_START, info->memoryRegions,
+    int error = pageArrayMap(&earlyTableMemory, memory->pageTable, &arrayMemory, PAGE_ARRAY_START, info->memoryRegions,
                              info->memoryRegionCount, &mappedBytes);
     if (error != 0) {
         panic("per-page array not mapped (error %d)", error);
@@ -539,6 +576,7 @@ void memoryStartPages(const struct BootInfo *info, struct KernelMemory *memory) 
     startVmallocArea(memory);
     checkTlbFlush(memory);
     startVmalloc(memory);
+    checkIoUnmap(memory);
 }
 
 void memoryLogSwitch(const struct KernelMemory *memory) {

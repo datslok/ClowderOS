@@ -250,16 +250,19 @@ TEST(vfreeOfHugePagesFlushesTheWholeTlb) {
     CHECK(!isMapped(addressOf(buffer) + PAGE_SIZE_2M));
 }
 
-// An address never handed out, one inside a buffer, a range of the area's not vmalloc's, a buffer freed twice: told,
-// nothing changed. nullptr is ignored.
+// An address never handed out, one inside a buffer, ranges of the area's not vmalloc's (a device's among them), a
+// buffer freed twice: told, nothing changed. nullptr is ignored.
 TEST(badVfreesAreRefused) {
     start();
     char *buffer = allocate(2 * PAGE_SIZE, false);
     uint64_t other = 0;
     REQUIRE_EQUAL(vmallocAreaReserve(&area, PAGE_SIZE, PAGE_SIZE, 0, &other), 0);
+    uint64_t device = 0;
+    REQUIRE_EQUAL(vmallocAreaReserve(&area, PAGE_SIZE, PAGE_SIZE, 0, &device), 0);
+    vmallocAreaFind(&area, device)->use = VMALLOC_USE_IO;
     uint64_t free = buddyFreePages(&buddy);
     const void *bad[] = {(void *)(uintptr_t)(VMALLOC_START + 32 * MIB), buffer + PAGE_SIZE, buffer + 1,
-                         (void *)(uintptr_t)other};
+                         (void *)(uintptr_t)other, (void *)(uintptr_t)device};
     for (size_t index = 0; index < COUNT(bad); index++) {
         vmallocFree(&vm, bad[index]);
         CHECK_EQUAL(badFrees, index + 1);

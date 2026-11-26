@@ -118,3 +118,13 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 - The boot's check first panicked twice: the kmalloc'd list kept a slab page, then a table page made for the tail stayed after the unmap, as tables do. The check counts both; measured by printing the numbers on the second failure, not guessed a third time.
 - Seen to fail: pages freed before the flush, no flush, never huge, no fallback, huge buffers not 2 MiB-aligned, a range of another use freed (the test program crashed on its missing list), the range kept after a failed mapping, never zeroed, blocks kept when the buddy runs out, a part-way mapping left mapped or not flushed, `nullptr` not ignored; at boot, vfree keeping the pages (panicked).
 - First missed and then fixed: the alignment plant would have passed, as the first buffer sat at the area's start, already aligned; a small buffer now comes first. A part-way failure had no test; tables run out after the huge page now.
+
+### `iounmap` (Nov 26, 2026)
+
+- Slab stage 10 of 10: `ioUnmap`, Linux's `iounmap`, in `mm/io_map.c`. The mapping at an address in its first page is unmapped, flushed, and only then its range given back, as `vfree`; device memory was never the buddy's, so no page goes back.
+- A new use, `VMALLOC_USE_IO`, on every range `ioMap` makes and every one the area takes over from the cursor, so `ioUnmap` refuses a vmalloc buffer and `vfree` a device's mapping. Anything else goes to `badUnmap`, which panics; Linux only warns.
+- `IoMap` now holds its setup (tables, root, TLB, `badUnmap`), so `ioMap` lost three arguments; `ioMapUseArea` names the buddy's tables for later mappings. The early tables' `PageTableMemory` became static in `init/memory.c`, as the map keeps a pointer to it.
+- A failed `ioMap` is undone: unmapped, flushed, the range given back. On the cursor the record is dropped and the cursor goes back past the mapping before, not to the failed one's aligned start (the first try did that; its test caught it).
+- `ioUnmap` on the cursor drops the record, so the area never takes it; the last one moves the cursor back.
+- The boot maps the screen's first page a second time and takes it back, checking it unmapped and its range free. `boot-bad-vfree-test` frees a vmalloc buffer twice and expects the panic.
+- Seen to fail: no undo on failure, the range kept, the range released before the flush, a range of any use unmapped, the taken-over ranges without their use, the tables not handed over, a record not dropped, the cursor not moved back, `nullptr` not ignored, and `vfree` taking a device's range.
