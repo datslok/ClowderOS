@@ -5,6 +5,7 @@
 #include "arch/cpu.h"
 #include "arch/qemu.h"
 #include "boot/boot.h"
+#include "init/version.h"
 #define LOG_PREFIX "boot: "
 #include "log/console.h"
 #include "log/log.h"
@@ -209,6 +210,10 @@ static struct LogConsole panickingConsole = {.write = panickingConsoleWrite};
         .stackTop = (uintptr_t)__builtin_frame_address(0),
     };
     panicSetup(&setup);
+    // The first lines, at Linux's level for its banner (start_kernel's pr_notice), without the boot prefix; they wait
+    // in the log's ring until a console starts.
+    logWriteTo(&kernelLog, LOG_NOTICE, "%s", kernelBanner);
+    logWriteTo(&kernelLog, LOG_NOTICE, "Hello!");
     bool serialStarted = startSerialConsole();
     int error = bootReadHandOver(&bootInfo);
     if (error != 0) {

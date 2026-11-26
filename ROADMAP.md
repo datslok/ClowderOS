@@ -72,6 +72,7 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
 - [x] Function names for call stacks, from the kernel ELF's own symbol table, for the real PC ([plan](docs/research/LOGGING.md))
   - [x] 1. The ELF's symbol table checked as untrusted input and copied into a sorted table; the search (`symbols-table`)
   - [x] 2. Limine's file in the hand-over; names in the panic's call stack, as Linux's `%pB`; a boot test (`symbols-panic`)
+- [x] A banner as Linux's first boot line: name, version, compiler, commit date; then "Hello!" (`hello-banner`)
 
 **Milestone:** "Hello" on screen in QEMU. The real PC waits for phase 3, where real hardware first differs.
 
