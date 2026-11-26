@@ -231,7 +231,7 @@ static void reportUnknown(const struct SettingsReport *report, const struct Sett
 
 int settingsApply(const char *line, const struct SettingsTable *tables, size_t tableCount,
                   const struct SettingsReport *report, struct SettingsUnknown *unknown) {
-    // Field by field: clearing the whole struct (2 KB) would be a memset call, which the kernel does not have yet.
+    // Field by field: the counts say which entries hold words, so clearing the whole struct (2 KB) would be wasted.
     unknown->argumentCount = 0;
     unknown->environmentCount = 0;
     unknown->afterDashes = nullptr;

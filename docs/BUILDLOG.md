@@ -24,3 +24,11 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 - A surprise: on Zen 3 and 4, `rep movsb` drops to about 4 GB/s when source and destination are close within a page (glibc bug 30994); Xen moved to `rep movsq` in Jan 2026, and so do we.
 - Per-page data of 64 bytes or less, as Linux and Asterinas (the user's choice, Nov 26, 2026): 1.6% of RAM, rather than Managarm's 2 bytes, since shared pages and the file cache need it later.
 - The roadmap's phase 2 split into stages; KASLR and TLB shootdowns added to phase 3, PCID and user-sized slab caches to phase 4.
+
+### `lib-memory` (Nov 26, 2026)
+
+- `memset`, `memcpy`, `memmove`, `memcmp` in `src/lib/memory.c`, under the C standard's names so the compiler's own calls land there: `rep stosb`; `rep movsq` and a `rep movsb` tail of 0-7 bytes, as Xen on Zen 3 and 4; backward moves by words from the end; `memcmp` by words while equal.
+- Renamed in the tests (`MEMORY_RENAMES`, `kernelMemcpy`, ...): the first try ran the whole test program on our functions, and a planted `memcpy` bug broke the framework ("No test matches") instead of failing a test.
+- The tests' expected results go through `volatile`: a plain byte loop building the expected fill was turned by Clang into a call of our planted-buggy `memset`, so expected and actual agreed and the test passed.
+- Seen to fail: `memset` one byte short, `memcpy`'s tail by `% 4`, `memmove` forward when one byte of overlap, a wrong byte in the backward copy, `memcmp` as signed and reversed, each failed a named test with its size and offsets.
+- Two comments that blamed the missing `memset` rewritten (`settings.c` clears only its counts, as clearing 2 KB would be wasted).
