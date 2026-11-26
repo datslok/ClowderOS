@@ -53,9 +53,18 @@ BOOT_FILES := $(BOOT_FOLDER)/EFI/BOOT/BOOTX64.EFI $(BOOT_FOLDER)/limine.conf $(B
 # The boot tests, each booting the kernel in a hidden QEMU for seconds (docs/architecture/boot.md). Each has its own
 # folder, build/<name>/: the boot folder with switches added to the kernel's command line, and passes when the kernel
 # ends as wanted and these lines are in its serial log, so the log and the panic are checked on QEMU's own hardware.
-BOOT_TESTS := boot-test boot-panic-test boot-nested-panic-test
+BOOT_TESTS := boot-test boot-panic-test boot-nested-panic-test boot-screen-test
 boot-test_COMMAND_LINE := test-exit
-boot-test_RUN := --expect "[    0.000000] boot: serial console on COM1 at 115200 baud" --expect "] boot: memory map: "
+boot-test_RUN := --expect "[    0.000000] boot: serial console on COM1 at 115200 baud" --expect "] boot: memory map: " \
+    --expect "] boot: screen console: 160x50 cells of 8x16"
+# The screen read back from QEMU's picture: lines at three levels, each in its colour; yellow's red and blue differ,
+# so swapped channels fail too. The kernel waits, so the runner takes the picture and closes QEMU.
+boot-screen-test_COMMAND_LINE := test-screen
+boot-screen-test_RUN := --screen-when "] boot: test-screen: drawn" \
+    --expect-screen "[    0.000000] boot: screen console: 160x50 cells of 8x16" \
+    --expect-screen "\#d94f4f boot: test-screen: an error, in red" \
+    --expect-screen "\#e0b846 boot: test-screen: a warning, in yellow" \
+    --expect-screen "\#c8c8c8 boot: test-screen: information, in grey"
 # A panic on purpose, two calls deep, so the call stack shows two of the kernel's frames.
 boot-panic-test_COMMAND_LINE := test-exit test-panic
 boot-panic-test_RUN := --want panicked --expect "] Kernel panic - not syncing: test-panic on the command line" \

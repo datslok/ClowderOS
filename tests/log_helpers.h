@@ -3,10 +3,10 @@
 
 #include <stddef.h>
 
-struct Screen {
+struct Collected {
     char text[8192];
     size_t length;
 };
 
-// A LogConsole's write: appends to the Screen its context points to, always ended in '\0'.
-void screenWrite(void *context, const char *text, size_t length);
+// A LogConsole's write: appends to the Collected its context points to, always ended in '\0'.
+void collectWrite(void *context, const char *text, size_t length);

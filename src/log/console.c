@@ -1,6 +1,7 @@
 #include "log/console.h"
 
 #include "lib/errno.h"
+#include "log/log.h"
 
 struct Rgb {
     uint8_t red;
@@ -148,4 +149,36 @@ void consoleFlush(struct Console *console) {
             shown[column] = text[column];
         }
     }
+}
+
+void consoleLogWrite(void *context, const char *text, size_t length) {
+    consoleWrite(context, text, length);
+}
+
+// Each level's colour, as Managarm's screen colours its log: the worse, the redder.
+static enum ConsoleColour levelColour(int level) {
+    switch (level) {
+    case LOG_EMERG:
+    case LOG_ALERT:
+    case LOG_CRIT:
+        return CONSOLE_BRIGHT_RED;
+    case LOG_ERR:
+        return CONSOLE_RED;
+    case LOG_WARNING:
+        return CONSOLE_YELLOW;
+    case LOG_NOTICE:
+        return CONSOLE_WHITE;
+    case LOG_DEBUG:
+        return CONSOLE_DARK_GREY;
+    default:
+        return DEFAULT_FOREGROUND;
+    }
+}
+
+void consoleLogLevel(void *context, int level) {
+    consoleSetColours(context, levelColour(level), DEFAULT_BACKGROUND);
+}
+
+void consoleLogFlush(void *context) {
+    consoleFlush(context);
 }

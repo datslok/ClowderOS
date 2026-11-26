@@ -144,3 +144,13 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 - UTF-8 decoding in `src/lib/utf8.c`, as the WHATWG Encoding standard's decoder: one U+FFFD per bad byte, overlong forms, surrogates and characters past U+10FFFF refused at the second byte. Controls other than newline, return and tab show as U+FFFD.
 - The boot check now also wants the framebuffer's address and pitch on 4-byte boundaries, so every pixel is an aligned word; four older tests near the top of memory moved 3 bytes down to stay aligned, testing the same edges.
 - Seen to fail: twelve planted bugs in the rotation's steps, the glyph's edge, the fill's cut, the colour sizes, the deferred wrap, the shown grid, the scroll's blank row, DEL as a control, the E0 bound, re-reading a breaking byte, the revision check and the alignment check, each failed a named test. The first unclamped fill crashed the test program rather than failing a check; replanted narrower, it failed `aFillIsCutToTheScreen`.
+
+### `console-boot` (Nov 26, 2026)
+
+- Console stage 3: the screen is the log's second console. `kernelMain` adds it once the hand-over is read; it replays the boot's earlier lines from the ring and logs `boot: screen console: 160x50 cells of 8x16` in QEMU. Its grids are static, 4 MiB of `.bss` for an 8K screen in 8x16, until phase 2's allocator.
+- A log console has two optional hooks: `level`, told each line's level before it, so the screen colours by level as Managarm's does; `flush`, told when a pass ends, so a batch of lines scrolls and draws once rather than per piece.
+- The roadmap planned a boot test comparing the screenshot's hash; a hash breaks whenever QEMU or OVMF changes a log line (the memory map's). Instead `tools/screen_check.py` reads QEMU's picture back into text by matching each cell against our font, and a line can be wanted in a colour. Yellow's unequal red and blue catch swapped channels.
+- The runner waits for a serial line (`--screen-when`), takes the picture as PPM (no decoder needed) and closes QEMU; `boot-screen-test`'s kernel waits after its lines so the picture can be taken. QEMU's screen is now named, 1280x800, rather than left to its default.
+- The log tests' text collector was a `struct Screen`, which now names the drawing layer; renamed `struct Collected`.
+- Seen to fail: nine planted bugs. Three only the new boot test can see (the kernel's screen console without its flush hook, warnings in the wrong yellow, red and blue swapped), each caught by it reading the screen; the hooks, the checker's colour and shape matching, and the runner's wait each failed a named test.
+- A heredoc-written edit script broke escapes in the runner's tests again; fixed by hand. Edit scripts go through the Write tool, as the notes say.

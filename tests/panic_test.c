@@ -9,7 +9,7 @@
 
 static char storage[16384];
 static struct Log log;
-static struct Screen screen;
+static struct Collected screen;
 static struct LogConsole console;
 
 static const uintptr_t FRAMES[] = {0xffffffff80001234, 0xffffffff80000100};
@@ -17,8 +17,8 @@ static const uintptr_t FRAMES[] = {0xffffffff80001234, 0xffffffff80000100};
 static const char *report(const uintptr_t *frames, size_t count) {
     log = (struct Log){.buffer = {.storage = storage, .size = sizeof(storage)},
                        .consoleLevel = LOG_CONSOLE_LEVEL_DEFAULT};
-    screen = (struct Screen){0};
-    console = (struct LogConsole){.write = screenWrite, .context = &screen};
+    screen = (struct Collected){0};
+    console = (struct LogConsole){.write = collectWrite, .context = &screen};
     logAddConsole(&log, &console);
     panicReport(&log, "boom", frames, count);
     return screen.text;
@@ -78,8 +78,8 @@ TEST(thePanicIsKeptAsEmergencies) {
 // As Linux's console_verbose: a panic prints whatever the console level, and so does every line after it.
 TEST(aPanicPrintsAtAnyConsoleLevel) {
     log = (struct Log){.buffer = {.storage = storage, .size = sizeof(storage)}, .consoleLevel = 1};
-    screen = (struct Screen){0};
-    console = (struct LogConsole){.write = screenWrite, .context = &screen};
+    screen = (struct Collected){0};
+    console = (struct LogConsole){.write = collectWrite, .context = &screen};
     logAddConsole(&log, &console);
     panicReport(&log, "boom", FRAMES, 2);
     logWriteTo(&log, LOG_DEBUG, "after");

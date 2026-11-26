@@ -73,11 +73,12 @@ Each boot test in the Makefile's `BOOT_TESTS` has its own folder, `build/<name>/
 
 | Test | Command line | Passes when |
 |---|---|---|
-| `boot-test` | `test-exit` | The pass code, and the log's `[    0.000000] boot: serial console on COM1 at 115200 baud` and `boot: memory map:` lines |
+| `boot-test` | `test-exit` | The pass code, and the log's `[    0.000000] boot: serial console on COM1 at 115200 baud`, `boot: memory map:` and `boot: screen console: 160x50 cells of 8x16` lines |
 | `boot-panic-test` | `test-exit test-panic` | A panic, with Linux's first and last lines, the cat, and a call trace two of the kernel's frames deep |
 | `boot-nested-panic-test` | `test-exit test-panic-in-panic` | A panic, with the nested panic's raw line: a console that panics while the panic prints on it |
+| `boot-screen-test` | `test-screen` | The screen, read back from QEMU's picture, shows the screen console's line and an error, a warning and an information line, each in its colour; the kernel waits after `test-screen: drawn` so the runner can take the picture (`--screen-when`, `--expect-screen`) |
 
-- **`test-exit`:** `kernelMain` ends QEMU through its `isa-debug-exit` (`src/arch/qemu.h`): the pass code `0x10`, which QEMU turns into its exit status `0x21`, once the serial console started (`docs/architecture/log.md`) and the hand-over passed its checks and kept its screen (QEMU always has both, so a lost one there is a check refusing a good one); a panic, `0x30`. Without it, nothing is written: on a real PC, port `0x501` may belong to another device. Only the boot tests' folders have it (`docs/architecture/external.md`).
+- **`test-exit`:** `kernelMain` ends QEMU through its `isa-debug-exit` (`src/arch/qemu.h`): the pass code `0x10`, which QEMU turns into its exit status `0x21`, once the serial and screen consoles started (`docs/architecture/log.md`), so the hand-over passed its checks and kept its screen (QEMU always has both, so a lost one there is a check refusing a good one); a panic, `0x30`. Without it, nothing is written: on a real PC, port `0x501` may belong to another device. Only the boot tests' folders have it (`docs/architecture/external.md`).
 - **`test-panic`** panics from a function of its own, kept out of line, so the call trace must show two frames; **`test-panic-in-panic`** first adds a console that panics on any panic line.
 
 Port I/O is `portWriteByte` and `portReadByte` in `src/arch/io.h`: x86's `outb` and `inb`, inline. The unit tests swap in `tests/fake/arch/io.h` (`docs/architecture/tests.md`).

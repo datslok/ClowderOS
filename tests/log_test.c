@@ -10,7 +10,7 @@
 static char storage[512];
 static struct Log log;
 
-static struct Screen screen;
+static struct Collected screen;
 static struct LogConsole console;
 
 static uint64_t fakeTime_ns;
@@ -23,8 +23,8 @@ static void startLog(void) {
     memset(storage, 0, sizeof(storage));
     log = (struct Log){.buffer = {.storage = storage, .size = sizeof(storage)},
                        .consoleLevel = LOG_CONSOLE_LEVEL_DEFAULT};
-    screen = (struct Screen){0};
-    console = (struct LogConsole){.write = screenWrite, .context = &screen};
+    screen = (struct Collected){0};
+    console = (struct LogConsole){.write = collectWrite, .context = &screen};
     logAddConsole(&log, &console);
 }
 
@@ -78,8 +78,8 @@ TEST(aConsoleAddedLaterGetsEveryEarlierLine) {
     logWriteTo(&log, LOG_INFO, "one");
     logWriteTo(&log, LOG_DEBUG, "hidden");
     logWriteTo(&log, LOG_ERR, "two");
-    struct Screen later = {0};
-    struct LogConsole laterConsole = {.write = screenWrite, .context = &later};
+    struct Collected later = {0};
+    struct LogConsole laterConsole = {.write = collectWrite, .context = &later};
     log.consoleLevel = LOG_CONSOLE_LEVEL_DEBUG;
     logAddConsole(&log, &laterConsole);
     CHECK_EQUAL(later.text, "[    0.000000] one\n[    0.000000] hidden\n[    0.000000] two\n");
@@ -129,8 +129,8 @@ TEST(aLineTooLongIsCut) {
 
 TEST(everyConsoleGetsTheLine) {
     startLog();
-    struct Screen second = {0};
-    struct LogConsole secondConsole = {.write = screenWrite, .context = &second};
+    struct Collected second = {0};
+    struct LogConsole secondConsole = {.write = collectWrite, .context = &second};
     logAddConsole(&log, &secondConsole);
     logWriteTo(&log, LOG_INFO, "both");
     CHECK_EQUAL(screen.text, "[    0.000000] both\n");
@@ -149,7 +149,7 @@ static void loggingWrite(void *context, const char *text, size_t length) {
             logWriteTo(&log, LOG_INFO, "echo");
         }
     }
-    screenWrite(context, text, length);
+    collectWrite(context, text, length);
 }
 
 static void startLoggingConsole(int lines) {
@@ -169,7 +169,7 @@ TEST(aConsoleThatLogsMidLineDoesNotSplitTheLine) {
 // A console before the one that logs gets the new line too: the pass over the consoles repeats.
 TEST(consolesBeforeOneThatLogsGetItsLines) {
     startLog();
-    struct Screen echoing = {0};
+    struct Collected echoing = {0};
     struct LogConsole echoingConsole = {.write = loggingWrite, .context = &echoing};
     logAddConsole(&log, &echoingConsole);
     linesToEcho = 1;
@@ -198,10 +198,10 @@ TEST(aConsoleAddedTwiceIsListedOnce) {
 
 // The macros write to the kernel's log with the file's LOG_PREFIX, as Linux's pr_info with pr_fmt.
 TEST(theMacrosWriteToTheKernelLogWithTheFilesPrefix) {
-    struct Screen kernelScreen = {0};
-    struct LogConsole kernelConsole = {.write = screenWrite, .context = &kernelScreen};
+    struct Collected kernelScreen = {0};
+    struct LogConsole kernelConsole = {.write = collectWrite, .context = &kernelScreen};
     logAddConsole(&kernelLog, &kernelConsole);
-    kernelScreen = (struct Screen){0};
+    kernelScreen = (struct Collected){0};
     logInfo("up %d", 1);
     logError("down");
     logDebug("hidden");
@@ -213,14 +213,14 @@ TEST(theMacrosWriteToTheKernelLogWithTheFilesPrefix) {
 // what broke.
 TEST(rawTextGoesStraightToEveryConsoleAndIsNotKept) {
     startLog();
-    struct Screen second = {0};
-    struct LogConsole secondConsole = {.write = screenWrite, .context = &second};
+    struct Collected second = {0};
+    struct LogConsole secondConsole = {.write = collectWrite, .context = &second};
     logAddConsole(&log, &secondConsole);
     logWriteRaw(&log, "100%s\n", 6);
     CHECK_EQUAL(screen.text, "100%s\n");
     CHECK_EQUAL(second.text, "100%s\n");
-    struct Screen later = {0};
-    struct LogConsole laterConsole = {.write = screenWrite, .context = &later};
+    struct Collected later = {0};
+    struct LogConsole laterConsole = {.write = collectWrite, .context = &later};
     logAddConsole(&log, &laterConsole);
     CHECK_EQUAL(later.text, "");
 }
@@ -251,4 +251,45 @@ TEST(panicModePrintsEvenInTheMiddleOfALine) {
     logPanicMode(&log);
     logWriteTo(&log, LOG_EMERG, "seen");
     CHECK_EQUAL(screen.text, "[    0.000000] seen\n");
+}
+
+// A console that colours by level is told each line's level just before it.
+static void collectLevel(void *context, int level) {
+    struct Collected *collected = context;
+    char text[] = {'<', (char)('0' + level), '>'};
+    collectWrite(collected, text, sizeof(text));
+}
+
+TEST(aConsoleIsToldEachLinesLevelBeforeIt) {
+    startLog();
+    console.level = collectLevel;
+    logWriteTo(&log, LOG_ERR, "a");
+    logWriteTo(&log, LOG_INFO, "b");
+    CHECK_EQUAL(screen.text, "<3>[    0.000000] a\n<6>[    0.000000] b\n");
+}
+
+static int flushes;
+static void countFlush(void *context) {
+    (void)context;
+    flushes++;
+}
+
+// A console that batches (the screen) is told once per pass, after the lines it was sent, and not when it was sent
+// none; raw text is followed by one too.
+TEST(aConsoleIsToldWhenAPassEnds) {
+    startLog();
+    logWriteTo(&log, LOG_INFO, "one");
+    logWriteTo(&log, LOG_INFO, "two");
+    struct Collected later = {0};
+    struct LogConsole laterConsole = {.write = collectWrite, .flush = countFlush, .context = &later};
+    flushes = 0;
+    logAddConsole(&log, &laterConsole);
+    CHECK_EQUAL(flushes, 1);
+    logWriteTo(&log, LOG_INFO, "three");
+    CHECK_EQUAL(flushes, 2);
+    log.consoleLevel = LOG_CONSOLE_LEVEL_QUIET;
+    logWriteTo(&log, LOG_DEBUG, "hidden");
+    CHECK_EQUAL(flushes, 2);
+    logWriteRaw(&log, "raw\n", 4);
+    CHECK_EQUAL(flushes, 3);
 }

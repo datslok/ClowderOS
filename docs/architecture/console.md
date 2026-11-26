@@ -2,7 +2,7 @@
 
 Covers: `src/log/console.c`, `src/log/console.h`, `src/log/screen.c`, `src/log/screen.h`, `src/log/font.c`, `src/log/font.h`, `src/log/fonts/`, `src/lib/utf8.c`, `src/lib/utf8.h`, `tools/font_build.py`, `tools/test_font_build.py`
 
-How the kernel draws text on the screen: a grid of cells in RAM, drawn where it differs from what the screen shows, in our own bitmap fonts. Plugging it into the log and the panic screen come in the next stages (`ROADMAP.md`). Why it is built so, with sources: `docs/research/CONSOLE.md`.
+How the kernel draws text on the screen: a grid of cells in RAM, drawn where it differs from what the screen shows, in our own bitmap fonts. It is the log's second console, beside the serial port; the panic screen comes in a later stage (`ROADMAP.md`). Why it is built so, with sources: `docs/research/CONSOLE.md`.
 
 ## The console
 
@@ -21,6 +21,15 @@ consoleFlush(&console);                // onto the screen
 - **Wrapping:** a full row wraps when the next character comes, so a line exactly as wide as the screen leaves no empty row.
 - **Colours:** 16, in the ANSI terminal's order (`CONSOLE_BLACK` to `CONSOLE_WHITE`), our own values picked to read on the near-black background; converted to the screen's pixels once, at `consoleInit`. `consoleSetColours` sets them for the characters after it; a number past 15 is the default (grey on near-black).
 - **Cost:** a write costs its characters, in RAM; a flush compares every cell and draws the changed ones, 512 bytes each in 8×16. A scroll changes most cells, so it redraws most of the screen (about 20 MB at 3440×1440), once per flush however many rows it moved.
+
+## On the log
+
+`consoleLogWrite`, `consoleLogLevel` and `consoleLogFlush` make a console a log console (`docs/architecture/log.md`), its context the console:
+
+- **Colours by level,** as Managarm's screen: emergency, alert and critical bright red, errors red, warnings yellow, notices white, information grey, debugging dark grey; the background stays near-black.
+- **Drawn per pass:** lines go into the grid as they come, and the screen is drawn when the log's pass ends, so a batch of lines (the boot's earlier lines, replayed when the console is added) scrolls and draws once.
+- **The kernel's room:** `kernelMain` gives it static grids of `CONSOLE_KERNEL_CELLS`, 8x16 cells on an 8K screen (259,200, about 2 MiB each, 4 MiB of `.bss`), as there is no allocator until phase 2; sized to the screen then.
+- **Checked in QEMU** by `boot-screen-test`, which reads the screen back as text in its colours (`docs/architecture/qemu-runner.md`).
 
 ## Drawing
 
@@ -80,5 +89,5 @@ Our own drawing, 8×16, ASCII and U+FFFD so far:
 - `tests/font_test.c`: the lookup on a small hand-made font (in a run, below, between and past the runs); `font8x16` holds every printable ASCII character, only the space blank, and no two glyphs alike.
 - **A fake screen** (`tests/screen_helpers.h`): pixels in RAM, rows padded past the picture, everything first filled with a marker, so a test sees each pixel written and any write outside the picture; both colour orders.
 - `tests/screen_test.c`: colours by the masks (both orders, 5-6-5), a glyph's every pixel and nothing beside it, glyphs and fills at and past each edge, each rotation by Limine's formula, a glyph upright on a turned panel.
-- `tests/console_test.c`: the grid's size and centring, the first fill, nothing drawn before a flush, wrapping, scrolling (cells turned blank drawn too), unchanged cells left alone (a planted mark survives a flush), a grid cut to the room given, too small a screen, UTF-8 and controls, tabs, colours, a turned panel.
+- `tests/console_test.c`: the grid's size and centring, the first fill, nothing drawn before a flush, wrapping, scrolling (cells turned blank drawn too), unchanged cells left alone (a planted mark survives a flush), a grid cut to the room given, too small a screen, UTF-8 and controls, tabs, colours, a turned panel; as a log console, each level's colour and a real log's lines replayed and drawn.
 - `tests/utf8_test.c`: each length and its edges, a character split across calls, each kind of bad byte as one U+FFFD, a sequence cut short keeping the next character.

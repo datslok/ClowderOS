@@ -1,9 +1,11 @@
 """Boots the kernel in QEMU, hidden, for seconds, and reports how it ended (docs/architecture/qemu-runner.md).
 
     python -I tools/qemu_run.py <name> [--boot <folder>] [--timeout <seconds>] [--screendump]
+        [--expect <text>] [--want panicked] [--screen-when <text>] [--expect-screen <text>]
 Boots build/boot/ (make boot first), or the folder --boot names, as QEMU named claude-<name>, the serial log in
-build/<name>.log; with --screendump, the screen in build/<name>.png at the time limit. Exit code: 0 the kernel passed, 2 the time limit, 1
-anything else. QEMU is closed before it returns, whatever happens.
+build/<name>.log; with --screendump, the screen in build/<name>.png at the time limit; with --screen-when, in
+build/<name>.ppm once the serial log holds the text, read back by --expect-screen. Exit code: 0 the kernel passed,
+2 the time limit, 1 anything else. QEMU is closed before it returns, whatever happens.
 """
 
 import argparse
@@ -18,7 +20,9 @@ from pathlib import Path
 
 # python -I leaves the script's folder off the path; the MSYS2 finder lives beside it.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import font_build  # noqa: E402
 import msys  # noqa: E402
+import screen_check  # noqa: E402
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -28,7 +32,13 @@ QUIT_GRACE_S = 2.0
 # One try at QMP's port. Windows answers a port nobody listens on only after retrying, up to the whole timeout, so
 # tries are short and repeated.
 CONNECT_TRY_S = 0.1
+# How often the serial log is read while waiting for --screen-when's text.
+POLL_S = 0.05
 MEMORY = "256M"
+# The screen's size, named rather than left to QEMU's default (its EDID prefers 1280x800 today), so the screen tests'
+# pictures stay the same: 160x50 cells of 8x16, filling it exactly.
+SCREEN_WIDTH = 1280
+SCREEN_HEIGHT = 800
 
 # isa-debug-exit's port: QEMU's default (0x501, two bytes). A value v the kernel writes there ends QEMU with status
 # (v << 1) | 1. The kernel's pass and fail values are Asterinas's; QEMU's own errors give 1, so 0 is never written.
@@ -40,6 +50,9 @@ KERNEL_PANICKED = 0x30
 
 # A run's name is part of QEMU's arguments and of file names.
 NAME = re.compile(r"[a-z0-9][a-z0-9-]*")
+
+# The font the screen console draws in, read by --expect-screen to turn the picture back into text.
+SCREEN_FONT = Path("src/log/fonts/font8x16.font")
 
 # OVMF, the UEFI firmware, in the share folder beside QEMU's program folder.
 FIRMWARE = Path("share/qemu/edk2-x86_64-code.fd")
@@ -78,6 +91,7 @@ def qemu_arguments(name, boot, log, qmp_port, firmware):
             "-drive", f"if=pflash,format=raw,readonly=on,file={firmware.as_posix()}",
             "-drive", f"if=none,id=boot,format=raw,file=fat:{boot.as_posix()},readonly=on",
             "-device", "virtio-blk-pci,drive=boot",
+            "-vga", "none", "-device", f"VGA,xres={SCREEN_WIDTH},yres={SCREEN_HEIGHT}",
             "-device", f"isa-debug-exit,iobase={EXIT_PORT:#x}",
             "-serial", f"file:{log.as_posix()}",
             "-qmp", f"tcp:127.0.0.1:{qmp_port},server=on,wait=off"]
@@ -139,30 +153,51 @@ class Qmp:
         self.connection.close()
 
 
+# Saves the screen, in the format its file's name gives (QMP's screendump: png or ppm), then closes QEMU.
+def screen_and_quit(qmp, process, screendump):
+    try:
+        if screendump is not None:
+            qmp.execute("screendump", {"filename": str(screendump), "format": Path(screendump).suffix[1:]})
+        qmp.execute("quit")
+        process.wait(timeout=QUIT_GRACE_S)
+    except (OSError, RuntimeError, subprocess.TimeoutExpired):
+        pass
+
+
+def log_holds(log, text):
+    try:
+        return text.encode() in Path(log).read_bytes()
+    except OSError:
+        return False
+
+
 # Runs QEMU until the kernel exits or the time limit: then the screen is saved when asked, and QMP's quit closes it,
-# else a kill. Whatever happens, QEMU is closed before this returns. program: QEMU's command, as a list; folder: where
-# it runs, which relative paths start from.
-def run(program, name, boot, log, firmware, timeout_s=TIMEOUT_S, screendump=None, folder=None):
+# else a kill. With screen_when, the serial log is watched: once it holds that text, the screen is saved and QEMU
+# closed at once ("screen taken"), for a kernel that waits so its screen can be checked. Whatever happens, QEMU is
+# closed before this returns. program: QEMU's command, as a list; folder: where it runs, which relative paths start
+# from.
+def run(program, name, boot, log, firmware, timeout_s=TIMEOUT_S, screendump=None, folder=None, screen_when=None):
     port = free_port()
     process = subprocess.Popen(program + qemu_arguments(name, boot, log, port, firmware), cwd=folder,
                                stdin=subprocess.DEVNULL)
     qmp = None
+    log_path = Path(folder or ".") / log
     try:
         deadline = time.monotonic() + timeout_s
         qmp = Qmp.connect(port, deadline, lambda: process.poll() is None)
-        try:
-            process.wait(timeout=max(0.0, deadline - time.monotonic()))
-            return outcome_of(process.returncode)
-        except subprocess.TimeoutExpired:
-            pass
-        if qmp is not None:
+        while (left := deadline - time.monotonic()) > 0:
             try:
-                if screendump is not None:
-                    qmp.execute("screendump", {"filename": str(screendump), "format": "png"})
-                qmp.execute("quit")
-                process.wait(timeout=QUIT_GRACE_S)
-            except (OSError, RuntimeError, subprocess.TimeoutExpired):
+                process.wait(timeout=min(left, POLL_S) if screen_when else left)
+                return outcome_of(process.returncode)
+            except subprocess.TimeoutExpired:
                 pass
+            if screen_when and qmp is not None and log_holds(log_path, screen_when):
+                screen_and_quit(qmp, process, screendump)
+                return Outcome("screen taken")
+        if process.poll() is not None:
+            return outcome_of(process.returncode)
+        if qmp is not None:
+            screen_and_quit(qmp, process, screendump)
         return Outcome("timed out")
     finally:
         if qmp is not None:
@@ -202,6 +237,10 @@ def main(arguments):
                         help="a text the serial log must hold for a pass (repeatable)")
     parser.add_argument("--want", default="passed", choices=["passed", "panicked"],
                         help="how the kernel must end for a pass")
+    parser.add_argument("--screen-when", metavar="TEXT",
+                        help="once the serial log holds TEXT, save the screen as build/<name>.ppm and close QEMU")
+    parser.add_argument("--expect-screen", action="append", default=[], metavar="TEXT",
+                        help="a text the screen must show, '#rrggbb text' in that colour (repeatable)")
     options = parser.parse_args(arguments)
     qemu = msys.program("qemu-system-x86_64")
     if qemu is None:
@@ -213,12 +252,20 @@ def main(arguments):
         return 1
     log = Path(f"build/{options.name}.log")
     screendump = REPO_ROOT / f"build/{options.name}.png" if options.screendump else None
+    want = options.want
+    if options.screen_when:
+        screendump, want = REPO_ROOT / f"build/{options.name}.ppm", "screen taken"
     firmware = Path(qemu).resolve().parents[1] / FIRMWARE
     # QEMU runs from the repo root with relative paths: in fat:<folder>, a drive letter's colon would end the path.
-    outcome = judged(run([qemu], options.name, boot, log, firmware, options.timeout, screendump, REPO_ROOT), log,
-                     options.expect, options.want)
+    outcome = judged(run([qemu], options.name, boot, log, firmware, options.timeout, screendump, REPO_ROOT,
+                         screen_when=options.screen_when), log, options.expect, want)
     for text in missing_texts(log, options.expect) if outcome.kind == "serial text missing" else []:
         print(f"qemu: not in the serial log: {text!r}")
+    if outcome.kind == "passed" and options.expect_screen:
+        font = font_build.parse((REPO_ROOT / SCREEN_FONT).read_text(encoding="utf-8"))
+        for text in (missing := screen_check.missing_texts(screendump, font, options.expect_screen)):
+            print(f"qemu: not on the screen: {text!r}")
+        outcome = Outcome("screen text missing") if missing else outcome
     print(f"qemu: {outcome}; serial log {log.as_posix()}" + (f"; screen {screendump}" if screendump else ""))
     return outcome.exit_code()
 

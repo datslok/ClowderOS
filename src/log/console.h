@@ -80,3 +80,13 @@ void consoleFlush(struct Console *console);
 
 // The colours of the characters written from now on.
 void consoleSetColours(struct Console *console, enum ConsoleColour foreground, enum ConsoleColour background);
+
+// The kernel's room for its console: 8x16 cells on an 8K screen (7680x4320), 259,200, about 2 MiB for each of the
+// two grids. A bigger screen gets a centred grid, as FreeBSD's vt; sized to the screen once phase 2 has an allocator.
+static constexpr size_t CONSOLE_KERNEL_CELLS = (7680 / 8) * (4320 / 16);
+
+// The console as a log console (log/log.h), its context the console: the text, each line's level as its colour,
+// and the pass's end as a flush, so a batch of lines scrolls and draws once.
+void consoleLogWrite(void *context, const char *text, size_t length);
+void consoleLogLevel(void *context, int level);
+void consoleLogFlush(void *context);
