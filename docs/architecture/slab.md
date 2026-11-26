@@ -14,11 +14,19 @@ The kernel's heap: `kmalloc`, `kzalloc` and `kfree`, with Linux's names and beha
 
 ## Slabs
 
-- **The first page's record** (`struct Page`, now 56 bytes under the 64-byte cap) holds the slab's: its cache, where its bytes are, its first free slot, how many slots are handed out, and which ones when there are at most 64. Its owner says `PAGE_OWNER_SLAB`; a big block's first record `PAGE_OWNER_KMALLOC`. The buddy writes a whole record as it frees or splits a block, so a block it hands out again belongs to nobody.
-- **The free list** runs through the free slots themselves: each keeps the next one's address at Linux's offset, its middle rounded down to 8 bytes, so a small overflow from the slot before does not reach it. A new slab links its slots in address order.
-- **One bit a slot** says it is handed out (the user's choice, Nov 26, 2026): in the record's 64 bits up to 64 slots, else in the slab's last words. Only the 8, 16 and 32 B classes have more, and give up 8, 2 and 1 slots to their bits (under 2%).
+- **The first page's record** (`struct Page`, now 64 bytes, at its cap) holds the slab's: its cache, where its bytes are, its first free slot, how many slots are off its free list, and when there are at most 64 slots which are handed out and which are on its free list. Its owner says `PAGE_OWNER_SLAB`; a big block's first record `PAGE_OWNER_KMALLOC`. The buddy writes a whole record as it frees or splits a block, so a block it hands out again belongs to nobody.
+- **The free list** runs through the free slots themselves: each keeps the next one's address at Linux's offset, its middle rounded down to 8 bytes, so a small overflow from the slot before does not reach it, encoded (below). A new slab links its slots in address order.
+- **Two bits a slot:** one says it is handed out (the user's choice, Nov 26, 2026), one that it is on its slab's free list; a slot with neither is in a magazine. In the record's two words up to 64 slots, else in the slab's last words. Only the 8, 16 and 32 B classes have more, and give up 16, 4 and 1 slots to their bits (3% at most).
 - **Slabs with a free slot** are on their cache's list, linked through their first records; a full slab is off it, and goes back on when a slot comes back. An empty slab goes back to the buddy at once; stage 4 keeps up to 5 a cache (`ROADMAP.md`).
 - **Finding a slot's slab:** a slab of order k starts at a multiple of 2^k pages, so `kfree` reads at most four records, the page's own and those at its 2-, 4- and 8-page boundaries, and takes the first slab that reaches the page. No mark on a slab's other pages, so nothing to clear when it goes back.
+
+## Encoded links
+
+A slot's link is the one thing an overflow from the slot before, or a write through a freed pointer, can turn into a weapon: the slab would hand out whatever address it says. So, as Linux's `CONFIG_SLAB_FREELIST_HARDENED`:
+
+- **Stored encoded:** the next slot's address XORed with the cache's secret and the link's own address byte-swapped (Linux's `freelist_ptr_encode`). The same next slot is stored differently in every slot; byte-swapping puts the top bits, alike in every kernel address, in the bottom byte. Each class's secret is a 64-bit number from the running core's generator at `slabInit` (`docs/architecture/random.md`).
+- **Every link read is checked,** which Linux does only with debugging on: it must lead nowhere or to a slot of the same slab, at a slot's start, on the free list. Without the secret a written link decodes to noise and almost never passes; with it, it still cannot reach a slot handed out, inside one, past the slab or in a magazine. Links are read only as slots move from a slab to a magazine, so the check costs the fast path nothing.
+- **A bad link** goes to the setup's `corruptLink` with the slot and where it led; the slot is handed out and the rest of the slab's list dropped, as Linux drops a corrupt freelist. The kernel panics: `slab corrupt: the free slot at ffff80000fe4afc0 links to 30f1cac04502262d, no free slot of its slab` (`boot-corrupt-link-test`: a 64 B block written 128 bytes long, then refills until the slab reads the link).
 
 ## Magazines
 
@@ -50,7 +58,7 @@ In front of the slabs, per-core magazines, Bonwick's (2001) and Linux's sheaves 
 
 ## Cost
 
-A request is a table lookup, a pop from the core's magazine and a bit; a free up to four record reads, three checks, a bit and a push. A magazine running empty or full costs a swap, a trip to the store, or a refill or flush of up to 63 slots. A new slab costs a buddy request and a pass over its slots. Memory grows with what is in use, plus 32 bytes more a page of RAM in the per-page array (3584 KiB for QEMU's 249 MiB), plus the magazines: 208 bytes a core, and up to 26 magazines a core (about 13 KiB) and 10 full ones a class in the store, with the free slots they hold. Idle costs nothing.
+A request is a table lookup, a pop from the core's magazine and a bit; a free up to four record reads, three checks, a bit and a push. A magazine running empty or full costs a swap, a trip to the store, or a refill or flush of up to 63 slots. A new slab costs a buddy request and a pass over its slots. Memory grows with what is in use, plus 40 bytes more a page of RAM in the per-page array (4096 KiB for QEMU's 249 MiB), plus the magazines: 208 bytes a core, and up to 26 magazines a core (about 13 KiB) and 10 full ones a class in the store, with the free slots they hold. Idle costs nothing.
 
 ## At boot
 

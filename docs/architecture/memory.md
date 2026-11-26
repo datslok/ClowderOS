@@ -64,7 +64,7 @@ Clang and GCC call these on their own, even with `-ffreestanding -fno-builtin`: 
 
 `mm/page_array.c` keeps one record (`struct Page`) for each 4 KiB page of RAM, page number `n` at `PAGE_ARRAY_START + n * sizeof(struct Page)`, as Linux's vmemmap and Asterinas: a lookup is a multiply and an add. Tests: `tests/page_array_test.c`.
 
-- **The record:** 56 bytes, under a 64-byte cap (a `static_assert`): the free lists' two links (full pointers, the user's choice), the state and a block's order; a block's owner and a slab's fields (`docs/architecture/slab.md`).
+- **The record:** 64 bytes, at its 64-byte cap (a `static_assert`): the free lists' two links (full pointers, the user's choice), the state and a block's order; a block's owner and a slab's fields (`docs/architecture/slab.md`).
 - **Only RAM's blocks mapped:** the RAM kinds are the direct map's (`directMapHolds`); touching regions are one run (`directMapNextRun`, shared with the direct map). Each run is widened to whole 4 MiB blocks (`PAGE_BLOCK_PAGES`, the buddy's largest), so any block's buddy has a mapped record and the buddy needs no range check. The array's own pages grow with RAM alone (at most 48 KiB more a run).
 - **Gaps one zero page:** between runs, and below the first, every array page shows one zeroed page, read-only (`pageTableMapRepeated`), whose records say `PAGE_ABSENT`. So any record below `pageArrayRecords` (the end of the last run's last block) can be read, and the buddy checks a free with one bound; past it nothing is mapped. QEMU's map needs one zero page and a few tables; a 64 GiB gap costs a handful (tested).
 - **2 MiB pages** where a run's records fill an aligned 2 MiB piece, as Linux's huge vmemmap, for fewer TLB misses; else 4 KiB pages, and 4 KiB ones when memory cannot give a 2 MiB piece. Writable, global, never executable; RAM past the direct map's 64 TiB is refused (`-ERANGE`).
@@ -89,8 +89,8 @@ Clang and GCC call these on their own, even with `-ffreestanding -fno-builtin`: 
 
 `memoryStartPages`, on the kernel's own tables:
 
-- **The array:** its pages from the early allocator, aligned to their size; filled, and the record of the kernel's first page read back. It logs `boot: page array: 3584 KiB for 249 MiB of RAM, 56 B a page` in QEMU.
-- **The buddy:** gets what the early allocator left, which is then closed, and the loader's reclaimable memory: on the kernel's own tables and stack, with the hand-over copied, nothing reads it again (`boot: loader memory: 46900 KiB reclaimed` in QEMU). ACPI's reclaimable memory waits for phase 3's tables. A page is taken, written and read back through the direct map, and given back, the count checked. It logs `boot: buddy: 243 MiB free, 243 MiB of it below 4 GiB; 63 pages in the cores' caches` in QEMU (the check's page filled the cache with a batch). A bad free panics: `bad free of the block at fe44000, order 0: already free` (`boot-double-free-test`).
+- **The array:** its pages from the early allocator, aligned to their size; filled, and the record of the kernel's first page read back. It logs `boot: page array: 4096 KiB for 249 MiB of RAM, 64 B a page` in QEMU.
+- **The buddy:** gets what the early allocator left, which is then closed, and the loader's reclaimable memory: on the kernel's own tables and stack, with the hand-over copied, nothing reads it again (`boot: loader memory: 49648 KiB reclaimed` in QEMU). ACPI's reclaimable memory waits for phase 3's tables. A page is taken, written and read back through the direct map, and given back, the count checked. It logs `boot: buddy: 240 MiB free, 240 MiB of it below 4 GiB; 63 pages in the cores' caches` in QEMU (the check's page filled the cache with a batch). A bad free panics: `bad free of the block at fe44000, order 0: already free` (`boot-double-free-test`).
 
 ## The kernel's image
 

@@ -52,13 +52,15 @@ struct Page {
     // A free or handed-out block's order.
     uint8_t order;
     enum PageOwner owner;
-    // The rest is a slab's, on its first page: its slots handed out, its cache, where its bytes are, its first free
-    // slot, and which slots are handed out when there are at most 64 (else at the slab's end).
+    // The rest is a slab's, on its first page: its slots off its free list, its cache, where its bytes are, its first
+    // free slot, and when there are at most 64 slots (else at the slab's end) which are handed out and which are on
+    // its free list.
     uint16_t slotsUsed;
     struct SlabCache *cache;
     unsigned char *start;
     void *freeSlot;
     uint64_t usedSlots;
+    uint64_t listedSlots;
 };
 
 static_assert(sizeof(struct Page) <= 64);

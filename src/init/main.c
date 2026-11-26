@@ -8,6 +8,7 @@
 #include "boot/boot.h"
 #include "init/memory.h"
 #include "init/version.h"
+#include "lib/memory.h"
 #define LOG_PREFIX "boot: "
 #include "log/console.h"
 #include "log/log.h"
@@ -20,13 +21,15 @@
 // The boot tests' switches (the Makefile's BOOT_TESTS), as settings. test-exit ends QEMU with a code the runner reads
 // (arch/qemu.h); only then, as on a real PC the port may be another device's. test-panic panics on purpose;
 // test-panic-in-panic adds a console that panics while the panic prints on it; test-double-free frees a page from the
-// buddy twice, which must panic, and test-double-kfree a block from kmalloc. test-screen logs a line at three
+// buddy twice, which must panic, and test-double-kfree a block from kmalloc; test-corrupt-link overflows a kmalloc
+// block over the next free slot, which the slab must catch. test-screen logs a line at three
 // levels and waits, not exiting, so the runner can take the screen's picture.
 static bool testExit;
 static bool testPanic;
 static bool testPanicInPanic;
 static bool testDoubleFree;
 static bool testDoubleKfree;
+static bool testCorruptLink;
 static bool testScreen;
 static const struct Setting TEST_SETTINGS[] = {
     {.name = "test-exit", .type = SETTING_BOOL, .variable = &testExit},
@@ -34,6 +37,7 @@ static const struct Setting TEST_SETTINGS[] = {
     {.name = "test-panic-in-panic", .type = SETTING_BOOL, .variable = &testPanicInPanic},
     {.name = "test-double-free", .type = SETTING_BOOL, .variable = &testDoubleFree},
     {.name = "test-double-kfree", .type = SETTING_BOOL, .variable = &testDoubleKfree},
+    {.name = "test-corrupt-link", .type = SETTING_BOOL, .variable = &testCorruptLink},
     {.name = "test-screen", .type = SETTING_BOOL, .variable = &testScreen},
 };
 
@@ -196,6 +200,21 @@ static void panickingConsoleWrite(void *context, const char *text, size_t length
 
 static struct LogConsole panickingConsole = {.write = panickingConsoleWrite};
 
+// A 64 B block written 128 bytes long: the slot after it, the last on its slab's free list, has its link overwritten,
+// read when the magazine runs dry and refills from the slab.
+static void runCorruptLinkTest(void) {
+    if (!testCorruptLink) {
+        return;
+    }
+    unsigned char *block = kmalloc(64, GFP_KERNEL);
+    if (block == nullptr) {
+        return;
+    }
+    memset(block, 0x41, 2 * 64);
+    for (unsigned count = 0; count < 2 * SLAB_LARGEST_CLASS / 64 && kmalloc(64, GFP_KERNEL) != nullptr; count++) {
+    }
+}
+
 // Not inlined, so a test panic is two of the kernel's frames deep: the call stack shows the walk goes on.
 [[gnu::noinline]] static void runPanicTests(void) {
     if (testPanicInPanic) {
@@ -216,6 +235,7 @@ static struct LogConsole panickingConsole = {.write = panickingConsoleWrite};
         kfree(block);
         kfree(block);
     }
+    runCorruptLinkTest();
 }
 
 // The panic's settings, kept for the second half of the boot; and whether each console started.

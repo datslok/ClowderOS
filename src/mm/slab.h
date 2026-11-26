@@ -1,8 +1,9 @@
 // The slab allocator and kmalloc: small sizes in slabs, blocks of 1-8 pages from the buddy cut into equal slots, as
 // Bonwick's slab, Linux's SLUB, FreeBSD's UMA and Haiku (docs/research/MEMORY.md). Linux's classes: powers of two from
 // 8 B to 8 KiB, and 96 and 192; anything bigger is a block of the buddy's, up to its 4 MiB. A free slot holds the
-// address of the next free one, near its middle as Linux's; one bit a slot says whether it is handed out, so every
-// bad or double free is caught (the user's choice, Nov 26, 2026).
+// address of the next free one, near its middle as Linux's, encoded with a secret; one bit a slot says whether it is
+// handed out, so every bad or double free is caught (the user's choice, Nov 26, 2026), and another whether it is on
+// its slab's free list, so every link read is checked to lead to one.
 //
 // In front, per-core magazines, Bonwick's and Linux's sheaves: a core keeps a main and a spare stack of free slots a
 // class, so most requests and frees touch only its own stacks. Behind them each class keeps a store of at most 10 full
@@ -11,6 +12,7 @@
 // drains every magazine and tries once more.
 #pragma once
 
+#include "lib/random.h"
 #include "mm/buddy.h"
 
 #include <stddef.h>
@@ -75,6 +77,9 @@ struct SlabCache {
     uint32_t slots;
     uint32_t linkOffset;
     uint8_t order;
+    // Linux's s->random: a link is stored XORed with it and its own address, byte-swapped, so an overflow cannot
+    // write a usable one.
+    uint64_t secret;
     // The slabs with a free slot, linked through their first records.
     struct Page *partial;
     uint64_t slabs;
@@ -97,6 +102,11 @@ struct SlabSetup {
     bool (*physicalOf)(void *context, const void *address, uint64_t *physical);
     // Told of a bad free, which then frees nothing: the kernel panics.
     void (*badFree)(void *context, const void *address, enum SlabBadFree why);
+    // Told of a free slot whose link leads to no slot on its slab's free list (an overflow or a use after free wrote
+    // over it): the slot is handed out, the rest of the list dropped. The kernel panics.
+    void (*corruptLink)(void *context, const void *slot, const void *link);
+    // The running core's generator (lib/random.h), for the secrets.
+    struct Random *(*random)(void *context);
     void *context;
     // Linux's init_on_alloc: every slot zeroed as it is handed out.
     bool zeroEverything;

@@ -13,6 +13,7 @@
 #include "mm/kernel_image.h"
 #include "mm/layout.h"
 #include "mm/page_array.h"
+#include "random/kernel_random.h"
 
 static constexpr uint64_t BYTES_PER_KIB = 1024;
 static constexpr uint64_t BYTES_PER_MIB = 1024 * 1024;
@@ -261,6 +262,16 @@ static void panicOnBadKfree(void *context, const void *address, enum SlabBadFree
     panic("bad kfree of %p: %s", address, slabBadFreeName(why));
 }
 
+static void panicOnCorruptLink(void *context, const void *slot, const void *link) {
+    (void)context;
+    panic("slab corrupt: the free slot at %p links to %p, no free slot of its slab", slot, link);
+}
+
+static struct Random *runningCoreRandom(void *context) {
+    (void)context;
+    return kernelRandom();
+}
+
 // The sizes the boot's check asks kmalloc for: every class's largest, and one past the largest class.
 static constexpr size_t SLAB_CHECK_SIZES[] = {8, 16, 32, 64, 96, 128, 192, 256, 512, 1024, 2048, 4096, 8192, 3 * 8192};
 
@@ -296,6 +307,8 @@ static void startKmalloc(struct KernelMemory *memory) {
         .reach = reachPhysical,
         .physicalOf = directMapPhysical,
         .badFree = panicOnBadKfree,
+        .corruptLink = panicOnCorruptLink,
+        .random = runningCoreRandom,
         .zeroEverything = buddyInitOnAlloc(),
         .cores = 1,
         .magazines = slabMagazines,
