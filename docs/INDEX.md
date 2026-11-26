@@ -17,6 +17,7 @@ Every doc, one line each.
 | `docs/architecture/personal-check.md` | The git hooks refusing a commit with personal details: home folders, emails, the private list |
 | `docs/architecture/qemu-runner.md` | The QEMU runner: hidden boots, the kernel's exit codes, the time limit, QMP's screendump and quit |
 | `docs/architecture/hooks.md` | The Claude Code hooks: what each checks, how it is registered and tested |
+| `docs/architecture/text-format.md` | The kernel's own printf in `src/lib/`: conversions, flags, widths, lengths, bounds |
 | `docs/architecture/tests.md` | The unit test framework: checks, how values print, registration, `REQUIRE`'s stop; the progress bar and the visible run |
 | `docs/research/OS_PLAN.md` | How the OS is designed and why: boot, toolchain and testing, memory, the scheduler, speaking Linux, files, drivers, the phase plan |
 | `docs/research/NVIDIA.md` | The GPU path: NVIDIA's open module behind our glue, its user-space driver unchanged, NVK as the fallback |

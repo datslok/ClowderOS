@@ -54,8 +54,9 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
   - [x] 3. The kernel's address and the direct map's offset checked (`boot-check-addresses`)
   - [x] 4. The framebuffer checked, sized by its pitch; a bad one means no screen, not a stop (`boot-check-framebuffer`)
 - [ ] Serial logging with levels; a panic with the message, the call stack and an ASCII cat, over serial ([plan](docs/research/LOGGING.md))
-  - [ ] 1. Our own formatter in `lib/`: Linux's printf subset, no floats, raw `%p`
-  - [ ] 2. The serial port: COM1 at 115200, checked by loopback, bounded waits, `` before `
+  - [x] 1. Our own formatter in `lib/`: Linux's printf subset, no floats, raw `%p` (`log-format`)
+  - [ ] 2. The serial port: COM1 at 115200, checked by loopback, bounded waits, `
+` before `
 `
   - [ ] 3. Linux's eight levels, the 64 KiB log buffer, the `[time] boot:` prefix; boot stops print their reason
   - [ ] 4. The panic: message, ASCII cat, frame-pointer call stack, a guard; a boot test that panics on purpose

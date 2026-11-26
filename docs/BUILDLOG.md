@@ -230,3 +230,10 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 - Researched logging and panics in Linux, FreeBSD, Haiku, Managarm and Asterinas (`docs/research/LOGGING.md`); the step split into four stages on the roadmap.
 - The panic draws a cat pushing the kernel off a table (the user's idea): ASCII over serial in this step, pixel art on screen with the console, an animated one later.
 - Call stacks print raw addresses for now (the user's go): LLVM's symbol tools are not installed with MSYS2's Clang. Names in a table linked into the kernel go on phase 1 before the first real-PC boot.
+
+### `log-format` (Nov 26, 2026)
+
+- Logging stage 1: our own `printf` in `lib/` (`formatText`), C's rules for `d i u o x X c s p %`, the flags `- 0 # +` and space, width and precision (also `*`), `hh h l ll z`; `%p` as Linux's `%px`. Flags `+` and space and the precision were added past the plan's subset under rule 13 (capability, not ease).
+- Bounded as `vsnprintf`: always ended, the needed length returned; padding past the buffer counted, not written, so a huge `*` width costs nothing; widths stop growing at `INT32_MAX`.
+- The kernel's object has no undefined symbols (`nm -u`): Clang emitted no `memset` or `memcpy` calls.
+- Seen to fail: the tests against a stub, then 29 planted bugs. Missed at first: a width too long to count, octal's `#` with a precision, a string read one byte past its precision (now a test with an address that crashes if read); fixed by three checks. One plant was the same code (clamping a negative `*` precision to -1), so the clamp went. `-value` for the most negative number is undefined behaviour no test on this machine can see; the code negates as unsigned.
