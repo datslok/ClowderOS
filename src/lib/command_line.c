@@ -56,6 +56,7 @@ bool commandLineNext(const char **line, struct CommandLineWord *word) {
     const char *at = skipSpaces(*line);
     if (*at == '\0') {
         *line = at;
+        *word = (struct CommandLineWord){};
         return false;
     }
     const char *end;

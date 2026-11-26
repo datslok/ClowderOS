@@ -105,6 +105,13 @@ TEST(twoDashesEndTheKernelsWords) {
     CHECK_EQUAL(wordsOf("--"), "");
     CHECK_EQUAL(wordsOf("--x -- a"), "--x#a");
     CHECK_EQUAL(wordsOf("--=1 a"), "--=1|a");
+    struct CommandLineWord word;
+    const char *at = "a --";
+    REQUIRE(commandLineNext(&at, &word));
+    CHECK_EQUAL(commandLineNext(&at, &word), false);
+    CHECK(word.name != nullptr);
+    CHECK_EQUAL(commandLineNext(&at, &word), false);
+    CHECK(word.name == nullptr);
 }
 
 static bool nameIs(const char *line, const char *name) {

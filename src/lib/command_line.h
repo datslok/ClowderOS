@@ -5,6 +5,9 @@
 
 #include <stddef.h>
 
+// Linux's limit on x86 (COMMAND_LINE_SIZE, arch/x86/include/asm/setup.h), the end byte included.
+static constexpr size_t COMMAND_LINE_SIZE = 2048;
+
 // A word, pointing into the line: the name, and the value after the first '=' (nullptr when there is none; "a=" has
 // an empty one). Quotes are taken off the value's ends, and off the word's when it starts with one.
 struct CommandLineWord {
@@ -14,8 +17,8 @@ struct CommandLineWord {
     size_t valueLength;
 };
 
-// Reads the word at *line and moves *line past it and the white space after. False at the line's end, or at a bare
-// "--", which ends the kernel's words: *line is then what follows, init's arguments.
+// Reads the word at *line and moves *line past it and the white space after. False at the line's end (the word's name
+// then nullptr), or at a bare "--", which ends the kernel's words: *line is then what follows, init's arguments.
 bool commandLineNext(const char **line, struct CommandLineWord *word);
 
 // Whether the word's name is name, a dash and an underscore counting as the same (Linux's parameqn).

@@ -1,8 +1,8 @@
 # Settings and the command line
 
-Covers: `src/lib/command_line.c`, `src/lib/command_line.h`, `src/lib/value.c`, `src/lib/value.h`
+Covers: `src/settings/`, `src/lib/command_line.c`, `src/lib/command_line.h`, `src/lib/value.c`, `src/lib/value.h`
 
-How the kernel reads the command line Limine hands over: as Linux reads its own, word by word and value by value, so a line written for Linux means the same here. Why it is built so, with sources: `docs/research/SETTINGS.md`. The settings themselves, each in one named place (CLAUDE.md rule 9), come in the next stages (`ROADMAP.md`).
+How the kernel reads the command line Limine hands over: as Linux reads its own, word by word and value by value, so a line written for Linux means the same here. Why it is built so, with sources: `docs/research/SETTINGS.md`. Each setting is declared once, in its system's table (CLAUDE.md rule 9).
 
 ## The words
 
@@ -28,7 +28,37 @@ How the kernel reads the command line Limine hands over: as Linux reads its own,
 - **Sizes are stricter than `memparse`,** which leaves what follows to its caller, saturates a shift past 64 bits and wraps long digits: a size here is the whole value (`1MB` is refused), and one past 64 bits is `-ERANGE`.
 - **`0x` without a hex digit** is octal 0 and an `x` to Linux, refused either way, so the digit is not looked at.
 
+## The settings
+
+`src/settings/settings.h`, in layer 2, below every system that declares settings (`docs/LAYOUT.md`). Each system keeps one table, `kernelMain` names each table once:
+
+```c
+static const struct Setting logSettings[] = {
+    {.name = "loglevel", .type = SETTING_INTEGER, .variable = &level, .minimum = 0, .maximum = 15},
+    {.name = "quiet", .type = SETTING_PRESET, .variable = &level, .preset = 4},
+};
+settingsApply(line, tables, tableCount, &report, &unknown);
+```
+
+| Type | The variable | Its value |
+|---|---|---|
+| `SETTING_BOOL` | `bool` | Linux's booleans; a bare name is true, as `param_set_bool` |
+| `SETTING_INTEGER` | `int` | A number from `minimum` to `maximum` |
+| `SETTING_SIZE` | `uint64_t` | A size (`64M`) up to `maximum` |
+| `SETTING_CHOICE` | `int` | The index of the value among `choices`, exactly as written |
+| `SETTING_STRING` | `char[size]` | The value copied, at most `size - 1` characters |
+| `SETTING_PRESET` | `int` | Set to `preset` whatever the value, as Linux's `quiet` and `debug` |
+
+- **One pass, the last wins:** each word sets its setting as it comes, so a repeated name ends with its last value. A setting with no value but a boolean or a preset is refused, as Linux's `parse_one`.
+- **A refused value** keeps the default, the boot going on, reported as Linux's `parse_args` words it: ``Booting kernel: `abc' invalid for parameter `loglevel'``, or ``too large`` for a string past its room. A value outside its range is invalid, as `kstrtoint`'s `-ERANGE` is.
+- **Problems go out through the caller's `SettingsReport`** (an error and a notice, each a format and its arguments), as `settings/` sits below the log.
+- **Unknown words are init's,** as Linux's `unknown_bootoption`: without `=` its arguments, with one its environment, a repeated environment name keeping its first place with the new value (by its exact name). Not init's: a name with a dot (a module's, left for its loader, as NVIDIA's `nvidia.NVreg_...`), and the boot loaders' `BOOT_IMAGE=...` and anything starting `kexec`. They are listed in one notice, the arguments first: `Unknown kernel command line parameters "single x=1", will be passed to user space.` Kept in `SettingsUnknown` for init (phase 5), with what follows `--` (`afterDashes`, `nullptr` without one).
+- **Init's limits:** 32 arguments (`SETTINGS_INIT_ARGUMENTS_MAX`, Linux's `MAX_INIT_ARGS` besides init's name) and 31 environment strings (`MAX_INIT_ENVS` less `HOME=/` and `TERM=linux`). Past either, Linux panics, `Too many boot init vars at `<word>'`: `settingsApply` returns `-E2BIG` with the word and the kind (`init` or `env`), drops later unknown words and lists none; the settings still apply.
+- **One named place:** `settingsCheckTables` refuses a name declared twice, in one table or two, dashes counting as underscores.
+- **Cost:** each word compared with each setting's name, once at boot; nothing after.
+
 ## Tests
 
 - `tests/command_line_test.c`: white space, `=` (first, empty, none, a leading one), quotes (around a value, a word, inside a word, never closed, a lone one), `--` (bare, with a value, at the end), names (dashes, case, prefixes); `commandLineHas`'s whole words.
+- `tests/settings_test.c`: each type's value, a bare boolean, the last value winning, a preset ignoring its value, dashes, strings with quotes and at their room; each refused value and its message, ranges, a string too large; unknown words to init's arguments and environment, a repeated environment name, modules' and boot loaders' words dropped, `--`, init's two limits; names declared twice.
 - `tests/value_test.c`: every boolean Linux takes and some it refuses, the length respected; each base, signs, the newline, malformed numbers, the exact 64-bit edges; each size suffix, malformed sizes, sizes past 64 bits.

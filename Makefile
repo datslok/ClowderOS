@@ -43,10 +43,11 @@ GENERATED_SOURCES := $(FONT_SOURCES) $(PICTURE_SOURCES)
 
 KERNEL_SOURCES := $(call findFiles,src,*.c) $(GENERATED_SOURCES)
 KERNEL_OBJECTS := $(KERNEL_SOURCES:%.c=$(BUILD)/kernel/%.o)
-# The tests build the kernel's lib/, arch/, boot/ and log/ too: their C needs no hardware, or reaches it through the
-# fake ports (tests/fake), so it is tested on Windows. Not boot/limine.c: it holds the requests a real Limine answers.
+# The tests build the kernel's lib/, arch/, boot/, settings/ and log/ too: their C needs no hardware, or reaches it
+# through the fake ports (tests/fake), so it is tested on Windows. Not boot/limine.c: it holds the requests a real
+# Limine answers.
 TEST_SOURCES := $(call findFiles,tests,*.c) $(call findFiles,src/lib,*.c) $(call findFiles,src/arch,*.c) \
-    $(call findFiles,src/log,*.c) $(GENERATED_SOURCES) \
+    $(call findFiles,src/settings,*.c) $(call findFiles,src/log,*.c) $(GENERATED_SOURCES) \
     $(filter-out src/boot/limine.c,$(call findFiles,src/boot,*.c))
 TEST_OBJECTS := $(TEST_SOURCES:%.c=$(BUILD)/tests/%.o)
 

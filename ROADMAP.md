@@ -67,7 +67,7 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
   - [x] 5. The panic screen: the pixel-art cat, the reason, the newest log lines (`console-panic`)
 - [ ] Kernel settings in one named place each, set from the kernel's command line ([plan](docs/research/SETTINGS.md))
   - [x] 1. Linux's command line read to the letter: words, quotes, `=`, `--`; its booleans, numbers, sizes (`settings-parse`)
-  - [ ] 2. Settings tables in `settings/`: typed, ranged, applied once; bad values and unknown words as Linux (`settings-apply`)
+  - [x] 2. Settings tables in `settings/`: typed, ranged, applied once; bad values and unknown words as Linux (`settings-apply`)
   - [ ] 3. The first settings: `loglevel=`, `quiet`, `debug`, `console.font=`, the test switches; a long line cut (`settings-first`)
 - [ ] Function names for call stacks, in a table linked into the kernel, for the real PC
 - [ ] A USB stick image; BitLocker's recovery key checked before Secure Boot goes off

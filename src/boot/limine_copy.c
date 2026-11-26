@@ -94,7 +94,7 @@ static int copyCommandLine(const struct limine_executable_cmdline_response *comm
     const char *line = commandLine == nullptr ? "" : commandLine->cmdline;
     size_t length = 0;
     while (line[length] != '\0') {
-        if (length == BOOT_COMMAND_LINE_SIZE - 1) {
+        if (length == COMMAND_LINE_SIZE - 1) {
             return bootRefuse(info, -E2BIG, "the command line is longer than the kernel keeps");
         }
         info->commandLine[length] = line[length];
