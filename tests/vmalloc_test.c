@@ -1,0 +1,326 @@
+#include "arch/paging.h"
+#include "boot/boot.h"
+#include "lib/errno.h"
+#include "mm/layout.h"
+#include "mm/page_array.h"
+#include "mm/vmalloc.h"
+#include "page_table_helpers.h"
+#include "test.h"
+
+#include <stdlib.h>
+#include <string.h>
+
+#define COUNT(array) (sizeof(array) / sizeof((array)[0]))
+
+static constexpr uint64_t MIB = 1024 * 1024;
+// RAM [RAM_BASE, + 16 MiB): 2 MiB blocks in it, its bytes at ram. The page tables' pages come from another buffer.
+static constexpr uint64_t RAM_BASE = 4 * MIB;
+static constexpr uint64_t RAM_SIZE = 16 * MIB;
+static constexpr uint64_t RAM_PAGES = RAM_SIZE / PAGE_SIZE;
+static constexpr uint64_t AREA_SIZE = 64 * MIB;
+static constexpr uint64_t KERNEL_FLAGS = PAGE_WRITE | PAGE_GLOBAL | PAGE_NO_EXECUTE;
+
+static unsigned char ram[RAM_SIZE];
+static struct Page pages[(RAM_BASE + RAM_SIZE) / PAGE_SIZE];
+static struct Buddy buddy;
+static struct FakePhysical fake;
+static struct PageTableMemory tables;
+static uint64_t root;
+static struct VmallocArea area;
+static struct Vmalloc vm;
+
+// Lists handed out and not back; lists still to hand out before running out (-1 for no end).
+static int liveLists;
+static int listsLeft;
+static unsigned badFrees;
+static const void *badFreeAddress;
+// Flush calls, the bytes they covered (UINT64_MAX after a whole flush), and the buddy's free pages at the last one.
+static unsigned flushes;
+static uint64_t flushedBytes;
+static uint64_t freeAtFlush;
+
+static void *reach(void *, uint64_t physical) {
+    REQUIRE(physical >= RAM_BASE && physical - RAM_BASE < RAM_SIZE);
+    return ram + (physical - RAM_BASE);
+}
+
+static void buddyBadFree(void *, uint64_t, unsigned, enum BuddyBadFree) {
+    REQUIRE(!"vmalloc gave the buddy a bad free");
+}
+
+static struct VmallocRange *allocateRecord(void *) {
+    return testGrow(nullptr, sizeof(struct VmallocRange));
+}
+
+static void freeRecord(void *, struct VmallocRange *record) {
+    free(record);
+}
+
+static void areaBadFree(void *, uint64_t) {
+    REQUIRE(!"vmalloc gave the area a bad free");
+}
+
+static void *allocateList(void *, size_t bytes) {
+    if (listsLeft == 0) {
+        return nullptr;
+    }
+    listsLeft = listsLeft > 0 ? listsLeft - 1 : listsLeft;
+    liveLists++;
+    return testGrow(nullptr, bytes);
+}
+
+static void freeList(void *, void *list) {
+    liveLists--;
+    free(list);
+}
+
+static void recordBadFree(void *, const void *address) {
+    badFrees++;
+    badFreeAddress = address;
+}
+
+static void flushPage(void *, uint64_t) {
+    flushes++;
+    flushedBytes += PAGE_SIZE;
+    freeAtFlush = buddyFreePages(&buddy);
+}
+
+static void flushAll(void *) {
+    flushes++;
+    flushedBytes = UINT64_MAX;
+    freeAtFlush = buddyFreePages(&buddy);
+}
+
+static const struct TlbOps tlb = {.flushPage = flushPage, .flushAll = flushAll};
+
+static void start(void) {
+    const struct BootMemoryRegion regions[] = {{.base = RAM_BASE, .length = RAM_SIZE, .type = BOOT_MEMORY_USABLE}};
+    memset(pages, 0, sizeof(pages));
+    pageArrayInit(pages, regions, COUNT(regions));
+    const struct BuddySetup buddySetup = {
+        .pages = pages, .records = pageArrayRecords(regions, COUNT(regions)), .reach = reach, .badFree = buddyBadFree};
+    buddyInit(&buddy, &buddySetup);
+    buddyAdd(&buddy, RAM_BASE, RAM_BASE + RAM_SIZE);
+    fakePhysicalInit(&fake, FAKE_PHYSICAL_PAGES);
+    tables = fakePhysicalMemory(&fake);
+    REQUIRE_EQUAL(pageTableCreate(&tables, &root), 0);
+    const struct VmallocSetup areaSetup = {
+        .start = VMALLOC_START,
+        .size = AREA_SIZE,
+        .allocateRecord = allocateRecord,
+        .freeRecord = freeRecord,
+        .badFree = areaBadFree,
+    };
+    REQUIRE_EQUAL(vmallocAreaInit(&area, &areaSetup), 0);
+    vm = (struct Vmalloc){
+        .area = &area,
+        .buddy = &buddy,
+        .tables = &tables,
+        .root = root,
+        .tlb = &tlb,
+        .allocateList = allocateList,
+        .freeList = freeList,
+        .badFree = recordBadFree,
+    };
+    liveLists = 0;
+    listsLeft = -1;
+    badFrees = 0;
+    flushes = 0;
+    flushedBytes = 0;
+}
+
+static uint64_t addressOf(const void *pointer) {
+    return (uint64_t)(uintptr_t)pointer;
+}
+
+static struct PageTranslation translate(uint64_t virtual) {
+    struct PageTranslation translation = {};
+    REQUIRE_EQUAL(pageTableTranslate(&tables, root, virtual, &translation), 0);
+    return translation;
+}
+
+static bool isMapped(uint64_t virtual) {
+    struct PageTranslation translation = {};
+    return pageTableTranslate(&tables, root, virtual, &translation) == 0;
+}
+
+static void *allocate(size_t size, bool zero) {
+    void *buffer = vmallocAllocate(&vm, size, zero);
+    REQUIRE(buffer != nullptr);
+    return buffer;
+}
+
+// Every page of [virtual, + size) mapped writable, never executable, global, into RAM, by pages of pageSize; no two
+// pages reach the same RAM.
+static void checkMapped(uint64_t virtual, uint64_t size, uint64_t pageSize) {
+    for (uint64_t at = virtual; at < virtual + size; at += pageSize) {
+        struct PageTranslation translation = translate(at);
+        CHECK_EQUAL(translation.pageSize, pageSize);
+        CHECK_EQUAL(translation.flags & (KERNEL_FLAGS | PAGE_PRESENT), KERNEL_FLAGS | PAGE_PRESENT);
+        REQUIRE(translation.physical >= RAM_BASE && translation.physical - RAM_BASE < RAM_SIZE);
+        for (uint64_t other = virtual; other < at; other += pageSize) {
+            REQUIRE(translate(other).physical != translation.physical);
+        }
+    }
+}
+
+TEST(aSmallBufferIsMappedPageByPage) {
+    start();
+    uint64_t free = buddyFreePages(&buddy);
+    uint64_t virtual = addressOf(allocate(3 * PAGE_SIZE + 1, false));
+    CHECK_EQUAL(virtual % PAGE_SIZE, 0u);
+    checkMapped(virtual, 4 * PAGE_SIZE, PAGE_SIZE);
+    CHECK(!isMapped(virtual + 4 * PAGE_SIZE));
+    CHECK_EQUAL(buddyFreePages(&buddy), free - 4);
+    CHECK_EQUAL(liveLists, 1);
+    CHECK_EQUAL(flushes, 0u);
+}
+
+// Whole 2 MiB pieces in huge pages at a 2 MiB-aligned address, past a small buffer, the rest in small pages.
+TEST(twoMibPiecesAreHugePages) {
+    start();
+    allocate(PAGE_SIZE, false);
+    uint64_t free = buddyFreePages(&buddy);
+    uint64_t virtual = addressOf(allocate(2 * PAGE_SIZE_2M + 3 * PAGE_SIZE, false));
+    CHECK_EQUAL(virtual % PAGE_SIZE_2M, 0u);
+    checkMapped(virtual, 2 * PAGE_SIZE_2M, PAGE_SIZE_2M);
+    checkMapped(virtual + 2 * PAGE_SIZE_2M, 3 * PAGE_SIZE, PAGE_SIZE);
+    CHECK(!isMapped(virtual + 2 * PAGE_SIZE_2M + 3 * PAGE_SIZE));
+    CHECK_EQUAL(buddyFreePages(&buddy), free - 1024 - 3);
+}
+
+// Every page taken, then every second one given back: no 2 MiB block anywhere, so all of it in small pages.
+TEST(withoutATwoMibBlockAllIsSmallPages) {
+    start();
+    static uint64_t taken[RAM_PAGES];
+    uint64_t count = 0;
+    while (count < RAM_PAGES && buddyAllocate(&buddy, 0, 0, &taken[count]) == 0) {
+        count++;
+    }
+    for (uint64_t index = 0; index < count; index += 2) {
+        buddyFree(&buddy, taken[index], 0);
+    }
+    uint64_t free = buddyFreePages(&buddy);
+    uint64_t virtual = addressOf(allocate(PAGE_SIZE_2M + PAGE_SIZE, false));
+    checkMapped(virtual, PAGE_SIZE_2M + PAGE_SIZE, PAGE_SIZE);
+    CHECK_EQUAL(buddyFreePages(&buddy), free - 513);
+    CHECK_EQUAL(liveLists, 1);
+}
+
+TEST(vzallocZeroesEveryByte) {
+    start();
+    memset(ram, 0xa5, sizeof(ram));
+    uint64_t virtual = addressOf(allocate(PAGE_SIZE_2M + 2 * PAGE_SIZE, true));
+    for (uint64_t at = virtual; at < virtual + PAGE_SIZE_2M + 2 * PAGE_SIZE; at += PAGE_SIZE) {
+        const unsigned char *bytes = reach(nullptr, translate(at).physical);
+        for (uint64_t index = 0; index < PAGE_SIZE; index++) {
+            REQUIRE_EQUAL(bytes[index], 0);
+        }
+    }
+}
+
+// Unmapped and flushed while the pages are still taken; then pages, list and range all back.
+TEST(vfreeFlushesBeforeGivingAnythingBack) {
+    start();
+    uint64_t free = buddyFreePages(&buddy);
+    uint64_t areaFree = area.freeBytes;
+    void *buffer = allocate(5 * PAGE_SIZE, false);
+    uint64_t taken = buddyFreePages(&buddy);
+    vmallocFree(&vm, buffer);
+    CHECK_EQUAL(flushes, 5u);
+    CHECK_EQUAL(flushedBytes, 5 * PAGE_SIZE);
+    CHECK_EQUAL(freeAtFlush, taken);
+    CHECK_EQUAL(buddyFreePages(&buddy), free);
+    CHECK_EQUAL(area.freeBytes, areaFree);
+    CHECK_EQUAL(liveLists, 0);
+    CHECK(!isMapped(addressOf(buffer)));
+    CHECK_EQUAL(badFrees, 0u);
+}
+
+TEST(vfreeOfHugePagesFlushesTheWholeTlb) {
+    start();
+    uint64_t free = buddyFreePages(&buddy);
+    void *buffer = allocate(3 * PAGE_SIZE_2M, false);
+    uint64_t taken = buddyFreePages(&buddy);
+    vmallocFree(&vm, buffer);
+    CHECK_EQUAL(flushes, 1u);
+    CHECK_EQUAL(flushedBytes, UINT64_MAX);
+    CHECK_EQUAL(freeAtFlush, taken);
+    CHECK_EQUAL(buddyFreePages(&buddy), free);
+    CHECK(!isMapped(addressOf(buffer) + PAGE_SIZE_2M));
+}
+
+// An address never handed out, one inside a buffer, a range of the area's not vmalloc's, a buffer freed twice: told,
+// nothing changed. nullptr is ignored.
+TEST(badVfreesAreRefused) {
+    start();
+    char *buffer = allocate(2 * PAGE_SIZE, false);
+    uint64_t other = 0;
+    REQUIRE_EQUAL(vmallocAreaReserve(&area, PAGE_SIZE, PAGE_SIZE, 0, &other), 0);
+    uint64_t free = buddyFreePages(&buddy);
+    const void *bad[] = {(void *)(uintptr_t)(VMALLOC_START + 32 * MIB), buffer + PAGE_SIZE, buffer + 1,
+                         (void *)(uintptr_t)other};
+    for (size_t index = 0; index < COUNT(bad); index++) {
+        vmallocFree(&vm, bad[index]);
+        CHECK_EQUAL(badFrees, index + 1);
+        CHECK_EQUAL(badFreeAddress, bad[index]);
+    }
+    CHECK_EQUAL(buddyFreePages(&buddy), free);
+    CHECK(isMapped(addressOf(buffer)));
+    vmallocFree(&vm, nullptr);
+    CHECK_EQUAL(badFrees, COUNT(bad));
+    vmallocFree(&vm, buffer);
+    vmallocFree(&vm, buffer);
+    CHECK_EQUAL(badFrees, COUNT(bad) + 1);
+    CHECK_EQUAL(flushedBytes, 2 * PAGE_SIZE);
+}
+
+// Out of lists, pages, addresses or table pages: nullptr, and every page, list and address taken given back.
+TEST(runningOutGivesEverythingBack) {
+    start();
+    uint64_t free = buddyFreePages(&buddy);
+    uint64_t areaFree = area.freeBytes;
+    listsLeft = 0;
+    CHECK_EQUAL(vmallocAllocate(&vm, PAGE_SIZE, false), nullptr);
+    listsLeft = -1;
+    CHECK_EQUAL(vmallocAllocate(&vm, RAM_SIZE + PAGE_SIZE, false), nullptr);
+    CHECK_EQUAL(vmallocAllocate(&vm, AREA_SIZE, false), nullptr);
+    fake.most = fake.used;
+    CHECK_EQUAL(vmallocAllocate(&vm, PAGE_SIZE_2M + PAGE_SIZE, false), nullptr);
+    CHECK_EQUAL(buddyFreePages(&buddy), free);
+    CHECK_EQUAL(area.freeBytes, areaFree);
+    CHECK_EQUAL(liveLists, 0);
+    CHECK_EQUAL(vmallocAllocate(&vm, 0, false), nullptr);
+}
+
+// The kernel's names, on the vmalloc named.
+TEST(vmallocAndVfreeUseTheNamedOne) {
+    start();
+    vmallocUse(&vm);
+    memset(ram, 0xa5, sizeof(ram));
+    void *buffer = vzalloc(PAGE_SIZE);
+    REQUIRE(buffer != nullptr);
+    CHECK_EQUAL(*(const unsigned char *)reach(nullptr, translate(addressOf(buffer)).physical), 0);
+    void *other = vmalloc(PAGE_SIZE);
+    REQUIRE(other != nullptr);
+    vfree(buffer);
+    vfree(other);
+    CHECK_EQUAL(liveLists, 0);
+    vmallocUse(nullptr);
+    CHECK_EQUAL(vmalloc(PAGE_SIZE), nullptr);
+}
+
+// Out of table pages after the huge page is mapped: it is unmapped and flushed before its block goes back.
+TEST(aMappingFailingPartWayIsUndone) {
+    start();
+    uint64_t free = buddyFreePages(&buddy);
+    // The huge page takes a table of 1 GiB entries and one of 2 MiB entries; the small page's table is one too many.
+    fake.most = fake.used + 2;
+    CHECK_EQUAL(vmallocAllocate(&vm, PAGE_SIZE_2M + PAGE_SIZE, false), nullptr);
+    CHECK(!isMapped(VMALLOC_START));
+    CHECK_EQUAL(flushedBytes, UINT64_MAX);
+    CHECK_EQUAL(freeAtFlush, free - 513);
+    CHECK_EQUAL(buddyFreePages(&buddy), free);
+    CHECK_EQUAL(area.freeBytes, AREA_SIZE);
+    CHECK_EQUAL(liveLists, 0);
+}

@@ -101,8 +101,8 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
   - [x] 6. A red-black tree in `lib/`, augmented by a callback, as Linux's ([plan](docs/research/VMALLOC.md)) (`rbtree`)
   - [x] 7. The vmalloc area's addresses: Linux's lowest fit with alignment, guard pages, the boot's mappings taken over (`vmalloc-addresses`)
   - [x] 8. Unmapping, tables kept as Linux's; the TLB flushed a page at a time up to 33 pages, whole above (`vmalloc-unmap`)
-  - [ ] 9. `vmalloc`, `vzalloc`, `vfree`: 2 MiB pages where they fit; pages and range freed only after the flush
-  - [ ] 10. `iounmap`; failed `ioMap` and `vmalloc` undone; a boot test of a bad `vfree`
+  - [x] 9. `vmalloc`, `vzalloc`, `vfree`: 2 MiB pages where they fit; pages and range freed only after the flush (`vmalloc-pages`)
+  - [ ] 10. `iounmap`; a failed `ioMap` undone; a boot test of a bad `vfree`
 - [ ] Stress tests on Windows (allocator logic) and in QEMU (real pages); memory stats on screen
 
 **Milestone:** memory stats on screen; stress tests pass.

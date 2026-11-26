@@ -11,6 +11,7 @@ Every doc, one line each.
 | `docs/buildlog/phase-0.md` | The build log's first part: the planning, and phase 0 |
 | `docs/buildlog/phase-1-part-1.md` | The build log's second part: phase 1 to logging, the docs checks, the boot hand-over, the log and the panic |
 | `docs/buildlog/phase-1-part-2.md` | The build log's third part: phase 1 from the console on, the settings, the symbols, the banner, the review |
+| `docs/buildlog/phase-2-part-1.md` | The build log's fourth part: phase 2 to the buddy's caches, the research, the mem functions, the page tables, the per-page array, the buddy |
 | `docs/architecture/boot.md` | The boot hand-over behind `src/boot/`, Limine's requests and checks, the command line, the boot tests |
 | `docs/architecture/build.md` | The toolchain and its versions, the makefile's two rules, the kernel's flags and why, the banner, the linker script |
 | `docs/architecture/docs-check.md` | The docs check: budgets, paths, index, coverage, layers, vendored headers, repeats; the report |
@@ -23,7 +24,7 @@ Every doc, one line each.
 | `docs/architecture/memory.md` | Memory: the kernel's `memset`, `memcpy`, `memmove`, `memcmp` in `src/lib/` and why each is built so; the early allocator, the layout, page tables, the direct map, the kernel's image, device memory, the per-page array and the buddy allocator in `src/mm/`; memory at boot |
 | `docs/architecture/slab.md` | The slab and `kmalloc` in `src/mm/`: Linux's classes, slab sizes, the free list and its two bits a slot, encoded links and their checks, the per-core magazines, bad frees, big blocks from the buddy |
 | `docs/architecture/rbtree.md` | The red-black tree in `src/lib/`: intrusive, the colour in the parent word, the caller's keys, the rules, the augmented value's update |
-| `docs/architecture/vmalloc.md` | The vmalloc area's addresses in `src/mm/`: the free and busy trees, lowest fit with alignment and phase, guard pages, the boot's mappings taken over, bad frees |
+| `docs/architecture/vmalloc.md` | The vmalloc area in `src/mm/`: its addresses (free and busy trees, lowest fit with alignment and phase, guard pages, the boot's mappings taken over), the TLB flush, `vmalloc` and `vfree` with 2 MiB pages |
 | `docs/architecture/random.md` | Random numbers: ChaCha20 in `src/lib/`, the generator with fast key erasure and `randomBelow`, seeding at boot from RDSEED and RDRAND in `src/random/`, the panic without them |
 | `docs/architecture/text-format.md` | The kernel's own printf in `src/lib/`: conversions, flags, widths, lengths, bounds |
 | `docs/architecture/log.md` | The log in `src/log/`: writing a line, Linux's levels, the ring, consoles, the serial port, the panic and its call stack |

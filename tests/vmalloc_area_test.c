@@ -332,3 +332,21 @@ TEST(randomRequestsAndReleasesMatchAPageModel) {
         check();
     }
 }
+
+// Found by its start only, holding nothing until its owner says; gone once released.
+TEST(aRangeIsFoundByItsStart) {
+    startArea(PAGES);
+    uint64_t first = reserve(2 * PAGE_SIZE, PAGE_SIZE, 0);
+    uint64_t second = reserve(PAGE_SIZE, PAGE_SIZE, 0);
+    struct VmallocRange *range = vmallocAreaFind(&area, second);
+    REQUIRE(range != nullptr);
+    CHECK_EQUAL(range->start, second);
+    CHECK_EQUAL((unsigned)range->use, (unsigned)VMALLOC_USE_NONE);
+    CHECK_EQUAL(range->owner, nullptr);
+    CHECK_EQUAL(vmallocAreaFind(&area, first)->start, first);
+    CHECK_EQUAL(vmallocAreaFind(&area, first + PAGE_SIZE), nullptr);
+    CHECK_EQUAL(vmallocAreaFind(&area, second + 2 * PAGE_SIZE), nullptr);
+    CHECK_EQUAL(vmallocAreaFind(&area, START - PAGE_SIZE), nullptr);
+    vmallocAreaRelease(&area, second);
+    CHECK_EQUAL(vmallocAreaFind(&area, second), nullptr);
+}

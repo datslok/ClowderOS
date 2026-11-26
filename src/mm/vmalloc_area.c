@@ -185,13 +185,20 @@ int vmallocAreaTake(struct VmallocArea *area, uint64_t start, uint64_t size) {
     return carve(area, free, start, start + length);
 }
 
-uint64_t vmallocAreaRelease(struct VmallocArea *area, uint64_t address) {
+struct VmallocRange *vmallocAreaFind(const struct VmallocArea *area, uint64_t address) {
     struct VmallocRange *range = rangeAtOrBefore(&area->busy, address);
-    if (range == nullptr || range->start != address) {
+    return range != nullptr && range->start == address ? range : nullptr;
+}
+
+uint64_t vmallocAreaRelease(struct VmallocArea *area, uint64_t address) {
+    struct VmallocRange *range = vmallocAreaFind(area, address);
+    if (range == nullptr) {
         area->setup.badFree(area->setup.context, address);
         return 0;
     }
     rbErase(&area->busy, &range->node, nullptr);
+    range->use = VMALLOC_USE_NONE;
+    range->owner = nullptr;
     area->busyRanges--;
     area->freeBytes += range->end - range->start;
     uint64_t size = range->end - range->start - PAGE_SIZE;
