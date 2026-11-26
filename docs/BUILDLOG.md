@@ -174,3 +174,12 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 - `slabDrain` gives back the kept slabs too and returns the pages; three old tests now drain where they expected a slab gone at once, and the shuffle test drains each round for a fresh slab.
 - Seen to fail: no reclaimer asked, only the first, the flag ignored, the caches drained before the reclaimers, reclaimers asked on every request (crashed), one slab too many kept, none kept, an empty slab before a partly used one, the kept ones not drained, `min_partial` not by the size's log.
 - First missed and then fixed: a planted bug and its undo in the same second left make's build stale, so two bugs looked uncaught; the script now waits before each build. 4 KiB keeps 6, not 5, by the formula: my first note was wrong.
+
+### `rbtree` (Nov 26, 2026)
+
+- Slab stage 6 of 8 after the vmalloc research (`docs/research/VMALLOC.md`): Linux's tree of free ranges, lowest fit with alignment, over vmem's power-of-two lists, as alignment is the area's daily work; freed pages only after the TLB flush, as Managarm, not before it, as Linux. The old stage 6 split into 6-8 on the roadmap.
+- A red-black tree in `src/lib/`, shaped as Linux's: intrusive, the colour in the parent word's low bit, the caller walking down by its own key and naming the link; the textbook's insert and erase, `nullptr` for missing children.
+- Augmented by one callback, run on both nodes of each rotation, lower first, and on every node up to the root: no early stop until measured.
+- Tested by checking every rule after every change (order both ways, parent links, red under red, black heights, depth at most 2 log2(n + 1), two augmented values against a recount), with keys in order, the root erased 255 times, equal keys and 20000 random changes.
+- Seen to fail, all 16: the red uncle left red, no inner rotation (the tests hung), the root left red (the next insert crashed, finding no grandparent), a moved subtree's parent link, no update or the wrong order after a rotation, no update after an erase, only one node of the path updated, the successor's colour, the removed colour read from the wrong node (crashed), each of the erase's four cases skipped or miscoloured, `rbNext` and `rbPrevious` wrong.
+- First missed and then fixed: the planting script waited 600 s for each hung run; it now stops one after 60 s and counts it caught.
