@@ -10,10 +10,11 @@
 
 // The panic screen on a 160x192 screen: 20 columns and 12 rows of 8x16 cells, no margins. A 8x4 picture is drawn at
 // scale 10 (a quarter of the height: 48 / 4 = 12; half the width: 80 / 8 = 10), 80x40 pixels, filling rows 1-3. Then
-// a blank row, the title (row 5), the message (row 6), a blank row, the log (rows 8-10) and the blank row the log's
-// last newline leaves.
+// a blank row, the title (row 5), the message (row 6), the gap's 3 blank rows (7-9), the log (row 10) and the blank
+// row the log's last newline leaves. Taller screens keep the same picture (its width bounds the scale) and give the
+// log more rows from row 10.
 
-static constexpr size_t CELLS = 20 * 18;
+static constexpr size_t CELLS = 20 * 20;
 
 static struct FakeScreen fake;
 static struct Console console;
@@ -85,7 +86,24 @@ TEST(theTitleAndTheMessageAreCentredUnderThePicture) {
     CHECK_EQUAL(cellAt(3, 5).foreground, CONSOLE_BRIGHT_RED);
     CHECK_EQUAL(rowText(6), "        boom        ");
     CHECK_EQUAL(cellAt(8, 6).foreground, CONSOLE_WHITE);
-    CHECK_EQUAL(rowText(7), BLANK_ROW);
+    for (uint32_t row = 7; row < 10; row++) {
+        CHECK_EQUAL(rowText(row), BLANK_ROW);
+    }
+}
+
+// A log longer than the screen still leaves the gap's 3 blank rows under the message: room for the picture.
+TEST(aLongLogStopsThreeBlankRowsUnderTheMessage) {
+    start(160, 192);
+    logWriteTo(&log, LOG_INFO, "l1");
+    logWriteTo(&log, LOG_INFO, "l2");
+    logWriteTo(&log, LOG_INFO, "l3");
+    panicScreenShow(&PANIC_SCREEN, &log, "boom", 0, 0);
+    CHECK_EQUAL(rowText(6), "        boom        ");
+    for (uint32_t row = 7; row < 10; row++) {
+        CHECK_EQUAL(rowText(row), BLANK_ROW);
+    }
+    CHECK_EQUAL(rowText(10), "[    0.000000] l3   ");
+    CHECK_EQUAL(rowText(11), BLANK_ROW);
 }
 
 // Centred across the screen, from the second row; its clear pixels show the background the blank rows drew.
@@ -106,7 +124,7 @@ TEST(thePictureIsDrawnScaledInTheRowsKeptForIt) {
 
 // The newest lines, in their levels' colours, under the message; older ones and the skipped ones left out.
 TEST(theNewestLinesFillTheRestLeavingOutTheSkippedOnes) {
-    start(160, 192);
+    start(160, 224);
     logWriteTo(&log, LOG_INFO, "l1");
     logWriteTo(&log, LOG_INFO, "l2");
     logWriteTo(&log, LOG_WARNING, "l3");
@@ -114,12 +132,12 @@ TEST(theNewestLinesFillTheRestLeavingOutTheSkippedOnes) {
     logWriteTo(&log, LOG_INFO, "cat");
     logWriteTo(&log, LOG_ERR, "l5");
     panicScreenShow(&PANIC_SCREEN, &log, "boom", 4, 5);
-    CHECK_EQUAL(rowText(8), "[    0.000000] l3   ");
-    CHECK_EQUAL(cellAt(0, 8).foreground, CONSOLE_YELLOW);
-    CHECK_EQUAL(rowText(9), "[    0.000000] l4   ");
-    CHECK_EQUAL(rowText(10), "[    0.000000] l5   ");
-    CHECK_EQUAL(cellAt(0, 10).foreground, CONSOLE_RED);
-    CHECK_EQUAL(rowText(11), BLANK_ROW);
+    CHECK_EQUAL(rowText(10), "[    0.000000] l3   ");
+    CHECK_EQUAL(cellAt(0, 10).foreground, CONSOLE_YELLOW);
+    CHECK_EQUAL(rowText(11), "[    0.000000] l4   ");
+    CHECK_EQUAL(rowText(12), "[    0.000000] l5   ");
+    CHECK_EQUAL(cellAt(0, 12).foreground, CONSOLE_RED);
+    CHECK_EQUAL(rowText(13), BLANK_ROW);
     CHECK(!anyRowHolds("l2"));
     CHECK(!anyRowHolds("cat"));
 }
@@ -144,7 +162,7 @@ TEST(aLongMessageIsCutToItsRow) {
 }
 
 // 6 rows: the picture would take 2 of them (24 pixels: a quarter of 96 is 24, a scale of 6), leaving the log no
-// row, so it is left out and the title comes on the second row.
+// row, so it is left out and the title comes on the second row. The gap shrinks to one row, so a log line still fits.
 TEST(aScreenTooShortForThePictureHasNone) {
     start(160, 96);
     logWriteTo(&log, LOG_INFO, "l1");
@@ -160,16 +178,16 @@ static const uintptr_t FRAMES[] = {0xffffffff80001234, 0xffffffff80000100};
 
 // The panic's report goes on the panic screen up to the call stack; the ASCII cat and the end line do not, as the
 // picture stands for the one and the screen is no longer the log's for the other. The serial port gets every line.
-// 18 rows: the log's 9 (rows 8-16) hold the report's first line (3 rows), the call stack's title and two frames (2
+// 20 rows: the log's 9 (rows 10-18) hold the report's first line (3 rows), the call stack's title and two frames (2
 // each).
 TEST(aPanicShowsItsReportOnThePanicScreen) {
-    start(160, 288);
+    start(160, 320);
     logWriteTo(&log, LOG_INFO, "before");
     panicReport(&log, "boom", FRAMES, 2, nullptr, &PANIC_SCREEN);
     CHECK_EQUAL(rowText(6), "        boom        ");
-    CHECK_EQUAL(rowText(8), "[    0.000000] Kerne");
-    CHECK_EQUAL(rowText(15), "[    0.000000]  #1 f");
-    CHECK_EQUAL(rowText(16), "fffffff80000100     ");
+    CHECK_EQUAL(rowText(10), "[    0.000000] Kerne");
+    CHECK_EQUAL(rowText(17), "[    0.000000]  #1 f");
+    CHECK_EQUAL(rowText(18), "fffffff80000100     ");
     CHECK(!anyRowHolds("o.o"));
     CHECK(!anyRowHolds("end Kernel"));
     CHECK(strstr(serial.text, "( o.o )") != nullptr);
