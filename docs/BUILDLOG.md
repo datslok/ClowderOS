@@ -183,3 +183,13 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 - Seen to fail: 17 planted bugs. Missed at first, each now tested: the report's first line left off the panic screen (the test screen showed too few rows to see it) and the cursor's row not clamped (a 2-row ring wrapped row 99 back onto a real one). Removing the `scale == 0` check changed nothing, as a zero scale fills nothing, so the check went.
 - A planting script restoring a deleted line with `replace("", line)` put the line at the top of the file; the next build failed on it, the files were repaired, and the script now restores the whole file.
 - The docs check read the Makefile a line at a time, so the boot tests' list, now over two lines, lost its second; it joins a line ending in a backslash with the next, as make does (seen to fail first).
+
+### `settings-parse` (Nov 26, 2026)
+
+- The research first (`docs/research/SETTINGS.md`): Linux, FreeBSD, Haiku, Managarm and Asterinas read in their sources. Linux's rules are kept to the letter; FreeBSD's one declaration for both the boot setting and the runtime knob is kept for `/sys` later.
+- Settings stage 1: the command line read as Linux's `next_arg` reads it, without writing into the line, so it stays as given for `/proc/cmdline`; values by `kstrtobool`, `kstrtoll`, `kstrtoull` and `memparse`'s rules, in `lib/`.
+- `settings/` moved from layer 3 to 2 in `docs/LAYOUT.md`: beside `log/`, the log could not have declared its own settings.
+- Sizes are stricter than `memparse`: the whole value, and `-ERANGE` past 64 bits, where Linux saturates or wraps.
+- `commandLineHas` now reads words by the same rules, so a switch in quotes or with an underscore counts, as Linux's would.
+- Seen to fail: 25 planted bugs. Missed at first: the first `=` against the last (`a=b=c` printed the same either way; the test now checks the name's length). Two checks no test could fail were dead and went: a hex digit after `0x` (Linux refuses the value either way) and a guard on a value of one quote.
+
