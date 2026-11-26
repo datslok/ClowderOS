@@ -8,6 +8,7 @@
 #include <stdint.h>
 
 #include "log/buffer.h"
+#include "settings/settings.h"
 
 // Linux's levels, with its numbers (include/linux/kern_levels.h).
 enum LogLevel {
@@ -50,11 +51,16 @@ struct Log {
     // The time since boot; none until the clock exists (phase 3), so lines show 0, as Linux's first lines do.
     uint64_t (*clock_ns)(void);
     int consoleLevel;
+    // Linux's ignore_loglevel: every line prints, whatever the console level.
+    bool ignoreLevel;
     bool flushing;
 };
 
 // The kernel's log, ready before any code runs: lines logged before a console exists wait in its ring.
 extern struct Log kernelLog;
+
+// The log's settings, Linux's: loglevel=, quiet, debug, ignore_loglevel.
+extern const struct SettingsTable logSettings;
 
 // Adds a console; it is sent every line still in the ring at once, then each new one.
 void logAddConsole(struct Log *log, struct LogConsole *console);

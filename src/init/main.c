@@ -5,22 +5,28 @@
 #include "arch/cpu.h"
 #include "arch/qemu.h"
 #include "boot/boot.h"
-#include "lib/command_line.h"
 #define LOG_PREFIX "boot: "
 #include "log/console.h"
 #include "log/log.h"
 #include "log/panic.h"
 #include "log/picture.h"
 #include "log/serial.h"
+#include "settings/settings.h"
 
-// The boot tests' switches (the Makefile's BOOT_TESTS). test-exit ends QEMU with a code the runner reads
+// The boot tests' switches (the Makefile's BOOT_TESTS), as settings. test-exit ends QEMU with a code the runner reads
 // (arch/qemu.h); only then, as on a real PC the port may be another device's. test-panic panics on purpose;
-// test-panic-in-panic adds a console that panics while the panic prints on it.
-static constexpr char TEST_EXIT_SETTING[] = "test-exit";
-static constexpr char TEST_PANIC_SETTING[] = "test-panic";
-static constexpr char TEST_PANIC_IN_PANIC_SETTING[] = "test-panic-in-panic";
-// test-screen logs a line at three levels and waits, not exiting, so the runner can take the screen's picture.
-static constexpr char TEST_SCREEN_SETTING[] = "test-screen";
+// test-panic-in-panic adds a console that panics while the panic prints on it. test-screen logs a line at three
+// levels and waits, not exiting, so the runner can take the screen's picture.
+static bool testExit;
+static bool testPanic;
+static bool testPanicInPanic;
+static bool testScreen;
+static const struct Setting TEST_SETTINGS[] = {
+    {.name = "test-exit", .type = SETTING_BOOL, .variable = &testExit},
+    {.name = "test-panic", .type = SETTING_BOOL, .variable = &testPanic},
+    {.name = "test-panic-in-panic", .type = SETTING_BOOL, .variable = &testPanicInPanic},
+    {.name = "test-screen", .type = SETTING_BOOL, .variable = &testScreen},
+};
 
 static constexpr uint64_t BYTES_PER_MIB = 1024 * 1024;
 
@@ -49,6 +55,47 @@ static const struct PanicScreen panicScreen = {
     .logConsole = &screenConsole,
     .picture = &panicCat,
 };
+
+// The words no setting took, init's once there is one (phase 5). Static: about 2 KB.
+static struct SettingsUnknown unknownWords;
+
+// Problems with the command line, in Linux's words and at its levels (pr_err, pr_notice), without the boot prefix.
+static void reportSettingError(void *context, const char *format, va_list arguments) {
+    (void)context;
+    logWriteListTo(&kernelLog, LOG_ERR, format, arguments);
+}
+
+static void reportSettingNotice(void *context, const char *format, va_list arguments) {
+    (void)context;
+    logWriteListTo(&kernelLog, LOG_NOTICE, format, arguments);
+}
+
+static const struct SettingsReport settingsReport = {.error = reportSettingError, .notice = reportSettingNotice};
+
+// Every system's settings, each table named once (docs/architecture/settings.md). Before the screen console starts,
+// so its font and the log's level apply to it. 0, or -E2BIG past init's limits, a panic once the screen shows it.
+static int applySettings(const struct BootInfo *info) {
+    if (info->commandLineCut) {
+        logWarning("command line cut at %zu bytes, Linux's limit", COMMAND_LINE_SIZE - 1);
+    }
+    const struct SettingsTable tables[] = {logSettings, fontSettings, SETTINGS_TABLE(TEST_SETTINGS)};
+    size_t tableCount = sizeof(tables) / sizeof(tables[0]);
+    if (settingsCheckTables(tables, tableCount) != 0) {
+        panic("a setting's name is declared twice");
+    }
+    return settingsApply(info->commandLine, tables, tableCount, &settingsReport, &unknownWords);
+}
+
+// Linux's panic past init's limits (init/main.c, start_kernel), naming the word as written, "name=value" for the
+// environment.
+[[noreturn]] static void panicTooManyWords(const struct SettingsUnknown *unknown) {
+    const struct CommandLineWord *word = &unknown->tooMany;
+    if (word->value == nullptr) {
+        panic("Too many boot %s vars at `%.*s'", unknown->tooManyKind, (int)word->nameLength, word->name);
+    }
+    panic("Too many boot %s vars at `%.*s=%.*s'", unknown->tooManyKind, (int)word->nameLength, word->name,
+          (int)word->valueLength, word->value);
+}
 
 // Lines logged before this wait in the log's ring and are sent when the console is added.
 static bool startSerialConsole(void) {
@@ -80,8 +127,8 @@ static void logHandOver(const struct BootInfo *info) {
     logInfo("command line: %s", info->commandLine);
 }
 
-// The font by the upright screen's size (8x16, or 16x32 on big screens); the boot's lines so far replay from the
-// log's ring when the screen is added, as on the serial port.
+// The font console.font= chose, else by the upright screen's size (8x16, or 16x32 on big screens); the boot's lines so
+// far replay from the log's ring when the screen is added, as on the serial port.
 static bool startScreenConsole(const struct BootInfo *info) {
     if (!info->hasFramebuffer) {
         return false;
@@ -102,8 +149,8 @@ static bool startScreenConsole(const struct BootInfo *info) {
 
 // The last line is the one the runner waits for: the lines before it are drawn by then, as the screen draws each
 // line before the kernel goes on.
-static void runScreenTest(const char *commandLine) {
-    if (!commandLineHas(commandLine, TEST_SCREEN_SETTING)) {
+static void runScreenTest(void) {
+    if (!testScreen) {
         return;
     }
     logError("test-screen: an error, in red");
@@ -134,12 +181,12 @@ static void panickingConsoleWrite(void *context, const char *text, size_t length
 static struct LogConsole panickingConsole = {.write = panickingConsoleWrite};
 
 // Not inlined, so a test panic is two of the kernel's frames deep: the call stack shows the walk goes on.
-[[gnu::noinline]] static void runPanicTests(const char *commandLine) {
-    if (commandLineHas(commandLine, TEST_PANIC_IN_PANIC_SETTING)) {
+[[gnu::noinline]] static void runPanicTests(void) {
+    if (testPanicInPanic) {
         logAddConsole(&kernelLog, &panickingConsole);
         panic("test-panic-in-panic on the command line");
     }
-    if (commandLineHas(commandLine, TEST_PANIC_SETTING)) {
+    if (testPanic) {
         panic("test-panic on the command line");
     }
 }
@@ -160,12 +207,16 @@ static struct LogConsole panickingConsole = {.write = panickingConsoleWrite};
         panic("hand-over refused: %s (error %d)", bootInfo.refusal, error);
     }
     logHandOver(&bootInfo);
+    int settingsError = applySettings(&bootInfo);
     bool screenStarted = startScreenConsole(&bootInfo);
     setup.screen = screenStarted ? &panicScreen : nullptr;
-    setup.exitsQemu = commandLineHas(bootInfo.commandLine, TEST_EXIT_SETTING);
+    setup.exitsQemu = testExit;
     panicSetup(&setup);
-    runPanicTests(bootInfo.commandLine);
-    runScreenTest(bootInfo.commandLine);
+    if (settingsError != 0) {
+        panicTooManyWords(&unknownWords);
+    }
+    runPanicTests();
+    runScreenTest();
     if (serialStarted && screenStarted && setup.exitsQemu) {
         qemuExit(QEMU_EXIT_PASSED);
     }

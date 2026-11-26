@@ -13,7 +13,6 @@ How the kernel reads the command line Limine hands over: as Linux reads its own,
 - **Quotes** protect white space: `param="spaces in here"` is one word, its value without the quotes. A quote is taken off a value's ends and a word's that starts with one, and stays anywhere else (`a"b c"d`). There is no escape; a quote never closed runs to the line's end.
 - **`--`** bare ends the kernel's words: `commandLineNext` returns false and leaves `line` at what follows, init's arguments. `--=1` is an ordinary word.
 - **Names:** `commandLineNameIs` compares exactly, case and all, but a dash and an underscore count as the same: `ignore-loglevel` is `ignore_loglevel`.
-- `commandLineHas(line, word)`: whether a word without a value is on the line, whole: `test-exit2`, `no-test-exit` and `test-exit=0` are not `test-exit`; the boot tests' switches (`test-exit`) use it until they become settings.
 
 ## The values
 
@@ -57,8 +56,21 @@ settingsApply(line, tables, tableCount, &report, &unknown);
 - **One named place:** `settingsCheckTables` refuses a name declared twice, in one table or two, dashes counting as underscores.
 - **Cost:** each word compared with each setting's name, once at boot; nothing after.
 
+## The kernel's settings
+
+`kernelMain` applies them right after the hand-over is read and logged, before the screen console starts, so the font and the log's level apply to it; the serial console started before and printed the lines so far. Refused values are errors and the unknown words a notice, at Linux's levels (`pr_err`, `pr_notice`) and without the `boot: ` prefix. Past init's limits the kernel panics as Linux does, once the screen console shows it. `settingsCheckTables` runs first: a name declared twice is a panic.
+
+| Table | Setting | Does |
+|---|---|---|
+| `logSettings` (`src/log/log.c`) | `loglevel=` | The console level, any number (`docs/architecture/log.md`) |
+| | `quiet`, `debug` | The console level 4, 10 |
+| | `ignore_loglevel` | Every line prints, whatever the level |
+| `fontSettings` (`src/log/font.c`) | `console.font=` | `auto`, `8x16` or `16x32` (`docs/architecture/console.md`) |
+| `TEST_SETTINGS` (`src/init/main.c`) | `test-exit`, `test-panic`, `test-panic-in-panic`, `test-screen` | The boot tests' switches (`docs/architecture/boot.md`) |
+
 ## Tests
 
-- `tests/command_line_test.c`: white space, `=` (first, empty, none, a leading one), quotes (around a value, a word, inside a word, never closed, a lone one), `--` (bare, with a value, at the end), names (dashes, case, prefixes); `commandLineHas`'s whole words.
+- `tests/command_line_test.c`: white space, `=` (first, empty, none, a leading one), quotes (around a value, a word, inside a word, never closed, a lone one), `--` (bare, with a value, at the end), names (dashes, case, prefixes).
 - `tests/settings_test.c`: each type's value, a bare boolean, the last value winning, a preset ignoring its value, dashes, strings with quotes and at their room; each refused value and its message, ranges, a string too large; unknown words to init's arguments and environment, a repeated environment name, modules' and boot loaders' words dropped, `--`, init's two limits; names declared twice.
+- `tests/kernel_settings_test.c`: the log's levels by `loglevel=`, `quiet` and `debug`, any number, a refused one; `ignore_loglevel` printing a debug line at level 0; `console.font=` against the screen's rule and back to `auto`; the kernel's tables naming each setting once.
 - `tests/value_test.c`: every boolean Linux takes and some it refuses, the length respected; each base, signs, the newline, malformed numbers, the exact 64-bit edges; each size suffix, malformed sizes, sizes past 64 bits.

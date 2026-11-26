@@ -14,7 +14,7 @@ What the kernel gets from Limine, and the switch that lets a boot in QEMU end wi
 | `directMapOffset` | Where all physical memory is mapped: physical `p` is at `directMapOffset + p` |
 | `kernelPhysicalBase`, `kernelVirtualBase` | Where the kernel's image is, in physical and virtual memory |
 | `framebuffer`, `hasFramebuffer` | The first screen: its address (a direct-map address), size, pitch (bytes a row) and colour layout (`pixels`: `BOOT_PIXELS_RGB` for Limine's RGB, else `BOOT_PIXELS_OTHER`), and `rotation`, the clockwise turn a panel mounted turned needs (Limine's `upright_rotation`, read only from response revision 2, where it exists; a value the protocol does not name is taken as none, so the picture shows, perhaps turned); none, or one the checks refuse, is no error |
-| `commandLine` | The `cmdline:` of its `limine.conf` entry, at most `COMMAND_LINE_SIZE` (2048, Linux's name and size on x86, in `src/lib/command_line.h`) with its end byte; empty when there is none |
+| `commandLine` | The `cmdline:` of its `limine.conf` entry, at most `COMMAND_LINE_SIZE` (2048, Linux's name and size on x86, in `src/lib/command_line.h`) with its end byte, a longer one cut there (`commandLineCut`); empty when there is none |
 | `refusal`, `screenRefusal` | Why, in plain words for the log: the hand-over was refused, or the screen dropped ("memory map not sorted", "rows narrower than the picture", "the loader gave none"); `nullptr` otherwise, cleared at each copy |
 
 It returns 0, or a negative Linux error code (`src/lib/errno.h`, Linux's numbers) when the kernel cannot run on the hand-over, with `refusal` saying which check failed, since a code alone is too coarse (`-EFAULT` covers four). `kernelMain` then logs `boot: hand-over refused: <refusal> (error <code>)` and halts; a dropped screen is logged as a warning with its reason. Each check records its reason through `bootRefuse(info, error, reason)` (`src/boot/check.h`), so a failing check is one line:
@@ -23,7 +23,7 @@ It returns 0, or a negative Linux error code (`src/lib/errno.h`, Linux's numbers
 |---|---|
 | `-EOPNOTSUPP` | Limine does not comply with the base revision asked for |
 | `-ENODATA` | No memory map, direct map offset or kernel address: Limine leaves a response null when it cannot answer |
-| `-E2BIG` | More than 512 memory map entries, or a longer command line: stopping beats losing its last settings |
+| `-E2BIG` | More than 512 memory map entries |
 | `-EINVAL`, `-ENOMEM`, `-EFAULT` | The checks below fail |
 
 Limine's memory types map one to one onto ours (`BootMemoryType`); a type Limine adds later becomes reserved, as Linux, FreeBSD and Managarm treat unknown types.
@@ -63,7 +63,7 @@ One pass: in a sorted map an entry overlaps an earlier one exactly when it start
 
 ## The command line
 
-The hand-over keeps the line Limine gives, up to 2047 bytes (Linux's `COMMAND_LINE_SIZE` on x86, 2048 with the end byte); how it is read, word by word as Linux reads its own: `docs/architecture/settings.md`. The boot tests' switches (`test-exit`) are words on it, `TEST_EXIT_SETTING` and the others in `src/init/main.c`.
+The hand-over keeps the line Limine gives, up to 2047 bytes (Linux's `COMMAND_LINE_SIZE` on x86, 2048 with the end byte). A longer line is cut there, as Linux's `setup_arch` cuts it; Linux says nothing, the kernel warns (`command line cut at 2047 bytes`). How it is read and applied: `docs/architecture/settings.md`. The boot tests' switches (`test-exit`) are settings, `TEST_SETTINGS` in `src/init/main.c`.
 
 ## The boot tests
 
@@ -75,6 +75,7 @@ Each boot test in the Makefile's `BOOT_TESTS` has its own folder, `build/<name>/
 | `boot-panic-test` | `test-exit test-panic` | A panic, with Linux's first and last lines, the cat, and a call trace two of the kernel's frames deep |
 | `boot-nested-panic-test` | `test-exit test-panic-in-panic` | A panic, with the nested panic's raw line: a console that panics while the panic prints on it |
 | `boot-panic-screen-test` | `test-panic` | The panic screen, read back: `KERNEL PANIC!` and the call trace's first line in bright red, the reason in white; without `test-exit` the kernel halts, and the runner takes the picture once the end line, written after the panic screen, is on the serial port |
+| `boot-settings-test` | `test-exit loglevel=abc console.font=16x32 single x=1` | The pass code, Linux's ``Booting kernel: `abc' invalid for parameter `loglevel'`` and its notice of the unknown words `single x=1`, and the chosen font: `screen console: 80x25 cells of 16x32` |
 | `boot-screen-test` | `test-screen` | The screen, read back from QEMU's picture, shows the screen console's line and an error, a warning and an information line, each in its colour, and a line of æøå ÆØÅ and box drawing; the kernel waits after `test-screen: drawn` so the runner can take the picture (`--screen-when`, `--expect-screen`) |
 | `boot-screen-large-test` | `test-screen` | The same on a 2560x1440 screen (`--screen`), where the console takes the 16x32 font: `screen console: 160x45 cells of 16x32` |
 

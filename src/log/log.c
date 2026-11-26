@@ -2,6 +2,8 @@
 
 #include "lib/format.h"
 
+#include <limits.h>
+
 static constexpr uint64_t NS_PER_SECOND = 1000000000;
 static constexpr uint64_t NS_PER_MICROSECOND = 1000;
 
@@ -12,6 +14,21 @@ struct Log kernelLog = {
     .buffer = {.storage = kernelLogStorage, .size = sizeof(kernelLogStorage)},
     .consoleLevel = LOG_CONSOLE_LEVEL_DEFAULT,
 };
+
+// Linux's (Documentation/admin-guide/kernel-parameters.txt). loglevel= takes any number, as its get_option does, but
+// not "7abc", which get_option reads as 7. Linux's early ignore_loglevel sets it whatever the value and
+// printk.ignore_loglevel= takes a boolean: here the one name, a boolean.
+static const struct Setting LOG_SETTINGS[] = {
+    {.name = "loglevel",
+     .type = SETTING_INTEGER,
+     .variable = &kernelLog.consoleLevel,
+     .minimum = INT_MIN,
+     .maximum = INT_MAX},
+    {.name = "quiet", .type = SETTING_PRESET, .variable = &kernelLog.consoleLevel, .preset = LOG_CONSOLE_LEVEL_QUIET},
+    {.name = "debug", .type = SETTING_PRESET, .variable = &kernelLog.consoleLevel, .preset = LOG_CONSOLE_LEVEL_DEBUG},
+    {.name = "ignore_loglevel", .type = SETTING_BOOL, .variable = &kernelLog.ignoreLevel},
+};
+const struct SettingsTable logSettings = SETTINGS_TABLE(LOG_SETTINGS);
 
 static void put(struct LogConsole *console, const char *text, size_t length) {
     console->write(console->context, text, length);
@@ -61,7 +78,7 @@ static void flushConsole(struct Log *log, struct LogConsole *console) {
             dropped = 0;
             printed = true;
         }
-        if (record.level < log->consoleLevel) {
+        if (record.level < log->consoleLevel || log->ignoreLevel) {
             printRecord(console, &record);
             printed = true;
         }

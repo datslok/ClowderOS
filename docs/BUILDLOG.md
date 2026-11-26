@@ -207,3 +207,12 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 - Expectations made of adjacent string literals were re-split by clang-format on every save; the tests check each reported line through a helper instead.
 - Seen to fail: 20 planted bugs. Missed at first: words after init's limit kept (the two words past it had the same length; one is longer now).
 
+### `settings-first` (Nov 26, 2026)
+
+- Settings stage 3, the last: the log's `loglevel=`, `quiet`, `debug` and `ignore_loglevel`, the console's `console.font=`, and the boot tests' four switches, each in its system's table; `kernelMain` applies them after the hand-over is logged and before the screen console. The step is done.
+- A command line past 2047 bytes is cut, as Linux cuts it, with a warning Linux does not print; it stopped the boot before.
+- `commandLineHas` went: the switches are settings now.
+- Clearing the 2 KB `SettingsUnknown` struct made Clang call `memset`, which the kernel does not have (the link failed); `settingsApply` resets its fields one by one. The memory and string functions `docs/LAYOUT.md` plans for `lib/` come with their own research.
+- `boot-settings-test` boots with a refused value, a font against the screen's rule and two unknown words, and reads Linux's two messages and the font back from the serial log.
+- Seen to fail: 10 planted bugs, one of them in `kernelMain` (the settings never applied: the boot test timed out without `test-exit`).
+

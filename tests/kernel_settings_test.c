@@ -1,0 +1,69 @@
+#include "log/font.h"
+#include "log/log.h"
+#include "log_helpers.h"
+#include "settings/settings.h"
+#include "test.h"
+
+#include <string.h>
+
+// The kernel's own settings, each from its system's table, set as the command line sets them.
+
+static void ignore(void *context, const char *format, va_list arguments) {
+    (void)context;
+    (void)format;
+    (void)arguments;
+}
+
+static const struct SettingsReport QUIET_REPORT = {.error = ignore, .notice = ignore};
+
+static void apply(const struct SettingsTable *table, const char *line) {
+    struct SettingsUnknown unknown;
+    settingsApply(line, table, 1, &QUIET_REPORT, &unknown);
+}
+
+// Linux's loglevel= takes any number (get_option); quiet is 4 (CONSOLE_LOGLEVEL_QUIET), debug 10
+// (CONSOLE_LOGLEVEL_DEBUG); the last one wins.
+TEST(theLogTakesLinuxsLevelSettings) {
+    int before = kernelLog.consoleLevel;
+    apply(&logSettings, "loglevel=3");
+    CHECK_EQUAL(kernelLog.consoleLevel, 3);
+    apply(&logSettings, "quiet");
+    CHECK_EQUAL(kernelLog.consoleLevel, LOG_CONSOLE_LEVEL_QUIET);
+    apply(&logSettings, "debug");
+    CHECK_EQUAL(kernelLog.consoleLevel, LOG_CONSOLE_LEVEL_DEBUG);
+    apply(&logSettings, "quiet loglevel=-1");
+    CHECK_EQUAL(kernelLog.consoleLevel, -1);
+    apply(&logSettings, "loglevel=abc");
+    CHECK_EQUAL(kernelLog.consoleLevel, -1);
+    kernelLog.consoleLevel = before;
+}
+
+// ignore_loglevel: "print /all/ kernel messages to the console", whatever the level, even 0.
+TEST(ignoringTheLevelPrintsEveryLine) {
+    apply(&logSettings, "ignore_loglevel");
+    CHECK_EQUAL(kernelLog.ignoreLevel, true);
+    kernelLog.ignoreLevel = false;
+    static char storage[512];
+    struct Log log = {.buffer = {.storage = storage, .size = sizeof(storage)}, .consoleLevel = 0, .ignoreLevel = true};
+    struct Collected screen = {};
+    struct LogConsole console = {.write = collectWrite, .context = &screen};
+    logAddConsole(&log, &console);
+    logWriteTo(&log, LOG_DEBUG, "seen");
+    CHECK_EQUAL(screen.text, "[    0.000000] seen\n");
+}
+
+// console.font= picks a font whatever the screen; auto, the default, leaves it to Linux's rule.
+TEST(theConsolesFontCanBeChosen) {
+    apply(&fontSettings, "console.font=8x16");
+    CHECK_EQUAL(fontForScreen(3440, 1440), &font8x16);
+    apply(&fontSettings, "console.font=16x32");
+    CHECK_EQUAL(fontForScreen(1280, 800), &font16x32);
+    apply(&fontSettings, "console.font=auto");
+    CHECK_EQUAL(fontForScreen(1280, 800), &font8x16);
+    CHECK_EQUAL(fontForScreen(3440, 1440), &font16x32);
+}
+
+TEST(theKernelsTablesNameEachSettingOnce) {
+    const struct SettingsTable tables[] = {logSettings, fontSettings};
+    CHECK_EQUAL(settingsCheckTables(tables, 2), 0);
+}

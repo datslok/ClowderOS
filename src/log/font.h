@@ -2,6 +2,8 @@
 // (docs/architecture/console.md).
 #pragma once
 
+#include "settings/settings.h"
+
 #include <stdint.h>
 
 // A run of consecutive characters, first to first + count - 1, whose glyphs start at glyph; sorted by first.
@@ -29,8 +31,12 @@ struct Font {
 extern const struct Font font8x16;
 extern const struct Font font16x32;
 
-// The font for a screen of this many pixels, by Linux's rule (lib/fonts/fonts.c, get_default_font): each font's
-// preference, less one for every thousand cells past 20,000 it would give, so big screens get the bigger font.
+// console.font=: auto (the default), 8x16 or 16x32.
+extern const struct SettingsTable fontSettings;
+
+// The font console.font= chose, else the one for a screen of this many pixels, by Linux's rule (lib/fonts/fonts.c,
+// get_default_font): each font's preference, less one for every thousand cells past 20,000 it would give, so big
+// screens get the bigger font.
 const struct Font *fontForScreen(uint64_t width, uint64_t height);
 
 // The glyph's index for a character; the replacement's when the font lacks it.

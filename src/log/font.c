@@ -29,10 +29,25 @@ static const struct {
     {.font = &font16x32, .preference = -1},
 };
 
+// Our own name, as Linux's fbcon=font: names Linux's fonts; after "auto", in KERNEL_FONTS' order.
+static const char *const FONT_CHOICES[] = {"auto", "8x16", "16x32"};
+static int chosenFont;
+static const struct Setting FONT_SETTINGS[] = {
+    {.name = "console.font",
+     .type = SETTING_CHOICE,
+     .variable = &chosenFont,
+     .choices = FONT_CHOICES,
+     .choiceCount = 3},
+};
+const struct SettingsTable fontSettings = SETTINGS_TABLE(FONT_SETTINGS);
+
 // Linux's score also adds 1000 when a screen under 400 rows gets a font of at most 8 rows, the same for both of ours.
 static constexpr uint64_t MOST_THOUSANDS_OF_CELLS = 20;
 
 const struct Font *fontForScreen(uint64_t width, uint64_t height) {
+    if (chosenFont > 0) {
+        return KERNEL_FONTS[chosenFont - 1].font;
+    }
     const struct Font *best = KERNEL_FONTS[0].font;
     int64_t bestScore = INT64_MIN;
     for (size_t index = 0; index < sizeof KERNEL_FONTS / sizeof KERNEL_FONTS[0]; index++) {

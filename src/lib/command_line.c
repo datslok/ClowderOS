@@ -78,17 +78,3 @@ bool commandLineNameIs(const struct CommandLineWord *word, const char *name) {
     }
     return name[index] == '\0';
 }
-
-bool commandLineHas(const char *commandLine, const char *word) {
-    if (commandLine == nullptr) {
-        return false;
-    }
-    struct CommandLineWord found;
-    const char *at = commandLine;
-    while (commandLineNext(&at, &found)) {
-        if (found.value == nullptr && commandLineNameIs(&found, word)) {
-            return true;
-        }
-    }
-    return false;
-}
