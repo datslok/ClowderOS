@@ -20,7 +20,7 @@ static const char *report(const uintptr_t *frames, size_t count) {
     screen = (struct Collected){0};
     console = (struct LogConsole){.write = collectWrite, .context = &screen};
     logAddConsole(&log, &console);
-    panicReport(&log, "boom", frames, count);
+    panicReport(&log, "boom", frames, count, nullptr);
     return screen.text;
 }
 
@@ -81,7 +81,7 @@ TEST(aPanicPrintsAtAnyConsoleLevel) {
     screen = (struct Collected){0};
     console = (struct LogConsole){.write = collectWrite, .context = &screen};
     logAddConsole(&log, &console);
-    panicReport(&log, "boom", FRAMES, 2);
+    panicReport(&log, "boom", FRAMES, 2, nullptr);
     logWriteTo(&log, LOG_DEBUG, "after");
     CHECK(strstr(screen.text, "] after\n") != nullptr);
 }

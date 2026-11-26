@@ -78,6 +78,13 @@ void consoleWrite(struct Console *console, const char *text, size_t length);
 // Draws every cell that differs from what the screen shows.
 void consoleFlush(struct Console *console);
 
+// Every cell blank in the current colours and the cursor at the top left, for the panic screen; drawn at the next
+// flush.
+void consoleClear(struct Console *console);
+
+// The next character goes at this column and row, each kept inside the grid.
+void consoleMoveTo(struct Console *console, uint32_t column, uint32_t row);
+
 // The colours of the characters written from now on.
 void consoleSetColours(struct Console *console, enum ConsoleColour foreground, enum ConsoleColour background);
 

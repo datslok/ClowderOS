@@ -1,3 +1,4 @@
+#include "log/picture.h"
 #include "log/screen.h"
 #include "screen_helpers.h"
 #include "test.h"
@@ -100,4 +101,42 @@ TEST(aGlyphIsDrawnUprightOnATurnedPanel) {
             CHECK_EQUAL(fakePixel(&fake, 16 - 1 - y, x), lit ? 1u : 2u);
         }
     }
+}
+
+static const struct PictureColour TWO_COLOURS[] = {{0x12, 0x34, 0x56}, {0xff, 0x00, 0x80}};
+// 3x2, with clear pixels (0) between the two colours.
+static const uint8_t SMALL_PIXELS[] = {1, 0, 2, 0, 2, 1};
+static const struct Picture SMALL = {
+    .width = 3, .height = 2, .colourCount = 2, .colours = TWO_COLOURS, .pixels = SMALL_PIXELS};
+
+// Each picture pixel a square of scale x scale screen pixels in the screen's colours; clear pixels left as they were.
+TEST(aPictureIsDrawnScaledLeavingItsClearPixels) {
+    struct Screen screen;
+    screenInit(&screen, fakeScreen(&fake, 20, 20, FAKE_BLUE_HIGH));
+    screenDrawPicture(&screen, 2, 3, &SMALL, 2);
+    for (uint32_t y = 0; y < 4; y++) {
+        for (uint32_t x = 0; x < 6; x++) {
+            uint8_t index = SMALL_PIXELS[y / 2 * 3 + x / 2];
+            const struct PictureColour *colour = &TWO_COLOURS[index - 1];
+            uint32_t wanted =
+                index == 0 ? FAKE_SCREEN_UNTOUCHED : screenColour(&screen, colour->red, colour->green, colour->blue);
+            CHECK_EQUAL(fakePixel(&fake, 2 + x, 3 + y), wanted);
+        }
+    }
+    CHECK_EQUAL(fakePixelsOtherThan(&fake, FAKE_SCREEN_UNTOUCHED), 4u * 2u * 2u);
+    CHECK(fakePaddingUntouched(&fake));
+}
+
+// As a glyph: a picture not wholly on the screen is not drawn, nor one at scale 0.
+TEST(aPicturePastTheEdgeIsNotDrawn) {
+    struct Screen screen;
+    screenInit(&screen, fakeScreen(&fake, 20, 20, FAKE_RED_HIGH));
+    screenDrawPicture(&screen, 15, 0, &SMALL, 2);
+    screenDrawPicture(&screen, 0, 17, &SMALL, 2);
+    screenDrawPicture(&screen, 0, 0, &SMALL, 0);
+    screenDrawPicture(&screen, 0, 0, &SMALL, UINT32_MAX);
+    screenDrawPicture(&screen, UINT32_MAX, UINT32_MAX, &SMALL, 1);
+    CHECK_EQUAL(fakePixelsOtherThan(&fake, FAKE_SCREEN_UNTOUCHED), 0u);
+    screenDrawPicture(&screen, 14, 16, &SMALL, 2);
+    CHECK_EQUAL(fakePixelsOtherThan(&fake, FAKE_SCREEN_UNTOUCHED), 16u);
 }

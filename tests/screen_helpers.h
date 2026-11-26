@@ -9,7 +9,7 @@
 #include <stdint.h>
 
 static constexpr uint32_t FAKE_SCREEN_PADDING = 3;
-static constexpr uint32_t FAKE_SCREEN_MOST_PIXELS = 16384;
+static constexpr uint32_t FAKE_SCREEN_MOST_PIXELS = 65536;
 static constexpr uint32_t FAKE_SCREEN_UNTOUCHED = 0xA5A5A5A5;
 
 struct FakeScreen {

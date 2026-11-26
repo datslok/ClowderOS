@@ -36,13 +36,17 @@ TEST_LDFLAGS := -fuse-ld=lld
 # and the tests alike.
 FONTS := $(call findFiles,src,*.font)
 FONT_SOURCES := $(FONTS:src/%.font=$(BUILD)/generated/%.c)
+# The panic screen's cat, drawn as text the same way (docs/architecture/console.md).
+PICTURES := $(call findFiles,src,*.picture)
+PICTURE_SOURCES := $(PICTURES:src/%.picture=$(BUILD)/generated/%.c)
+GENERATED_SOURCES := $(FONT_SOURCES) $(PICTURE_SOURCES)
 
-KERNEL_SOURCES := $(call findFiles,src,*.c) $(FONT_SOURCES)
+KERNEL_SOURCES := $(call findFiles,src,*.c) $(GENERATED_SOURCES)
 KERNEL_OBJECTS := $(KERNEL_SOURCES:%.c=$(BUILD)/kernel/%.o)
 # The tests build the kernel's lib/, arch/, boot/ and log/ too: their C needs no hardware, or reaches it through the
 # fake ports (tests/fake), so it is tested on Windows. Not boot/limine.c: it holds the requests a real Limine answers.
 TEST_SOURCES := $(call findFiles,tests,*.c) $(call findFiles,src/lib,*.c) $(call findFiles,src/arch,*.c) \
-    $(call findFiles,src/log,*.c) $(FONT_SOURCES) \
+    $(call findFiles,src/log,*.c) $(GENERATED_SOURCES) \
     $(filter-out src/boot/limine.c,$(call findFiles,src/boot,*.c))
 TEST_OBJECTS := $(TEST_SOURCES:%.c=$(BUILD)/tests/%.o)
 
@@ -53,7 +57,8 @@ BOOT_FILES := $(BOOT_FOLDER)/EFI/BOOT/BOOTX64.EFI $(BOOT_FOLDER)/limine.conf $(B
 # The boot tests, each booting the kernel in a hidden QEMU for seconds (docs/architecture/boot.md). Each has its own
 # folder, build/<name>/: the boot folder with switches added to the kernel's command line, and passes when the kernel
 # ends as wanted and these lines are in its serial log, so the log and the panic are checked on QEMU's own hardware.
-BOOT_TESTS := boot-test boot-panic-test boot-nested-panic-test boot-screen-test boot-screen-large-test
+BOOT_TESTS := boot-test boot-panic-test boot-nested-panic-test boot-panic-screen-test boot-screen-test \
+    boot-screen-large-test
 boot-test_COMMAND_LINE := test-exit
 boot-test_RUN := --expect "[    0.000000] boot: serial console on COM1 at 115200 baud" --expect "] boot: memory map: " \
     --expect "] boot: screen console: 160x50 cells of 8x16"
@@ -77,6 +82,14 @@ boot-panic-test_COMMAND_LINE := test-exit test-panic
 boot-panic-test_RUN := --want panicked --expect "] Kernel panic - not syncing: test-panic on the command line" \
     --expect "( o.o )" --expect "] Call trace:" --expect "]  \#0 ffffffff8" --expect "]  \#1 ffffffff8" \
     --expect "] ---[ end Kernel panic - not syncing: test-panic on the command line ]---"
+# The panic screen read back: the title, the reason and the call stack's first line. Without test-exit the kernel
+# halts after the panic, so the runner takes the picture once the end line is on the serial port, which comes after
+# the panic screen is drawn.
+boot-panic-screen-test_COMMAND_LINE := test-panic
+boot-panic-screen-test_RUN := --screen-when "] ---[ end Kernel panic" \
+    --expect-screen "\#ff6e6e KERNEL PANIC!" \
+    --expect-screen "\#ffffff test-panic on the command line" \
+    --expect-screen "\#ff6e6e [    0.000000] Call trace:"
 # A console that panics while the panic prints on it: the nested panic's one raw line.
 boot-nested-panic-test_COMMAND_LINE := test-exit test-panic-in-panic
 boot-nested-panic-test_RUN := --want panicked --expect "Kernel panic in the panic: a console panicked"
@@ -140,8 +153,11 @@ $(BOOT_FOLDER)/limine.conf: src/boot/limine.conf
 $(BOOT_FOLDER)/whisker.elf: $(KERNEL)
 	$(copyFile)
 
-$(BUILD)/generated/%.c: src/%.font tools/font_build.py tools/font_lines.py
+$(BUILD)/generated/%.c: src/%.font tools/font_build.py tools/font_lines.py tools/png.py
 	python -I tools/font_build.py $< $@
+
+$(BUILD)/generated/%.c: src/%.picture tools/picture_build.py tools/png.py
+	python -I tools/picture_build.py $< $@
 
 $(BUILD)/kernel/%.o: %.c
 	@mkdir -p $(dir $@)

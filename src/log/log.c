@@ -148,6 +148,19 @@ void logWriteRaw(struct Log *log, const char *text, size_t length) {
     }
 }
 
+// The record static, as panic's buffers: the stack may be nearly full when a panic comes.
+void logReplay(const struct Log *log, struct LogConsole *console, uint64_t skipFrom, uint64_t skipTo) {
+    static struct LogRecord record;
+    struct LogCursor cursor = logBufferOldest(&log->buffer);
+    uint64_t dropped = 0;
+    while (logBufferRead(&log->buffer, &cursor, &record, &dropped)) {
+        if (record.sequence < skipFrom || record.sequence >= skipTo) {
+            printRecord(console, &record);
+        }
+    }
+    tellFlush(console);
+}
+
 void logPanicMode(struct Log *log) {
     if (log->consoleLevel != 0) {
         log->consoleLevel = LOG_CONSOLE_LEVEL_EVERYTHING;

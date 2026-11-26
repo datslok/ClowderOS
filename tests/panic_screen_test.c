@@ -1,0 +1,177 @@
+#include "log/console.h"
+#include "log/log.h"
+#include "log/panic.h"
+#include "log/panic_screen.h"
+#include "log_helpers.h"
+#include "screen_helpers.h"
+#include "test.h"
+
+#include <string.h>
+
+// The panic screen on a 160x192 screen: 20 columns and 12 rows of 8x16 cells, no margins. A 8x4 picture is drawn at
+// scale 10 (a quarter of the height: 48 / 4 = 12; half the width: 80 / 8 = 10), 80x40 pixels, filling rows 1-3. Then
+// a blank row, the title (row 5), the message (row 6), a blank row, the log (rows 8-10) and the blank row the log's
+// last newline leaves.
+
+static constexpr size_t CELLS = 20 * 18;
+
+static struct FakeScreen fake;
+static struct Console console;
+static struct ConsoleCell cells[CELLS];
+static struct ConsoleCell shown[CELLS];
+static char storage[4096];
+static struct Log log;
+static struct LogConsole screenConsole;
+static struct Collected serial;
+static struct LogConsole serialConsole;
+
+static const struct PictureColour ORANGE[] = {{0xe0, 0x80, 0x20}};
+// All orange but the top-left pixel, which is clear.
+static const uint8_t PICTURE_PIXELS[8 * 4] = {0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+                                              1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1};
+static const struct Picture PICTURE = {
+    .width = 8, .height = 4, .colourCount = 1, .colours = ORANGE, .pixels = PICTURE_PIXELS};
+
+static const struct PanicScreen PANIC_SCREEN = {.console = &console, .logConsole = &screenConsole, .picture = &PICTURE};
+
+// A log with the serial and the screen as its consoles, on a width x height screen.
+static void start(uint32_t width, uint32_t height) {
+    REQUIRE_EQUAL(
+        consoleInit(&console, fakeScreen(&fake, width, height, FAKE_RED_HIGH), &font8x16, cells, shown, CELLS), 0);
+    log = (struct Log){.buffer = {.storage = storage, .size = sizeof(storage)},
+                       .consoleLevel = LOG_CONSOLE_LEVEL_DEFAULT};
+    serial = (struct Collected){0};
+    serialConsole = (struct LogConsole){.write = collectWrite, .context = &serial};
+    screenConsole = (struct LogConsole){
+        .write = consoleLogWrite, .level = consoleLogLevel, .flush = consoleLogFlush, .context = &console};
+    logAddConsole(&log, &serialConsole);
+    logAddConsole(&log, &screenConsole);
+}
+
+static struct ConsoleCell cellAt(uint32_t column, uint32_t row) {
+    return console.cells[(size_t)((console.firstRow + row) % console.rows) * console.columns + column];
+}
+
+// The row's characters, '?' for any past ASCII.
+static const char *rowText(uint32_t row) {
+    static char text[64];
+    for (uint32_t column = 0; column < console.columns; column++) {
+        uint32_t character = cellAt(column, row).character;
+        text[column] = character < 0x80 ? (char)character : '?';
+    }
+    text[console.columns] = '\0';
+    return text;
+}
+
+static bool anyRowHolds(const char *text) {
+    for (uint32_t row = 0; row < console.rows; row++) {
+        if (strstr(rowText(row), text) != nullptr) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static const char BLANK_ROW[] = "                    ";
+
+TEST(theTitleAndTheMessageAreCentredUnderThePicture) {
+    start(160, 192);
+    logWriteTo(&log, LOG_INFO, "a line");
+    panicScreenShow(&PANIC_SCREEN, &log, "boom", 0, 0);
+    for (uint32_t row = 0; row < 5; row++) {
+        CHECK_EQUAL(rowText(row), BLANK_ROW);
+    }
+    CHECK_EQUAL(rowText(5), "   KERNEL PANIC!    ");
+    CHECK_EQUAL(cellAt(3, 5).foreground, CONSOLE_BRIGHT_RED);
+    CHECK_EQUAL(rowText(6), "        boom        ");
+    CHECK_EQUAL(cellAt(8, 6).foreground, CONSOLE_WHITE);
+    CHECK_EQUAL(rowText(7), BLANK_ROW);
+}
+
+// Centred across the screen, from the second row; its clear pixels show the background the blank rows drew.
+TEST(thePictureIsDrawnScaledInTheRowsKeptForIt) {
+    start(160, 192);
+    panicScreenShow(&PANIC_SCREEN, &log, "boom", 0, 0);
+    uint32_t orange = screenColour(&console.screen, 0xe0, 0x80, 0x20);
+    uint32_t background = console.palette[CONSOLE_BLACK];
+    CHECK_EQUAL(fakePixel(&fake, 40, 16), background);
+    CHECK_EQUAL(fakePixel(&fake, 49, 25), background);
+    CHECK_EQUAL(fakePixel(&fake, 50, 16), orange);
+    CHECK_EQUAL(fakePixel(&fake, 119, 55), orange);
+    CHECK_EQUAL(fakePixel(&fake, 120, 55), background);
+    CHECK_EQUAL(fakePixel(&fake, 119, 56), background);
+    CHECK_EQUAL(fakePixel(&fake, 39, 30), background);
+    CHECK_EQUAL(fakePixelsOtherThan(&fake, FAKE_SCREEN_UNTOUCHED), 160u * 192u);
+}
+
+// The newest lines, in their levels' colours, under the message; older ones and the skipped ones left out.
+TEST(theNewestLinesFillTheRestLeavingOutTheSkippedOnes) {
+    start(160, 192);
+    logWriteTo(&log, LOG_INFO, "l1");
+    logWriteTo(&log, LOG_INFO, "l2");
+    logWriteTo(&log, LOG_WARNING, "l3");
+    logWriteTo(&log, LOG_INFO, "l4");
+    logWriteTo(&log, LOG_INFO, "cat");
+    logWriteTo(&log, LOG_ERR, "l5");
+    panicScreenShow(&PANIC_SCREEN, &log, "boom", 4, 5);
+    CHECK_EQUAL(rowText(8), "[    0.000000] l3   ");
+    CHECK_EQUAL(cellAt(0, 8).foreground, CONSOLE_YELLOW);
+    CHECK_EQUAL(rowText(9), "[    0.000000] l4   ");
+    CHECK_EQUAL(rowText(10), "[    0.000000] l5   ");
+    CHECK_EQUAL(cellAt(0, 10).foreground, CONSOLE_RED);
+    CHECK_EQUAL(rowText(11), BLANK_ROW);
+    CHECK(!anyRowHolds("l2"));
+    CHECK(!anyRowHolds("cat"));
+}
+
+// What the screen shows is drawn, and lines logged after it go to the other consoles only.
+TEST(thePanicScreenTakesTheScreenFromTheLog) {
+    start(160, 192);
+    panicScreenShow(&PANIC_SCREEN, &log, "boom", 0, 0);
+    CHECK(fakeShowsGlyph(&console.screen, 3 * 8, 5 * 16, &font8x16, fontGlyph(&font8x16, 'K'),
+                         console.palette[CONSOLE_BRIGHT_RED], console.palette[CONSOLE_BLACK]));
+    logWriteTo(&log, LOG_EMERG, "after");
+    CHECK(!anyRowHolds("after"));
+    CHECK(strstr(serial.text, "] after\n") != nullptr);
+}
+
+// A message past the row is cut to it, from its start.
+TEST(aLongMessageIsCutToItsRow) {
+    start(160, 192);
+    panicScreenShow(&PANIC_SCREEN, &log, "0123456789abcdefghijKLMN", 0, 0);
+    CHECK_EQUAL(rowText(6), "0123456789abcdefghij");
+    CHECK_EQUAL(rowText(7), BLANK_ROW);
+}
+
+// 6 rows: the picture would take 2 of them (24 pixels: a quarter of 96 is 24, a scale of 6), leaving the log no
+// row, so it is left out and the title comes on the second row.
+TEST(aScreenTooShortForThePictureHasNone) {
+    start(160, 96);
+    logWriteTo(&log, LOG_INFO, "l1");
+    panicScreenShow(&PANIC_SCREEN, &log, "boom", 0, 0);
+    CHECK_EQUAL(rowText(1), "   KERNEL PANIC!    ");
+    CHECK_EQUAL(rowText(2), "        boom        ");
+    CHECK_EQUAL(rowText(4), "[    0.000000] l1   ");
+    uint32_t orange = screenColour(&console.screen, 0xe0, 0x80, 0x20);
+    CHECK_EQUAL(fakePixelsOtherThan(&fake, orange), 160u * 96u);
+}
+
+static const uintptr_t FRAMES[] = {0xffffffff80001234, 0xffffffff80000100};
+
+// The panic's report goes on the panic screen up to the call stack; the ASCII cat and the end line do not, as the
+// picture stands for the one and the screen is no longer the log's for the other. The serial port gets every line.
+// 18 rows: the log's 9 (rows 8-16) hold the report's first line (3 rows), the call stack's title and two frames (2
+// each).
+TEST(aPanicShowsItsReportOnThePanicScreen) {
+    start(160, 288);
+    logWriteTo(&log, LOG_INFO, "before");
+    panicReport(&log, "boom", FRAMES, 2, &PANIC_SCREEN);
+    CHECK_EQUAL(rowText(6), "        boom        ");
+    CHECK_EQUAL(rowText(8), "[    0.000000] Kerne");
+    CHECK_EQUAL(rowText(15), "[    0.000000]  #1 f");
+    CHECK_EQUAL(rowText(16), "fffffff80000100     ");
+    CHECK(!anyRowHolds("o.o"));
+    CHECK(!anyRowHolds("end Kernel"));
+    CHECK(strstr(serial.text, "( o.o )") != nullptr);
+    CHECK(strstr(serial.text, "---[ end Kernel panic - not syncing: boom ]---\n") != nullptr);
+}

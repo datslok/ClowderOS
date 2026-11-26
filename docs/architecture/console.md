@@ -1,8 +1,8 @@
 # The screen console
 
-Covers: `src/log/console.c`, `src/log/console.h`, `src/log/screen.c`, `src/log/screen.h`, `src/log/font.c`, `src/log/font.h`, `src/log/fonts/`, `src/lib/utf8.c`, `src/lib/utf8.h`, `tools/font_build.py`, `tools/test_font_build.py`, `tools/font_lines.py`, `tools/test_font_lines.py`
+Covers: `src/log/console.c`, `src/log/console.h`, `src/log/screen.c`, `src/log/screen.h`, `src/log/font.c`, `src/log/font.h`, `src/log/fonts/`, `src/log/panic_screen.c`, `src/log/panic_screen.h`, `src/log/picture.h`, `src/log/pictures/`, `src/lib/utf8.c`, `src/lib/utf8.h`, `tools/font_build.py`, `tools/test_font_build.py`, `tools/font_lines.py`, `tools/test_font_lines.py`, `tools/picture_build.py`, `tools/test_picture_build.py`, `tools/png.py`
 
-How the kernel draws text on the screen: a grid of cells in RAM, drawn where it differs from what the screen shows, in our own bitmap fonts. It is the log's second console, beside the serial port; the panic screen comes in a later stage (`ROADMAP.md`). Why it is built so, with sources: `docs/research/CONSOLE.md`.
+How the kernel draws text on the screen: a grid of cells in RAM, drawn where it differs from what the screen shows, in our own bitmap fonts. It is the log's second console, beside the serial port, until a panic takes the screen for the panic screen (below). Why it is built so, with sources: `docs/research/CONSOLE.md`.
 
 ## The console
 
@@ -20,6 +20,7 @@ consoleFlush(&console);                // onto the screen
 - **Text in:** UTF-8, decoded across calls; `\n` starts the next row, `\r` goes back to column 0, `\t` fills to the next multiple of 8 (at least one space, never wrapping by itself). Bad bytes, other C0 and C1 controls and DEL are U+FFFD, since drawing them as nothing would hide what the text holds. A character the font lacks shows U+FFFD's glyph but is kept as itself.
 - **Wrapping:** a full row wraps when the next character comes, so a line exactly as wide as the screen leaves no empty row.
 - **Colours:** 16, in the ANSI terminal's order (`CONSOLE_BLACK` to `CONSOLE_WHITE`), our own values picked to read on the near-black background; converted to the screen's pixels once, at `consoleInit`. `consoleSetColours` sets them for the characters after it; a number past 15 is the default (grey on near-black).
+- **Clearing and the cursor:** `consoleClear` blanks every cell in the current colours, puts the cursor at the top left and forgets a half-read UTF-8 character; `consoleMoveTo` sends the cursor to a column and row, kept inside the grid. Both change only the grid, drawn at the next flush.
 - **Cost:** a write costs its characters, in RAM; a flush compares every cell and draws the changed ones, 512 bytes each in 8×16. A scroll changes most cells, so it redraws most of the screen (about 20 MB at 3440×1440), once per flush however many rows it moved.
 
 ## On the log
@@ -93,6 +94,33 @@ Our own drawing, 8x16: ASCII, Latin-1, box drawing and blocks, U+FFFD.
 - **Latin-1:** the accented letters made of a letter and a mark (ì í î ï from the dotless ı, U+0131); æ, ø, ß, þ, ð, Æ, Ø, Þ, Ð and the symbols (£, ©, ½, «, ×, …) drawn; the no-break space and soft hyphen alias the space and hyphen.
 - **The replacement:** a question mark cut out of a diamond.
 
+## The panic screen
+
+`src/log/panic_screen.h`: what a panic draws, as Linux's drm_panic, from the top: a blank row, the cat pushing the kernel off a table, a blank row, `KERNEL PANIC!` (drm_panic's words) in bright red, the reason in white, a blank row, then as many of the log's newest lines as fit, in their levels' colours, and one blank row at the bottom.
+
+- **On the console's own grid:** the panic report calls `panicScreenShow` after the call trace, before the end line (`docs/architecture/log.md`). It takes the screen console off the log (`logRemoveConsole`), so no later line draws over it; clears the grid; replays the log onto it from the bottom row (`logReplay`), so the newest lines end at the bottom and older ones scroll off the top; blanks the rows above for the picture and the words; flushes; then draws the picture over its blank rows. Wrapping, UTF-8 and the level colours are the console's own.
+- **No lock, no allocation,** as drm_panic: the grids are the kernel's static ones, the replay's record is static.
+- **Left out:** the ASCII cat's lines (the report names their range), as the picture stands for them, and the end line, written after the screen leaves the log; the serial port gets both.
+- **The picture's size:** the largest whole scale at most a quarter of the screen's height and half its width (`PANIC_SCREEN_PICTURE_HEIGHT_SHARE`, `PANIC_SCREEN_PICTURE_WIDTH_SHARE`): 4 on QEMU's 1280x800 (256x192 pixels), 7 on 2560x1440. Centred across the screen, from the second row. A screen too short for it and one line of the log (`pictureRows + 7` rows) gets none.
+- **The reason** is cut to one row, centred; its full line is among the log's.
+- **Checked in QEMU** by `boot-panic-screen-test`, which reads back the title, the reason and the call trace's first line in their colours (`docs/architecture/boot.md`).
+
+## Pictures
+
+`src/log/picture.h`: a few colours (at most 15, converted to the screen's pixels once per drawing), each pixel one of them or clear, drawn as text in `src/log/pictures/*.picture` and turned into C by `tools/picture_build.py`, as fonts are (`build/generated/log/pictures/<name>.c`):
+
+```
+name panicCat
+size 64 48
+colour k 121216
+...
+.....kkk.....
+```
+
+A `name`, a `size`, then `colour <letter> <rrggbb>` lines, then the rows: a colour's letter or `.` for clear. `screenDrawPicture` draws it with each pixel a scale x scale square, clear pixels left as they are, and draws nothing unless it is wholly on the screen. `--preview <png>` draws it on the console's background, `--scale` times (default 8). The PNG writer, `tools/png.py`, is shared with the font script.
+
+**The cat** (`panic_cat.picture`, the user's idea): a black Norwegian Forest cat with a ruff, tufted ears, a bushy tail and green eyes, pushing a chip off the edge of a table; 64x48 in 13 colours, grey shine on the fur so a black cat shows on the dark screen.
+
 ## `font16x32`
 
 For big screens: begun as `font8x16` doubled by EPX (Scale2x, pixel-art scaling that rounds a diagonal's steps rather than doubling them), the made glyphs' lifts doubled, `lines 2 4 4`. Rows 6-25 hold capitals, 12-25 the small letters, 26-29 descenders; upright strokes are 4 pixels wide. Its glyphs are its own from here on, to redraw by hand.
@@ -101,8 +129,10 @@ For big screens: begun as `font8x16` doubled by EPX (Scale2x, pixel-art scaling 
 
 - `tools/test_font_build.py`: parsing, each refusal (width, characters, a short glyph, order, duplicates, surrogates, missing ASCII or U+FFFD, the header), made glyphs (laid over and lifted, aliases, later parts, refusals), the `lines` header, the ranges (an alias breaking a run), the generated C, the preview's pixels and PNG, the command; and that every font in `src/` builds.
 - `tools/test_font_lines.py`: all 160 drawn and different, lines centred and reaching the edges, a double corner and cross, single and double joins, arcs meeting the lines, dashes, eighths, quadrants, shades, and twice the size.
+- `tools/test_picture_build.py`: colours numbered in order, clear pixels, each refusal (headers, a colour's form, a letter named twice, `.` and `#` as letters, a 16th colour, the rows' count and width, an unnamed letter), the generated C, the preview's PNG, the command; and that every picture in `src/` builds.
 - `tests/font_test.c`: the lookup on a small hand-made font (in a run, below, between and past the runs); each font holds every printable ASCII character (only the space blank), Latin-1, box drawing and blocks, the aliases sharing their glyphs, and no two glyphs alike; the font picked for eight screen sizes.
 - **A fake screen** (`tests/screen_helpers.h`): pixels in RAM, rows padded past the picture, everything first filled with a marker, so a test sees each pixel written and any write outside the picture; both colour orders.
-- `tests/screen_test.c`: colours by the masks (both orders, 5-6-5), a glyph's every pixel and nothing beside it, glyphs and fills at and past each edge, each rotation by Limine's formula, a glyph upright on a turned panel.
-- `tests/console_test.c`: the grid's size and centring, the first fill, nothing drawn before a flush, wrapping, scrolling (cells turned blank drawn too), unchanged cells left alone (a planted mark survives a flush), a grid cut to the room given, too small a screen, UTF-8 and controls, tabs, colours, a turned panel; as a log console, each level's colour and a real log's lines replayed and drawn.
+- `tests/screen_test.c`: colours by the masks (both orders, 5-6-5), a glyph's every pixel and nothing beside it, glyphs and fills at and past each edge, each rotation by Limine's formula, a glyph upright on a turned panel; a picture scaled with its clear pixels left, and not drawn past an edge.
+- `tests/console_test.c`: the grid's size and centring, the first fill, nothing drawn before a flush, wrapping, scrolling (cells turned blank drawn too), unchanged cells left alone (a planted mark survives a flush), a grid cut to the room given, too small a screen, UTF-8 and controls, tabs, colours, a turned panel, clearing, moving the cursor; as a log console, each level's colour and a real log's lines replayed and drawn.
+- `tests/panic_screen_test.c`: the title and the reason centred under the picture, the picture's place, scale and clear pixels, the newest lines in their colours with the skipped ones left out, the screen leaving the log, a long reason cut, a screen too short for the picture, and a whole panic report on it.
 - `tests/utf8_test.c`: each length and its edges, a character split across calls, each kind of bad byte as one U+FFFD, a sequence cut short keeping the next character.

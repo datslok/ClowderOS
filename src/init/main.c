@@ -10,6 +10,7 @@
 #include "log/console.h"
 #include "log/log.h"
 #include "log/panic.h"
+#include "log/picture.h"
 #include "log/serial.h"
 
 // The boot tests' switches (the Makefile's BOOT_TESTS). test-exit ends QEMU with a code the runner reads
@@ -41,6 +42,12 @@ static struct LogConsole screenConsole = {
     .level = consoleLogLevel,
     .flush = consoleLogFlush,
     .context = &screen,
+};
+// What a panic draws once the screen console runs: the cat pushing the kernel off a table, the reason, the log.
+static const struct PanicScreen panicScreen = {
+    .console = &screen,
+    .logConsole = &screenConsole,
+    .picture = &panicCat,
 };
 
 // Lines logged before this wait in the log's ring and are sent when the console is added.
@@ -154,6 +161,7 @@ static struct LogConsole panickingConsole = {.write = panickingConsoleWrite};
     }
     logHandOver(&bootInfo);
     bool screenStarted = startScreenConsole(&bootInfo);
+    setup.screen = screenStarted ? &panicScreen : nullptr;
     setup.exitsQemu = commandLineHas(bootInfo.commandLine, TEST_EXIT_SETTING);
     panicSetup(&setup);
     runPanicTests(bootInfo.commandLine);
