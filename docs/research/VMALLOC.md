@@ -39,6 +39,16 @@ Tags: **[read]** is stated in a source, **[inf]** is our inference, **[unverifie
 - **FreeBSD and Haiku** flush at once, before the pages go back (Haiku batches up to 64 pages) [read]. **Managarm** unmaps, shoots down asynchronously, and frees pages and range only after the shootdown [read]. **Asterinas** drops the frames without a flush, "very error-prone" in its own words [read].
 - **Ours:** pages and range freed only after the flush, as Managarm. One core runs until phase 3, so the flush is an `invlpg` a page; batching flushes into one shootdown across cores is phase 3's TLB step, which keeps the rule [inf].
 
+## Unmapping, the flush and huge pages
+
+Read Nov 26, 2026 in Linux's `mm/vmalloc.c`, `include/linux/vmalloc.h` and `arch/x86/mm/tlb.c` (master):
+
+- **Tables kept:** `vunmap_pmd_range` and `vunmap_pte_range` only clear entries (a huge one by `pmd_clear_huge`); no table page is freed [read]. Only mapping a huge page over an empty table frees it (`pmd_free_pte_page`, ioremap's path) [read].
+- **The flush:** `flush_tlb_kernel_range` does one `invlpg` a page up to `tlb_single_page_flush_ceiling`, 33 pages, and flushes everything above: "large enough to cover the vast majority (at least 95%) of allocations", each single flush "about 100 ns", so at most "about 3,000 ns" [read]. With `invlpgb` (AMD) the range or all goes to every core by one instruction [read].
+- **Huge pages:** only with `VM_ALLOW_HUGE_VMAP` (`vmalloc_huge`), "others like modules don't yet expect huge pages ... due to apply_to_page_range not supporting them"; at least `PMD_SIZE` takes 2 MiB pages, aligned to 2 MiB; a failed huge allocation is retried with base pages [read].
+- **The pages list:** `struct vm_struct` holds `pages`, `nr_pages` and `page_order` beside the address and size [read].
+- **Ours:** tables kept; Linux's 33-page ceiling; 2 MiB pages for every vmalloc of 2 MiB or more, as nothing of ours walks the tables expecting small pages, with Linux's fallback; a list of the pages a range [inf].
+
 ## Before the allocator exists
 
 - **Linux:** areas mapped before `vmalloc_init` are recorded with `vm_area_register_early` on a list; `vmalloc_init`, after the slab, takes them as busy and makes the gaps between them free (`vmap_init_free_space`) [read]. Early ioremaps use fixmap slots, 64 pages × 8 [read].
@@ -52,6 +62,8 @@ Tags: **[read]** is stated in a source, **[inf]** is our inference, **[unverifie
 
 - **Stage 6:** a red-black tree in `lib/`, augmented by a callback; tested against a sorted array over random inserts and erases, every invariant checked after each.
 - **Stage 7:** the address allocator: the free tree, lowest fit with alignment, the busy tree by address (a free of an address not handed out refused), a guard page after each range, the boot's mappings taken over.
-- **Stage 8:** unmapping in the page tables; `vmalloc` and `vfree` (pages from the buddy), `iounmap`; the TLB flushed before pages or range are freed.
+- **Stage 8:** unmapping in the page tables, tables kept; the TLB flushed by page up to 33, whole above.
+- **Stage 9:** `vmalloc`, `vzalloc` and `vfree`, pages from the buddy, 2 MiB where they fit; pages and range freed only after the flush.
+- **Stage 10:** `iounmap`; failed mappings undone; a boot test of a bad `vfree`.
 
 **What it costs:** O(log n) a request and a free, n the ranges in use; one record a range from the slab; nothing when idle [inf].

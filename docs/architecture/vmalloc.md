@@ -1,6 +1,6 @@
 # The vmalloc area
 
-Covers: `src/mm/vmalloc_area.c`, `src/mm/vmalloc_area.h`
+Covers: `src/mm/vmalloc_area.c`, `src/mm/vmalloc_area.h`, `src/mm/tlb.c`, `src/mm/tlb.h`
 
 The vmalloc area is 32 TiB of kernel addresses at `ffffc00000000000` (`memory.md`) for mappings outside the direct map: device memory now, buffers of scattered pages and kernel stacks later. This part hands its addresses out and takes them back, as Linux's vmap areas; it maps nothing itself. Why this design and not vmem's lists: `docs/research/VMALLOC.md`. Tests: `tests/vmalloc_area_test.c`.
 
@@ -23,6 +23,13 @@ The boot maps the screen before `kmalloc` exists, so `io_map.c` places its first
 
 - **At boot** (`init/memory.c`), right after the slab: `boot: vmalloc area: 32 TiB, 1 mapping of the boot's taken over, 4004 KiB in use` in QEMU (the screen's 4000 KiB and its guard), checked first with a 2 MiB range, aligned, reserved and released.
 - **A mapping that fails part way** keeps its range: the pages mapped before the error stay mapped until unmapping exists (`ROADMAP.md`, stage 8).
+
+## The TLB flush
+
+`mm/tlb.c` flushes after kernel mappings change, as Linux's `flush_tlb_kernel_range`: one `invlpg` a page up to `TLB_SINGLE_PAGE_FLUSH_CEILING`, 33 pages, the whole TLB above (Linux's reasons: `docs/research/VMALLOC.md`). A huge page counts as its 4 KiB pages, so one takes a whole flush. The instructions come through `struct TlbOps` (`cpuInvalidatePage`, `cpuFlushAllTlb` in the kernel), so the tests count them. Tests: `tests/tlb_test.c`.
+
+- **At boot,** both kinds checked: a page is mapped and read, so the TLB holds it, then remapped to another and flushed, once by itself and once in a 34-page range; the read must see the new page, as the TLB (QEMU's too) keeps the old entry until flushed. Logs `boot: TLB: flushed a page at a time up to 33 pages, whole above; both checked`; with either flush left out, the kernel panics (planted).
+- **One core** until phase 3; then a flush goes to every core (the roadmap's TLB shootdowns).
 
 ## Refused
 

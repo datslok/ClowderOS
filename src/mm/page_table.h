@@ -35,6 +35,13 @@ int pageTableMap(const struct PageTableMemory *memory, uint64_t root, uint64_t v
 int pageTableMapRepeated(const struct PageTableMemory *memory, uint64_t root, uint64_t virtual, uint64_t size,
                          uint64_t physical, uint64_t flags);
 
+// Clears every page mapped in [virtual, virtual + size), 4 KiB and huge alike, skipping what is not mapped. The tables
+// stay, as Linux's vunmap leaves them: the next mapping there reuses them, and they cost at most 1/512 of the most
+// ever mapped. The TLB is the caller's to flush (mm/tlb.h). 0; -EINVAL for addresses or a size not page-aligned, a
+// range not canonical or wrapping, a range cutting a huge page or reaching a shared table (a repeated range is never
+// unmapped), and then nothing is cleared.
+int pageTableUnmap(const struct PageTableMemory *memory, uint64_t root, uint64_t virtual, uint64_t size);
+
 // What one virtual address is mapped to: the physical address it reaches, the size of the page holding it, and the
 // leaf entry's bits other than the address.
 struct PageTranslation {

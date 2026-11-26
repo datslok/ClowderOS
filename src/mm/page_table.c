@@ -169,6 +169,70 @@ int pageTableMapRepeated(const struct PageTableMemory *memory, uint64_t root, ui
     return 0;
 }
 
+// The present leaf covering virtual and its level; nullptr and the level of the missing entry when nothing maps it.
+// -EINVAL below a shared table.
+static int leafAt(const struct PageTableMemory *memory, uint64_t root, uint64_t virtual, uint64_t **leaf,
+                  unsigned *level) {
+    uint64_t table = root;
+    for (*level = 0; *level < PAGE_LEVELS; (*level)++) {
+        uint64_t *entry = &tableAt(memory, table)[indexAt(virtual, *level)];
+        if ((*entry & PAGE_PRESENT) == 0) {
+            *leaf = nullptr;
+            return 0;
+        }
+        if ((*entry & PAGE_SHARED_TABLE) != 0) {
+            return -EINVAL;
+        }
+        if (*level == LEVEL_4K || (*level != 0 && (*entry & PAGE_HUGE) != 0)) {
+            *leaf = entry;
+            return 0;
+        }
+        table = *entry & PAGE_ADDRESS_MASK;
+    }
+    return -EINVAL;
+}
+
+// Walks [virtual, virtual + size) a page or a hole at a time: -EINVAL for a page the range cuts or a shared table,
+// otherwise each page cleared when clear says so.
+static int unmapWalk(const struct PageTableMemory *memory, uint64_t root, uint64_t virtual, uint64_t size, bool clear) {
+    while (size > 0) {
+        uint64_t *leaf = nullptr;
+        unsigned level = 0;
+        int error = leafAt(memory, root, virtual, &leaf, &level);
+        if (error != 0) {
+            return error;
+        }
+        uint64_t pageSize = pageSizeAt(level);
+        uint64_t step = pageSize - (virtual & (pageSize - 1));
+        if (leaf != nullptr) {
+            if (step != pageSize || step > size) {
+                return -EINVAL;
+            }
+            if (clear) {
+                *leaf = 0;
+            }
+        }
+        if (step >= size) {
+            return 0;
+        }
+        virtual += step;
+        size -= step;
+    }
+    return 0;
+}
+
+int pageTableUnmap(const struct PageTableMemory *memory, uint64_t root, uint64_t virtual, uint64_t size) {
+    if (!rangeIsValid(virtual, 0, size, 0, PAGE_SIZE)) {
+        return -EINVAL;
+    }
+    // Checked whole first, so a refused range changes nothing.
+    int error = unmapWalk(memory, root, virtual, size, false);
+    if (error != 0) {
+        return error;
+    }
+    return unmapWalk(memory, root, virtual, size, true);
+}
+
 int pageTableTranslate(const struct PageTableMemory *memory, uint64_t root, uint64_t virtual,
                        struct PageTranslation *translation) {
     if (!pageIsCanonical(virtual)) {
