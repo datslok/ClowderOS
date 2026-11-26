@@ -78,10 +78,21 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
 
 ## Phase 2: Memory ← current
 
-- [ ] Physical memory: the buddy allocator, per-core caches; the first 1 MiB never handed out (`docs/research/BOOT.md`)
-- [ ] Paging: 4-level page tables, the kernel in the top half, a direct map of all RAM
-- [ ] A slab allocator and the kernel heap
-- [ ] Stress tests on Windows (allocator logic) and in QEMU (real pages)
+- [x] Research: physical pages, paging, the slab, the mem functions; the plan ([plan](docs/research/MEMORY.md)) (`research-memory`)
+- [ ] `memset`, `memcpy`, `memmove`, `memcmp` in `lib/`: `rep stosb`, and `rep movsq` as Xen on Zen 3 and 4
+- [ ] Our own page tables, 4-level, Asterinas's layout ([plan](docs/research/MEMORY.md))
+  - [ ] 1. An early allocator taking pages from the memory map, as Linux's memblock
+  - [ ] 2. The direct map of RAM only, in 1 GiB, 2 MiB, 4 KiB pages; never executable
+  - [ ] 3. The kernel W^X; Linux's PAT, the framebuffer write-combining; NX, SMEP, SMAP, UMIP, PGE; switched to
+- [ ] Physical memory: the buddy allocator ([plan](docs/research/MEMORY.md))
+  - [ ] 1. The per-page array (64 bytes a page or less), mapped only where RAM is
+  - [ ] 2. Orders 0-10, merging inside regions; the first 1 MiB never handed out; below 4 GiB kept for devices
+  - [ ] 3. Double and bad frees panic; zeroed by `init_on_alloc`, on by default; loader memory reclaimed
+  - [ ] 4. Per-core caches for orders 0-3, as Linux's, an array per core from the start
+- [ ] The slab and the kernel heap ([plan](docs/research/MEMORY.md))
+  - [ ] 1. Linux's classes (8 B-8 KiB, 96, 192), bigger to the buddy; `kmalloc`, `kfree`
+  - [ ] 2. Per-core magazines; free pointers XORed, slabs shuffled; empty slabs back past 5 a cache
+- [ ] Stress tests on Windows (allocator logic) and in QEMU (real pages); memory stats on screen
 
 **Milestone:** memory stats on screen; stress tests pass.
 
@@ -93,6 +104,8 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
 - [ ] ACPI tables by our own code; uACPI boxed in `src/acpi/`, pinned in `external/`
 - [ ] x2APIC, IOAPIC; the invariant TSC as the clock, the deadline timer or the APIC timer
 - [ ] All cores started, per-core data, locks; no timer ticks on idle cores
+- [ ] TLB shootdowns across cores, AMD's `invlpgb` when present; freed pages reused only after every flush
+- [ ] KASLR from RDSEED: the kernel and the direct map, vmalloc and page array at random places
 - [ ] The clock interface (real and fake); a command channel over serial
 
 **Milestone:** a clock and a counter per core, all 16 threads running, in QEMU and on the real PC.
@@ -103,6 +116,7 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
 - [ ] User mode, the `syscall` entry, Linux's numbers and error codes; unknown calls logged
 - [ ] ELF loading, the initial stack Linux builds (arguments, environment, auxiliary vector)
 - [ ] `write`, `exit_group`, `brk`, `mmap` (anonymous), `arch_prctl`
+- [ ] PCID per address space; separate slab caches for sizes user space picks ([plan](docs/research/MEMORY.md))
 - [ ] The `add-syscall` skill: Linux's number, its man page's behaviour, an LTP test, the expected-failures list
 
 **Milestone:** a static Linux "hello world" runs unchanged.

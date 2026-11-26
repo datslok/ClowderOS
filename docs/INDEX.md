@@ -32,6 +32,7 @@ Every doc, one line each.
 | `docs/research/LOGGING.md` | Serial logging and panics: levels, the log buffer, the serial port, call stacks and symbols, from Linux, FreeBSD, Haiku, Managarm and Asterinas |
 | `docs/research/CONSOLE.md` | The framebuffer console: the cell grid, never reading the screen, write-combining, fonts and their sizes, the panic screen, from Linux, the BSDs, Haiku, Managarm, Asterinas and Flanterm |
 | `docs/research/SETTINGS.md` | Kernel settings and the command line: Linux's words, quotes, values, unknown words and messages; FreeBSD's tunables; how Managarm and Asterinas declare theirs; the plan |
+| `docs/research/MEMORY.md` | Memory: physical pages (buddy, per-core caches), paging (layouts, the direct map, permissions, PAT), the slab and heap, the mem functions; the plan |
 | `docs/research/STEAM.md` | What Steam, Proton and Overwatch's anti-cheat need from the kernel |
 | `.claude/rules/docs.md` | The docs rules: a home for each kind of fact, the writing style, size budgets |
 | `.claude/rules/code-style.md` | Code style: 1TBS, names, C23, errors, modular folders |
