@@ -1,8 +1,8 @@
 """Reads the console's text back from a screenshot, so a boot test checks what the screen shows
 (docs/architecture/qemu-runner.md).
 
-The screenshot is QEMU's PPM. The grid is found as the console lays it out: as many cells as fit, centred. Each cell
-is matched against the font's glyphs: its pixels either the background (the top-left pixel of the first cell, empty in
+The screenshot is QEMU's PPM, read in each of the kernel's fonts, the one reading the most characters kept. The grid
+is found as the console lays it out: as many cells as fit, centred. Each cell is matched against the font's glyphs: its pixels either the background (the top-left pixel of the first cell, empty in
 every glyph of ours) or one colour, in a glyph's shape. An expectation is a text some row holds, or "#rrggbb text" for
 a text whose every cell is that colour.
 """
@@ -97,10 +97,20 @@ def shows(rows, expectation):
     return False
 
 
+def characters_read(rows):
+    return sum(character not in (UNKNOWN, " ") for row in rows for character, _ in row)
+
+
+# The screen read in whichever font reads the most characters: the kernel picks its font by the screen's size, and
+# this need not know its rule.
+def read_screen_in_any(width, height, pixels, fonts):
+    return max((read_screen(width, height, pixels, font) for font in fonts), key=characters_read)
+
+
 # The expectations a screenshot does not meet; all of them when it cannot be read.
-def missing_texts(picture, font, expectations):
+def missing_texts(picture, fonts, expectations):
     try:
-        rows = read_screen(*read_ppm(Path(picture).read_bytes()), font)
+        rows = read_screen_in_any(*read_ppm(Path(picture).read_bytes()), fonts)
     except (OSError, ScreenError, ValueError):
         return list(expectations)
     return [expectation for expectation in expectations if not shows(rows, expectation)]

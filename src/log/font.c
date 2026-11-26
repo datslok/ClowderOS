@@ -20,6 +20,36 @@ uint32_t fontGlyphIndex(const struct Font *font, uint32_t character) {
     return font->replacement;
 }
 
+// Linux's preferences: its VGA 8x16 0, Terminus 16x32 -1, so a tie keeps the smaller font.
+static const struct {
+    const struct Font *font;
+    int preference;
+} KERNEL_FONTS[] = {
+    {.font = &font8x16, .preference = 0},
+    {.font = &font16x32, .preference = -1},
+};
+
+// Linux's score also adds 1000 when a screen under 400 rows gets a font of at most 8 rows, the same for both of ours.
+static constexpr uint64_t MOST_THOUSANDS_OF_CELLS = 20;
+
+const struct Font *fontForScreen(uint64_t width, uint64_t height) {
+    const struct Font *best = KERNEL_FONTS[0].font;
+    int64_t bestScore = INT64_MIN;
+    for (size_t index = 0; index < sizeof KERNEL_FONTS / sizeof KERNEL_FONTS[0]; index++) {
+        const struct Font *font = KERNEL_FONTS[index].font;
+        uint64_t thousands = (width / font->width) * (height / font->height) / 1000;
+        int64_t score = KERNEL_FONTS[index].preference;
+        if (thousands > MOST_THOUSANDS_OF_CELLS) {
+            score -= (int64_t)(thousands - MOST_THOUSANDS_OF_CELLS);
+        }
+        if (score > bestScore) {
+            best = font;
+            bestScore = score;
+        }
+    }
+    return best;
+}
+
 const uint8_t *fontGlyph(const struct Font *font, uint32_t character) {
     size_t glyphBytes = (size_t)font->height * font->bytesPerRow;
     return font->bitmaps + fontGlyphIndex(font, character) * glyphBytes;

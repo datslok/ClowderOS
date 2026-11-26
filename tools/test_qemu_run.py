@@ -68,6 +68,9 @@ class Command(unittest.TestCase):
     # One screen of a named size, not QEMU's default, so the screen tests' pictures stay the same.
     def test_the_screen_has_a_named_size(self):
         self.assertIn("-vga none -device VGA,xres=1280,yres=800", self.line)
+        line = " ".join(qemu_run.qemu_arguments("big", Path("b"), Path("b.log"), 4444, Path("fw.fd"),
+                                                screen=(2560, 1440)))
+        self.assertIn("-device VGA,xres=2560,yres=1440", line)
 
     # The boot folder as a read-only virtio disk: q35's IDE disk refuses a read-only folder.
     def test_boot_folder_is_a_read_only_virtio_disk(self):
@@ -189,6 +192,14 @@ class Running(unittest.TestCase):
         outcome, _ = self.run_stand_in("serve", timeout_s=0.5, screendump=self.folder / "s.ppm", screen_when="drawn")
         self.assertEqual(outcome, qemu_run.Outcome("timed out"))
 
+    # The screen's size and the window reach QEMU's arguments.
+    def test_the_screen_and_window_reach_qemu(self):
+        os.environ["FAKE_QEMU"] = f"exit:{0x21}"
+        with unittest.mock.patch.object(qemu_run, "qemu_arguments", wraps=qemu_run.qemu_arguments) as arguments:
+            qemu_run.run([sys.executable, "-I", str(self.stand_in)], "test", self.folder, self.folder / "log",
+                         Path("fw.fd"), 1.0, screen=(2560, 1440), visible=True)
+        self.assertEqual(arguments.call_args.args[5:], (True, (2560, 1440)))
+
     # The kernel's code, through QEMU's exit status, before the time limit.
     def test_a_kernel_exit_is_decoded(self):
         outcome, took = self.run_stand_in(f"exit:{0x21}")
@@ -274,6 +285,15 @@ class Options(unittest.TestCase):
                 unittest.mock.patch.object(qemu_run.screen_check, "missing_texts", return_value=screen_missing), \
                 unittest.mock.patch("sys.stdout"):
             return qemu_run.main(list(arguments)), run
+
+    # --screen names the size; a malformed one is refused before QEMU starts.
+    def test_the_screen_size_option(self):
+        code, run = self.main("big", "--screen", "2560x1440")
+        self.assertEqual((code, run.call_args.kwargs["screen"]), (0, (2560, 1440)))
+        code, run = self.main("big")
+        self.assertEqual(run.call_args.kwargs["screen"], qemu_run.SCREEN)
+        with unittest.mock.patch("sys.stderr"), self.assertRaises(SystemExit):
+            self.main("big", "--screen", "huge")
 
     def test_the_screen_options(self):
         code, run = self.screen_main([], "look", "--screen-when", "drawn", "--expect-screen", "#e0b846 warn")

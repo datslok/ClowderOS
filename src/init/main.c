@@ -73,12 +73,16 @@ static void logHandOver(const struct BootInfo *info) {
     logInfo("command line: %s", info->commandLine);
 }
 
-// The boot's lines so far replay from the log's ring when the screen is added, as on the serial port.
+// The font by the upright screen's size (8x16, or 16x32 on big screens); the boot's lines so far replay from the
+// log's ring when the screen is added, as on the serial port.
 static bool startScreenConsole(const struct BootInfo *info) {
     if (!info->hasFramebuffer) {
         return false;
     }
-    int error = consoleInit(&screen, &info->framebuffer, &font8x16, screenCells, screenShown, CONSOLE_KERNEL_CELLS);
+    struct Screen upright;
+    screenInit(&upright, &info->framebuffer);
+    const struct Font *font = fontForScreen(upright.width, upright.height);
+    int error = consoleInit(&screen, &info->framebuffer, font, screenCells, screenShown, CONSOLE_KERNEL_CELLS);
     if (error != 0) {
         logWarning("no screen console (error %d)", error);
         return false;
@@ -98,6 +102,8 @@ static void runScreenTest(const char *commandLine) {
     logError("test-screen: an error, in red");
     logWarning("test-screen: a warning, in yellow");
     logInfo("test-screen: information, in grey");
+    // Norwegian's letters and box drawing, in UTF-8: the screen test reads them back in both fonts.
+    logInfo("test-screen: æøå ÆØÅ ╔═╗│┼░▓");
     logInfo("test-screen: drawn");
     cpuHaltForever();
 }

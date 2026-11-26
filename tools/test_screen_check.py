@@ -14,24 +14,26 @@ sys.path.insert(0, str(TOOLS_FOLDER))
 import font_build  # noqa: E402
 import screen_check  # noqa: E402
 
-FONT = font_build.parse((TOOLS_FOLDER.parent / "src/log/fonts/font8x16.font").read_text(encoding="utf-8"))
+FONTS_FOLDER = TOOLS_FOLDER.parent / "src/log/fonts"
+FONT = font_build.parse((FONTS_FOLDER / "font8x16.font").read_text(encoding="utf-8"))
+LARGE = font_build.parse((FONTS_FOLDER / "font16x32.font").read_text(encoding="utf-8"))
 BACKGROUND = (0x16, 0x16, 0x1D)
 GREY = (0xC8, 0xC8, 0xC8)
 YELLOW = (0xE0, 0xB8, 0x46)
 
 
 # A screen as the console draws it: the grid centred, each line's characters in its colour on the background.
-def drawn(width, height, lines):
+def drawn(width, height, lines, font=FONT):
     pixels = bytearray(bytes(BACKGROUND) * width * height)
-    columns, rows = width // FONT.width, height // FONT.height
-    left, top = (width - columns * FONT.width) // 2, (height - rows * FONT.height) // 2
+    columns, rows = width // font.width, height // font.height
+    left, top = (width - columns * font.width) // 2, (height - rows * font.height) // 2
     for row, (text, colour) in enumerate(lines):
         for column, character in enumerate(text):
-            bitmap = FONT.glyphs.get(ord(character), FONT.glyphs[0xFFFD])
-            for y in range(FONT.height):
-                for x in range(FONT.width):
-                    if bitmap[y * FONT.bytes_per_row + x // 8] & (0x80 >> (x % 8)):
-                        at = ((top + row * FONT.height + y) * width + left + column * FONT.width + x) * 3
+            bitmap = font.glyphs.get(ord(character), font.glyphs[0xFFFD])
+            for y in range(font.height):
+                for x in range(font.width):
+                    if bitmap[y * font.bytes_per_row + x // 8] & (0x80 >> (x % 8)):
+                        at = ((top + row * font.height + y) * width + left + column * font.width + x) * 3
                         pixels[at:at + 3] = bytes(colour)
     return bytes(pixels)
 
@@ -103,9 +105,17 @@ class Expectations(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             picture = Path(folder) / "screen.ppm"
             picture.write_bytes(ppm(160, 32, drawn(160, 32, [("[ 0] boot: up", GREY)])))
-            self.assertEqual(screen_check.missing_texts(picture, FONT, ["boot: up", "#e0b846 boot: up", "gone"]),
+            self.assertEqual(screen_check.missing_texts(picture, [FONT], ["boot: up", "#e0b846 boot: up", "gone"]),
                              ["#e0b846 boot: up", "gone"])
-            self.assertEqual(screen_check.missing_texts(Path(folder) / "none.ppm", FONT, ["x"]), ["x"])
+            self.assertEqual(screen_check.missing_texts(Path(folder) / "none.ppm", [FONT], ["x"]), ["x"])
+
+    # The kernel picks its font by the screen's size; the check reads the picture in whichever font reads most.
+    def test_the_font_that_reads_most_is_kept(self):
+        pixels = drawn(320, 64, [("[ 0] big: text", GREY)], font=LARGE)
+        rows = screen_check.read_screen_in_any(320, 64, pixels, [FONT, LARGE])
+        self.assertTrue(screen_check.shows(rows, "#c8c8c8 big: text"))
+        rows = screen_check.read_screen_in_any(160, 64, drawn(160, 64, [("small", GREY)]), [LARGE, FONT])
+        self.assertTrue(screen_check.shows(rows, "small"))
 
 
 if __name__ == "__main__":
