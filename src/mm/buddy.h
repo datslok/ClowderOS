@@ -5,6 +5,11 @@
 //
 // No zones: memory below 4 GiB is a pool of its own, handed out last, kept for devices that cannot reach higher and
 // asked for by BUDDY_LOW (Managarm's choice). No block straddles 4 GiB, a multiple of 4 MiB.
+//
+// In front, a cache per core and pool for orders 0-3, as Linux's per_cpu_pages: most allocations and frees touch only
+// the core's own lists, never the shared ones (on 224 cores Linux's shared lock took 43.6% of cycles). A cache fills
+// from the buddy a batch at a time and gives back a batch, its oldest blocks, past its high mark. No timer drains
+// them, unlike Linux, so idle costs nothing: a request that finds no block drains every cache and tries once more.
 #pragma once
 
 #include "mm/page_array.h"
@@ -35,6 +40,22 @@ enum BuddyBadFree {
     BUDDY_WRONG_ORDER,
 };
 
+// The orders a core's cache holds: 0-3, as Linux's PAGE_ALLOC_COSTLY_ORDER; bigger blocks are rare.
+static constexpr unsigned BUDDY_CACHE_ORDERS = 4;
+
+// Linux's per_cpu_pages numbers for zones of 256 MiB and up: blocks move between a cache and the buddy 63 pages at a
+// time; a cache past 252 pages gives a batch back (Linux's high, at least 4 batches).
+static constexpr unsigned BUDDY_CACHE_BATCH = 63;
+static constexpr unsigned BUDDY_CACHE_HIGH = 4 * BUDDY_CACHE_BATCH;
+
+// One core's cache: for each pool and order a list, linked through the blocks' first records (PAGE_CACHED), newest
+// first, so the oldest go back. Touched by its own core only, so no lock; 136 bytes.
+struct BuddyCache {
+    struct Page *newest[BUDDY_POOLS][BUDDY_CACHE_ORDERS];
+    struct Page *oldest[BUDDY_POOLS][BUDDY_CACHE_ORDERS];
+    uint32_t pages[BUDDY_POOLS];
+};
+
 struct BuddySetup {
     // The per-page array: PAGE_ARRAY_START in the kernel, a buffer in the tests.
     struct Page *pages;
@@ -47,6 +68,14 @@ struct BuddySetup {
     void *context;
     // Linux's init_on_alloc: every block zeroed as it is handed out, so no data leaks from its last owner.
     bool zeroEverything;
+    // One cache per core, zeroed, and the core running now, an index into them. Without caches every request goes to
+    // the shared lists.
+    struct BuddyCache *caches;
+    unsigned cacheCount;
+    unsigned (*core)(void *context);
+    // Pages moved at a time, at least 1, and the pages a cache's pool may hold before a batch goes back.
+    unsigned cacheBatch;
+    unsigned cacheHigh;
 };
 
 struct Buddy {
@@ -66,7 +95,7 @@ void buddyAdd(struct Buddy *buddy, uint64_t base, uint64_t end);
 
 // A block of 2^order pages at a multiple of its size, from above 4 GiB first, or only below it with BUDDY_LOW; zeroed
 // with BUDDY_ZERO or zeroEverything: 0 and its physical address; -EINVAL for an order past 10 or an unknown flag;
-// -ENOMEM when no block is free.
+// -ENOMEM when no block is free, the caches drained.
 int buddyAllocate(struct Buddy *buddy, unsigned order, unsigned flags, uint64_t *physical);
 
 // Gives back a block buddyAllocate handed out, with the same order. Anything else (a double free, a page inside a
@@ -80,7 +109,13 @@ const char *buddyBadFreeName(enum BuddyBadFree why);
 // Linux's init_on_alloc=, a boolean, on by default: whether the kernel's buddy sets zeroEverything. Linux measured
 // "<1%, some synthetic up to 7%" (docs/research/MEMORY.md).
 bool buddyInitOnAlloc(void);
+// pcp_batch= and pcp_high= (Linux's names inside, not its command line): the kernel's cacheBatch and cacheHigh.
+unsigned buddyCacheBatch(void);
+unsigned buddyCacheHigh(void);
 extern const struct SettingsTable buddySettings;
 
+// Free pages, the caches' included: for statistics, as it reads every core's cache.
 uint64_t buddyFreePages(const struct Buddy *buddy);
 uint64_t buddyFreeLowPages(const struct Buddy *buddy);
+// The pages held in every core's caches.
+uint64_t buddyCachedPages(const struct Buddy *buddy);

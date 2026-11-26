@@ -104,3 +104,11 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 - Loader-reclaimable memory joins the buddy after the switch: 46900 KiB in QEMU, 197 to 243 MiB free. If phase 3 finds Limine left something it needs there (it should not: the RSDP is firmware's), it must be copied first.
 - `boot-double-free-test`: the real kernel frees a page twice and panics, `already free`.
 - Seen to fail: the merged half not marked, an added block's inside not marked, no bound, one page zeroed of a bigger block, the zero flag ignored, `init_on_alloc` off by default, shared tables not reused (out of tables), writable repeats accepted, the gaps unmapped, the record count one block short, a silent bad-free handler (the boot test failed).
+
+### `buddy-cache` (Nov 26, 2026)
+
+- Buddy stage 4: per-core caches for orders 0-3, as Linux's `per_cpu_pages`, with its numbers (batch 63, high 252) as `pcp_batch=` and `pcp_high=`; refill and give-back as `rmqueue_bulk` and `free_pcppages_bulk`.
+- A cache per pool, not one a core with `BUDDY_LOW` going around it as planned: QEMU's memory is all below 4 GiB, so the caches would never have run there; Linux keeps one per zone too.
+- `PAGE_CACHED` keeps double frees caught; a cached block never merges. No idle timer: running out drains every cache and retries once.
+- The kernel has one cache until phase 3; the setup's `core` callback says which runs. Boot logs 63 cached pages after the read-back check.
+- Seen to fail: frees skipping the cache, no two-block minimum, the newest given back, one cache for both cores, no drain on running out, a cached block's second free not caught, order 3 not cached, low pages into the high cache, cached blocks not zeroed, the batch's default 64. Caching order 4 wrote past the lists and hung the drain: caught, as a hang.
