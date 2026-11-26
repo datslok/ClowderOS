@@ -12,10 +12,12 @@
 
 #include <stdint.h>
 
-// What a range handed out holds, set by its owner: a vfree of anything but vmalloc's pages is refused.
+// What a range handed out holds, set by its owner: a vfree of anything but vmalloc's pages is refused, and an ioUnmap
+// of anything but a device's memory (mm/io_map.h).
 enum VmallocUse : uint8_t {
     VMALLOC_USE_NONE,
     VMALLOC_USE_PAGES,
+    VMALLOC_USE_IO,
 };
 
 // A range of the area, free or handed out, its guard page included: [start, end).

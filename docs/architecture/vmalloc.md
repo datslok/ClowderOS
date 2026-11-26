@@ -19,10 +19,12 @@ The vmalloc area is 32 TiB of kernel addresses at `ffffc00000000000` (`memory.md
 
 ## Before the slab
 
-The boot maps the screen before `kmalloc` exists, so `io_map.c` places its first mappings with a cursor that only moves up, recording each (at most `IO_MAP_EARLY_MOST`, 8). `ioMapUseArea` hands them to the area with `vmallocAreaTake`, Linux's `vm_area_register_early`; from then on every device mapping comes from the area.
+The boot maps the screen before `kmalloc` exists, so `io_map.c` (`mm/io_map.h`) places its first mappings with a cursor that only moves up, recording each (at most `IO_MAP_EARLY_MOST`, 8). `ioMapUseArea` hands them to the area with `vmallocAreaTake`, Linux's `vm_area_register_early`, and the buddy's table pages with them; from then on every device mapping comes from the area.
 
 - **At boot** (`init/memory.c`), right after the slab: `boot: vmalloc area: 32 TiB, 1 mapping of the boot's taken over, 4004 KiB in use` in QEMU (the screen's 4000 KiB and its guard), checked first with a 2 MiB range, aligned, reserved and released.
-- **A mapping that fails part way** keeps its range: the pages mapped before the error stay mapped until unmapping exists (`ROADMAP.md`, stage 8).
+- **A mapping that fails part way** is unmapped and flushed, then its range given back; on the cursor, its record dropped and the cursor back past the mapping before.
+- **`ioUnmap`**, Linux's `iounmap`: the mapping at an address in its first page unmapped, flushed, and only then its range given back, as `vfree`; no page goes to the buddy, as device memory was never its. Ranges from `ioMap` and those taken over carry `use` `VMALLOC_USE_IO`, so `ioUnmap` and `vfree` each refuse the other's. Anything else goes to `badUnmap`: `bad ioUnmap of <address>: not a mapping ioMap handed out`; `nullptr` is ignored, as Linux's. On the cursor, the record is dropped (the area never takes it), the last one moving the cursor back.
+- **At boot,** checked after vmalloc: the screen's first page mapped a second time, write-combining as the first, then taken back, unmapped and its range free. Logs `boot: ioUnmap: a second mapping of the screen's page taken back, checked`.
 
 ## The TLB flush
 

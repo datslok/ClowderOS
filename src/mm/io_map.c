@@ -3,18 +3,20 @@
 #include "arch/paging.h"
 #include "lib/errno.h"
 
-void ioMapInit(struct IoMap *map, uint64_t start, uint64_t size) {
-    *map = (struct IoMap){.next = start, .end = start + size};
+void ioMapInit(struct IoMap *map, const struct IoMapSetup *setup) {
+    *map = (struct IoMap){.setup = *setup, .next = setup->start};
 }
 
-int ioMapUseArea(struct IoMap *map, struct VmallocArea *area) {
+int ioMapUseArea(struct IoMap *map, struct VmallocArea *area, const struct PageTableMemory *tables) {
     for (unsigned index = 0; index < map->earlyCount; index++) {
         int error = vmallocAreaTake(area, map->early[index].start, map->early[index].size);
         if (error != 0) {
             return error;
         }
+        vmallocAreaFind(area, map->early[index].start)->use = VMALLOC_USE_IO;
     }
     map->area = area;
+    map->setup.tables = tables;
     return 0;
 }
 
@@ -25,9 +27,10 @@ static bool typeIsKnown(uint64_t type) {
 
 // The cursor's next address at phase modulo align with room for length and a guard page, recorded.
 static int cursorReserve(struct IoMap *map, uint64_t length, uint64_t align, uint64_t phase, uint64_t *virtual) {
+    uint64_t end = map->setup.start + map->setup.size;
     uint64_t start = map->next + ((phase - map->next) & (align - 1));
-    if (map->earlyCount == IO_MAP_EARLY_MOST || start < map->next || start > map->end || length > map->end - start ||
-        map->end - start - length < PAGE_SIZE) {
+    if (map->earlyCount == IO_MAP_EARLY_MOST || start < map->next || start > end || length > end - start ||
+        end - start - length < PAGE_SIZE) {
         return -ENOMEM;
     }
     map->early[map->earlyCount++] = (struct IoMapRange){.start = start, .size = length};
@@ -36,8 +39,44 @@ static int cursorReserve(struct IoMap *map, uint64_t length, uint64_t align, uin
     return 0;
 }
 
-int ioMap(struct IoMap *map, const struct PageTableMemory *memory, uint64_t root, uint64_t physical, uint64_t size,
-          uint64_t type, void **address) {
+// The cursor's record of the mapping at start, or -1.
+static int cursorFind(const struct IoMap *map, uint64_t start) {
+    for (unsigned index = 0; index < map->earlyCount; index++) {
+        if (map->early[index].start == start) {
+            return (int)index;
+        }
+    }
+    return -1;
+}
+
+// The record dropped, so the area never takes it; for the last one the cursor goes back past the one before it.
+static void cursorDrop(struct IoMap *map, unsigned index) {
+    if (index == map->earlyCount - 1) {
+        const struct IoMapRange *before = index > 0 ? &map->early[index - 1] : nullptr;
+        map->next = before != nullptr ? before->start + before->size + PAGE_SIZE : map->setup.start;
+    }
+    for (unsigned at = index + 1; at < map->earlyCount; at++) {
+        map->early[at - 1] = map->early[at];
+    }
+    map->earlyCount--;
+}
+
+// Can fail only for a range cutting a huge page or reaching a shared table: never one ioMap made in the vmalloc area.
+static void unmapAndFlush(const struct IoMap *map, uint64_t start, uint64_t length) {
+    pageTableUnmap(map->setup.tables, map->setup.root, start, length);
+    tlbFlushKernelRange(map->setup.tlb, start, length);
+}
+
+// The range at start, a mapping's own, given back after its flush.
+static void releaseRange(struct IoMap *map, uint64_t start) {
+    if (map->area != nullptr) {
+        vmallocAreaRelease(map->area, start);
+    } else {
+        cursorDrop(map, (unsigned)cursorFind(map, start));
+    }
+}
+
+int ioMap(struct IoMap *map, uint64_t physical, uint64_t size, uint64_t type, void **address) {
     if (size == 0 || physical + size < physical || !typeIsKnown(type)) {
         return -EINVAL;
     }
@@ -54,13 +93,40 @@ int ioMap(struct IoMap *map, const struct PageTableMemory *memory, uint64_t root
     if (error != 0) {
         return error;
     }
-    // On an error the range stays used: until the vmalloc area can unmap (the roadmap's next stage), the pages mapped
-    // before it stay mapped.
-    error = pageTableMap(memory, root, virtual, first, length, PAGE_WRITE | PAGE_GLOBAL | PAGE_NO_EXECUTE | type,
-                         PAGE_SIZE_2M);
+    error = pageTableMap(map->setup.tables, map->setup.root, virtual, first, length,
+                         PAGE_WRITE | PAGE_GLOBAL | PAGE_NO_EXECUTE | type, PAGE_SIZE_2M);
     if (error != 0) {
+        unmapAndFlush(map, virtual, length);
+        releaseRange(map, virtual);
         return error;
+    }
+    if (map->area != nullptr) {
+        vmallocAreaFind(map->area, virtual)->use = VMALLOC_USE_IO;
     }
     *address = (void *)(uintptr_t)(virtual + (physical - first));
     return 0;
+}
+
+// The length of the mapping ioMap made at start, or 0 for none.
+static uint64_t mappingLength(const struct IoMap *map, uint64_t start) {
+    if (map->area != nullptr) {
+        const struct VmallocRange *range = vmallocAreaFind(map->area, start);
+        return range != nullptr && range->use == VMALLOC_USE_IO ? range->end - range->start - PAGE_SIZE : 0;
+    }
+    int index = cursorFind(map, start);
+    return index >= 0 ? map->early[index].size : 0;
+}
+
+void ioUnmap(struct IoMap *map, const void *address) {
+    if (address == nullptr) {
+        return;
+    }
+    uint64_t start = (uint64_t)(uintptr_t)address & ~(PAGE_SIZE - 1);
+    uint64_t length = mappingLength(map, start);
+    if (length == 0) {
+        map->setup.badUnmap(map->setup.context, address);
+        return;
+    }
+    unmapAndFlush(map, start, length);
+    releaseRange(map, start);
 }

@@ -22,14 +22,15 @@
 // (arch/qemu.h); only then, as on a real PC the port may be another device's. test-panic panics on purpose;
 // test-panic-in-panic adds a console that panics while the panic prints on it; test-double-free frees a page from the
 // buddy twice, which must panic, and test-double-kfree a block from kmalloc; test-corrupt-link writes from a kmalloc
-// block over its slab's page, which the slab must catch. test-screen logs a line at three
-// levels and waits, not exiting, so the runner can take the screen's picture.
+// block over its slab's page, which the slab must catch; test-bad-vfree frees a vmalloc buffer twice. test-screen logs
+// a line at three levels and waits, not exiting, so the runner can take the screen's picture.
 static bool testExit;
 static bool testPanic;
 static bool testPanicInPanic;
 static bool testDoubleFree;
 static bool testDoubleKfree;
 static bool testCorruptLink;
+static bool testBadVfree;
 static bool testScreen;
 static const struct Setting TEST_SETTINGS[] = {
     {.name = "test-exit", .type = SETTING_BOOL, .variable = &testExit},
@@ -38,6 +39,7 @@ static const struct Setting TEST_SETTINGS[] = {
     {.name = "test-double-free", .type = SETTING_BOOL, .variable = &testDoubleFree},
     {.name = "test-double-kfree", .type = SETTING_BOOL, .variable = &testDoubleKfree},
     {.name = "test-corrupt-link", .type = SETTING_BOOL, .variable = &testCorruptLink},
+    {.name = "test-bad-vfree", .type = SETTING_BOOL, .variable = &testBadVfree},
     {.name = "test-screen", .type = SETTING_BOOL, .variable = &testScreen},
 };
 
@@ -236,6 +238,11 @@ static void runCorruptLinkTest(void) {
         kfree(block);
     }
     runCorruptLinkTest();
+    void *buffer = testBadVfree ? vmalloc(PAGE_SIZE) : nullptr;
+    if (buffer != nullptr) {
+        vfree(buffer);
+        vfree(buffer);
+    }
 }
 
 // The panic's settings, kept for the second half of the boot; and whether each console started.
