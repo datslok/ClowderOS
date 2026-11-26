@@ -2,7 +2,7 @@
 
 Covers: `src/lib/memory.c`, `src/lib/memory.h`, `src/mm/`, `src/arch/paging.h`, `src/arch/sections.h`, `src/init/memory.c`, `src/init/memory.h`
 
-How the kernel handles memory. So far: the four functions every C compiler expects, the early allocator, and the kernel's own page tables (the direct map, the kernel's image, the screen), which it runs on. Why each choice: `docs/research/MEMORY.md`.
+How the kernel handles memory. So far: the four functions every C compiler expects, the early allocator, the kernel's own page tables (the direct map, the kernel's image, the screen), which it runs on, and the per-page array. Why each choice: `docs/research/MEMORY.md`.
 
 ## memset, memcpy, memmove, memcmp
 
@@ -37,7 +37,7 @@ Clang and GCC call these on their own, even with `-ffreestanding -fno-builtin`: 
 |---|---|---|
 | The direct map: physical `p` at `DIRECT_MAP_START + p` | `ffff800000000000` | 64 TiB |
 | vmalloc: device memory now (the screen); scattered pages made contiguous later | `ffffc00000000000` | 32 TiB |
-| The per-page array (later) | `ffffe00000000000` | 1 TiB |
+| The per-page array | `ffffe00000000000` | 1 TiB |
 | The kernel (`KERNEL_VIRTUAL_BASE`, the Makefile) | `ffffffff80000000` | 2 GiB |
 
 ## Page tables
@@ -57,6 +57,15 @@ Clang and GCC call these on their own, even with `-ffreestanding -fno-builtin`: 
 - **Bits:** writable, global, never executable.
 - **Pages:** up to 1 GiB when the CPU has them (`cpuHas(CPU_1G_PAGES)`, CPUID 0x80000001 EDX bit 26, in `arch/cpu.h`), else 2 MiB. QEMU's default CPU has no 1 GiB pages, so `boot-test` runs the 2 MiB path and `boot-cpu-max-test` the 1 GiB one; Zen 4 has them.
 - **Limit:** RAM past 64 TiB is refused (`-ERANGE`).
+
+## The per-page array
+
+`mm/page_array.c` keeps one record (`struct Page`) for each 4 KiB page of RAM, page number `n` at `PAGE_ARRAY_START + n * sizeof(struct Page)`, as Linux's vmemmap and Asterinas: a lookup is a multiply and an add. The record is 64 bytes at most (a `static_assert`); for now it holds the page's state only, and the buddy and the slab add their fields. Tests: `tests/page_array_test.c`.
+
+- **Only RAM's records mapped:** the RAM kinds are the direct map's (`directMapHolds`); touching regions are one run (`directMapNextRun`, shared with the direct map). Array pages holding no RAM record stay unmapped, so the memory map's holes cost nothing and the array's cost grows with RAM alone.
+- **2 MiB pages** where a run's records fill an aligned 2 MiB piece (128 MiB of RAM at 64 bytes a record), as Linux's huge vmemmap, for fewer TLB misses; else 4 KiB pages, and 4 KiB ones when memory cannot give a 2 MiB piece. Writable, global, never executable; RAM past the direct map's 64 TiB is refused (`-ERANGE`).
+- **States:** `PAGE_RESERVED` for each whole page of RAM until the buddy takes over; `PAGE_ABSENT` (zero) for the holes' records on the same array pages. Runs sharing an array page map and clear it once, so a later run keeps the records before it.
+- **At boot:** `memoryStartPages`, right after the switch, on the kernel's own tables: the array's pages come from the early allocator, aligned to their size; the record of the kernel's first page is read back. It logs `boot: page array: 64 KiB for 249 MiB of RAM, 1 B a page` in QEMU.
 
 ## The kernel's image
 

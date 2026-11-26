@@ -1,0 +1,47 @@
+// The per-page array: one record for each 4 KiB page of RAM, at PAGE_ARRAY_START plus the page's number times the
+// record's size, as Linux's vmemmap and Asterinas (docs/research/MEMORY.md). Only the parts holding RAM's records are
+// mapped, so holes in the memory map cost nothing; a lookup is one multiply and add.
+#pragma once
+
+#include "arch/page.h"
+#include "boot/boot.h"
+#include "mm/layout.h"
+#include "mm/page_table.h"
+
+#include <stddef.h>
+#include <stdint.h>
+
+enum PageState : uint8_t {
+    // Not RAM: a hole sharing an array page with RAM's records.
+    PAGE_ABSENT = 0,
+    // RAM not handed to the buddy allocator (yet): every RAM page until it takes over.
+    PAGE_RESERVED,
+};
+
+// What the kernel knows of one page; the buddy and the slab add their fields. 64 bytes at most (the user's choice,
+// Nov 26, 2026): 1.6% of RAM, as Linux and Asterinas.
+struct Page {
+    enum PageState state;
+};
+
+static_assert(sizeof(struct Page) <= 64);
+// Every page of the direct map has room for its record.
+static_assert(DIRECT_MAP_SIZE / PAGE_SIZE * sizeof(struct Page) <= PAGE_ARRAY_SIZE);
+
+// Physical memory for the array's own pages, not zeroed: pageArrayInit clears what holds records.
+struct PageArrayMemory {
+    // size bytes (PAGE_SIZE or PAGE_SIZE_2M) at a multiple of size: 0 and the physical address, or -ENOMEM.
+    int (*allocate)(void *context, uint64_t size, uint64_t *physical);
+    void *context;
+};
+
+// Maps the array's pages holding the records of a checked memory map's RAM (mm/direct_map.h's kinds) at start in the
+// tables at root: writable, global, never executable. A 2 MiB page where the records fill one, as Linux's huge vmemmap,
+// else 4 KiB pages; a 2 MiB page memory cannot give falls back to 4 KiB ones. 0 and the bytes mapped; -ERANGE for RAM
+// past the direct map's 64 TiB; -ENOMEM; pageTableMap's errors. On an error the pages mapped before it stay mapped.
+int pageArrayMap(const struct PageTableMemory *tables, uint64_t root, const struct PageArrayMemory *memory,
+                 uint64_t start, const struct BootMemoryRegion *regions, size_t regionCount, uint64_t *mappedBytes);
+
+// Fills the array at pages, mapped by pageArrayMap for the same map: each of RAM's whole pages reserved, the other
+// records on the same array pages absent; array pages holding no RAM record are never touched. Returns RAM's pages.
+uint64_t pageArrayInit(struct Page *pages, const struct BootMemoryRegion *regions, size_t regionCount);

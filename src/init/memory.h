@@ -32,3 +32,7 @@ void memorySwitch(struct BootInfo *info, struct KernelMemory *memory);
 
 // Logs what the switch turned on, once the console draws at the screen's new address.
 void memoryLogSwitch(const struct KernelMemory *memory);
+
+// On the kernel's tables: maps the per-page array (mm/page_array.h) from the early allocator and fills it, every RAM
+// page reserved until the buddy allocator takes over; reads one record back and logs the array's size.
+void memoryStartPages(const struct BootInfo *info, const struct KernelMemory *memory);

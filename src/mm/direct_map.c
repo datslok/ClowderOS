@@ -29,21 +29,30 @@ static int mapRam(const struct PageTableMemory *memory, uint64_t root, uint64_t 
     return error;
 }
 
+bool directMapNextRun(const struct BootMemoryRegion *regions, size_t regionCount, size_t *index, uint64_t *base,
+                      uint64_t *end) {
+    while (*index < regionCount && !directMapHolds(regions[*index].type)) {
+        (*index)++;
+    }
+    if (*index == regionCount) {
+        return false;
+    }
+    *base = regions[*index].base;
+    *end = *base + regions[*index].length;
+    for ((*index)++; *index < regionCount && directMapHolds(regions[*index].type) && regions[*index].base == *end;
+         (*index)++) {
+        *end += regions[*index].length;
+    }
+    return true;
+}
+
 int directMapBuild(const struct PageTableMemory *memory, uint64_t root, const struct BootMemoryRegion *regions,
                    size_t regionCount, uint64_t largestPage, uint64_t *mappedBytes) {
     *mappedBytes = 0;
     size_t index = 0;
-    while (index < regionCount) {
-        if (!directMapHolds(regions[index].type)) {
-            index++;
-            continue;
-        }
-        uint64_t base = regions[index].base;
-        uint64_t end = base + regions[index].length;
-        for (index++; index < regionCount && directMapHolds(regions[index].type) && regions[index].base == end;
-             index++) {
-            end += regions[index].length;
-        }
+    uint64_t base = 0;
+    uint64_t end = 0;
+    while (directMapNextRun(regions, regionCount, &index, &base, &end)) {
         int error = mapRam(memory, root, base, end, largestPage, mappedBytes);
         if (error != 0) {
             return error;
