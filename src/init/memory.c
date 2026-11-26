@@ -245,6 +245,62 @@ static void checkBuddy(struct Buddy *buddy) {
     }
 }
 
+// An address in the direct map, back to its physical address; anything else was never kmalloc's.
+static bool directMapPhysical(void *context, const void *address, uint64_t *physical) {
+    (void)context;
+    uintptr_t virtual = (uintptr_t)address;
+    if (virtual < DIRECT_MAP_START || virtual - DIRECT_MAP_START >= DIRECT_MAP_SIZE) {
+        return false;
+    }
+    *physical = virtual - DIRECT_MAP_START;
+    return true;
+}
+
+static void panicOnBadKfree(void *context, const void *address, enum SlabBadFree why) {
+    (void)context;
+    panic("bad kfree of %p: %s", address, slabBadFreeName(why));
+}
+
+// The sizes the boot's check asks kmalloc for: every class's largest, and one past the largest class.
+static constexpr size_t SLAB_CHECK_SIZES[] = {8, 16, 32, 64, 96, 128, 192, 256, 512, 1024, 2048, 4096, 8192, 3 * 8192};
+
+// Read back: a block of every class and a big one holds what is written to it; freed, every slab goes back.
+static void checkKmalloc(struct Slab *slab) {
+    for (size_t index = 0; index < sizeof(SLAB_CHECK_SIZES) / sizeof(SLAB_CHECK_SIZES[0]); index++) {
+        size_t size = SLAB_CHECK_SIZES[index];
+        volatile unsigned char *bytes = kmalloc(size, GFP_KERNEL);
+        if (bytes == nullptr) {
+            panic("kmalloc of %zu bytes failed", size);
+        }
+        bytes[0] = (unsigned char)index;
+        bytes[size - 1] = (unsigned char)~index;
+        if (bytes[0] != (unsigned char)index || bytes[size - 1] != (unsigned char)~index) {
+            panic("kmalloc's %zu bytes at %p do not hold what was written", size, (void *)bytes);
+        }
+        kfree((void *)bytes);
+    }
+    if (slabPages(slab) != 0) {
+        panic("the slab kept %llu pages after every block came back", (unsigned long long)slabPages(slab));
+    }
+}
+
+// kmalloc on the buddy, sized for one core until phase 3 counts them.
+static void startKmalloc(struct KernelMemory *memory) {
+    const struct SlabSetup setup = {
+        .buddy = &memory->buddy,
+        .reach = reachPhysical,
+        .physicalOf = directMapPhysical,
+        .badFree = panicOnBadKfree,
+        .zeroEverything = buddyInitOnAlloc(),
+        .cores = 1,
+    };
+    slabInit(&memory->slab, &setup);
+    kmallocUse(&memory->slab);
+    checkKmalloc(&memory->slab);
+    logInfo("slab: %u classes, %zu B to %zu B, slabs of up to %u pages; kmalloc checked", SLAB_CLASSES,
+            (size_t)memory->slab.caches[0].size, SLAB_LARGEST_CLASS, 1u << SLAB_MAX_ORDER);
+}
+
 void memoryStartPages(const struct BootInfo *info, struct KernelMemory *memory) {
     struct PageTableMemory tables = earlyPageTableMemory(&earlyTables);
     const struct PageArrayMemory arrayMemory = {.allocate = allocateArrayPage, .context = &earlyMemory};
@@ -270,6 +326,7 @@ void memoryStartPages(const struct BootInfo *info, struct KernelMemory *memory) 
             (unsigned long long)(buddyFreePages(&memory->buddy) * PAGE_SIZE / BYTES_PER_MIB),
             (unsigned long long)(buddyFreeLowPages(&memory->buddy) * PAGE_SIZE / BYTES_PER_MIB),
             (unsigned long long)buddyCachedPages(&memory->buddy));
+    startKmalloc(memory);
 }
 
 void memoryLogSwitch(const struct KernelMemory *memory) {

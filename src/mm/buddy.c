@@ -300,6 +300,11 @@ void buddyFree(struct Buddy *buddy, uint64_t physical, unsigned order) {
     }
 }
 
+struct Page *buddyPage(const struct Buddy *buddy, uint64_t physical) {
+    uint64_t page = physical / PAGE_SIZE;
+    return page < buddy->setup.records ? &buddy->setup.pages[page] : nullptr;
+}
+
 const char *buddyBadFreeName(enum BuddyBadFree why) {
     switch (why) {
     case BUDDY_BAD_ORDER:

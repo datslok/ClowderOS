@@ -30,15 +30,35 @@ enum PageState : uint8_t {
     PAGE_CACHED,
 };
 
-// What the kernel knows of one page; the slab adds its fields. 64 bytes at most (the user's choice, Nov 26, 2026):
-// 1.6% of RAM, as Linux and Asterinas.
+// Who a handed-out block's first page says owns it, for kfree to check; nobody's once the buddy hands it out.
+enum PageOwner : uint8_t {
+    PAGE_OWNER_NONE = 0,
+    // A slab of a kmalloc class's (mm/slab.h).
+    PAGE_OWNER_SLAB,
+    // A kmalloc too big for a class, straight from the buddy.
+    PAGE_OWNER_KMALLOC,
+};
+
+struct SlabCache;
+
+// What the kernel knows of one page. 64 bytes at most (the user's choice, Nov 26, 2026): 1.6% of RAM, as Linux and
+// Asterinas.
 struct Page {
-    // A free block's neighbours on its order's list (the user's choice of full pointers, Nov 26, 2026).
+    // A free block's neighbours on its order's list (the user's choice of full pointers, Nov 26, 2026); a slab's on
+    // its cache's list of slabs with free slots.
     struct Page *next;
     struct Page *previous;
     enum PageState state;
     // A free or handed-out block's order.
     uint8_t order;
+    enum PageOwner owner;
+    // The rest is a slab's, on its first page: its slots handed out, its cache, where its bytes are, its first free
+    // slot, and which slots are handed out when there are at most 64 (else at the slab's end).
+    uint16_t slotsUsed;
+    struct SlabCache *cache;
+    unsigned char *start;
+    void *freeSlot;
+    uint64_t usedSlots;
 };
 
 static_assert(sizeof(struct Page) <= 64);

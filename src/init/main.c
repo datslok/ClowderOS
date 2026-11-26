@@ -19,18 +19,20 @@
 // The boot tests' switches (the Makefile's BOOT_TESTS), as settings. test-exit ends QEMU with a code the runner reads
 // (arch/qemu.h); only then, as on a real PC the port may be another device's. test-panic panics on purpose;
 // test-panic-in-panic adds a console that panics while the panic prints on it; test-double-free frees a page from the
-// buddy twice, which must panic. test-screen logs a line at three
+// buddy twice, which must panic, and test-double-kfree a block from kmalloc. test-screen logs a line at three
 // levels and waits, not exiting, so the runner can take the screen's picture.
 static bool testExit;
 static bool testPanic;
 static bool testPanicInPanic;
 static bool testDoubleFree;
+static bool testDoubleKfree;
 static bool testScreen;
 static const struct Setting TEST_SETTINGS[] = {
     {.name = "test-exit", .type = SETTING_BOOL, .variable = &testExit},
     {.name = "test-panic", .type = SETTING_BOOL, .variable = &testPanic},
     {.name = "test-panic-in-panic", .type = SETTING_BOOL, .variable = &testPanicInPanic},
     {.name = "test-double-free", .type = SETTING_BOOL, .variable = &testDoubleFree},
+    {.name = "test-double-kfree", .type = SETTING_BOOL, .variable = &testDoubleKfree},
     {.name = "test-screen", .type = SETTING_BOOL, .variable = &testScreen},
 };
 
@@ -206,6 +208,12 @@ static struct LogConsole panickingConsole = {.write = panickingConsoleWrite};
     if (testDoubleFree && buddyAllocate(&kernelMemory.buddy, 0, 0, &physical) == 0) {
         buddyFree(&kernelMemory.buddy, physical, 0);
         buddyFree(&kernelMemory.buddy, physical, 0);
+    }
+    // A second block keeps the slab, so the second free finds its slot free rather than the slab gone.
+    void *block = testDoubleKfree ? kmalloc(8, GFP_KERNEL) : nullptr;
+    if (block != nullptr && kmalloc(8, GFP_KERNEL) != nullptr) {
+        kfree(block);
+        kfree(block);
     }
 }
 

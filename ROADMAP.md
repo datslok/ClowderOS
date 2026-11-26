@@ -92,7 +92,7 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
   - [x] 3. Double and bad frees panic, the array's gaps one zero page; zeroed by `init_on_alloc`, on by default; loader memory reclaimed (`buddy-checks`)
   - [x] 4. Per-core caches for orders 0-3, as Linux's, an array per core from the start (`buddy-cache`)
 - [ ] The slab and the kernel heap ([plan](docs/research/MEMORY.md))
-  - [ ] 1. Linux's classes (8 B-8 KiB, 96, 192), bigger to the buddy; `kmalloc`, `kfree`
+  - [x] 1. Linux's classes (8 B-8 KiB, 96, 192), bigger to the buddy; `kmalloc`, `kfree`; every double free caught (`slab-classes`)
   - [ ] 2. Per-core magazines; free pointers XORed, slabs shuffled; empty slabs back past 5 a cache
   - [ ] 3. The vmalloc area: allocating and freeing its addresses, in place of the boot's bump cursor
 - [ ] Stress tests on Windows (allocator logic) and in QEMU (real pages); memory stats on screen
@@ -107,7 +107,7 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
 - [ ] Boot tests faulting on purpose: writing code or read-only data, the stack's guard page; each a page-fault panic
 - [ ] ACPI tables by our own code; uACPI boxed in `src/acpi/`, pinned in `external/`
 - [ ] x2APIC, IOAPIC; the invariant TSC as the clock, the deadline timer or the APIC timer
-- [ ] All cores started, per-core data, locks; no timer ticks on idle cores
+- [ ] All cores started, per-core data, locks; no timer ticks on idle cores; the slab's sizes from the core count
 - [ ] TLB shootdowns across cores, AMD's `invlpgb` when present; freed pages reused only after every flush
 - [ ] KASLR from RDSEED: the kernel and the direct map, vmalloc and page array at random places
 - [ ] The clock interface (real and fake); a command channel over serial

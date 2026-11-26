@@ -103,6 +103,9 @@ int buddyAllocate(struct Buddy *buddy, unsigned order, unsigned flags, uint64_t 
 // refuse it: a few compares, always on.
 void buddyFree(struct Buddy *buddy, uint64_t physical, unsigned order);
 
+// The record of the page holding physical; nullptr past setup's records, where nothing may be read.
+struct Page *buddyPage(const struct Buddy *buddy, uint64_t physical);
+
 // What a bad free was, for a panic's message.
 const char *buddyBadFreeName(enum BuddyBadFree why);
 
