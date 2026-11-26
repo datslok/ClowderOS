@@ -21,8 +21,8 @@
 // The boot tests' switches (the Makefile's BOOT_TESTS), as settings. test-exit ends QEMU with a code the runner reads
 // (arch/qemu.h); only then, as on a real PC the port may be another device's. test-panic panics on purpose;
 // test-panic-in-panic adds a console that panics while the panic prints on it; test-double-free frees a page from the
-// buddy twice, which must panic, and test-double-kfree a block from kmalloc; test-corrupt-link overflows a kmalloc
-// block over the next free slot, which the slab must catch. test-screen logs a line at three
+// buddy twice, which must panic, and test-double-kfree a block from kmalloc; test-corrupt-link writes from a kmalloc
+// block over its slab's page, which the slab must catch. test-screen logs a line at three
 // levels and waits, not exiting, so the runner can take the screen's picture.
 static bool testExit;
 static bool testPanic;
@@ -200,8 +200,8 @@ static void panickingConsoleWrite(void *context, const char *text, size_t length
 
 static struct LogConsole panickingConsole = {.write = panickingConsoleWrite};
 
-// A 64 B block written 128 bytes long: the slot after it, the last on its slab's free list, has its link overwritten,
-// read when the magazine runs dry and refills from the slab.
+// A wild write from a 64 B block over its whole page, the slab's: the one slot left on its free list, wherever the
+// shuffle put it, has its link overwritten, read when the magazine runs dry and refills from the slab.
 static void runCorruptLinkTest(void) {
     if (!testCorruptLink) {
         return;
@@ -210,7 +210,7 @@ static void runCorruptLinkTest(void) {
     if (block == nullptr) {
         return;
     }
-    memset(block, 0x41, 2 * 64);
+    memset((void *)((uintptr_t)block & ~(PAGE_SIZE - 1)), 0x41, PAGE_SIZE);
     for (unsigned count = 0; count < 2 * SLAB_LARGEST_CLASS / 64 && kmalloc(64, GFP_KERNEL) != nullptr; count++) {
     }
 }

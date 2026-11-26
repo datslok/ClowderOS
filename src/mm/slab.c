@@ -166,7 +166,38 @@ static void removePartial(struct SlabCache *cache, struct Page *head) {
     }
 }
 
-// A new slab from the buddy, every slot free and linked in address order, on the cache's list.
+// Where a new slab's slot keeps its successor before the links are encoded: Sattolo's algorithm works on them.
+static unsigned char **successorOf(const struct SlabCache *cache, unsigned char *start, uint32_t index) {
+    return (unsigned char **)(start + (uint64_t)index * cache->size + cache->linkOffset);
+}
+
+// A new slab's free list in a random order, each of the slots! orders as likely, and no order shared with another
+// slab (Linux rotates one order a cache, so one slab's order gives away every other's). Sattolo's algorithm makes a
+// uniformly random cycle through the slots, in place in their links; cut at a random place it is a uniformly random
+// order, as each order is one cycle cut at one place. A random number a slot, about 20 cycles each.
+static void linkShuffled(struct Slab *slab, const struct SlabCache *cache, struct Page *head) {
+    struct Random *random = slab->setup.random(slab->setup.context);
+    unsigned char *start = head->start;
+    for (uint32_t index = 0; index < cache->slots; index++) {
+        *successorOf(cache, start, index) = start + (uint64_t)index * cache->size;
+    }
+    for (uint32_t index = cache->slots - 1; index > 0; index--) {
+        unsigned char **here = successorOf(cache, start, index);
+        unsigned char **there = successorOf(cache, start, randomBelow(random, index));
+        unsigned char *kept = *here;
+        *here = *there;
+        *there = kept;
+    }
+    unsigned char **cut = successorOf(cache, start, randomBelow(random, cache->slots));
+    head->freeSlot = *cut;
+    *cut = nullptr;
+    for (uint32_t index = 0; index < cache->slots; index++) {
+        unsigned char *slot = start + (uint64_t)index * cache->size;
+        setLink(cache, slot, *successorOf(cache, start, index));
+    }
+}
+
+// A new slab from the buddy, every slot free and linked in a random order, on the cache's list.
 static bool grow(struct Slab *slab, struct SlabCache *cache) {
     uint64_t physical = 0;
     if (buddyAllocate(slab->setup.buddy, cache->order, 0, &physical) != 0) {
@@ -185,11 +216,7 @@ static bool grow(struct Slab *slab, struct SlabCache *cache) {
         memset(bitsOf(cache, head, BITS_USED), 0, bytes);
         memset(bitsOf(cache, head, BITS_LISTED), 0xff, bytes);
     }
-    for (uint32_t index = 0; index < cache->slots; index++) {
-        unsigned char *slot = start + (uint64_t)index * cache->size;
-        setLink(cache, slot, index + 1 < cache->slots ? slot + cache->size : nullptr);
-    }
-    head->freeSlot = start;
+    linkShuffled(slab, cache, head);
     addPartial(cache, head);
     cache->slabs++;
     return true;

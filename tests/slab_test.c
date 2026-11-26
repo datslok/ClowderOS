@@ -119,6 +119,31 @@ static struct SlabCache *cacheOf(uint32_t size) {
     return nullptr;
 }
 
+// A free slot's link as stored: Linux's freelist_ptr_encode, the next slot's address XORed with the cache's secret and
+// the link's own address, byte-swapped.
+static uint64_t encoded(const struct SlabCache *cache, const unsigned char *slot, const void *next) {
+    uintptr_t link = (uintptr_t)(slot + cache->linkOffset);
+    return (uintptr_t)next ^ cache->secret ^ __builtin_bswap64(link);
+}
+
+static uint64_t *rawLink(const struct SlabCache *cache, unsigned char *slot) {
+    return (uint64_t *)(slot + cache->linkOffset);
+}
+
+// A class's first slab with free slots, and the slot it hands out next: slabs link their slots in a random order.
+static struct Page *slabOf(uint32_t size) {
+    return cacheOf(size)->partial;
+}
+
+static unsigned char *nextFree(uint32_t size) {
+    return slabOf(size)->freeSlot;
+}
+
+// Where a free slot's link leads, decoded with the class's secret.
+static unsigned char *decodedLink(const struct SlabCache *cache, unsigned char *slot) {
+    return (unsigned char *)(*rawLink(cache, slot) ^ (encoded(cache, slot, nullptr)));
+}
+
 // Linux's kmalloc_index and its size_index table for 192 B and below.
 TEST(aSizeGoesToTheSmallestClassHoldingIt) {
     start();
@@ -340,20 +365,21 @@ TEST(freeingInsideASlotIsCaught) {
 // The class-8 slab's last 64 bytes hold its bits: no slot is there.
 TEST(freeingTheBitsAtASlabsEndIsCaught) {
     start();
-    unsigned char *first = allocate(8);
-    checkBadFree(first + 496 * 8, SLAB_NOT_A_SLOT);
-    checkBadFree(first + PAGE_SIZE - 8, SLAB_NOT_A_SLOT);
+    allocate(8);
+    unsigned char *start = slabOf(8)->start;
+    checkBadFree(start + 496 * 8, SLAB_NOT_A_SLOT);
+    checkBadFree(start + PAGE_SIZE - 8, SLAB_NOT_A_SLOT);
 }
 
-// A slot on an 8-page slab's fifth page is found from its first page's record, four pages back.
+// A slot on an 8-page slab's fifth page or past it is found from its first page's record, four pages back or more.
 TEST(aSlotPastASlabsFirstPageIsFreed) {
     start();
-    static unsigned char *slots[17];
-    for (unsigned index = 0; index < COUNT(slots); index++) {
-        slots[index] = allocate(1024);
+    unsigned char *last = nullptr;
+    for (unsigned index = 0; index < 17; index++) {
+        unsigned char *slot = allocate(1024);
+        last = slot > last ? slot : last;
     }
-    unsigned char *last = slots[16];
-    CHECK_EQUAL(last - slots[0], 4 * PAGE_SIZE);
+    REQUIRE(last >= slabOf(1024)->start + 4 * PAGE_SIZE);
     slabFree(&slab, last);
     CHECK_EQUAL(badFrees, 0u);
     CHECK_EQUAL(cacheOf(1024)->slotsUsed, 16u);
@@ -364,11 +390,11 @@ TEST(aSlotPastASlabsFirstPageIsFreed) {
 // The page after an order-0 slab is not the slab's, though the slab's record is the one two pages' alignment finds.
 TEST(freeingAPageBesideASlabIsCaught) {
     start();
-    unsigned char *slot = allocate(8);
+    allocate(8);
     uint64_t physical = 0;
     REQUIRE_EQUAL(buddyAllocate(&buddy, 0, 0, &physical), 0);
     unsigned char *beside = reach(nullptr, physical);
-    REQUIRE_EQUAL(beside, slot + PAGE_SIZE);
+    REQUIRE_EQUAL(beside, slabOf(8)->start + PAGE_SIZE);
     checkBadFree(beside, SLAB_NOT_KMALLOC);
 }
 
@@ -668,17 +694,6 @@ TEST(aSlotFromAMagazineIsZeroed) {
     }
 }
 
-// A free slot's link as stored: Linux's freelist_ptr_encode, the next slot's address XORed with the cache's secret and
-// the link's own address, byte-swapped.
-static uint64_t encoded(const struct SlabCache *cache, const unsigned char *slot, const void *next) {
-    uintptr_t link = (uintptr_t)(slot + cache->linkOffset);
-    return (uintptr_t)next ^ cache->secret ^ __builtin_bswap64(link);
-}
-
-static uint64_t *rawLink(const struct SlabCache *cache, unsigned char *slot) {
-    return (uint64_t *)(slot + cache->linkOffset);
-}
-
 // Each class's secret is the generator's next number, in class order, so no two classes share one.
 TEST(eachClassHasASecretFromTheGenerator) {
     start();
@@ -691,29 +706,30 @@ TEST(eachClassHasASecretFromTheGenerator) {
     CHECK(slab.caches[0].secret != slab.caches[1].secret);
 }
 
+// A freed slot goes first on its slab's list, its link the old first slot, stored encoded. A second slot keeps the
+// slab from going back to the buddy.
 TEST(aFreeSlotsLinkIsStoredEncoded) {
     start();
     unsigned char *first = allocate(64);
-    unsigned char *second = first + 64;
-    CHECK_EQUAL(*rawLink(cacheOf(64), second), encoded(cacheOf(64), second, second + 64));
-    CHECK(*rawLink(cacheOf(64), second) != (uintptr_t)(second + 64));
+    allocate(64);
+    unsigned char *before = nextFree(64);
     slabFree(&slab, first);
-    CHECK_EQUAL(*rawLink(cacheOf(64), first), encoded(cacheOf(64), first, second));
+    CHECK_EQUAL(nextFree(64), first);
+    CHECK_EQUAL(*rawLink(cacheOf(64), first), encoded(cacheOf(64), first, before));
+    CHECK(*rawLink(cacheOf(64), first) != (uintptr_t)before);
 }
 
 // An overflow from a slot writing a plain address over the next free slot's link: it decodes to no slot, so the slab
 // is told, hands out the slot itself and drops the rest of the list; the next request takes a new slab.
 TEST(aLinkOverwrittenByAnOverflowIsCaught) {
     start();
-    unsigned char *first = allocate(64);
-    unsigned char *second = first + 64;
+    allocate(64);
+    unsigned char *second = nextFree(64);
     static unsigned char target[64];
     *rawLink(cacheOf(64), second) = (uintptr_t)target;
     CHECK_EQUAL(allocate(64), second);
     CHECK_EQUAL(corruptLinks, 1u);
-    unsigned char *third = allocate(64);
-    CHECK(third != target);
-    CHECK(third < first || third >= first + PAGE_SIZE);
+    CHECK(allocate(64) != target);
     CHECK_EQUAL(cacheOf(64)->slabs, 2u);
     CHECK_EQUAL(badFrees, 0u);
 }
@@ -729,8 +745,10 @@ TEST(aForgedLinkToNoFreeSlotIsCaught) {
         uint32_t size = sizes[target];
         struct SlabCache *cache = cacheOf(size);
         unsigned char *taken = allocate(size);
-        unsigned char *next = taken + size;
-        const unsigned char *targets[] = {taken, next + 64 + 8, taken + cache->slots * size, outside};
+        unsigned char *next = nextFree(size);
+        unsigned char *start = slabOf(size)->start;
+        unsigned char *listed = decodedLink(cache, next);
+        const unsigned char *targets[] = {taken, listed + 8, start + cache->slots * size, outside};
         *rawLink(cache, next) = encoded(cache, next, targets[target]);
         CHECK_EQUAL(allocate(size), next);
         CHECK_EQUAL(corruptLinks, 1u);
@@ -743,15 +761,102 @@ TEST(aForgedLinkToNoFreeSlotIsCaught) {
 TEST(aForgedLinkToASlotInAMagazineIsCaught) {
     startWithMagazines();
     struct SlabCache *cache = cacheOf(64);
-    // The refill took slots 0 to 62, the request the last of them; slot 63 is the only one left on the list.
-    unsigned char *start = (unsigned char *)allocate(64) - 62 * 64;
-    unsigned char *last = start + 63 * 64;
-    unsigned char *inMagazine = start + 5 * 64;
+    // The refill took 63 of the slab's 64 slots; one is left on its list.
+    allocate(64);
+    unsigned char *last = nextFree(64);
+    unsigned char *inMagazine = magazines[0].main[3]->entries[0].slot;
     *rawLink(cache, last) = encoded(cache, last, inMagazine);
     runningCore = 1;
     allocate(64);
     CHECK_EQUAL(corruptLinks, 1u);
     for (unsigned index = 0; index < 62; index++) {
         CHECK(allocate(64) != inMagazine);
+    }
+}
+
+// A slot's place in its one-page slab, from its address: a full slab is off the list slabOf reads.
+static uint32_t indexOf(uint32_t size, const unsigned char *slot) {
+    return (uint32_t)((uintptr_t)slot % PAGE_SIZE / size);
+}
+
+// Every slot of a new slab once, in no fixed order: all 64 of a 64 B slab, not in address order.
+TEST(aNewSlabHandsOutEverySlotInARandomOrder) {
+    start();
+    unsigned char *slot = allocate(64);
+    unsigned char *slabStart = slabOf(64)->start;
+    bool seen[64] = {};
+    unsigned inPlace = 0;
+    for (unsigned count = 0; count < 64; count++) {
+        if (count > 0) {
+            slot = allocate(64);
+        }
+        REQUIRE(slot >= slabStart && slot < slabStart + PAGE_SIZE);
+        uint32_t index = (uint32_t)((uint64_t)(slot - slabStart) / 64);
+        CHECK(!seen[index]);
+        seen[index] = true;
+        inPlace += index == count;
+    }
+    CHECK_EQUAL(cacheOf(64)->slabs, 1u);
+    CHECK(inPlace < 10);
+}
+
+// Each slab its own order, not one order a class rotated as Linux's: which slot follows which is shared by two
+// rotations of one order nearly always, by two random orders about once in 63 pairs.
+TEST(slabsGetOrdersOfTheirOwn) {
+    start();
+    uint32_t orders[2][64];
+    for (unsigned slabNumber = 0; slabNumber < 2; slabNumber++) {
+        for (unsigned count = 0; count < 64; count++) {
+            orders[slabNumber][count] = indexOf(64, allocate(64));
+        }
+    }
+    CHECK_EQUAL(cacheOf(64)->slabs, 2u);
+    uint32_t follower[64] = {};
+    for (unsigned count = 0; count + 1 < 64; count++) {
+        follower[orders[0][count]] = orders[0][count + 1] + 1;
+    }
+    unsigned shared = 0;
+    for (unsigned count = 0; count + 1 < 64; count++) {
+        shared += follower[orders[1][count]] == orders[1][count + 1] + 1;
+    }
+    CHECK(shared < 6);
+}
+
+// All 24 orders of an 8 KiB slab's 4 slots come up about as often, 2400 fresh slabs: 100 each, within 4 sigma.
+TEST(everyOrderOfASlabsSlotsIsAsLikely) {
+    start();
+    unsigned counts[24] = {};
+    for (unsigned round = 0; round < 2400; round++) {
+        unsigned char *slots[4];
+        unsigned left[4] = {0, 1, 2, 3};
+        unsigned code = 0;
+        unsigned factor = 6;
+        for (unsigned place = 0; place < 4; place++) {
+            slots[place] = allocate(8192);
+        }
+        // The slab's 4 slots: the lowest is its start.
+        unsigned char *base = slots[0];
+        for (unsigned place = 0; place < 4; place++) {
+            base = slots[place] < base ? slots[place] : base;
+        }
+        for (unsigned place = 0; place < 3; place++) {
+            unsigned index = (unsigned)((uint64_t)(slots[place] - base) / 8192);
+            unsigned rank = 0;
+            while (left[rank] != index) {
+                rank++;
+            }
+            code += rank * factor;
+            for (unsigned shift = rank; shift < 3 - place; shift++) {
+                left[shift] = left[shift + 1];
+            }
+            factor /= 3 - place;
+        }
+        counts[code]++;
+        for (unsigned place = 0; place < 4; place++) {
+            slabFree(&slab, slots[place]);
+        }
+    }
+    for (unsigned code = 0; code < 24; code++) {
+        CHECK(counts[code] > 60 && counts[code] < 140);
     }
 }

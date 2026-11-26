@@ -156,3 +156,11 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 - Seen to fail: no XOR, no byte swap, a zero secret, no free-list bit check, no alignment check, the range check off by one, the list not cut (the test program crashed), the bit not cleared as a slot leaves the list or set as it comes back, one bitmap's room at a slab's end.
 - First missed and then fixed: the inside-a-slot target sat in a handed-out slot, which the bit check already refused; one past the slab's end in a 64-slot slab reads past the record, which passed by luck, so that case uses the 8 B class, whose next word is its own bitmap; nothing took back two freed slots, which reads a link to a freed one.
 
+### `slab-shuffle` (Nov 26, 2026)
+
+- Slab stage 4: every new slab hands out its slots in a fresh random order. Linux's is a rotation of one order a cache, so one slab's order gives away every other's.
+- Sattolo's algorithm in place in the slots' links, then a random cut: uniform over every order, no scratch memory (an index array would have cost up to 1 KiB a class). A random number a slot from the core's generator, only as a slab is made.
+- Seven tests read the list's order from the slab's record instead of assuming address order; `boot-corrupt-link-test` now writes over the block's whole page, as the slot left on the list can sit anywhere in it.
+- Seen to fail: Fisher-Yates in place of Sattolo (no single cycle, slots lost), no swaps, a fixed cut, one fixed cycle a cache (Linux's rotation), a biased pick.
+- First missed and then fixed: the test of two slabs compared their first 8 slots, which a rotation also changes; it now counts which slot follows which, nearly all shared by a rotation. Two tests crashed on their own helpers: a freed last slot sends the slab back to the buddy, and a full slab is off the list the helper read.
+
