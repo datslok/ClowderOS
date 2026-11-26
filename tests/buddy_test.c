@@ -554,3 +554,49 @@ TEST(reclaimedPagesInTheCachesMerge) {
     CHECK_EQUAL(reclaimCalls, 1u);
     CHECK_EQUAL(buddyCachedPages(&buddy), 0u);
 }
+
+// Linux's /proc/buddyinfo counts: free blocks a pool and order, on the lists.
+TEST(freeBlocksAreCountedByPoolAndOrder) {
+    startWith(4 * MIB, 16 * MIB);
+    CHECK_EQUAL(buddyFreeBlocks(&buddy, BUDDY_POOL_LOW, PAGE_MAX_ORDER), 3u);
+    allocate(0, 0);
+    for (unsigned order = 0; order < PAGE_MAX_ORDER; order++) {
+        CHECK_EQUAL(buddyFreeBlocks(&buddy, BUDDY_POOL_LOW, order), 1u);
+    }
+    CHECK_EQUAL(buddyFreeBlocks(&buddy, BUDDY_POOL_LOW, PAGE_MAX_ORDER), 2u);
+    CHECK_EQUAL(buddyFreeBlocks(&buddy, BUDDY_POOL_HIGH, PAGE_MAX_ORDER), 0u);
+}
+
+// Merging takes the halves off their counts: everything back is whole blocks again.
+TEST(freeBlocksAfterMergingAreWholeBlocks) {
+    startWith(4 * MIB, 12 * MIB);
+    uint64_t first = allocate(3, 0);
+    uint64_t second = allocate(0, 0);
+    buddyFree(&buddy, first, 3);
+    buddyFree(&buddy, second, 0);
+    for (unsigned order = 0; order < PAGE_MAX_ORDER; order++) {
+        CHECK_EQUAL(buddyFreeBlocks(&buddy, BUDDY_POOL_LOW, order), 0u);
+    }
+    CHECK_EQUAL(buddyFreeBlocks(&buddy, BUDDY_POOL_LOW, PAGE_MAX_ORDER), 2u);
+}
+
+// A block in a core's cache is not on the lists, as Linux's buddyinfo leaves out the per-cpu pages.
+TEST(cachedBlocksAreNotCountedAsFreeBlocks) {
+    startWith(4 * MIB, 8 * MIB);
+    useCaches(4, 16);
+    allocate(0, 0);
+    CHECK_EQUAL(buddyFreeBlocks(&buddy, BUDDY_POOL_LOW, 0), 0u);
+    CHECK_EQUAL(buddyFreeBlocks(&buddy, BUDDY_POOL_LOW, 1), 0u);
+    CHECK_EQUAL(buddyFreeBlocks(&buddy, BUDDY_POOL_LOW, 2), 1u);
+}
+
+// Linux's managed pages: what was handed to each pool, the first 1 MiB left out, kept whatever is allocated.
+TEST(managedPagesAreWhatWasAdded) {
+    startLowAndHigh();
+    CHECK_EQUAL(buddyManagedPages(&buddy, BUDDY_POOL_LOW), PAGE_BLOCK_PAGES);
+    CHECK_EQUAL(buddyManagedPages(&buddy, BUDDY_POOL_HIGH), 2 * PAGE_BLOCK_PAGES);
+    allocate(PAGE_MAX_ORDER, 0);
+    CHECK_EQUAL(buddyManagedPages(&buddy, BUDDY_POOL_HIGH), 2 * PAGE_BLOCK_PAGES);
+    startWith(0, 2 * MIB);
+    CHECK_EQUAL(buddyManagedPages(&buddy, BUDDY_POOL_LOW), MIB / PAGE_SIZE);
+}

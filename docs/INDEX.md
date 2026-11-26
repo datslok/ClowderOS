@@ -40,6 +40,7 @@ Every doc, one line each.
 | `docs/research/SETTINGS.md` | Kernel settings and the command line: Linux's words, quotes, values, unknown words and messages; FreeBSD's tunables; how Managarm and Asterinas declare theirs; the plan |
 | `docs/research/MEMORY.md` | Memory: physical pages (buddy, per-core caches), paging (layouts, the direct map, permissions, PAT), the slab and heap, the mem functions; the plan |
 | `docs/research/VMALLOC.md` | The vmalloc area: finding free ranges (Linux's tree, vmem's lists), guard pages, freeing and the TLB, the boot's early mappings; the plan |
+| `docs/research/STRESS.md` | Stress tests and memory stats: how Linux, FreeBSD, Haiku, Managarm and Asterinas stress their allocators; Linux's boot line and `/proc` files for memory; the plan |
 | `docs/research/RANDOM.md` | Random numbers: RDRAND and RDSEED and their speed, Linux's and FreeBSD's ChaCha20 generators, the slab's hardening; the plan |
 | `docs/research/STEAM.md` | What Steam, Proton and Overwatch's anti-cheat need from the kernel |
 | `.claude/rules/docs.md` | The docs rules: a home for each kind of fact, the writing style, size budgets |

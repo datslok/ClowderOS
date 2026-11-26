@@ -95,6 +95,9 @@ struct Buddy {
     // The first free block of each order, nullptr for none.
     struct Page *free[BUDDY_POOLS][PAGE_MAX_ORDER + 1];
     uint64_t freePages[BUDDY_POOLS];
+    // The blocks on each list, and the pages buddyAdd handed to each pool: Linux's nr_free and managed pages.
+    uint64_t freeBlocks[BUDDY_POOLS][PAGE_MAX_ORDER + 1];
+    uint64_t managedPages[BUDDY_POOLS];
     struct BuddyReclaimer *reclaimers;
 };
 
@@ -138,3 +141,7 @@ uint64_t buddyFreePages(const struct Buddy *buddy);
 uint64_t buddyFreeLowPages(const struct Buddy *buddy);
 // The pages held in every core's caches.
 uint64_t buddyCachedPages(const struct Buddy *buddy);
+// The free blocks of 2^order pages on pool's lists, the caches' left out, as Linux's /proc/buddyinfo.
+uint64_t buddyFreeBlocks(const struct Buddy *buddy, enum BuddyPool pool, unsigned order);
+// The pages buddyAdd handed to pool, used or free: Linux's managed pages, which MemTotal sums.
+uint64_t buddyManagedPages(const struct Buddy *buddy, enum BuddyPool pool);

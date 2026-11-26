@@ -12,6 +12,7 @@
 #include "mm/io_map.h"
 #include "mm/kernel_image.h"
 #include "mm/layout.h"
+#include "mm/memory_stats.h"
 #include "mm/page_array.h"
 #include "mm/tlb.h"
 #include "random/kernel_random.h"
@@ -401,6 +402,29 @@ static void startVmallocArea(struct KernelMemory *memory) {
 // Table pages from the buddy once it is up, zeroed, reached through the direct map; counted, as unmapping keeps them.
 static uint64_t tablePagesTaken;
 
+// Linux's boot line and /proc/buddyinfo's lines for the pools that have memory, without the boot prefix, as Linux
+// prints them. ramPages: every page of RAM in the memory map.
+static void logMemoryStats(const struct Buddy *buddy, uint64_t ramPages) {
+    const struct MemoryImageSizes image = {
+        .code = (uintptr_t)kernelCodeEnd - (uintptr_t)kernelCodeStart,
+        .rwdata = (uintptr_t)kernelBssStart - (uintptr_t)kernelDataStart,
+        .rodata = (uintptr_t)kernelRodataEnd - (uintptr_t)kernelRodataStart,
+        .bss = (uintptr_t)kernelBssEnd - (uintptr_t)kernelBssStart,
+    };
+    // Room for the longer, the boot line's 130 or so characters.
+    char line[192];
+    memoryStatsBootLine(buddy, ramPages, &image, line, sizeof(line));
+    logWrite(LOG_INFO, "%s", line);
+    // Low memory first, as Linux lists DMA32 before Normal.
+    static const enum BuddyPool pools[] = {BUDDY_POOL_LOW, BUDDY_POOL_HIGH};
+    for (size_t index = 0; index < sizeof(pools) / sizeof(pools[0]); index++) {
+        if (buddyManagedPages(buddy, pools[index]) != 0) {
+            memoryStatsBuddyInfo(buddy, pools[index], line, sizeof(line));
+            logWrite(LOG_INFO, "%s", line);
+        }
+    }
+}
+
 static int allocateTablePage(void *context, uint64_t *physical) {
     int error = buddyAllocate(context, 0, BUDDY_ZERO, physical);
     tablePagesTaken += error == 0;
@@ -570,6 +594,7 @@ void memoryStartPages(const struct BootInfo *info, struct KernelMemory *memory) 
             (unsigned long long)(buddyFreePages(&memory->buddy) * PAGE_SIZE / BYTES_PER_MIB),
             (unsigned long long)(buddyFreeLowPages(&memory->buddy) * PAGE_SIZE / BYTES_PER_MIB),
             (unsigned long long)buddyCachedPages(&memory->buddy));
+    logMemoryStats(&memory->buddy, ramPages);
     memory->tables =
         (struct PageTableMemory){.allocate = allocateTablePage, .reach = reachPhysical, .context = &memory->buddy};
     startKmalloc(memory);
