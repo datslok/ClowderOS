@@ -26,7 +26,7 @@ The event is read as UTF-8 with an optional byte-order mark, which a PowerShell 
 
 **The branch flow** (rule 12): on `main`, every commit is blocked except the one finishing a merge (`MERGE_HEAD` exists), docs-only ones too. A merge into `main` needs `--no-ff`; `--abort`, `--continue` and `--quit` pass.
 
-**Slow runs:** make building the `ltp`, `kselftest` or `gvisor` target (Linux's test suites in QEMU, planned in `docs/research/OS_PLAN.md`) asks the user. The names are matched whole, so `build/ltp-notes` passes.
+**Slow runs:** a build command (`BUILDERS`: make, Clang, the linkers) naming the `ltp`, `kselftest` or `gvisor` target (Linux's test suites in QEMU, planned in `docs/research/OS_PLAN.md`) asks the user. The names are matched whole, so `build/ltp-notes` passes.
 
 **QEMU by hand** (rule 2): a `qemu-system-*` command is blocked unless it has `-display none` and is named as Claude's: `-name claude` or `-name claude-<what>` (also `-name guest=claude,...`). The QEMU runner names its copies the same way.
 

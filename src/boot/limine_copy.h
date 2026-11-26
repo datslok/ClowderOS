@@ -18,6 +18,7 @@ struct LimineAnswers {
 };
 
 // Copies the answers into info, then checks it (boot/check.h): 0, or bootCheck's error, or -EOPNOTSUPP for an
-// unsupported revision, -ENODATA for a missing memory map, direct map or kernel address, -E2BIG for a memory map or
-// command line past its roof. No framebuffer is no error, nor a kernel file without readable symbols.
+// unsupported revision, -ENODATA for a missing memory map, direct map or kernel address, -E2BIG for a memory map past
+// its roof (a long command line is cut, not refused). No framebuffer is no error, nor a kernel file without readable
+// symbols.
 int limineCopy(const struct LimineAnswers *answers, struct BootInfo *info);

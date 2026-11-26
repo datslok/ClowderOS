@@ -25,7 +25,7 @@ Every limit is a named constant at the top of the script.
 | Done phases | A current doc or code file names a phase the roadmap marks done as still to come, or waits for something to be built without naming the phase (below) |
 | Paths | A path in backticks in a current doc does not exist (below) |
 | Index | A doc under `docs/` is missing from `docs/INDEX.md` |
-| Coverage | A code file (`.c`, `.h`, `.S`, `.ld`, `.py`, `.ps1`) in `src/`, `tests/` or `tools/` is on no architecture file's `Covers:` line |
+| Coverage | A code file (`.c`, `.h`, `.S`, `.ld`, `.py`, `.ps1`, `.md`) in `src/`, `tests/` or `tools/` is on no architecture file's `Covers:` line |
 | Layers | A quoted `#include` in a `src/` `.c`, `.h` or `.S` comes from a higher layer or another folder of the same layer of `docs/LAYOUT.md`, uses `../`, or has no folder; or a `src/` folder is not in the table |
 | Vendored headers | Limine's header (`<limine.h>`) is included outside `src/boot/`, or uACPI's (`<uacpi/...>`) outside `src/acpi/`, in either kind of include, any case: each sits behind our own interface so it can be swapped. Standard C headers in `src/` are stopped by the kernel build itself (`-nostdlibinc`) |
 | Repeats | Twelve identical words in a row in two current docs (one fact with two homes) |

@@ -75,3 +75,82 @@ Each file we take is checked against its *SHA-256 hash*, a 64-digit fingerprint 
 ### Looking ahead
 
 Phase 1 makes the kernel speak: its own messages on the serial port, then "Hello" drawn on the screen with a font of our own, in QEMU. The real PC comes in phase 3, when the kernel first meets hardware QEMU does not imitate. The laboratory is ready for it.
+
+## Chapter 1: Boot and screen
+
+Phase 1 taught the kernel to speak. At its end, Whisker boots in QEMU, checks what the boot loader told it, writes a log of what it does to the serial port and to the screen, in a font of its own, and greets whoever is watching. When something goes badly wrong, it stops, says why, and shows a cat pushing it off a table.
+
+### Checking what you are told
+
+The hand-over from chapter 0 is the kernel's first information about the world: how much memory there is, where the screen is, what the command line says. The kernel does not take it on trust. Limine is well written, but the kernel will run on firmware nobody has tested, and a wrong number believed early turns into a mysterious crash much later, far from its cause.
+
+So the kernel checks the hand-over the way a careful experimentalist checks a dataset before analysing it: not whether the values are the expected ones, but whether they could possibly be true. The memory map must be sorted, with no region wrapping past the top of the address space and no two usable regions overlapping. The screen's description must add up: each row of pixels must fit in the row's length in bytes, and the whole screen in the memory it claims. A map that fails stops the boot with its reason. A screen that fails costs only the screen; the kernel goes on without one.
+
+The rule behind it runs through the whole project: input from outside is checked at the boundary, once, so the code inside can rely on it.
+
+### The serial port
+
+The kernel's first voice is the serial port. It is *serial* because it sends one bit after another down a single wire, in series, where a *parallel* port sends several side by side. It is old and slow, and that is the point: it needs almost nothing to work, so it works before anything else does.
+
+Its speed is 115,200 *baud*, after Émile Baudot, who built telegraphs in the 1870s: here, 115,200 bits a second, about 11,500 letters. That is fast enough to read a boot as it happens, and slow enough that a kernel waiting on every letter would notice. So every wait is bounded. A port that never answers costs a moment, never the boot.
+
+Before trusting the port, the kernel asks it to repeat itself. The chip has a test mode, *loopback*, in which what it sends comes straight back to it. The kernel sends a byte and checks that the same byte arrives. A missing port fails that test, and the kernel logs without it rather than talking into the void.
+
+Each line ends with two characters, a *carriage return* and a *line feed*: one moves back to the start of the line, the other moves down. The names come from the typewriter, where they were two separate motions of the machine. Terminals still keep the two apart, long after the last carriage was returned by hand.
+
+### The log
+
+A kernel's log is its lab notebook: a line for each thing it did, with the time, written as it happens. Whisker writes it as Linux does, so anyone who has read a Linux boot can read ours.
+
+Each line has one of Linux's eight *levels*, from 0, an emergency, to 7, debugging detail. The level decides whether the line is shown at all (`quiet` on the command line shows only errors and worse), and on screen, its colour: red for errors, yellow for warnings, grey for information.
+
+The lines are kept in a *ring*: 64 KiB of memory used end to end, and when it is full, the newest line overwrites the oldest, as a circular chart recorder writes over last week. The ring exists before anything else does. A line logged before the serial port or the screen is ready waits there, and when a console starts, it first replays every line it missed. That is why the screen shows the boot's first lines, though they were written before the screen existed.
+
+Every line so far begins `[    0.000000]`: the time since boot, in seconds. It is always zero, and this is not a very fast kernel. The kernel has no clock yet; reading the processor's own clock reliably is a job for phase 3. Until then, every event in the notebook happened at the same instant, which a physicist will recognise as a problem of measurement rather than of simultaneity.
+
+### Drawing on the screen
+
+A *framebuffer* is a region of memory that the graphics hardware reads, over and over, to light up the screen, a few bytes for each *pixel*, short for picture element. On QEMU's 1280 by 800 screen, each pixel is four bytes: one each for red, green and blue, and one unused. Write a number there, and a dot changes colour. Everything the kernel shows is made of such writes.
+
+Letters come from a *font*: for each character, a small grid of on and off pixels, its *glyph* (from the Greek *glyphe*, a carving). Ours are drawn by hand, as text files of dots and hashes a person can read and edit, and a script turns them into C when the kernel is built. There are two sizes, 8 by 16 pixels and 16 by 32. The kernel picks one by Linux's rule: the small font, unless it would fit more than about 20,000 letters on the screen, which would be too small to read. A 2560 by 1440 screen gets the large one.
+
+Text is stored in *UTF-8*, the encoding nearly the whole world now uses, in which a letter takes one to four bytes. That is how the screen can show æ, ø and å, and the lines and blocks that draw boxes. The decoding is strict: a malformed byte becomes a visible replacement mark, never a guess.
+
+### Never reading the screen
+
+The screen console keeps its own grid of letters in ordinary memory: which character is in each cell, and in which colours. It keeps a second grid of what it last drew. To change the screen, it compares the two and draws only the cells that differ. It never reads the screen itself.
+
+The reason is a property of that memory. The framebuffer is set up for *write-combining*: the processor gathers writes and sends them to the graphics hardware in bursts, which in one measurement was about 400 times faster than writing it uncached. The price is that reading it back is slow, because nothing on the way keeps a copy for reading. So the console treats the screen as one treats a fax: something you send, not something you consult.
+
+Scrolling shows why this matters. Moving every line up by one means, in pixels, copying nearly the whole screen. In the grid, it means moving a single index, because the rows form a ring, like the log. Then only the cells that changed are drawn.
+
+### The panic
+
+A *panic* is the kernel's emergency stop, named, by a long road through French, after the Greek god Pan, whose sudden shout was said to scatter flocks and armies. It happens when the kernel finds something so wrong that going on could only make it worse: a check that should never fail, failing. Whisker panics in Linux's words, so the same habits and tools read both.
+
+A panic has one job: to leave the best possible account of what happened, then stop the machine. It prints the reason, an ASCII-art cat on the serial port, and the *call stack*: the chain of functions that led here, each one called by the one before. On screen, it draws its own picture: a black pixel-art cat pushing the kernel off a table, with the reason and the newest lines of the log beneath it. Anyone who has lived with a cat will recognise the scene.
+
+The call stack is found the way one traces a family tree. Every function, when it starts, leaves a note at a known place: where its caller's note is, and where in the caller to return to. From the panic's own note, the kernel follows the chain back, note by note, to where the kernel began. Each step is checked before it is taken, so a broken chain ends the walk, not the machine.
+
+A list of addresses is still hard to read, so the kernel turns each into a name. The kernel's own file, which Limine hands over too, holds a table of every function and where it starts. The kernel reads that table as untrusted input, every field checked, sorts it, and looks each return address up. One subtlety is worth a moment. A return address points to the instruction *after* the call, and if the call was the last instruction of a function, the address after it belongs to the next function. So the kernel looks up the address less one, which always lies inside the call itself. Linux does the same, for the same reason.
+
+And if the panic itself goes wrong, perhaps because the screen it is drawing on is the broken part? The panic remembers that it started. A second panic writes one plain line to the serial port and stops, rather than trying, and failing, forever.
+
+### Settings
+
+The command line from chapter 0 now carries settings: `loglevel=` chooses which lines are shown, `quiet` and `debug` are shortcuts for it, and `console.font=` chooses the font. Each setting is declared once, in the system it belongs to, with its type and its allowed values. The line is read exactly as Linux reads it, quotes and all, and a bad value gets Linux's own complaint. Words the kernel does not know are kept, as Linux keeps them, for the first program, which arrives in phase 5.
+
+### Hello
+
+The phase's goal was "Hello" on the screen, and only at its end did anyone notice that the kernel, though it wrote a good deal, had never actually said hello. Its first two lines do now:
+
+```
+[    0.000000] ClowderOS, kernel Whisker 0.1.0 (clang 23.1.3) Nov 26 2026
+[    0.000000] Hello!
+```
+
+The first is a *banner*, as Linux's first line is: the system, its version, the compiler that built it, and a date. The date is that of the last change to the code, not of the build. Built twice from the same code with the same compiler, the kernel is the same file, byte for byte, the way a repeated experiment should give the same result.
+
+### Looking ahead
+
+Phase 2 gives the kernel memory of its own. So far, everything it uses was set aside when it was built, in fixed sizes. To do anything that grows, it must hand out memory as it goes, take it back, and tell the processor which addresses mean what.

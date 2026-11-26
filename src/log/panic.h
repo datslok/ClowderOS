@@ -26,7 +26,7 @@ struct PanicSetup {
     bool exitsQemu;
 };
 
-// Called by kernelMain first, then again once the command line is read.
+// Called by kernelMain first, again with the symbols, and again with the screen and the QEMU switch.
 void panicSetup(const struct PanicSetup *setup);
 
 // What a panic prints on log, every line an emergency: "Kernel panic - not syncing: <message>", the cat, the call

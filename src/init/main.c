@@ -1,5 +1,5 @@
-// The kernel's entry, called by the boot loader. For now it sets up the panic, starts the serial console, reads the
-// hand-over, logs it and halts; phase 1 brings each system up here.
+// The kernel's entry, called by the boot loader: it brings each system up in order (docs/architecture/build.md), then
+// halts until there is more to run.
 #include <stdint.h>
 
 #include "arch/cpu.h"
@@ -35,7 +35,7 @@ static constexpr uint64_t BYTES_PER_MIB = 1024 * 1024;
 extern const char kernelCodeStart[];
 extern const char kernelCodeEnd[];
 
-// Static, not on the stack: about 14 KB, and Limine's stack is only promised 64 KB.
+// Static, not on the stack: about 94 KB, mostly the symbols' room, and Limine's stack is only promised 64 KB.
 static struct BootInfo bootInfo;
 static struct SerialPort com1;
 static struct LogConsole serialConsole = {.write = serialConsoleWrite, .context = &com1};

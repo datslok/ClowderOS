@@ -18,7 +18,7 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
 
 **Order of work:** as the phases sit in this file.
 
-**Status:** phase 0 done, checked by the user (Nov 25, 2026); phase 1 in progress.
+**Status:** phase 1 done, checked by the user (Nov 26, 2026); phase 2 in progress.
 
 ---
 
@@ -41,7 +41,7 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
 
 **Milestone:** a test kernel boots hidden in QEMU, logs over serial, and exits with a code. ✔ (`make boot-test` boots it and passes; the serial log holds the firmware's and Limine's lines, the kernel's own logging is phase 1's)
 
-## Phase 1: Boot and screen ← current
+## Phase 1: Boot and screen (done, Nov 25-26 2026)
 
 - [x] Docs checks for what slipped in phase 0: claims kept true, not only paths (`tools/docs_check.py`)
   - [x] 1. README's status names the same phase as the roadmap's (`docs-check-status`)
@@ -74,9 +74,9 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
   - [x] 2. Limine's file in the hand-over; names in the panic's call stack, as Linux's `%pB`; a boot test (`symbols-panic`)
 - [x] A banner as Linux's first boot line: name, version, compiler, commit date; then "Hello!" (`hello-banner`)
 
-**Milestone:** "Hello" on screen in QEMU. The real PC waits for phase 3, where real hardware first differs.
+**Milestone:** "Hello" on screen in QEMU. ✔ (the banner and `Hello!` drawn in our own font, the log in colour, the panic screen's cat; the real PC moved to phase 3, where real hardware first differs)
 
-## Phase 2: Memory
+## Phase 2: Memory ← current
 
 - [ ] Physical memory: the buddy allocator, per-core caches; the first 1 MiB never handed out (`docs/research/BOOT.md`)
 - [ ] Paging: 4-level page tables, the kernel in the top half, a direct map of all RAM

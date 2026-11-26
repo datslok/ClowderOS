@@ -6,7 +6,7 @@ What the kernel gets from Limine, and the switch that lets a boot in QEMU end wi
 
 ## The hand-over
 
-`src/boot/boot.h` is the kernel's whole view of its boot loader, so the loader can be swapped (CLAUDE.md, Decisions). `bootReadHandOver(info)` copies the hand-over into a `struct BootInfo` at once: Limine's answers live in bootloader-reclaimable memory, which the kernel reuses later. `kernelMain` keeps it static, as it is about 14 KB and Limine promises only a 64 KB stack.
+`src/boot/boot.h` is the kernel's whole view of its boot loader, so the loader can be swapped (CLAUDE.md, Decisions). `bootReadHandOver(info)` copies the hand-over into a `struct BootInfo` at once: Limine's answers live in bootloader-reclaimable memory, which the kernel reuses later. `kernelMain` keeps it static, as it is about 94 KB, mostly the symbols' room, and Limine promises only a 64 KB stack.
 
 | Field | Holds |
 |---|---|
@@ -18,7 +18,7 @@ What the kernel gets from Limine, and the switch that lets a boot in QEMU end wi
 | `symbols`, `symbolsRefusal` | The kernel's own functions and data, read from its ELF file (Limine's Executable File feature) as untrusted input and copied out of it, into room for `BOOT_MAX_SYMBOLS` (2,048) symbols and `BOOT_SYMBOL_NAMES_SIZE` (32 KiB) of names (`docs/architecture/symbols.md`); no file, or one that is not readable, is no error: `symbolsRefusal` says why, and call stacks keep raw addresses |
 | `refusal`, `screenRefusal` | Why, in plain words for the log: the hand-over was refused, or the screen dropped ("memory map not sorted", "rows narrower than the picture", "the loader gave none"); `nullptr` otherwise, cleared at each copy |
 
-It returns 0, or a negative Linux error code (`src/lib/errno.h`, Linux's numbers) when the kernel cannot run on the hand-over, with `refusal` saying which check failed, since a code alone is too coarse (`-EFAULT` covers four). `kernelMain` then logs `boot: hand-over refused: <refusal> (error <code>)` and halts; a dropped screen is logged as a warning with its reason. Each check records its reason through `bootRefuse(info, error, reason)` (`src/boot/check.h`), so a failing check is one line:
+It returns 0, or a negative Linux error code (`src/lib/errno.h`, Linux's numbers) when the kernel cannot run on the hand-over, with `refusal` saying which check failed, since a code alone is too coarse (`-EFAULT` covers five). `kernelMain` then panics: `Kernel panic - not syncing: hand-over refused: <refusal> (error <code>)`; a dropped screen is logged as a warning with its reason. Each check records its reason through `bootRefuse(info, error, reason)` (`src/boot/check.h`), so a failing check is one line:
 
 | Code | When |
 |---|---|
@@ -33,7 +33,7 @@ Limine's memory types map one to one onto ours (`BootMemoryType`); a type Limine
 
 ## The checks
 
-The copy ends by calling `bootCheck(info)` (`src/boot/check.h`), so no caller gets an unchecked hand-over. It runs three checks, each its own function, the memory map's first, and returns the first error. It checks Limine's promises on our own types, so the checks hold for any loader; a broken promise is a loader bug, cheap to find at boot (`docs/research/BOOT.md`). Tested in `tests/boot_check_test.c`.
+The copy ends by calling `bootCheck(info)` (`src/boot/check.h`), so no caller gets an unchecked hand-over. It runs four checks, each its own function, the memory map's first, and returns the first error; the last, the screen's, never refuses (a bad screen is dropped, not a stop). It checks Limine's promises on our own types, so the checks hold for any loader; a broken promise is a loader bug, cheap to find at boot (`docs/research/BOOT.md`). Tested in `tests/boot_check_test.c`.
 
 | Memory map | On failure |
 |---|---|

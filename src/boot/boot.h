@@ -11,7 +11,7 @@
 static constexpr size_t BOOT_MAX_MEMORY_REGIONS = 512;
 
 // Room for the kernel's own symbols until phase 2's allocator (docs/research/LOGGING.md): 2,048 of them, 48 KiB,
-// and 32 KiB of names; the kernel has about 90.
+// and 32 KiB of names; the kernel has about 120.
 static constexpr size_t BOOT_MAX_SYMBOLS = 2048;
 static constexpr size_t BOOT_SYMBOL_NAMES_SIZE = 32 * 1024;
 

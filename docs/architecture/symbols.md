@@ -34,7 +34,7 @@ How the kernel names addresses: from the kernel ELF's own symbol table, read as 
 ## The kernel's own
 
 - **The file:** Limine's Executable File feature hands over the whole kernel ELF it loaded; `limineCopy` reads its symbols into `BootInfo`'s room, so nothing points into the loader's memory, which the kernel reuses later.
-- **At boot** the log says how many: `boot: symbols: 121` on QEMU (Nov 26, 2026); a missing or unreadable file is a warning (`no names in call stacks: ...`), symbols past the room another.
+- **At boot** the log says how many: `boot: symbols: <count>`; a missing or unreadable file is a warning (`no names in call stacks: ...`), symbols past the room another.
 - **The ELF keeps its symbol table:** nothing strips it; a release build may strip the debug information alone (`strip --strip-debug`), which keeps it.
 
 ## Tests

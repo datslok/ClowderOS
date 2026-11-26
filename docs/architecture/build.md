@@ -43,6 +43,8 @@ Each compile also writes its exact command with Clang's `-MJ` (`build/**/*.o.jso
 - `-mno-80387 -mno-mmx -mno-sse -mno-sse2`: the kernel never touches floating-point or vector registers, so switching between programs need not save them on every trip into the kernel.
 - `-fno-stack-protector -fno-stack-check -fno-PIC`: no runtime behind them yet; the kernel is linked at one fixed address.
 - `-ffunction-sections -fdata-sections` with `--gc-sections`: unused functions are dropped from the kernel.
+- `-std=c23`: `bool`, `nullptr`, `constexpr` and `[[attributes]]` without extensions (`.claude/rules/code-style.md`).
+- `-fno-omit-frame-pointer -mno-omit-leaf-frame-pointer`: every function keeps its frame pointer, so a panic can walk its call stack (`docs/architecture/log.md`).
 - `-O2 -g`: one build, optimised, with debug information for QEMU's GDB stub. Never `-DNDEBUG` or `-ffast-math`.
 - `-Wall -Wextra -Werror`, both outputs: a warning stops the build.
 
@@ -58,4 +60,4 @@ The Makefile writes the two values to `build/generated/init/version_values.h` on
 
 The test program is linked with `-fuse-ld=lld`, the same linker as the kernel, against MinGW's C library.
 
-The kernel, `src/init/main.c`, first logs its banner and `Hello!` at the notice level, as Linux's `start_kernel` logs `linux_banner`, without the `boot:` prefix; they wait in the log's ring until a console starts. Then it starts the serial console (`docs/architecture/log.md`), copies Limine's hand-over and logs it (the memory map's size, the screen, the command line), writes the boot test's pass code when asked, and halts with interrupts off (`docs/architecture/boot.md`). Limine's requests are kept by the linker script, and its header is found with `-isystem external/limine-protocol/include`, by the test program's build too.
+The kernel, `src/init/main.c`, first logs its banner and `Hello!` at the notice level, as Linux's `start_kernel` logs `linux_banner`, without the `boot:` prefix; they wait in the log's ring until a console starts. Then, in order: it sets up the panic (`docs/architecture/log.md`), starts the serial console, copies Limine's hand-over and logs it (the memory map's size, the screen, the command line, the symbols; `docs/architecture/boot.md`), gives the panic the symbols, applies the settings (`docs/architecture/settings.md`), starts the screen console (`docs/architecture/console.md`) and gives the panic its screen, runs a boot test's panic or screen test when asked, writes the boot test's pass code when asked, and halts with interrupts off. Limine's requests are kept by the linker script, and its header is found with `-isystem external/limine-protocol/include`, by the test program's build too.
