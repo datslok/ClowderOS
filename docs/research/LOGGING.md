@@ -89,11 +89,29 @@ Every record goes into the buffer; the level filters only what is printed, so a 
 
 ## Addresses to function names
 
-- **Linux's kallsyms:** a first link with an empty table, then two or three more links, because the table moves the addresses it lists [read; pass count unverified]. Names compressed by common byte pairs into 256 tokens, about 50%; 32-bit offsets from `_text`; a marker every 256 symbols; a binary search [read].
-- **FreeBSD:** the loader hands over the kernel's whole ELF symbol table; no second link [read].
-- **On the host:** the kernel prints raw addresses and a tool on the PC turns them into function, file and line from the ELF's DWARF (`llvm-symbolizer`, `llvm-addr2line`): nothing in the kernel [read]. LLVM's are not installed with our MSYS2 Clang, but MSYS2's GNU `addr2line` and `nm` read the kernel's ELF (Nov 26, 2026).
-- **A table in the kernel:** names from `llvm-nm` after a first link, linked in a second time, the table in its own section at the end so it moves no code; about 30 bytes a function, so 30 KiB for 1,000 [inf]. Needed on the real PC, where no host reads the log [inf].
+Researched again Nov 26, 2026, for the phase 1 step, in Linux's `scripts/link-vmlinux.sh`, `scripts/kallsyms.c`, `kernel/kallsyms.c`, `init/Kconfig` and `Documentation/core-api/printk-formats.rst`; FreeBSD's `sys/kern/link_elf.c`, `kern_linker.c` and `subr_stack.c`; Haiku's `src/system/kernel/elf.cpp` and `src/system/boot/loader/elf.cpp`; Managarm's `kernel/thor/generic/debug.cpp`; Limine's `PROTOCOL.md`.
 
+- **Linux's kallsyms, a table linked in:** a first link with an empty table, a second with the real one, a third when the table moved addresses or linker stubs added names; the passes compared by `nm`, and a final check against `System.map` fails the build with "Inconsistent kallsyms data" [read]. Only text symbols unless `KALLSYMS_ALL` ("300KiB or something like this" more) [read]. Names compressed into up to 256 tokens of common byte pairs, "about 50%"; 32-bit offsets from `_text`; a marker every 256 names; a binary search over the addresses, a symbol's size the gap to the next [read].
+- **Linux's format:** `%pS` is `name+0xoff/0xsize`; for a stack trace `%pB` looks up the return address less 1, as a call to a `noreturn` function can be a function's last instruction, so its return address is the next function's first, and prints the offset of the address itself [read].
+- **FreeBSD, the loader's table:** the loader hands over the kernel ELF's own symbol and string tables (`MODINFOMD_SSYM`, `MODINFOMD_ESYM`); a module's come from its file's `SHT_SYMTAB`; no second link [read]. The nearest symbol below wins; printed `#0 0x... at name+0x...`, `??` when none [read].
+- **Haiku, the same:** its boot loader reads the kernel ELF's `SHT_SYMTAB` and the string table its `sh_link` names; the kernel copies both into its heap (`insert_preloaded_image`); printed `<addr> = name + 0x<off> (image)`, ` (nearest)` past a symbol's size [read]. Its search is linear [unverified].
+- **Managarm** prints raw addresses only (`PanicSink::finalize`, "Stacktrace:") [read].
+- **On the host:** raw addresses turn into function, file and line from the ELF's DWARF (`addr2line`); MSYS2's GNU `addr2line` and `nm` read our ELF [read].
+- **Limine hands over the file:** its Executable File feature gives the whole kernel ELF as loaded (`struct limine_file`: address, size, 4 KiB aligned) [read]. Which memory type holds it is not promised, so the kernel copies what it needs at boot, before it reuses the loader's memory [inf].
+- **Ours, measured:** `build/whisker.elf` is 185 KB; its `.symtab` holds 138 entries (3.3 KB), 64 of them functions, and `.strtab` 1.7 KB of names (Nov 26, 2026).
+
+### The plan
+
+**What we copy:** FreeBSD's and Haiku's way, the ELF's own table, not Linux's extra links: no build passes to keep convergent, every function named (static ones too, as `.symtab` keeps them), with its size from `st_size`. It needs the loader to hand over the file; our own UEFI loader (phase 1, later) will, as it loads the file anyway [inf].
+
+- **At boot:** the hand-over asks Limine for the file; the kernel checks the ELF as untrusted input (headers, section table, the symbol and string tables inside the file, each name ended within its table) and copies every function and data symbol (`STT_FUNC`, `STT_OBJECT`, defined, named) into a table sorted by address: address, size, kind, name. A bad file means no names and a warning, never a stop.
+- **Room:** static until phase 2's allocator: 2,048 symbols (24 bytes each, 48 KiB) and 32 KiB of names; ours are about 90. Past it, the symbols that fit and a warning [inf]. Sized to the table once there is an allocator.
+- **Kept whole, for what comes later** (the user's go, Nov 26, 2026): data symbols and each symbol's kind too, so live patching, tracing and a module's own names can use the same table; a second index by name is added on top when one needs it. A module calls the kernel through its own export list, as Linux's `EXPORT_SYMBOL`, not through this table [inf].
+- **A symbol without a size** (`st_size` 0, as some assembly) reaches to the next symbol, as Linux sizes every symbol [read].
+- **At a panic:** a binary search for the last symbol starting at or below the return address less 1, as Linux's `%pB`; outside its size, no name. Read only, no lock, nothing allocated.
+- **The line:** ` #0 ffffffff80000b93 runPanicTests+0x23/0x60`, the raw address kept for `addr2line`, then Linux's `name+0xoff/0xsize`.
+- **Cost:** one pass over the symbols at boot; a search of about 11 steps for 2,000 functions per frame, at a panic only.
+- **Tests:** on Windows, the ELF check against made-up files (each broken field), the sort and the search (before the first, at a start, past a size, the last); a boot test whose panic names `runPanicTests` and `kernelMain`.
 ## Locking, for when there are more cores
 
 - **Linux:** since 5.10 a lock-free ring buffer (writers reserve space by compare-and-swap), so logging works from NMIs and panics; printing to consoles is separate, under the console lock or, newer, atomic ownership a panicking core can take over [read].

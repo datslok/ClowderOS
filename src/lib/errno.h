@@ -3,6 +3,7 @@
 #pragma once
 
 #define E2BIG 7
+#define ENOEXEC 8
 #define ENOMEM 12
 #define EFAULT 14
 #define ENODEV 19
