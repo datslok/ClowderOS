@@ -58,3 +58,4 @@ Tools, versions, flags: `docs/architecture/build.md`.
 
 - **`ROADMAP.md` is the truth for unbuilt work** (the user's rule, Nov 25, 2026). When a step is split into stages, they go on it at once as indented numbered lines under the step (`  - [ ] 1. ...`), so a stopped session can pick up from the roadmap. Each stage's commit ticks or rewrites its line and names the branch.
 - Every doc: `docs/INDEX.md`. Where each fact goes, how docs are written, budgets: `.claude/rules/docs.md`.
+- **A rule, not a memory:** before saving a memory, ask whether it could be a rule instead (CLAUDE.md, a rule in `.claude/rules/`, a skill, or a hook if a script can check it). If so, write it there. Memory keeps only dated reminders and private facts that can't go in the public repo.
