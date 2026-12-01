@@ -1,5 +1,7 @@
 #include "lib/errno.h"
+#include "lib/random.h"
 #include "mm/buddy.h"
+#include "stress_helpers.h"
 #include "test.h"
 
 #include <string.h>
@@ -632,4 +634,132 @@ TEST(aTablePageFreedTwiceIsCaught) {
     CHECK_EQUAL(badFrees, 1u);
     CHECK_EQUAL(lastBadFree, BUDDY_ALREADY_FREE);
     CHECK_EQUAL(buddyManagedPages(&buddy, BUDDY_POOL_LOW), PAGE_BLOCK_PAGES);
+}
+
+// The stress test's model: the blocks handed out, and which of the RAM's pages they hold.
+struct StressBlock {
+    uint64_t physical;
+    unsigned order;
+    uint64_t key;
+};
+
+static struct StressBlock stressBlocks[PAGE_BLOCK_PAGES];
+static unsigned stressBlockCount;
+static bool stressPageHeld[PAGE_BLOCK_PAGES];
+
+static uint64_t stressPageIndex(uint64_t physical) {
+    return (physical - ZEROING_BASE) / PAGE_SIZE;
+}
+
+static void stressHold(uint64_t physical, unsigned order, bool held) {
+    for (uint64_t page = 0; page < (1ull << order); page++) {
+        stressPageHeld[stressPageIndex(physical) + page] = held;
+    }
+}
+
+static bool stressAnyHeld(uint64_t physical, unsigned order) {
+    for (uint64_t page = 0; page < (1ull << order); page++) {
+        if (stressPageHeld[stressPageIndex(physical) + page]) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// Whether a block of order fits among the pages not handed out: then the buddy, draining its caches when out, must
+// find it, as every free page merges with its buddies.
+static bool stressFits(unsigned order) {
+    for (uint64_t physical = ZEROING_BASE; physical < ZEROING_BASE + sizeof(ram); physical += PAGE_SIZE << order) {
+        if (!stressAnyHeld(physical, order)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static uint64_t stressHeldPages(void) {
+    uint64_t held = 0;
+    for (unsigned index = 0; index < stressBlockCount; index++) {
+        held += 1ull << stressBlocks[index].order;
+    }
+    return held;
+}
+
+// The pages on the free lists, from their counts of blocks (Linux's nr_free).
+static uint64_t stressListedPages(void) {
+    uint64_t listed = 0;
+    for (unsigned order = 0; order <= PAGE_MAX_ORDER; order++) {
+        listed += buddyFreeBlocks(&buddy, BUDDY_POOL_LOW, order) << order;
+    }
+    return listed;
+}
+
+// Order k with chance 2^-(k+1), as small blocks are most of what the kernel asks for; order 10 takes the rest.
+static unsigned stressOrder(struct Random *random) {
+    unsigned order = 0;
+    while (order < PAGE_MAX_ORDER && randomBelow(random, 2) == 0) {
+        order++;
+    }
+    return order;
+}
+
+static void stressAllocate(struct Random *random) {
+    unsigned order = stressOrder(random);
+    unsigned flags = randomBelow(random, 4) == 0 ? BUDDY_ZERO : 0;
+    uint64_t physical = 0;
+    int error = buddyAllocate(&buddy, order, flags, &physical);
+    if (error != 0) {
+        REQUIRE_EQUAL(error, -ENOMEM);
+        REQUIRE(!stressFits(order));
+        return;
+    }
+    REQUIRE(physical >= ZEROING_BASE && physical + (PAGE_SIZE << order) <= ZEROING_BASE + sizeof(ram));
+    REQUIRE_EQUAL(physical % (PAGE_SIZE << order), 0u);
+    REQUIRE(!stressAnyHeld(physical, order));
+    unsigned char *bytes = reach(nullptr, physical);
+    if ((flags & BUDDY_ZERO) != 0) {
+        REQUIRE_EQUAL(stressCheckZero(bytes, PAGE_SIZE << order), STRESS_INTACT);
+    }
+    uint64_t key = randomU64(random);
+    stressFill(bytes, PAGE_SIZE << order, physical, key);
+    stressHold(physical, order, true);
+    stressBlocks[stressBlockCount++] = (struct StressBlock){.physical = physical, .order = order, .key = key};
+}
+
+static void stressFree(unsigned index) {
+    struct StressBlock block = stressBlocks[index];
+    REQUIRE_EQUAL(stressCheck(reach(nullptr, block.physical), PAGE_SIZE << block.order, block.physical, block.key),
+                  STRESS_INTACT);
+    buddyFree(&buddy, block.physical, block.order);
+    stressHold(block.physical, block.order, false);
+    stressBlocks[index] = stressBlocks[--stressBlockCount];
+}
+
+// 100,000 random requests and frees on two cores with Linux's cache sizes, against a model of the pages handed out:
+// each block inside the RAM, aligned, holding no page already out, zeroed when asked, its pattern intact when freed;
+// a request fails only when no block of its order is left; free and handed-out pages always add up, and so do the
+// lists' block counts and the caches.
+TEST(randomBuddyRequestsAndFreesMatchAModel) {
+    startWith(ZEROING_BASE, ZEROING_BASE + sizeof(ram));
+    useCaches(buddyCacheBatch(), buddyCacheHigh());
+    memset(stressPageHeld, 0, sizeof(stressPageHeld));
+    stressBlockCount = 0;
+    struct Random random;
+    const uint8_t seed[RANDOM_SEED_SIZE] = {11};
+    randomSeed(&random, seed);
+    for (unsigned step = 0; step < STRESS_STEPS; step++) {
+        runningCore = randomBelow(&random, COUNT(caches));
+        if (stressBlockCount == 0 || randomBelow(&random, 2) == 0) {
+            stressAllocate(&random);
+        } else {
+            stressFree(randomBelow(&random, stressBlockCount));
+        }
+        REQUIRE_EQUAL(buddyFreePages(&buddy) + stressHeldPages(), PAGE_BLOCK_PAGES);
+        REQUIRE_EQUAL(stressListedPages() + buddyCachedPages(&buddy), buddyFreePages(&buddy));
+        REQUIRE_EQUAL(badFrees, 0u);
+    }
+    while (stressBlockCount > 0) {
+        stressFree(stressBlockCount - 1);
+    }
+    CHECK_EQUAL(allocate(PAGE_MAX_ORDER, 0), ZEROING_BASE);
 }
