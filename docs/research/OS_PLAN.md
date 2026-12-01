@@ -166,7 +166,7 @@ The full research: `docs/research/STEAM.md`. In short:
 | ACPI's bytecode interpreter | A big chore with little kernel in it | uACPI, boxed in `src/acpi/` |
 | Realtek's NIC firmware | A blob the chip needs | Realtek's file, as Linux loads it |
 
-**By hand:** the kernel (memory, scheduler, processes, system calls, file systems, the network stack), every other driver, the DRM core, the compositor, the desktop, game mode, the installer.
+**By hand:** the kernel (memory, scheduler, processes, system calls, file systems, the network stack), every other driver, the DRM core, the compositor, the desktop, game mode, the installer; our apps in Caracal (`APPS.md`).
 
 ## Plan (the roadmap's phases)
 

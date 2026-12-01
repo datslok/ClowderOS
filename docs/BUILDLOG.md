@@ -138,3 +138,9 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 - `kernelBssStart` and `kernelBssEnd` added to the linker script for the line's rwdata and bss.
 - Seen to fail: no count on a list push or unlink, managed pages not counted or in the wrong pool, the pool names swapped, reserved taken from free, an order left out, a cut text's length wrong.
 - First missed and then fixed: the test's expected columns were one space too wide (`%6lu` is five spaces and a digit); adjacent string literals in the format were re-split by clang-format, so the line is appended in three pieces.
+
+### `caracal-apps` (Dec 1, 2026)
+
+- The user's choice: ClowderOS's own apps in Caracal, the user's own language, and the default for new ones; the kernel stays C, the compositor too until Caracal can call C.
+- `docs/research/APPS.md` holds why it fits (Caracal's library makes system calls directly, so it runs from phase 4) and what it needs: Wayland spoken directly, and calling C for NVIDIA's Vulkan driver.
+- Roadmap: a Caracal hello world in phase 4's milestone, the Wayland and calling-C step in phase 10, the file manager, settings app and installer in Caracal in phase 15.
