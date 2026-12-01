@@ -63,6 +63,10 @@ static constexpr uint64_t CR4_SMAP = 1ull << 21;
 
 static constexpr uint32_t MSR_PAT = 0x277;
 static constexpr uint32_t MSR_EFER = 0xc0000080;
+// FS's and GS's bases, and the base swapgs trades GS's for.
+static constexpr uint32_t MSR_FS_BASE = 0xc0000100;
+static constexpr uint32_t MSR_GS_BASE = 0xc0000101;
+static constexpr uint32_t MSR_KERNEL_GS_BASE = 0xc0000102;
 // EFER: the no-execute bit in page entries honoured; without it the bit is reserved and faults.
 static constexpr uint64_t EFER_NO_EXECUTE = 1ull << 11;
 
@@ -76,9 +80,23 @@ static constexpr uint64_t EFER_NO_EXECUTE = 1ull << 11;
         __asm__ volatile("mov %0, %%cr" #number : : "r"(value) : "memory");                                            \
     }
 CPU_CONTROL_REGISTER(0)
+CPU_CONTROL_REGISTER(2)
 CPU_CONTROL_REGISTER(3)
 CPU_CONTROL_REGISTER(4)
 #undef CPU_CONTROL_REGISTER
+
+// The data segment registers' selectors, for a fault's report.
+#define CPU_SEGMENT_REGISTER(name, register)                                                                           \
+    static inline uint16_t cpuRead##name(void) {                                                                       \
+        uint16_t value;                                                                                                \
+        __asm__ volatile("mov %%" #register ", %0" : "=r"(value));                                                     \
+        return value;                                                                                                  \
+    }
+CPU_SEGMENT_REGISTER(Ds, ds)
+CPU_SEGMENT_REGISTER(Es, es)
+CPU_SEGMENT_REGISTER(Fs, fs)
+CPU_SEGMENT_REGISTER(Gs, gs)
+#undef CPU_SEGMENT_REGISTER
 
 static inline uint64_t cpuReadMsr(uint32_t msr) {
     uint32_t low;

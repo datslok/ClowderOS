@@ -1,7 +1,7 @@
 """Boots the kernel in QEMU, hidden, for seconds, and reports how it ended (docs/architecture/qemu-runner.md).
 
     python -I tools/qemu_run.py <name> [--boot <folder>] [--timeout <seconds>] [--screendump] [--visible]
-        [--screen <width>x<height>] [--expect <text>] [--want panicked] [--screen-when <text>]
+        [--screen <width>x<height>] [--expect <text>] [--reject <text>] [--want panicked] [--screen-when <text>]
         [--expect-screen <text>]
 Boots build/boot/ (make boot first), or the folder --boot names, as QEMU named claude-<name>, the serial log in
 build/<name>.log; with --screendump, the screen in build/<name>.png at the time limit; with --screen-when, in
@@ -219,21 +219,34 @@ def run(program, name, boot, log, firmware, timeout_s=TIMEOUT_S, screendump=None
             process.wait()
 
 
-# The texts not in the serial log; read as bytes, since firmware writes escapes that are not UTF-8.
-def missing_texts(log, expected):
+# The serial log's bytes, none when there is no log; bytes, since firmware writes escapes that are not UTF-8.
+def log_bytes(log):
     try:
-        found = log.read_bytes()
+        return log.read_bytes()
     except OSError:
-        found = b""
+        return b""
+
+
+# The texts not in the serial log.
+def missing_texts(log, expected):
+    found = log_bytes(log)
     return [text for text in expected if text.encode() not in found]
 
 
-# The run passes when it ended as wanted ("passed", or "panicked" for a test that panics on purpose) and the kernel
-# wrote every expected text, so the serial log is checked, not only the exit code. A pass when another ending was
-# wanted fails; any other outcome stands as it is.
-def judged(outcome, log, expected, want="passed"):
+# The texts that are in the serial log.
+def found_texts(log, rejected):
+    found = log_bytes(log)
+    return [text for text in rejected if text.encode() in found]
+
+
+# The run passes when it ended as wanted ("passed", or "panicked" for a test that panics on purpose), the kernel
+# wrote every expected text and none rejected, so the serial log is checked, not only the exit code. A pass when
+# another ending was wanted fails; any other outcome stands as it is.
+def judged(outcome, log, expected, want="passed", rejected=()):
     if outcome.kind == want:
-        return Outcome("serial text missing") if missing_texts(log, expected) else Outcome("passed")
+        if missing_texts(log, expected):
+            return Outcome("serial text missing")
+        return Outcome("serial text rejected") if found_texts(log, rejected) else Outcome("passed")
     if outcome.kind == "passed":
         return Outcome(f"passed, not {want}")
     return outcome
@@ -259,6 +272,8 @@ def main(arguments):
     parser.add_argument("--screendump", action="store_true")
     parser.add_argument("--expect", action="append", default=[], metavar="TEXT",
                         help="a text the serial log must hold for a pass (repeatable)")
+    parser.add_argument("--reject", action="append", default=[], metavar="TEXT",
+                        help="a text the serial log must not hold for a pass (repeatable)")
     parser.add_argument("--want", default="passed", choices=["passed", "panicked"],
                         help="how the kernel must end for a pass")
     parser.add_argument("--cpu", metavar="MODEL", help="QEMU's CPU model (-cpu), else QEMU's default")
@@ -286,11 +301,13 @@ def main(arguments):
     outcome = judged(run([qemu], options.name, boot, log, firmware, timeout_s, screendump, REPO_ROOT,
                          screen_when=options.screen_when, visible=options.visible, screen=options.screen,
                          cpu=options.cpu), log,
-                     options.expect, want)
+                     options.expect, want, options.reject)
     if options.visible and outcome.kind == "QEMU closed":
         outcome = Outcome("window closed")
     for text in missing_texts(log, options.expect) if outcome.kind == "serial text missing" else []:
         print(f"qemu: not in the serial log: {ascii(text)}")
+    for text in found_texts(log, options.reject) if outcome.kind == "serial text rejected" else []:
+        print(f"qemu: in the serial log, rejected: {ascii(text)}")
     if outcome.kind == "passed" and options.expect_screen:
         fonts = [font_build.parse(path.read_text(encoding="utf-8")) for path in
                  sorted((REPO_ROOT / SCREEN_FONTS).glob("*.font"))]

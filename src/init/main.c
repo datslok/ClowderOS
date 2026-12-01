@@ -29,9 +29,10 @@
 // block over its slab's page, which the slab must catch; test-bad-vfree frees a vmalloc buffer twice. test-screen logs
 // a line at three levels and waits, not exiting, so the runner can take the screen's picture. test-stress runs the
 // allocators' stress test on real pages (mm/memory_stress.h), panicking on what it finds. test-invalid-opcode runs
-// ud2, which the interrupt table must catch.
+// ud2, which the interrupt table must catch; test-null-read reads address 0, never mapped, a page fault.
 static bool testExit;
 static bool testInvalidOpcode;
+static bool testNullRead;
 static bool testPanic;
 static bool testPanicInPanic;
 static bool testDoubleFree;
@@ -51,6 +52,7 @@ static const struct Setting TEST_SETTINGS[] = {
     {.name = "test-screen", .type = SETTING_BOOL, .variable = &testScreen},
     {.name = "test-stress", .type = SETTING_BOOL, .variable = &testStress},
     {.name = "test-invalid-opcode", .type = SETTING_BOOL, .variable = &testInvalidOpcode},
+    {.name = "test-null-read", .type = SETTING_BOOL, .variable = &testNullRead},
 };
 
 static constexpr uint64_t BYTES_PER_MIB = 1024 * 1024;
@@ -238,6 +240,11 @@ static void runCorruptLinkTest(void) {
     }
     if (testInvalidOpcode) {
         __asm__ volatile("ud2");
+    }
+    // Through a volatile pointer, so the compiler cannot see the null and turn the read into a trap of its own.
+    volatile uint64_t *volatile nowhere = nullptr;
+    if (testNullRead) {
+        (void)*nowhere;
     }
     if (testPanic) {
         panic("test-panic on the command line");

@@ -58,3 +58,8 @@ interruptCommon:
     popq %rdi
     addq $16, %rsp
     iretq
+// Named with its size in the kernel's symbols, so a call stack through it says so; ELF only, as the tests are COFF.
+#ifdef __ELF__
+    .type interruptCommon, @function
+    .size interruptCommon, . - interruptCommon
+#endif

@@ -159,6 +159,18 @@ class SerialLog(unittest.TestCase):
                          qemu_run.Outcome("serial text missing"))
         self.assertEqual(qemu_run.judged(panicked, self.log, ["not syncing"]), panicked)
 
+    # A rejected text in the log fails a run that otherwise passed: what must not be printed (a call stack walked from
+    # the wrong frame) is checked too.
+    def test_a_rejected_text_fails_the_run(self):
+        self.log.write_bytes(b"Kernel panic\r\n #0 interruptCommon+0x10/0x40\r\n")
+        panicked = qemu_run.Outcome("panicked")
+        self.assertEqual(qemu_run.judged(panicked, self.log, ["Kernel panic"], "panicked", ["interruptCommon"]),
+                         qemu_run.Outcome("serial text rejected"))
+        self.assertEqual(qemu_run.judged(panicked, self.log, ["Kernel panic"], "panicked", ["kernelMain"]),
+                         qemu_run.Outcome("passed"))
+        self.assertEqual(qemu_run.found_texts(self.log, ["interruptCommon", "kernelMain"]), ["interruptCommon"])
+        self.assertEqual(qemu_run.Outcome("serial text rejected").exit_code(), 1)
+
     def test_a_pass_when_a_panic_is_wanted_fails(self):
         outcome = qemu_run.judged(qemu_run.Outcome("passed"), self.log, [], "panicked")
         self.assertEqual(outcome, qemu_run.Outcome("passed, not panicked"))
