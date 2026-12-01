@@ -38,6 +38,8 @@ static const void *badFreeAddress;
 static unsigned flushes;
 static uint64_t flushedBytes;
 static uint64_t freeAtFlush;
+// The tables freed at the last flush.
+static size_t tablesFreedAtFlush;
 
 static void *reach(void *, uint64_t physical) {
     REQUIRE(physical >= RAM_BASE && physical - RAM_BASE < RAM_SIZE);
@@ -83,6 +85,7 @@ static void flushPage(void *, uint64_t) {
     flushes++;
     flushedBytes += PAGE_SIZE;
     freeAtFlush = buddyFreePages(&buddy);
+    tablesFreedAtFlush = fake.freedCount;
 }
 
 static void flushAll(void *) {
@@ -217,6 +220,22 @@ TEST(vzallocZeroesEveryByte) {
             REQUIRE_EQUAL(bytes[index], 0);
         }
     }
+}
+
+// A freed small buffer leaves its table, emptied; a 2 MiB buffer there takes a huge page over it, the table
+// unhooked, flushed from the paging-structure caches, and only then freed (Linux's vmap_try_huge_pmd).
+TEST(aHugePageReplacesATableAFreedBufferLeft) {
+    start();
+    void *small = allocate(PAGE_SIZE, false);
+    REQUIRE_EQUAL(addressOf(small), VMALLOC_START);
+    vmallocFree(&vm, small);
+    unsigned flushesBefore = flushes;
+    uint64_t virtual = addressOf(allocate(PAGE_SIZE_2M, false));
+    CHECK_EQUAL(virtual, VMALLOC_START);
+    checkMapped(virtual, PAGE_SIZE_2M, PAGE_SIZE_2M);
+    CHECK_EQUAL(flushes, flushesBefore + 1);
+    CHECK_EQUAL(tablesFreedAtFlush, 0u);
+    CHECK_EQUAL(fake.freedCount, 1u);
 }
 
 // Unmapped and flushed while the pages are still taken; then pages, list and range all back.

@@ -399,8 +399,9 @@ static void startVmallocArea(struct KernelMemory *memory) {
             (unsigned long long)((VMALLOC_SIZE - area->freeBytes) / BYTES_PER_KIB));
 }
 
-// Table pages from the buddy once it is up, zeroed, reached through the direct map; counted, as unmapping keeps them.
-static uint64_t tablePagesTaken;
+// Table pages from the buddy once it is up, zeroed, reached through the direct map; the ones held counted, as
+// unmapping keeps them until a huge page replaces one.
+static uint64_t tablePagesHeld;
 
 // Linux's boot line and /proc/buddyinfo's lines for the pools that have memory, without the boot prefix, as Linux
 // prints them. ramPages: every page of RAM in the memory map.
@@ -427,8 +428,15 @@ static void logMemoryStats(const struct Buddy *buddy, uint64_t ramPages) {
 
 static int allocateTablePage(void *context, uint64_t *physical) {
     int error = buddyAllocate(context, 0, BUDDY_ZERO, physical);
-    tablePagesTaken += error == 0;
+    tablePagesHeld += error == 0;
     return error;
+}
+
+// An early table handed over as new RAM was never counted.
+static void freeTablePage(void *context, uint64_t physical) {
+    if (!buddyFreeTablePage(context, physical)) {
+        tablePagesHeld--;
+    }
 }
 
 // What virtual is mapped to in the kernel's tables; the kernel panics when nothing is.
@@ -520,7 +528,7 @@ static void startVmalloc(struct KernelMemory *memory) {
     vmallocUse(&memory->vmalloc);
     // The page list and the range's record come from kmalloc, whose slab may keep a new slab's page; the tables made
     // stay after the unmap.
-    uint64_t freePages = buddyFreePages(&memory->buddy) + slabPages(&memory->slab) + tablePagesTaken;
+    uint64_t freePages = buddyFreePages(&memory->buddy) + slabPages(&memory->slab) + tablePagesHeld;
     uint64_t freeBytes = memory->vmallocArea.freeBytes;
     const size_t size = PAGE_SIZE_2M + PAGE_SIZE;
     volatile uint64_t *words = vzalloc(size);
@@ -539,7 +547,7 @@ static void startVmalloc(struct KernelMemory *memory) {
         panic("vzalloc's buffer at %p does not hold what was written", (void *)words);
     }
     vfree((void *)words);
-    uint64_t freeAfter = buddyFreePages(&memory->buddy) + slabPages(&memory->slab) + tablePagesTaken;
+    uint64_t freeAfter = buddyFreePages(&memory->buddy) + slabPages(&memory->slab) + tablePagesHeld;
     if (freeAfter != freePages || memory->vmallocArea.freeBytes != freeBytes) {
         panic("after vfree %llu pages free or kept, %llu before; the vmalloc area %llu bytes free, %llu before",
               (unsigned long long)freeAfter, (unsigned long long)freePages,
@@ -595,8 +603,8 @@ void memoryStartPages(const struct BootInfo *info, struct KernelMemory *memory) 
             (unsigned long long)(buddyFreeLowPages(&memory->buddy) * PAGE_SIZE / BYTES_PER_MIB),
             (unsigned long long)buddyCachedPages(&memory->buddy));
     logMemoryStats(&memory->buddy, ramPages);
-    memory->tables =
-        (struct PageTableMemory){.allocate = allocateTablePage, .reach = reachPhysical, .context = &memory->buddy};
+    memory->tables = (struct PageTableMemory){
+        .allocate = allocateTablePage, .reach = reachPhysical, .free = freeTablePage, .context = &memory->buddy};
     startKmalloc(memory);
     startVmallocArea(memory);
     checkTlbFlush(memory);

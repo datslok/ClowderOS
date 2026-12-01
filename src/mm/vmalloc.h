@@ -27,7 +27,7 @@ struct VmallocPages {
 struct Vmalloc {
     struct VmallocArea *area;
     struct Buddy *buddy;
-    // The kernel's tables and where their pages come from.
+    // The kernel's tables and where their pages come from, given back too: a huge page replaces an empty table.
     const struct PageTableMemory *tables;
     uint64_t root;
     const struct TlbOps *tlb;

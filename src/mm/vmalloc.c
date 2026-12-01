@@ -49,14 +49,38 @@ static struct VmallocPages *takeBlocks(const struct Vmalloc *vmalloc, uint64_t h
     return list;
 }
 
-// The list's blocks one after another from virtual: 0, or pageTableMap's error with what was mapped unmapped and
-// flushed.
+// A huge page's 2 MiB entry cleared of the empty table an earlier buffer left (tables stay after an unmap), as Linux's
+// vmap_try_huge_pmd: unhooked, flushed, then freed. One invlpg drops every paging-structure cache entry (Intel's SDM,
+// 4.10.4.1), so no walk reaches the table once the buddy hands it out again. 0, or -EEXIST for anything mapped there.
+static int makeRoomForHuge(const struct Vmalloc *vmalloc, uint64_t virtual) {
+    uint64_t table = 0;
+    int error = pageTableUnhookEmptyTable(vmalloc->tables, vmalloc->root, virtual, &table);
+    if (error != 0 || table == 0) {
+        return error;
+    }
+    tlbFlushKernelRange(vmalloc->tlb, virtual, PAGE_SIZE);
+    vmalloc->tables->free(vmalloc->tables->context, table);
+    return 0;
+}
+
+// One block at virtual, a huge one with room made for it first.
+static int mapBlock(const struct Vmalloc *vmalloc, uint64_t entry, uint64_t virtual) {
+    if (blockOrder(entry) == HUGE_ORDER) {
+        int error = makeRoomForHuge(vmalloc, virtual);
+        if (error != 0) {
+            return error;
+        }
+    }
+    return pageTableMap(vmalloc->tables, vmalloc->root, virtual, blockPhysical(entry), PAGE_SIZE << blockOrder(entry),
+                        KERNEL_FLAGS, PAGE_SIZE_2M);
+}
+
+// The list's blocks one after another from virtual: 0, or mapBlock's error with what was mapped unmapped and flushed.
 static int mapBlocks(const struct Vmalloc *vmalloc, const struct VmallocPages *list, uint64_t virtual) {
     uint64_t at = virtual;
     for (uint64_t index = 0; index < list->count; index++) {
         uint64_t size = PAGE_SIZE << blockOrder(list->blocks[index]);
-        int error = pageTableMap(vmalloc->tables, vmalloc->root, at, blockPhysical(list->blocks[index]), size,
-                                 KERNEL_FLAGS, PAGE_SIZE_2M);
+        int error = mapBlock(vmalloc, list->blocks[index], at);
         if (error != 0) {
             if (at > virtual) {
                 pageTableUnmap(vmalloc->tables, vmalloc->root, virtual, at - virtual);

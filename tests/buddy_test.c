@@ -600,3 +600,36 @@ TEST(managedPagesAreWhatWasAdded) {
     startWith(0, 2 * MIB);
     CHECK_EQUAL(buddyManagedPages(&buddy, BUDDY_POOL_LOW), MIB / PAGE_SIZE);
 }
+
+// A page table's page the buddy handed out goes back as any block.
+TEST(aTablePageTheBuddyHandedOutIsFreed) {
+    startWith(4 * MIB, 8 * MIB);
+    CHECK(!buddyFreeTablePage(&buddy, allocate(0, 0)));
+    CHECK_EQUAL(buddyFreePages(&buddy), PAGE_BLOCK_PAGES);
+    CHECK_EQUAL(badFrees, 0u);
+}
+
+// One the early allocator took from usable RAM before the buddy existed was never the buddy's: it is handed over as
+// new RAM, counted as managed, and merges with its buddies.
+TEST(anEarlyTablePageIsHandedOverAsNewRam) {
+    const struct BootMemoryRegion regions[] = {{.base = 4 * MIB, .length = 4 * MIB, .type = BOOT_MEMORY_USABLE}};
+    start(regions, COUNT(regions));
+    buddyAdd(&buddy, 4 * MIB, 6 * MIB);
+    buddyAdd(&buddy, 6 * MIB + PAGE_SIZE, 8 * MIB);
+    CHECK(buddyFreeTablePage(&buddy, 6 * MIB));
+    CHECK_EQUAL(badFrees, 0u);
+    CHECK_EQUAL(buddyFreePages(&buddy), PAGE_BLOCK_PAGES);
+    CHECK_EQUAL(buddyManagedPages(&buddy, BUDDY_POOL_LOW), PAGE_BLOCK_PAGES);
+    CHECK_EQUAL(allocate(PAGE_MAX_ORDER, 0), 4 * MIB);
+}
+
+// Anything else is still a bad free: a page already free is not handed over a second time.
+TEST(aTablePageFreedTwiceIsCaught) {
+    startWith(4 * MIB, 8 * MIB);
+    uint64_t physical = allocate(0, 0);
+    buddyFreeTablePage(&buddy, physical);
+    buddyFreeTablePage(&buddy, physical);
+    CHECK_EQUAL(badFrees, 1u);
+    CHECK_EQUAL(lastBadFree, BUDDY_ALREADY_FREE);
+    CHECK_EQUAL(buddyManagedPages(&buddy, BUDDY_POOL_LOW), PAGE_BLOCK_PAGES);
+}

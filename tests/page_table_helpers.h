@@ -16,9 +16,12 @@ struct FakePhysical {
     alignas(PAGE_SIZE) unsigned char pages[FAKE_PHYSICAL_PAGES][PAGE_SIZE];
     size_t used;
     size_t most;
+    // Pages given back through free and not yet handed out again; reaching one fails the test.
+    bool freed[FAKE_PHYSICAL_PAGES];
+    size_t freedCount;
 };
 
-// Empty, handing out at most most pages (at most FAKE_PHYSICAL_PAGES).
+// Empty, handing out at most most pages, none freed (at most FAKE_PHYSICAL_PAGES).
 void fakePhysicalInit(struct FakePhysical *fake, size_t most);
 struct PageTableMemory fakePhysicalMemory(struct FakePhysical *fake);
 // The raw entry at index of the table at physical.

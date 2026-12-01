@@ -294,3 +294,63 @@ TEST(theTopPageOfTheAddressSpaceIsUnmapped) {
     CHECK_EQUAL(pageTableUnmap(&memory, root, 0xfffffffffffff000, PAGE_SIZE), 0);
     CHECK(!isMapped(0xfffffffffffff000));
 }
+
+// The page last handed out for a table: the 4 KiB-page table when a first mapping made the levels above it first.
+static uint64_t lastTable(void) {
+    return FAKE_PHYSICAL_BASE + (fake.used - 1) * PAGE_SIZE;
+}
+
+// A table emptied by an unmap comes off its 2 MiB entry, so a huge page fits there with no new table.
+TEST(anEmptyTableIsUnhookedForAHugePage) {
+    start(FAKE_PHYSICAL_PAGES);
+    REQUIRE_EQUAL(pageTableMap(&memory, root, VIRTUAL + PAGE_SIZE, PHYSICAL, PAGE_SIZE, KERNEL_FLAGS, PAGE_SIZE), 0);
+    uint64_t made = lastTable();
+    REQUIRE_EQUAL(pageTableUnmap(&memory, root, VIRTUAL + PAGE_SIZE, PAGE_SIZE), 0);
+    uint64_t table = 0;
+    CHECK_EQUAL(pageTableUnhookEmptyTable(&memory, root, VIRTUAL, &table), 0);
+    CHECK_EQUAL(table, made);
+    size_t used = fake.used;
+    CHECK_EQUAL(pageTableMap(&memory, root, VIRTUAL, PHYSICAL, PAGE_SIZE_2M, KERNEL_FLAGS, PAGE_SIZE_2M), 0);
+    CHECK_EQUAL(translate(VIRTUAL).pageSize, PAGE_SIZE_2M);
+    CHECK_EQUAL(fake.used, used);
+}
+
+// A page still mapped, at the table's last entry so a check stopping short shows: refused, the page kept.
+TEST(aTableWithAPageMappedIsNotUnhooked) {
+    start(FAKE_PHYSICAL_PAGES);
+    const uint64_t last = VIRTUAL + PAGE_SIZE_2M - PAGE_SIZE;
+    REQUIRE_EQUAL(pageTableMap(&memory, root, last, PHYSICAL, PAGE_SIZE, KERNEL_FLAGS, PAGE_SIZE), 0);
+    uint64_t table = 0;
+    CHECK_EQUAL(pageTableUnhookEmptyTable(&memory, root, VIRTUAL, &table), -EEXIST);
+    CHECK_EQUAL(translate(last).physical, PHYSICAL);
+}
+
+TEST(aHugePageIsNotUnhooked) {
+    start(FAKE_PHYSICAL_PAGES);
+    REQUIRE_EQUAL(pageTableMap(&memory, root, VIRTUAL, PHYSICAL, PAGE_SIZE_2M, KERNEL_FLAGS, PAGE_SIZE_2M), 0);
+    uint64_t table = 0;
+    CHECK_EQUAL(pageTableUnhookEmptyTable(&memory, root, VIRTUAL, &table), -EEXIST);
+    CHECK_EQUAL(translate(VIRTUAL).pageSize, PAGE_SIZE_2M);
+}
+
+// No table there, nor tables above it: nothing to unhook, and no table made looking.
+TEST(whereNoTableIsThereIsNothingToUnhook) {
+    start(FAKE_PHYSICAL_PAGES);
+    size_t used = fake.used;
+    uint64_t table = 1;
+    CHECK_EQUAL(pageTableUnhookEmptyTable(&memory, root, VIRTUAL, &table), 0);
+    CHECK_EQUAL(table, 0u);
+    REQUIRE_EQUAL(pageTableMap(&memory, root, VIRTUAL, PHYSICAL, PAGE_SIZE_2M, KERNEL_FLAGS, PAGE_SIZE_2M), 0);
+    used = fake.used;
+    table = 1;
+    CHECK_EQUAL(pageTableUnhookEmptyTable(&memory, root, VIRTUAL + PAGE_SIZE_2M, &table), 0);
+    CHECK_EQUAL(table, 0u);
+    CHECK_EQUAL(fake.used, used);
+}
+
+TEST(badUnhooksAreEinval) {
+    start(FAKE_PHYSICAL_PAGES);
+    uint64_t table = 0;
+    CHECK_EQUAL(pageTableUnhookEmptyTable(&memory, root, VIRTUAL + PAGE_SIZE, &table), -EINVAL);
+    CHECK_EQUAL(pageTableUnhookEmptyTable(&memory, root, 0x0000800000000000, &table), -EINVAL);
+}
