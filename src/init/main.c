@@ -4,11 +4,13 @@
 
 #include "arch/cpu.h"
 #include "arch/gdt.h"
+#include "arch/idt.h"
 #include "arch/qemu.h"
 #include "arch/sections.h"
 #include "boot/boot.h"
 #include "init/memory.h"
 #include "init/version.h"
+#include "irq/exceptions.h"
 #include "lib/memory.h"
 #define LOG_PREFIX "boot: "
 #include "log/console.h"
@@ -26,8 +28,10 @@
 // buddy twice, which must panic, and test-double-kfree a block from kmalloc; test-corrupt-link writes from a kmalloc
 // block over its slab's page, which the slab must catch; test-bad-vfree frees a vmalloc buffer twice. test-screen logs
 // a line at three levels and waits, not exiting, so the runner can take the screen's picture. test-stress runs the
-// allocators' stress test on real pages (mm/memory_stress.h), panicking on what it finds.
+// allocators' stress test on real pages (mm/memory_stress.h), panicking on what it finds. test-invalid-opcode runs
+// ud2, which the interrupt table must catch.
 static bool testExit;
+static bool testInvalidOpcode;
 static bool testPanic;
 static bool testPanicInPanic;
 static bool testDoubleFree;
@@ -46,6 +50,7 @@ static const struct Setting TEST_SETTINGS[] = {
     {.name = "test-bad-vfree", .type = SETTING_BOOL, .variable = &testBadVfree},
     {.name = "test-screen", .type = SETTING_BOOL, .variable = &testScreen},
     {.name = "test-stress", .type = SETTING_BOOL, .variable = &testStress},
+    {.name = "test-invalid-opcode", .type = SETTING_BOOL, .variable = &testInvalidOpcode},
 };
 
 static constexpr uint64_t BYTES_PER_MIB = 1024 * 1024;
@@ -231,6 +236,9 @@ static void runCorruptLinkTest(void) {
         logAddConsole(&kernelLog, &panickingConsole);
         panic("test-panic-in-panic on the command line");
     }
+    if (testInvalidOpcode) {
+        __asm__ volatile("ud2");
+    }
     if (testPanic) {
         panic("test-panic on the command line");
     }
@@ -314,6 +322,7 @@ static bool screenStarted;
 [[noreturn]] void kernelMain(void) {
     cpuTablesInit(&bootCpuTables);
     cpuTablesLoad(&bootCpuTables);
+    exceptionsStart();
     // The walk's top is this frame: its two words are the loader's frame pointer and return address, never read.
     panicSettings = (struct PanicSetup){
         .codeStart = (uintptr_t)kernelCodeStart,
@@ -328,6 +337,7 @@ static bool screenStarted;
     serialStarted = startSerialConsole();
     logInfo("GDT: Linux's layout, kernel code %#x, user code %#x; TSS loaded", (unsigned)SELECTOR_KERNEL_CODE,
             (unsigned)SELECTOR_USER_CODE);
+    logInfo("IDT: %u interrupt gates, each vector its own stub", (unsigned)IDT_VECTORS);
     int error = bootReadHandOver(&bootInfo);
     if (error != 0) {
         panic("hand-over refused: %s (error %d)", bootInfo.refusal, error);

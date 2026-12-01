@@ -51,6 +51,12 @@ struct CpuTables {
 };
 static_assert(sizeof(struct CpuTables) <= 256);
 
+// What lgdt and lidt read: a table's limit (its size less 1) and its address.
+struct [[gnu::packed]] TableRegister {
+    uint16_t limit;
+    uint64_t base;
+};
+
 // The two entries of a 64-bit TSS descriptor, type 9 (available), present.
 void gdtTssEntry(uint64_t entries[2], uint64_t base, uint32_t limit);
 

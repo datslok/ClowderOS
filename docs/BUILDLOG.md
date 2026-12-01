@@ -71,3 +71,12 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 - The descriptors built from Linux's flags by one function; the tests check Linux's values, which Asterinas writes out too, so two sources agree.
 - Loaded first in `kernelMain`, CS reloaded by `lretq`; `boot-test` checks the line, `boot-cpu-max-test` boots with it too.
 - Six tests; four planted bugs (the flag bits shifted, the TSS base's high half off by a bit, the I/O map's base one short, the accessed bit dropped) each failed one.
+
+### `idt-stubs` (Dec 1, 2026)
+
+- The kernel's first assembly, `arch/interrupt_stubs.S`: 256 stubs from one `.rept`, each 16 bytes, a common path to one C function. A `.S` rule for both builds; the assembly builds into the Windows tests too, which read the stubs' machine code, so the error-code choice is tested on the bytes the CPU runs.
+- The error-code list is the manuals' (8, 10-14, 17, 21, 29, 30), not Linux's mask, which leaves out 21 and 30.
+- The frame: Linux's `pt_regs` order with the vector beside the error code, 176 bytes, a multiple of 16, so no stack alignment flag is needed.
+- `irq/` started (layer 6): the exception names, the table, and for now a panic on every exception. In QEMU `ud2` panics `invalid opcode, vector 6`; the call stack starts inside the handler and skips the faulting function, fixed by the next stage's report.
+- The table-register struct for `lgdt` and `lidt` merged into one in `arch/gdt.h`.
+- Eleven tests; five planted bugs (vector 21 dropped from the mask, into's privilege moved to vector 5, every stub pushing a fake error code, the gate's middle offset shifted by 15, two frame fields swapped) each failed one. With the mask wrong, the stub test still passed, as stubs and C read the same mask: the test against the manuals' list caught it.
