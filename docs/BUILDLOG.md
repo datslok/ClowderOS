@@ -187,3 +187,10 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 
 - The user found an old laptop (Intel Kaby Lake, 2017) for testing, and chose it as the first real machine: its disk holds nothing that matters, so the kernel's first steps on real hardware risk nothing; it is Intel where the dev PC is AMD, so code working on only one shows; and testing does not take the gaming PC. The dev PC follows.
 - It has no serial port: on it, the log is the screen. Its model is in `CLAUDE.local.md`, as the user's own device.
+
+### `memory-stats-screen` (Dec 1, 2026)
+
+- Stress stage 5, phase 2's milestone, "memory stats on screen": the `Memory:` and buddyinfo lines already went to the screen with every log line, but only the serial log was checked. `boot-screen-test` now reads them back from QEMU's picture: the boot line's start in grey, its end (so the 150-odd characters fit 160 columns), and the DMA32 pool's line.
+- A separate, friendlier table on screen was left out: Linux's lines are what phase 4's `/proc` files print, so they stay the one text.
+- Seen to fail: the screen console dropping any text holding `Memory:` or `Node 0,` (serial untouched); the three new checks failed, the others passed.
+- The user checked it in a QEMU window (Dec 1, 2026): the buddyinfo line's blocks add up to the `Memory:` line's free 246300K. Phase 2's milestone ticked.

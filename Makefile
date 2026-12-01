@@ -84,12 +84,15 @@ boot-cpu-max-test_COMMAND_LINE := test-exit
 boot-cpu-max-test_RUN := --cpu max --expect ", pages up to 1 GiB" \
     --expect "] boot: page tables: switched; no-execute, write protection, global pages, SMEP, SMAP, UMIP on"
 # The screen read back from QEMU's picture: lines at three levels, each in its colour; yellow's red and blue differ,
-# so swapped channels fail too. The kernel waits, so the runner takes the picture and closes QEMU.
+# so swapped channels fail too. The kernel waits, so the runner takes the picture and closes QEMU. Memory's stats,
+# phase 2's milestone, are on it: the boot line's start and end, and the low pool's line.
 boot-screen-test_COMMAND_LINE := test-screen
 boot-screen-test_RUN := --screen-when "] boot: test-screen: drawn" \
     --expect-screen "[    0.000000] ClowderOS, kernel Whisker $(VERSION) (clang " \
     --expect-screen "\#ffffff [    0.000000] Hello!" \
     --expect-screen "[    0.000000] boot: screen console: 160x50 cells of 8x16" \
+    --expect-screen "\#c8c8c8 ] Memory: " --expect-screen " reserved, 0K cma-reserved)" \
+    --expect-screen "] Node 0, zone    DMA32 " \
     --expect-screen "\#d94f4f boot: test-screen: an error, in red" \
     --expect-screen "\#e0b846 boot: test-screen: a warning, in yellow" \
     --expect-screen "\#c8c8c8 boot: test-screen: information, in grey" \
