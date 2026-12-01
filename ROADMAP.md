@@ -113,7 +113,7 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
 
 ## Phase 3: Interrupts, time, cores
 
-- [ ] A USB stick image; the test laptop's disk checked expendable, its BitLocker off or its recovery key saved
+- [ ] A USB stick image; the test laptop's disk checked expendable, BitLocker off or its key saved, Secure Boot off
 - [ ] The first real boot: the test laptop (Intel Kaby Lake, no serial port: the screen only), from the stick (asked first)
 - [ ] The dev PC from the stick; BitLocker's recovery key checked before Secure Boot goes off (asked first)
 - [ ] Exceptions and the interrupt table, with the panic screen on faults
@@ -126,7 +126,7 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
 - [ ] KASLR from RDSEED: the kernel and the direct map, vmalloc and page array at random places
 - [ ] The clock interface (real and fake); a command channel over serial; random numbers reseeded each minute
 
-**Milestone:** a clock and a counter per core, every thread running, in QEMU, on the test laptop and on the dev PC (16).
+**Milestone:** a clock and a counter per core, every thread running, in QEMU, on the test laptop (4) and on the dev PC (16).
 
 ## Phase 4: Processes and system calls
 
