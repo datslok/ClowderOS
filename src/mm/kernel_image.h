@@ -17,6 +17,9 @@ struct KernelImage {
     uint64_t rodataStart;
     uint64_t rodataEnd;
     uint64_t dataStart;
+    // [dataStart, roAfterInitEnd): data written only while the kernel starts, then read-only (Linux's
+    // __ro_after_init); mapped apart from the rest, so its rights can change without splitting a huge page.
+    uint64_t roAfterInitEnd;
     uint64_t dataEnd;
     // A page of data left unmapped, below the boot stack, so an overflow faults instead of writing over data; 0 for
     // none.
@@ -24,5 +27,6 @@ struct KernelImage {
 };
 
 // Maps the image into the tables at root, in pages up to 2 MiB, global. 0; -EINVAL for sections not page-aligned,
-// out of order, below virtualBase, or a guard page not on a page inside the data; pageTableMap's errors.
+// out of order, below virtualBase, or a guard page not on a page of the data past the read-only-after-init part;
+// pageTableMap's errors.
 int kernelImageMap(const struct PageTableMemory *memory, uint64_t root, const struct KernelImage *image);

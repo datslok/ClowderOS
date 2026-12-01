@@ -96,6 +96,7 @@ static void mapKernelImage(const struct BootInfo *info, const struct PageTableMe
         .rodataStart = (uintptr_t)kernelRodataStart,
         .rodataEnd = (uintptr_t)kernelRodataEnd,
         .dataStart = (uintptr_t)kernelDataStart,
+        .roAfterInitEnd = (uintptr_t)kernelRoAfterInitEnd,
         .dataEnd = (uintptr_t)kernelDataEnd,
         .guardPage = (uintptr_t)bootStack,
     };
@@ -611,6 +612,22 @@ void memoryStartPages(const struct BootInfo *info, struct KernelMemory *memory) 
     checkTlbFlush(memory);
     startVmalloc(memory);
     checkIoUnmap(memory);
+}
+
+void memoryProtectAfterInit(const struct BootInfo *info, struct KernelMemory *memory) {
+    uintptr_t start = (uintptr_t)kernelDataStart;
+    uint64_t size = (uintptr_t)kernelRoAfterInitEnd - start;
+    if (size == 0) {
+        return;
+    }
+    int error = pageTableChange(&memory->tables, memory->pageTable, start, size, 0, PAGE_WRITE);
+    if (error != 0) {
+        panic("data read-only after init not protected (error %d)", error);
+    }
+    tlbFlushKernelRange(&kernelTlb, start, size);
+    expectMapped(&memory->tables, memory->pageTable, start, imagePhysical(info, start), PAGE_WRITE | PAGE_NO_EXECUTE,
+                 PAGE_NO_EXECUTE, "the data read-only after init");
+    logInfo("read-only after init: %llu KiB write-protected", (unsigned long long)(size / BYTES_PER_KIB));
 }
 
 void memoryLogSwitch(const struct KernelMemory *memory) {

@@ -45,6 +45,14 @@ int pageTableMapRepeated(const struct PageTableMemory *memory, uint64_t root, ui
 // unmapped), and then nothing is cleared.
 int pageTableUnmap(const struct PageTableMemory *memory, uint64_t root, uint64_t virtual, uint64_t size);
 
+// Linux's change_page_attr_set_clr: the rights bits set (PAGE_WRITE, PAGE_NO_EXECUTE) on every page of
+// [virtual, virtual + size), then those in clear cleared, the rest of each entry kept. The TLB is the caller's to
+// flush (mm/tlb.h). 0; -EINVAL for any other bit, addresses or a size not page-aligned, a range not canonical or
+// wrapping, cutting a huge page (Linux would split it; nothing asks that yet) or reaching a shared table; -EFAULT for a
+// page not mapped. On an error nothing changed.
+int pageTableChange(const struct PageTableMemory *memory, uint64_t root, uint64_t virtual, uint64_t size, uint64_t set,
+                    uint64_t clear);
+
 // Detaches the empty 4 KiB-page table under the 2 MiB entry for virtual, 2 MiB-aligned, so a huge page can go there:
 // 0 and the table's physical address, its entry cleared; 0 and 0 when the entry is not present. The caller flushes
 // the TLB, so no paging-structure cache still reaches the table, and only then frees it (Linux's

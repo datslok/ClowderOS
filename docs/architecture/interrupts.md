@@ -14,7 +14,7 @@ How the kernel catches the CPU's exceptions: the GDT and TSS each core loads, th
 
 ## The interrupt table
 
-- **One table for every core,** a page of its own (`irq/exceptions.c`), loaded by `exceptionsStart` right after the GDT, so a fault from then on is caught. All 256 vectors are present interrupt gates (type 0xE), so interrupts are off when a handler starts, as in Linux and the BSDs; vectors 32-255 are "unexpected interrupt" until the APIC gives them work. Only 3 and 4 (int3, into) are at privilege 3, Linux's `SYSG` gates, so user code may raise them; any other `int n` from user code faults.
+- **One table for every core,** a page of its own (`irq/exceptions.c`), read-only once the boot is done (below), loaded by `exceptionsStart` right after the GDT, so a fault from then on is caught. All 256 vectors are present interrupt gates (type 0xE), so interrupts are off when a handler starts, as in Linux and the BSDs; vectors 32-255 are "unexpected interrupt" until the APIC gives them work. Only 3 and 4 (int3, into) are at privilege 3, Linux's `SYSG` gates, so user code may raise them; any other `int n` from user code faults.
 - **The gate** (`struct IdtGate`, `idtGate`): the SDM's 16 bytes, the handler's address split in three, the kernel's code selector, the IST's stack (none yet).
 
 ## The entry stubs
@@ -62,3 +62,9 @@ Kernel panic - not syncing: Fatal exception
 - **Watched stacks** (`exceptionsWatchStack`): the boot stack as `TASK` (from `init/main.c`, `KernelMemory`'s bottom and top), the IST's as `#DF`, `NMI`, `#DB`, `#MC`, Linux's names; room for 8 (`EXCEPTION_STACKS_WATCHED`).
 - **A #DF or #PF whose CR2 lies in a watched stack's guard page** (`exceptionGuardHit`, the page below its bottom) is an overflow: the CPU could not push a #PF's frame on a full stack and raised a #DF, on its own stack. Linux's `handle_stack_overflow`: `BUG: TASK stack guard page was hit at <address> (stack is <bottom>..<top>)`, the oops as `stack guard page` with error code 0 and no page fault's lines, then `Kernel panic - not syncing: TASK stack guard hit`. A #DF elsewhere says `PANIC: double fault, error_code: 0x0`, Linux's, and dies as `double fault`.
 - **`boot-stack-overflow-test`** recurses 256 bytes a call into the boot stack's guard page: the BUG line, RIP in `overflowStack`, the panic. With the #DF's gate left off its IST stack, or its stack's top set to its bottom, QEMU resets and closes: the test fails.
+
+## The table read-only
+
+- **The interrupt table is `RO_AFTER_INIT`** (`arch/sections.h`, `docs/architecture/paging.md`): written while the kernel starts (filled, loaded, then the IST's gates moved onto their stacks), read-only from `memoryProtectAfterInit` on, as Linux's: a stray or hostile write cannot point an exception elsewhere. Gates never change after boot: interrupts from devices will reach their handlers through tables of their own, behind the same 256 stubs.
+- **Not hidden yet:** Linux also maps it at a fixed address of its own, so `sidt` does not tell user code where the kernel is; that belongs with KASLR (the roadmap). UMIP, where the CPU has it, already stops `sidt` in user mode.
+- **`boot-idt-write-test`** writes to the table where `sidt` says it is: a page fault, `error_code(0x0003) - permissions violation`, the page present but not writable.

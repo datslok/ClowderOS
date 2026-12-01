@@ -32,9 +32,13 @@ SECTIONS {
 
     kernelRodataEnd = .;
 
-    /* Limine's requests, kept though nothing refers to them (Limine reads them), its markers around them. */
+    /* First the data read-only once the kernel has started (RO_AFTER_INIT, arch/sections.h), pages of its own; then
+       Limine's requests, kept though nothing refers to them (Limine reads them), its markers around them. */
     .data : {
         kernelDataStart = .;
+        *(.data..ro_after_init)
+        . = ALIGN(CONSTANT(MAXPAGESIZE));
+        kernelRoAfterInitEnd = .;
         KEEP(*(.limine_requests_start))
         KEEP(*(.limine_requests))
         KEEP(*(.limine_requests_end))
