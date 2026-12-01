@@ -25,6 +25,7 @@ Every doc, one line each.
 | `docs/architecture/slab.md` | The slab and `kmalloc` in `src/mm/`: Linux's classes, slab sizes, the free list and its two bits a slot, encoded links and their checks, the per-core magazines, bad frees, big blocks from the buddy |
 | `docs/architecture/rbtree.md` | The red-black tree in `src/lib/`: intrusive, the colour in the parent word, the caller's keys, the rules, the augmented value's update |
 | `docs/architecture/vmalloc.md` | The vmalloc area in `src/mm/`: its addresses (free and busy trees, lowest fit with alignment and phase, guard pages, the boot's mappings taken over), the TLB flush, `vmalloc` and `vfree` with 2 MiB pages |
+| `docs/architecture/stress.md` | The allocators' stress tests: the pattern in `src/lib/`, the kernel's own on real pages in `src/mm/` (every free page in every order, then the heap) |
 | `docs/architecture/random.md` | Random numbers: ChaCha20 in `src/lib/`, the generator with fast key erasure and `randomBelow`, seeding at boot from RDSEED and RDRAND in `src/random/`, the panic without them |
 | `docs/architecture/text-format.md` | The kernel's own printf in `src/lib/`: conversions, flags, widths, lengths, bounds |
 | `docs/architecture/log.md` | The log in `src/log/`: writing a line, Linux's levels, the ring, consoles, the serial port, the panic and its call stack |

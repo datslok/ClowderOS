@@ -15,6 +15,7 @@
 #include "log/panic.h"
 #include "log/picture.h"
 #include "log/serial.h"
+#include "mm/memory_stress.h"
 #include "random/kernel_random.h"
 #include "settings/settings.h"
 
@@ -23,7 +24,8 @@
 // test-panic-in-panic adds a console that panics while the panic prints on it; test-double-free frees a page from the
 // buddy twice, which must panic, and test-double-kfree a block from kmalloc; test-corrupt-link writes from a kmalloc
 // block over its slab's page, which the slab must catch; test-bad-vfree frees a vmalloc buffer twice. test-screen logs
-// a line at three levels and waits, not exiting, so the runner can take the screen's picture.
+// a line at three levels and waits, not exiting, so the runner can take the screen's picture. test-stress runs the
+// allocators' stress test on real pages (mm/memory_stress.h), panicking on what it finds.
 static bool testExit;
 static bool testPanic;
 static bool testPanicInPanic;
@@ -32,6 +34,7 @@ static bool testDoubleKfree;
 static bool testCorruptLink;
 static bool testBadVfree;
 static bool testScreen;
+static bool testStress;
 static const struct Setting TEST_SETTINGS[] = {
     {.name = "test-exit", .type = SETTING_BOOL, .variable = &testExit},
     {.name = "test-panic", .type = SETTING_BOOL, .variable = &testPanic},
@@ -41,6 +44,7 @@ static const struct Setting TEST_SETTINGS[] = {
     {.name = "test-corrupt-link", .type = SETTING_BOOL, .variable = &testCorruptLink},
     {.name = "test-bad-vfree", .type = SETTING_BOOL, .variable = &testBadVfree},
     {.name = "test-screen", .type = SETTING_BOOL, .variable = &testScreen},
+    {.name = "test-stress", .type = SETTING_BOOL, .variable = &testStress},
 };
 
 static constexpr uint64_t BYTES_PER_MIB = 1024 * 1024;
@@ -245,6 +249,33 @@ static void runCorruptLinkTest(void) {
     }
 }
 
+// The heap round's steps: Linux's vmalloc test's smoke scale, 10,000 loops, twice.
+static constexpr unsigned STRESS_HEAP_STEPS = 20'000;
+
+static void runStressTest(void) {
+    if (!testStress) {
+        return;
+    }
+    struct MemoryStressPages pages;
+    if (memoryStressPages(&kernelMemory.buddy, kernelRandom(), &pages) != 0) {
+        panic("test-stress: %s: the block at %#llx, order %u, byte %zu", pages.problem,
+              (unsigned long long)pages.physical, pages.order, pages.offset);
+    }
+    for (unsigned index = 0; index < MEMORY_STRESS_ROUNDS; index++) {
+        logInfo("test-stress: order %2u: %llu blocks taken, patterned, checked, given back", pages.rounds[index].order,
+                (unsigned long long)pages.rounds[index].blocks);
+    }
+    logInfo("test-stress: %llu pages free before, %llu after", (unsigned long long)pages.freeBefore,
+            (unsigned long long)pages.freeAfter);
+    struct MemoryStressHeap heap;
+    if (memoryStressHeap(kernelRandom(), STRESS_HEAP_STEPS, &heap) != 0) {
+        panic("test-stress: %s: %p, %zu bytes, byte %zu", heap.problem, heap.address, heap.size, heap.offset);
+    }
+    logInfo("test-stress: %llu kmalloc and %llu vmalloc blocks patterned, checked, freed",
+            (unsigned long long)heap.kmallocs, (unsigned long long)heap.vmallocs);
+    logInfo("test-stress: passed");
+}
+
 // The panic's settings, kept for the second half of the boot; and whether each console started.
 static struct PanicSetup panicSettings;
 static bool serialStarted;
@@ -266,6 +297,7 @@ static bool screenStarted;
     kernelRandomStart();
     memoryStartPages(&bootInfo, &kernelMemory);
     runPanicTests();
+    runStressTest();
     runScreenTest();
     if (serialStarted && screenStarted && panicSettings.exitsQemu) {
         qemuExit(QEMU_EXIT_PASSED);

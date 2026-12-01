@@ -718,18 +718,18 @@ static void stressAllocate(struct Random *random) {
     REQUIRE(!stressAnyHeld(physical, order));
     unsigned char *bytes = reach(nullptr, physical);
     if ((flags & BUDDY_ZERO) != 0) {
-        REQUIRE_EQUAL(stressCheckZero(bytes, PAGE_SIZE << order), STRESS_INTACT);
+        REQUIRE_EQUAL(patternCheckZero(bytes, PAGE_SIZE << order), PATTERN_INTACT);
     }
     uint64_t key = randomU64(random);
-    stressFill(bytes, PAGE_SIZE << order, physical, key);
+    patternFill(bytes, PAGE_SIZE << order, physical, key);
     stressHold(physical, order, true);
     stressBlocks[stressBlockCount++] = (struct StressBlock){.physical = physical, .order = order, .key = key};
 }
 
 static void stressFree(unsigned index) {
     struct StressBlock block = stressBlocks[index];
-    REQUIRE_EQUAL(stressCheck(reach(nullptr, block.physical), PAGE_SIZE << block.order, block.physical, block.key),
-                  STRESS_INTACT);
+    REQUIRE_EQUAL(patternCheck(reach(nullptr, block.physical), PAGE_SIZE << block.order, block.physical, block.key),
+                  PATTERN_INTACT);
     buddyFree(&buddy, block.physical, block.order);
     stressHold(block.physical, block.order, false);
     stressBlocks[index] = stressBlocks[--stressBlockCount];

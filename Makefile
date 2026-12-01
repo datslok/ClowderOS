@@ -64,7 +64,7 @@ BOOT_FILES := $(BOOT_FOLDER)/EFI/BOOT/BOOTX64.EFI $(BOOT_FOLDER)/limine.conf $(B
 # ends as wanted and these lines are in its serial log, so the log and the panic are checked on QEMU's own hardware.
 BOOT_TESTS := boot-test boot-panic-test boot-nested-panic-test boot-panic-screen-test boot-screen-test \
     boot-screen-large-test boot-settings-test boot-cpu-max-test boot-double-free-test boot-double-kfree-test \
-    boot-no-random-test boot-corrupt-link-test boot-bad-vfree-test
+    boot-no-random-test boot-corrupt-link-test boot-bad-vfree-test boot-stress-test
 boot-test_COMMAND_LINE := test-exit
 boot-test_RUN := --expect "[    0.000000] ClowderOS, kernel Whisker $(VERSION) (clang " --expect "] Hello!" \
     --expect "[    0.000000] boot: serial console on COM1 at 115200 baud" --expect "] boot: memory map: " \
@@ -123,7 +123,8 @@ boot-panic-screen-test_RUN := --screen-when "] ---[ end Kernel panic" \
     --expect-screen "\#ff6e6e [    0.000000] Call trace:"
 # A page given back to the buddy twice: the kernel's buddy panics, naming the block.
 boot-double-free-test_COMMAND_LINE := test-exit test-double-free
-boot-double-free-test_RUN := --want panicked --expect "] Kernel panic - not syncing: bad free of the block at "     --expect ", order 0: "
+boot-double-free-test_RUN := --want panicked --expect "] Kernel panic - not syncing: bad free of the block at " \
+    --expect ", order 0: "
 # A kmalloc block freed twice: the slab panics, saying the slot is free.
 boot-double-kfree-test_COMMAND_LINE := test-exit test-double-kfree
 boot-double-kfree-test_RUN := --want panicked --expect "] Kernel panic - not syncing: bad kfree of " \
@@ -137,7 +138,15 @@ boot-corrupt-link-test_RUN := --want panicked \
     --expect "] Kernel panic - not syncing: slab corrupt: the free slot at " --expect ", no free slot of its slab"
 # A vmalloc buffer freed twice: the second finds no buffer there and the kernel panics.
 boot-bad-vfree-test_COMMAND_LINE := test-exit test-bad-vfree
-boot-bad-vfree-test_RUN := --want panicked --expect "] Kernel panic - not syncing: bad vfree of "     --expect ": not a buffer vmalloc handed out"
+boot-bad-vfree-test_RUN := --want panicked --expect "] Kernel panic - not syncing: bad vfree of " \
+    --expect ": not a buffer vmalloc handed out"
+# The allocators' stress test on real pages: every free page taken in each order, then random kmalloc and vmalloc
+# blocks, each patterned and checked; it panics on what it finds (docs/research/STRESS.md). Without init_on_alloc:
+# zeroing 240 MiB twelve times took 4.3 of its 9.4 s, and the Windows tests check the zeroing.
+boot-stress-test_COMMAND_LINE := test-exit test-stress init_on_alloc=0
+boot-stress-test_RUN := --expect "] boot: test-stress: order 10: " --expect "] boot: test-stress: order  0: " \
+    --expect " pages free before, " --expect " vmalloc blocks patterned, checked, freed" \
+    --expect "] boot: test-stress: passed"
 # QEMU's plain CPU, with neither RDSEED nor RDRAND: the kernel refuses a guessable seed and panics.
 boot-no-random-test_COMMAND_LINE := test-exit
 boot-no-random-test_RUN := --cpu qemu64 --want panicked \
