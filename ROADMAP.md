@@ -121,12 +121,12 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
   - [x] 4. The laptop, by the user: its disk expendable, BitLocker off; Secure Boot off (Dec 1 2026)
 - [x] The first real boot: the test laptop (Intel Kaby Lake, no serial port: the screen only), from the stick (`first-real-boot`)
 - [ ] Later, when the user wants (Dec 1 2026): the dev PC from the stick; BitLocker's key checked before Secure Boot goes off
-- [ ] Exceptions and the interrupt table, with the panic screen on faults ([plan](docs/research/INTERRUPTS.md))
+- [x] Exceptions and the interrupt table, with the panic screen on faults ([plan](docs/research/INTERRUPTS.md))
   - [x] 1. Our GDT in Linux's layout and a TSS, loaded first in the boot, CS reloaded (`gdt-tss`)
   - [x] 2. The `.S` rule, 256 entry stubs, the IDT of interrupt gates, one C entry; every vector panics (`idt-stubs`)
   - [x] 3. Linux's oops lines, the call stack from the faulting frame; a boot test of `ud2` and a null read (`exception-report`)
   - [x] 4. IST stacks for #DF, NMI, #MC, #DB from vmalloc; a #DF in a guard page says the stack guard was hit (`ist-stacks`)
-  - [ ] 5. Page rights changed after mapping; the IDT's page read-only once filled (`idt-readonly`)
+  - [x] 5. Page rights changed after mapping; the IDT's page read-only once filled (`idt-readonly`)
 - [ ] Boot tests faulting on purpose: writing code or read-only data, each a page-fault panic (the guard page's: `ist-stacks`)
 - [ ] ACPI tables by our own code; uACPI boxed in `src/acpi/`, pinned in `external/`
 - [ ] x2APIC, IOAPIC; the invariant TSC as the clock, the deadline timer or the APIC timer

@@ -45,6 +45,10 @@ void memoryStart(const struct BootInfo *info, struct KernelMemory *memory);
 // is unmapped.
 void memorySwitch(struct BootInfo *info, struct KernelMemory *memory);
 
+// Once nothing more is written there: the data read-only after init (RO_AFTER_INIT, arch/sections.h) loses its write
+// right, the TLB flushed, read back and logged, as Linux's mark_rodata_ro. Panics on failure.
+void memoryProtectAfterInit(const struct BootInfo *info, struct KernelMemory *memory);
+
 // Logs what the switch turned on, once the console draws at the screen's new address.
 void memoryLogSwitch(const struct KernelMemory *memory);
 

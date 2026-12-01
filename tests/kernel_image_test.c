@@ -12,7 +12,7 @@ static struct FakePhysical fake;
 static struct PageTableMemory memory;
 static uint64_t root;
 
-// Three pages of code, two of read-only data, four of data with a guard at the third.
+// Three pages of code, two of read-only data, four of data, the first read-only after init, a guard at the third.
 static struct KernelImage image(void) {
     return (struct KernelImage){
         .virtualBase = BASE,
@@ -22,6 +22,7 @@ static struct KernelImage image(void) {
         .rodataStart = BASE + 3 * PAGE_SIZE,
         .rodataEnd = BASE + 5 * PAGE_SIZE,
         .dataStart = BASE + 5 * PAGE_SIZE,
+        .roAfterInitEnd = BASE + 6 * PAGE_SIZE,
         .dataEnd = BASE + 9 * PAGE_SIZE,
         .guardPage = BASE + 7 * PAGE_SIZE,
     };
@@ -94,6 +95,7 @@ TEST(alignedCodeTakesHugePages) {
         .rodataStart = BASE + PAGE_SIZE_2M,
         .rodataEnd = BASE + PAGE_SIZE_2M,
         .dataStart = BASE + PAGE_SIZE_2M,
+        .roAfterInitEnd = BASE + PAGE_SIZE_2M,
         .dataEnd = BASE + PAGE_SIZE_2M + PAGE_SIZE,
     };
     REQUIRE_EQUAL(map(&kernel), 0);
@@ -101,6 +103,30 @@ TEST(alignedCodeTakesHugePages) {
     REQUIRE_EQUAL(pageTableTranslate(&memory, root, BASE + 5, &translation), 0);
     CHECK_EQUAL(translation.pageSize, PAGE_SIZE_2M);
     CHECK_EQUAL(translation.physical, 0x8000005u);
+}
+
+// The data read-only after init is mapped apart, so no huge page holds it and the rest: its rights can change alone
+// (Linux's __ro_after_init, mark_rodata_ro).
+TEST(theDataReadOnlyAfterInitIsMappedApart) {
+    struct KernelImage kernel = {
+        .virtualBase = BASE,
+        .physicalBase = 0x8000000,
+        .textStart = BASE,
+        .textEnd = BASE + PAGE_SIZE_2M,
+        .rodataStart = BASE + PAGE_SIZE_2M,
+        .rodataEnd = BASE + PAGE_SIZE_2M,
+        .dataStart = BASE + PAGE_SIZE_2M,
+        .roAfterInitEnd = BASE + PAGE_SIZE_2M + PAGE_SIZE,
+        .dataEnd = BASE + 3 * PAGE_SIZE_2M,
+    };
+    REQUIRE_EQUAL(map(&kernel), 0);
+    struct PageTranslation translation = {};
+    REQUIRE_EQUAL(pageTableTranslate(&memory, root, kernel.dataStart, &translation), 0);
+    CHECK_EQUAL(translation.pageSize, PAGE_SIZE);
+    CHECK((translation.flags & PAGE_WRITE) != 0);
+    REQUIRE_EQUAL(pageTableTranslate(&memory, root, BASE + 2 * PAGE_SIZE_2M, &translation), 0);
+    CHECK_EQUAL(translation.pageSize, PAGE_SIZE_2M);
+    CHECK_EQUAL(pageTableChange(&memory, root, kernel.dataStart, PAGE_SIZE, 0, PAGE_WRITE), 0);
 }
 
 TEST(aBadImageIsEinval) {
@@ -115,6 +141,12 @@ TEST(aBadImageIsEinval) {
     CHECK_EQUAL(map(&kernel), -EINVAL);
     kernel = image();
     kernel.guardPage = kernel.rodataStart;
+    CHECK_EQUAL(map(&kernel), -EINVAL);
+    kernel = image();
+    kernel.roAfterInitEnd = kernel.dataStart - PAGE_SIZE;
+    CHECK_EQUAL(map(&kernel), -EINVAL);
+    kernel = image();
+    kernel.guardPage = kernel.dataStart;
     CHECK_EQUAL(map(&kernel), -EINVAL);
     kernel = image();
     kernel.textStart = BASE - PAGE_SIZE;

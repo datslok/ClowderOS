@@ -24,7 +24,7 @@ Every doc, one line each.
 | `docs/architecture/hooks.md` | The Claude Code hooks: what each checks, how it is registered and tested |
 | `docs/architecture/usb-stick.md` | The user's script writing the boot folder to the USB stick: the serial in a local file, the checks before any write |
 | `docs/architecture/memory.md` | Memory: the kernel's `memset`, `memcpy`, `memmove`, `memcmp` in `src/lib/` and why each is built so; the early allocator, the layout, the per-page array and the buddy allocator in `src/mm/`; memory at boot |
-| `docs/architecture/paging.md` | The kernel's page tables in `src/mm/`: building and unmapping, the direct map, the kernel's image (each section's rights, the boot stack's guard), device memory, the switch |
+| `docs/architecture/paging.md` | The kernel's page tables in `src/mm/`: building, unmapping and changing rights, the direct map, the kernel's image (each section's rights, read-only after init, the boot stack's guard), device memory, the switch |
 | `docs/architecture/slab.md` | The slab and `kmalloc` in `src/mm/`: Linux's classes, slab sizes, the free list and its two bits a slot, encoded links and their checks, the per-core magazines, bad frees, big blocks from the buddy |
 | `docs/architecture/rbtree.md` | The red-black tree in `src/lib/`: intrusive, the colour in the parent word, the caller's keys, the rules, the augmented value's update |
 | `docs/architecture/vmalloc.md` | The vmalloc area in `src/mm/`: its addresses (free and busy trees, lowest fit with alignment and phase, guard pages, the boot's mappings taken over), the TLB flush, `vmalloc` and `vfree` with 2 MiB pages |

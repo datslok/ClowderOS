@@ -3,6 +3,7 @@
 #include "arch/cpu.h"
 #include "arch/gdt.h"
 #include "arch/page.h"
+#include "arch/sections.h"
 #include "lib/errno.h"
 #include "lib/format.h"
 #include "lib/symbols.h"
@@ -194,8 +195,9 @@ void exceptionReport(struct Log *log, const struct ExceptionState *state, const 
     writeRegisters(log, state);
 }
 
-// One table for every core, a page of its own so it can be made read-only once filled.
-static alignas(PAGE_SIZE) struct IdtGate idt[IDT_VECTORS];
+// One table for every core, a page of its own, read-only once the boot has given the IST's gates their stacks, as
+// Linux's: a stray or hostile write cannot point an exception elsewhere.
+RO_AFTER_INIT static alignas(PAGE_SIZE) struct IdtGate idt[IDT_VECTORS];
 
 void exceptionsStart(void) {
     idtFill(idt, (uintptr_t)interruptStubs);

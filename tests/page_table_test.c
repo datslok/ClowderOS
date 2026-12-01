@@ -354,3 +354,52 @@ TEST(badUnhooksAreEinval) {
     CHECK_EQUAL(pageTableUnhookEmptyTable(&memory, root, VIRTUAL + PAGE_SIZE, &table), -EINVAL);
     CHECK_EQUAL(pageTableUnhookEmptyTable(&memory, root, 0x0000800000000000, &table), -EINVAL);
 }
+
+// Linux's change_page_attr_set_clr: rights set and cleared on every page of a range, the rest of each entry kept.
+TEST(changingRightsKeepsTheMapping) {
+    start(FAKE_PHYSICAL_PAGES);
+    REQUIRE_EQUAL(pageTableMap(&memory, root, VIRTUAL, PHYSICAL, 3 * PAGE_SIZE, KERNEL_FLAGS, PAGE_SIZE), 0);
+    CHECK_EQUAL(pageTableChange(&memory, root, VIRTUAL + PAGE_SIZE, PAGE_SIZE, 0, PAGE_WRITE), 0);
+    struct PageTranslation changed = translate(VIRTUAL + PAGE_SIZE + 0x10);
+    CHECK_EQUAL(changed.physical, PHYSICAL + PAGE_SIZE + 0x10);
+    CHECK_EQUAL(changed.flags & PAGE_WRITE, 0ull);
+    CHECK((changed.flags & PAGE_GLOBAL) != 0);
+    CHECK((changed.flags & PAGE_NO_EXECUTE) != 0);
+    CHECK((translate(VIRTUAL).flags & PAGE_WRITE) != 0);
+    CHECK((translate(VIRTUAL + 2 * PAGE_SIZE).flags & PAGE_WRITE) != 0);
+    CHECK_EQUAL(pageTableChange(&memory, root, VIRTUAL, 3 * PAGE_SIZE, PAGE_WRITE, PAGE_NO_EXECUTE), 0);
+    CHECK_EQUAL(translate(VIRTUAL + PAGE_SIZE).flags & (PAGE_WRITE | PAGE_NO_EXECUTE), PAGE_WRITE);
+}
+
+TEST(aWholeHugePageChangesInPlace) {
+    start(FAKE_PHYSICAL_PAGES);
+    REQUIRE_EQUAL(pageTableMap(&memory, root, VIRTUAL, PHYSICAL, PAGE_SIZE_2M, KERNEL_FLAGS, PAGE_SIZE_2M), 0);
+    CHECK_EQUAL(pageTableChange(&memory, root, VIRTUAL, PAGE_SIZE_2M, 0, PAGE_WRITE), 0);
+    struct PageTranslation changed = translate(VIRTUAL + 0x1234);
+    CHECK_EQUAL(changed.pageSize, PAGE_SIZE_2M);
+    CHECK_EQUAL(changed.physical, PHYSICAL + 0x1234);
+    CHECK_EQUAL(changed.flags & PAGE_WRITE, 0ull);
+}
+
+// A huge page cut by the range would need splitting, and a hole has no rights to change: refused, nothing changed.
+TEST(aCutHugePageOrAHoleChangesNothing) {
+    start(FAKE_PHYSICAL_PAGES);
+    REQUIRE_EQUAL(pageTableMap(&memory, root, VIRTUAL, PHYSICAL, PAGE_SIZE, KERNEL_FLAGS, PAGE_SIZE), 0);
+    const uint64_t huge = VIRTUAL + PAGE_SIZE_2M;
+    REQUIRE_EQUAL(pageTableMap(&memory, root, huge, PHYSICAL, PAGE_SIZE_2M, KERNEL_FLAGS, PAGE_SIZE_2M), 0);
+    CHECK_EQUAL(pageTableChange(&memory, root, huge, PAGE_SIZE, 0, PAGE_WRITE), -EINVAL);
+    CHECK_EQUAL(pageTableChange(&memory, root, VIRTUAL, 2 * PAGE_SIZE, 0, PAGE_WRITE), -EFAULT);
+    CHECK((translate(VIRTUAL).flags & PAGE_WRITE) != 0);
+    CHECK((translate(huge).flags & PAGE_WRITE) != 0);
+}
+
+// Only the rights: anything else in an entry (its type, global, the address) is not this function's to change.
+TEST(badChangesAreEinval) {
+    start(FAKE_PHYSICAL_PAGES);
+    REQUIRE_EQUAL(pageTableMap(&memory, root, VIRTUAL, PHYSICAL, PAGE_SIZE, KERNEL_FLAGS, PAGE_SIZE), 0);
+    CHECK_EQUAL(pageTableChange(&memory, root, VIRTUAL, PAGE_SIZE, PAGE_GLOBAL, 0), -EINVAL);
+    CHECK_EQUAL(pageTableChange(&memory, root, VIRTUAL, PAGE_SIZE, 0, PAGE_PRESENT), -EINVAL);
+    CHECK_EQUAL(pageTableChange(&memory, root, VIRTUAL + 1, PAGE_SIZE, 0, PAGE_WRITE), -EINVAL);
+    CHECK_EQUAL(pageTableChange(&memory, root, VIRTUAL, 0, 0, PAGE_WRITE), -EINVAL);
+    CHECK((translate(VIRTUAL).flags & PAGE_WRITE) != 0);
+}

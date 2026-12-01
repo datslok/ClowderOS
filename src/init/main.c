@@ -30,11 +30,13 @@
 // a line at three levels and waits, not exiting, so the runner can take the screen's picture. test-stress runs the
 // allocators' stress test on real pages (mm/memory_stress.h), panicking on what it finds. test-invalid-opcode runs
 // ud2, which the interrupt table must catch; test-null-read reads address 0, never mapped, a page fault;
-// test-stack-overflow recurses into the boot stack's guard page, a #DF the IST's stack must catch.
+// test-stack-overflow recurses into the boot stack's guard page, a #DF the IST's stack must catch; test-idt-write
+// writes to the interrupt table where sidt says it is, which must fault once it is read-only.
 static bool testExit;
 static bool testInvalidOpcode;
 static bool testNullRead;
 static bool testStackOverflow;
+static bool testIdtWrite;
 static bool testPanic;
 static bool testPanicInPanic;
 static bool testDoubleFree;
@@ -56,6 +58,7 @@ static const struct Setting TEST_SETTINGS[] = {
     {.name = "test-invalid-opcode", .type = SETTING_BOOL, .variable = &testInvalidOpcode},
     {.name = "test-null-read", .type = SETTING_BOOL, .variable = &testNullRead},
     {.name = "test-stack-overflow", .type = SETTING_BOOL, .variable = &testStackOverflow},
+    {.name = "test-idt-write", .type = SETTING_BOOL, .variable = &testIdtWrite},
 };
 
 static constexpr uint64_t BYTES_PER_MIB = 1024 * 1024;
@@ -265,6 +268,11 @@ static volatile unsigned overflowLimit = ~0u;
     if (testStackOverflow) {
         overflowStack(0);
     }
+    if (testIdtWrite) {
+        struct TableRegister idt = {};
+        __asm__ volatile("sidt %0" : "=m"(idt));
+        *(volatile uint8_t *)idt.base = 0;
+    }
     if (testPanic) {
         panic("test-panic on the command line");
     }
@@ -346,6 +354,7 @@ static bool screenStarted;
     kernelRandomStart();
     memoryStartPages(&bootInfo, &kernelMemory);
     startExceptionStacks();
+    memoryProtectAfterInit(&bootInfo, &kernelMemory);
     runPanicTests();
     runStressTest();
     runScreenTest();

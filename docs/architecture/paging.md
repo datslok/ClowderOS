@@ -13,6 +13,7 @@ The page tables the kernel builds for itself and runs on: building and changing 
 - **Refused:** `-EINVAL` for addresses or sizes not page-aligned, ranges not canonical or wrapping, physical addresses past 52 bits, flags holding address or huge bits, a bad largest page; `-EEXIST` over a mapped page or inside a huge one; `-ENOMEM` from the memory. On an error the pages mapped before it stay mapped.
 - **One page repeated:** `pageTableMapRepeated` maps a range of any size to one 4 KiB page, read-only (writable is `-EINVAL`): whole aligned 2 MiB and 1 GiB pieces point to one shared table a level, made on first use, so it costs at most two tables beyond those above. Entries to a shared table carry `PAGE_SHARED_TABLE` (bit 9, left to software), which code freeing tables must respect; every entry of one is present, so mapping below it is `-EEXIST`. For the per-page array's gaps.
 - **Unmapping:** `pageTableUnmap` clears every page in a range, holes skipped; the tables stay, as Linux's `vunmap`, until a huge page replaces an empty one (`vmalloc.md`). A range cutting a huge page or reaching a shared table is `-EINVAL`, checked whole first, so nothing changes. The TLB flush: `vmalloc.md`.
+- **Changing rights:** `pageTableChange`, Linux's `change_page_attr_set_clr`, sets then clears `PAGE_WRITE` and `PAGE_NO_EXECUTE` on every page of a range, the rest of each entry kept; any other bit is `-EINVAL`, a hole `-EFAULT`. It shares unmapping's walk (each leaf keeps some bits and gains others; unmapping keeps none and skips holes), so it too is checked whole first and refuses a range cutting a huge page: Linux would split it, and nothing asks that yet. The caller flushes the TLB.
 - **Reading:** `pageTableTranslate` walks to the leaf: the physical address, the page's size, its bits (a huge page's bit 12 is a flag, PAT, not address).
 
 ## The direct map
@@ -28,8 +29,10 @@ The page tables the kernel builds for itself and runs on: building and changing 
 
 `mm/kernel_image.c` maps the kernel into its own tables, each kind of section with its own rights, as Linux's `mark_rodata_ro`: code read and execute, read-only data read, data and `.bss` read and write, all global, never writable and executable at once. The bounds come from the linker script (`arch/sections.h`), page-aligned; the physical address is the loader's base plus the offset, as Limine places the image in one piece. Pages up to 2 MiB where both addresses allow. Tests: `tests/kernel_image_test.c` (walked page by page: no page writable and executable).
 
+- **Read-only after init,** Linux's `__ro_after_init`: data marked `RO_AFTER_INIT` (`arch/sections.h`) goes to `.data..ro_after_init`, which the linker script puts first in the data, pages of its own up to `kernelRoAfterInitEnd`. It is mapped writable but apart from the rest of the data, so no huge page holds both; once the boot has written it, `memoryProtectAfterInit` takes its write right away (`pageTableChange`), flushes the TLB, reads it back and logs `boot: read-only after init: 4 KiB write-protected`, as Linux's `mark_rodata_ro`. It holds the interrupt table (`interrupts.md`).
+
 - **The boot stack's guard:** one page of `.bss` is left unmapped, below the kernel's own 16 KiB boot stack (Linux's `THREAD_SIZE` on x86-64), so an overflow faults instead of writing over the data below.
-- **Refused:** `-EINVAL` for bounds not page-aligned, out of order or below the base, or a guard not on a page inside the data.
+- **Refused:** `-EINVAL` for bounds not page-aligned, out of order or below the base, or a guard not on a page of the data past the part read-only after init.
 
 ## Device memory
 

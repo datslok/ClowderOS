@@ -2,11 +2,18 @@
 // data, then data and .bss. The code's and .bss's ends are where their last bytes end; the others are page-aligned.
 #pragma once
 
+// Linux's __ro_after_init: written while the kernel starts, read-only from then on (memoryProtectAfterInit,
+// init/memory.h), so a stray or hostile write cannot change it. Linux's section name; its double dot keeps it from
+// ever matching a variable's own section under -ffunction-sections and -fdata-sections.
+#define RO_AFTER_INIT [[gnu::section(".data..ro_after_init")]]
+
 extern const char kernelCodeStart[];
 extern const char kernelCodeEnd[];
 extern const char kernelRodataStart[];
 extern const char kernelRodataEnd[];
 extern const char kernelDataStart[];
+// The end of the data read-only after init, which starts the data.
+extern const char kernelRoAfterInitEnd[];
 extern const char kernelDataEnd[];
 extern const char kernelBssStart[];
 extern const char kernelBssEnd[];

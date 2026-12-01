@@ -229,9 +229,17 @@ static int leafAt(const struct PageTableMemory *memory, uint64_t root, uint64_t 
     return -EINVAL;
 }
 
+// What a walk does to each leaf: keeps the bits in keep, adds those in set; holes skipped or refused.
+struct LeafChange {
+    uint64_t keep;
+    uint64_t set;
+    bool holesRefused;
+};
+
 // Walks [virtual, virtual + size) a page or a hole at a time: -EINVAL for a page the range cuts or a shared table,
-// otherwise each page cleared when clear says so.
-static int unmapWalk(const struct PageTableMemory *memory, uint64_t root, uint64_t virtual, uint64_t size, bool clear) {
+// -EFAULT for a hole when the change refuses them, otherwise each leaf changed when apply says so.
+static int walkLeaves(const struct PageTableMemory *memory, uint64_t root, uint64_t virtual, uint64_t size,
+                      const struct LeafChange *change, bool apply) {
     while (size > 0) {
         uint64_t *leaf = nullptr;
         unsigned level = 0;
@@ -241,12 +249,15 @@ static int unmapWalk(const struct PageTableMemory *memory, uint64_t root, uint64
         }
         uint64_t pageSize = pageSizeAt(level);
         uint64_t step = pageSize - (virtual & (pageSize - 1));
+        if (leaf == nullptr && change->holesRefused) {
+            return -EFAULT;
+        }
         if (leaf != nullptr) {
             if (step != pageSize || step > size) {
                 return -EINVAL;
             }
-            if (clear) {
-                *leaf = 0;
+            if (apply) {
+                *leaf = (*leaf & change->keep) | change->set;
             }
         }
         if (step >= size) {
@@ -258,16 +269,34 @@ static int unmapWalk(const struct PageTableMemory *memory, uint64_t root, uint64
     return 0;
 }
 
-int pageTableUnmap(const struct PageTableMemory *memory, uint64_t root, uint64_t virtual, uint64_t size) {
+// Checked whole first, so a refused range changes nothing.
+static int changeLeaves(const struct PageTableMemory *memory, uint64_t root, uint64_t virtual, uint64_t size,
+                        const struct LeafChange *change) {
     if (!rangeIsValid(virtual, 0, size, 0, PAGE_SIZE)) {
         return -EINVAL;
     }
-    // Checked whole first, so a refused range changes nothing.
-    int error = unmapWalk(memory, root, virtual, size, false);
+    int error = walkLeaves(memory, root, virtual, size, change, false);
     if (error != 0) {
         return error;
     }
-    return unmapWalk(memory, root, virtual, size, true);
+    return walkLeaves(memory, root, virtual, size, change, true);
+}
+
+int pageTableUnmap(const struct PageTableMemory *memory, uint64_t root, uint64_t virtual, uint64_t size) {
+    const struct LeafChange cleared = {.keep = 0, .set = 0, .holesRefused = false};
+    return changeLeaves(memory, root, virtual, size, &cleared);
+}
+
+// The bits pageTableChange may touch: the rights, nothing that says where or how the page is mapped.
+static constexpr uint64_t RIGHTS = PAGE_WRITE | PAGE_NO_EXECUTE;
+
+int pageTableChange(const struct PageTableMemory *memory, uint64_t root, uint64_t virtual, uint64_t size, uint64_t set,
+                    uint64_t clear) {
+    if (((set | clear) & ~RIGHTS) != 0) {
+        return -EINVAL;
+    }
+    const struct LeafChange rights = {.keep = ~clear, .set = set & ~clear, .holesRefused = true};
+    return changeLeaves(memory, root, virtual, size, &rights);
 }
 
 int pageTableTranslate(const struct PageTableMemory *memory, uint64_t root, uint64_t virtual,

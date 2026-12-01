@@ -10,8 +10,8 @@ static constexpr uint64_t RODATA_FLAGS = PAGE_GLOBAL | PAGE_NO_EXECUTE;
 static constexpr uint64_t DATA_FLAGS = PAGE_GLOBAL | PAGE_WRITE | PAGE_NO_EXECUTE;
 
 static bool imageIsValid(const struct KernelImage *image) {
-    uint64_t bounds[] = {image->textStart, image->textEnd,   image->rodataStart,
-                         image->rodataEnd, image->dataStart, image->dataEnd};
+    uint64_t bounds[] = {image->textStart, image->textEnd,        image->rodataStart, image->rodataEnd,
+                         image->dataStart, image->roAfterInitEnd, image->dataEnd};
     uint64_t previous = image->virtualBase;
     for (size_t index = 0; index < sizeof(bounds) / sizeof(bounds[0]); index++) {
         if (bounds[index] % PAGE_SIZE != 0 || bounds[index] < previous) {
@@ -23,7 +23,7 @@ static bool imageIsValid(const struct KernelImage *image) {
         return false;
     }
     uint64_t guard = image->guardPage;
-    return guard == 0 || (guard % PAGE_SIZE == 0 && guard >= image->dataStart && guard < image->dataEnd);
+    return guard == 0 || (guard % PAGE_SIZE == 0 && guard >= image->roAfterInitEnd && guard < image->dataEnd);
 }
 
 // Maps [start, end) of the image, nothing when empty.
@@ -40,9 +40,11 @@ int kernelImageMap(const struct PageTableMemory *memory, uint64_t root, const st
     if (!imageIsValid(image)) {
         return -EINVAL;
     }
-    // The data in two pieces around the guard; without one, the first piece is empty.
-    uint64_t guardStart = image->guardPage == 0 ? image->dataStart : image->guardPage;
-    uint64_t guardEnd = image->guardPage == 0 ? image->dataStart : image->guardPage + PAGE_SIZE;
+    // The data read-only after init first, apart; the rest in two pieces around the guard, without one the first
+    // piece empty.
+    uint64_t rest = image->roAfterInitEnd;
+    uint64_t guardStart = image->guardPage == 0 ? rest : image->guardPage;
+    uint64_t guardEnd = image->guardPage == 0 ? rest : image->guardPage + PAGE_SIZE;
     const struct {
         uint64_t start;
         uint64_t end;
@@ -50,7 +52,8 @@ int kernelImageMap(const struct PageTableMemory *memory, uint64_t root, const st
     } sections[] = {
         {.start = image->textStart, .end = image->textEnd, .flags = TEXT_FLAGS},
         {.start = image->rodataStart, .end = image->rodataEnd, .flags = RODATA_FLAGS},
-        {.start = image->dataStart, .end = guardStart, .flags = DATA_FLAGS},
+        {.start = image->dataStart, .end = rest, .flags = DATA_FLAGS},
+        {.start = rest, .end = guardStart, .flags = DATA_FLAGS},
         {.start = guardEnd, .end = image->dataEnd, .flags = DATA_FLAGS},
     };
     for (size_t index = 0; index < sizeof(sections) / sizeof(sections[0]); index++) {

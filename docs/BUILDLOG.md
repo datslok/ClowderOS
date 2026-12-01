@@ -98,3 +98,12 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 - `boot-stack-overflow-test` recurses into the boot stack's guard page and reaches the panic screen; with the gate left off its IST stack, or the stack's top set to its bottom, QEMU resets and closes, the failure the IST prevents. The next roadmap item's guard-page test is this one.
 - Again `%#llx` would have printed Linux's `error_code: 0x0` as `0`; written `0x%llx`.
 - Five new tests; five planted bugs (the gate's IST dropped, the guard's lowest byte missed, the overflow's error code kept, the stack's top at its bottom, the #DF not checked for a guard hit) each failed a test, three of them a boot test.
+
+### `idt-readonly` (Dec 2, 2026)
+
+- The interrupt table is read-only once the boot is done, as Linux's: written while the kernel starts (filled, loaded, the IST's gates moved), then write-protected, so a stray or hostile write cannot point an exception elsewhere.
+- Not by splitting a huge page: the kernel's data is mapped in pages up to 2 MiB, and the IDT's page may sit inside one. Linux's own mechanism instead, `__ro_after_init`: a linker section, `.data..ro_after_init`, first in the data and mapped apart, then `memoryProtectAfterInit`, Linux's `mark_rodata_ro`. Any later data set once at boot can go there too.
+- `pageTableChange`, Linux's `change_page_attr_set_clr`, shares unmapping's walk (each leaf keeps some bits, gains others), so it is checked whole first; it refuses a range cutting a huge page, which Linux would split and nothing asks yet.
+- `boot-idt-write-test` writes to the table where `sidt` says it is: `error_code(0x0003) - permissions violation`. Hiding the table's address, Linux's other half, waits for KASLR.
+- `memory.md` had reached its 20 KB budget with this; its page-table sections moved whole to `paging.md` in a commit of their own before this one.
+- Six tests; five planted bugs (clear ignored, holes skipped, any bit allowed, the section not mapped apart, the IDT out of the section) each failed one, two of them a boot test.
