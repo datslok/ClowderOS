@@ -68,12 +68,25 @@ static inline bool exceptionHasErrorCode(unsigned vector) {
     return vector < 32 && (EXCEPTION_ERROR_CODES >> vector & 1) != 0;
 }
 
+// The IST's stacks in Linux's order (its IST_INDEX_DF and the rest, plus 1, as a gate counts them): the faults that
+// must run on a known good stack, as they come when the stack in use may be the broken thing.
+enum : uint8_t {
+    IST_DOUBLE_FAULT = 1,
+    IST_NMI = 2,
+    IST_DEBUG = 3,
+    IST_MACHINE_CHECK = 4,
+};
+
 // An interrupt gate to handler in the kernel's code segment, present; ist 0-7, privilege 0 or 3.
 struct IdtGate idtGate(uintptr_t handler, unsigned ist, unsigned privilege);
 
 // Every vector's gate to its stub, stubs + vector * INTERRUPT_STUB_SIZE; vectors 3 and 4 (int3, into) at privilege
 // 3, as Linux's, so user code may raise them, any other int n faulting.
 void idtFill(struct IdtGate idt[IDT_VECTORS], uintptr_t stubs);
+
+// Moves vector's gate to the IST's stack ist, once that stack's top is in the TSS: a gate naming an empty slot
+// would load RSP with 0.
+void idtSetStack(struct IdtGate idt[IDT_VECTORS], unsigned vector, unsigned ist);
 
 void idtLoad(const struct IdtGate idt[IDT_VECTORS]);
 
