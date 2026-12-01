@@ -29,3 +29,28 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 
 - The user's rule, before the first stick is made: Claude writes to no disk; only the user's own command writes, and only to the USB stick named by its serial. In CLAUDE.md rule 3; the plan enforcing it (no administrator rights for Claude, a hook refusing disk commands, the script's checks) waits for the user's go. The user turned the test laptop's Secure Boot off the same day.
 - Rule 2 shortened to make room: slow runs and the window's wait are said in the working rule and the `drive-qemu` skill.
+
+### `disk-write-hook` (Dec 1, 2026)
+
+- Rule 3's guard, the USB stick step's first stage: the commands hook blocks every way Claude could write a disk, a partition or a boot setting, so the rule is checked, not remembered. Blocking too much is the safe failure; a harmless command blocked is told to the user and the list changed.
+- Whole programs are blocked, `fsutil` and `chkdsk` too, though they have read-only uses: guessing which flags write is where a miss would hide. Claude reads disks with `Get-Disk`, `Get-Partition`, `Get-Volume`.
+- Writers hide inside quotes (`powershell -Command "Clear-Disk 2"`), so a launcher's text is split into words, quotes included; raw drive paths are matched anywhere in the line, heredoc bodies too, and Git Bash's `/dev/sda` included, since MSYS2 maps it to a real disk.
+- It caught its first command at once: this entry, appended by a heredoc naming `/dev/sda`. Kept strict; docs naming raw drives are written with Edit.
+- Not a sandbox: a script Claude writes could call a writer. The second layer is Windows itself: Claude has no administrator rights, and every disk writer needs them.
+- Tests: 27 writers, 12 hidden ones, 14 readers and mentions that pass, an end-to-end block. Four planted bugs (diskpart dropped, no launcher scan, no raw paths, no cmdlets) each failed 1-3 tests.
+
+### `usb-stick-checks` (Dec 1, 2026)
+
+- The stick script's checks, before it writes anything: the serial from a git-ignored file names exactly one disk, on USB, not Windows' boot or system disk, 2 GiB to 256 GB, no BitLocker. The stick is a 32 GB one (28.6 GiB), a Windows install stick before; the user chose to wipe it and start clean.
+- In Python, not PowerShell: the checks are a plain function tested in `make test` like the other tools; Pester as shipped with Windows dates from 2016 and would be a second framework. PowerShell only reads the disks, as JSON.
+- On the dev PC (read by hand, BitLocker's part left out as it needs administrator rights): the Windows NVMe refused on three counts, the other NVMe on two, the sound card's 0 GB USB "disk" on its size; the stick passes.
+- Eight planted bugs, one a check, each failed 1-2 tests. A missed one first: accepting the placeholder still refused, as no disk matched, but with a wrong message; the test now checks the message names the file to fill in.
+
+### `usb-stick-write` (Dec 1, 2026)
+
+- The writing: after the word `yes`, one PowerShell script re-checks the disk by serial (Windows may renumber disks meanwhile), clears it, makes it GPT with one 1 GiB FAT32 partition; the boot folder is copied, flushed and read back by SHA-256.
+- The partition type: the EFI system partition's is set last, as Windows gives no letter to one. Whether the UEFI specification needs it on a stick is unchecked: its site answered 403, and the guides found say only that firmware looks for `\EFI\BOOT\BOOTX64.EFI` on a FAT file system. A refusal leaves basic data, said aloud.
+- The user's first run stopped after the erase: `Clear-Disk` left the MBR stick initialized as MBR, not raw as assumed, and `Initialize-Disk` refused. Each style is now made GPT its own way (raw initialized, MBR converted by `Set-Disk`, GPT kept), so the run repeats from where it stopped.
+- The second run wrote the stick: GPT, one 1024 MiB FAT32 partition labelled `CLOWDEROS`; Windows accepted the EFI type and even kept the letter. Read back by Claude afterwards: the three boot files identical to `build/boot`, beside Windows' own `System Volume Information`.
+- Not run by Claude: the hook blocks it, and only its parts are tested.
+- The step's last stage, by the user (Dec 1 2026): the test laptop's disk holds nothing that matters, BitLocker is off, Secure Boot off. The stick and the laptop are ready for the first real boot. Both PowerShell scripts read by PowerShell's parser without running; thirteen planted bugs across the checks and the writing each failed a test.

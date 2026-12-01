@@ -232,6 +232,41 @@ class QemuStarts(unittest.TestCase):
             self.assertIsNone(claude_hooks.qemu_problem(line), line)
 
 
+class DiskWrites(unittest.TestCase):
+    # Every way Claude could write to a disk, a partition or a boot setting is blocked (CLAUDE.md rule 3).
+    def test_writers_are_blocked(self):
+        for line in ["diskpart /s script.txt", "C:\\Windows\\System32\\DISKPART.EXE", "format E: /FS:FAT32 /Q",
+                     "Format-Volume -DriveLetter E -FileSystem FAT32", "Get-Disk 2 | Clear-Disk -RemoveData",
+                     "Initialize-Disk -Number 2 -PartitionStyle GPT", "New-Partition -DiskNumber 2 -Size 1GB",
+                     "Remove-Partition -DiskNumber 2 -PartitionNumber 1", "Resize-Partition -Size 1GB",
+                     "Set-Partition -DriveLetter E -IsActive $true", "Get-Disk 2 | set-disk -IsOffline $false",
+                     "New-Volume -DiskNumber 2", "Enable-BitLocker -MountPoint E:", "Mount-DiskImage x.iso",
+                     "dd if=a.img of=/dev/sdb bs=4M", "mkfs.vfat -F 32 /dev/sdb1", "cipher /w:E:\\",
+                     "fsutil fsinfo drives", "chkdsk E: /f", "bcdedit /set testsigning on", "bcdboot C:\\Windows",
+                     "manage-bde -off C:", "mountvol E: /d", "sgdisk -Z disk", "wipefs -a x", "parted x mklabel gpt",
+                     "make && diskpart", "& .\\tools\\usb_stick_write.ps1"]:
+            self.assertIsNotNone(claude_hooks.disk_write(line), line)
+
+    # A writer hidden inside another program's quotes, or a raw drive anywhere in the line, is blocked too.
+    def test_hidden_writers_are_blocked(self):
+        for line in ['powershell -Command "Get-Disk 2 | Clear-Disk"', "pwsh -c 'Format-Volume E'",
+                     'cmd /c "format E:"', "Start-Process diskpart -Verb RunAs", 'Invoke-Expression "diskpart"',
+                     'bash -c "dd if=x of=y"', "powershell -File tools/usb_stick_write.ps1",
+                     "cat a.img > /dev/sdb", "Get-Content \\\\.\\PhysicalDrive2", "python w.py //./PhysicalDrive0",
+                     "[IO.File]::OpenWrite('\\\\.\\E:')", "head -c 512 /dev/nvme0n1"]:
+            self.assertIsNotNone(claude_hooks.disk_write(line), line)
+
+    # Reading disks, and text that only names a writer, pass: Claude lists disks to find the stick.
+    def test_readers_and_mentions_pass(self):
+        for line in ["Get-Disk | Format-Table -AutoSize", "Get-Partition -DiskNumber 2", "Get-Volume",
+                     "Get-PhysicalDisk | Select-Object SerialNumber", "Get-BitLockerVolume",
+                     'git commit -m "the hook blocks diskpart and dd"', "grep -rn Format-Volume tools",
+                     "git log --format=%H", "clang-format -i a.c", "python -I tools/format_check.py",
+                     "git add tools/usb_stick_write.ps1", "powershell -File tools/visible_tests.ps1",
+                     'powershell -Command "Get-Disk | Format-List"', "ls /dev/null"]:
+            self.assertIsNone(claude_hooks.disk_write(line), line)
+
+
 class LeftoverQemu(unittest.TestCase):
     # Claude's QEMUs carry -name claude or claude-<what>; the user's and other projects' never do.
     def test_only_claudes_copies_count(self):
@@ -284,6 +319,12 @@ class EndToEnd(unittest.TestCase):
         self.assertIn("-ffast-math", blocked.stderr)
         passed = run_hook("commands", {"tool_name": "Bash", "tool_input": {"command": "make tests"}})
         self.assertEqual((passed.returncode, passed.stdout, passed.stderr), (0, "", ""))
+
+    # A disk writer is blocked as Claude Code runs the check, whatever the shell.
+    def test_disk_write_blocks(self):
+        blocked = run_hook("commands", {"tool_name": "PowerShell", "tool_input": {"command": "Clear-Disk 2"}})
+        self.assertEqual(blocked.returncode, 2)
+        self.assertIn("rule 3", blocked.stderr)
 
     # A slow run asks the user rather than blocking.
     def test_slow_run_asks(self):

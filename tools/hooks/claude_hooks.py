@@ -68,6 +68,28 @@ COMMAND_BREAK = re.compile(r"&&|\|\||[;|\n]")
 # Words before a command's program: PowerShell's call operator and bash's VAR=value.
 BEFORE_PROGRAM = re.compile(r"^(&|\w+=\S*)$")
 
+# Programs that write to disks, partitions or file systems, or change how a machine boots (CLAUDE.md rule 3), and the
+# user's script writing the USB stick. Some also have read-only uses (fsutil, chkdsk): Claude reads with Get-Disk,
+# Get-Partition and Get-Volume instead, so a whole program is blocked rather than guessing which flags write.
+DISK_PROGRAMS = {"diskpart", "format", "dd", "cipher", "fsutil", "chkdsk", "bcdboot", "bcdedit", "manage-bde",
+                 "mountvol", "fdisk", "gdisk", "sgdisk", "sfdisk", "parted", "wipefs", "usb_stick_write"}
+
+# PowerShell's storage and BitLocker cmdlets that change something; the Get- ones only read.
+DISK_CMDLET = re.compile(r"(new|remove|set|clear|initialize|resize|format|repair|optimize|update|add|enable|disable|"
+                         r"suspend|resume|lock|unlock|mount|dismount)-(disk|partition|volume|physicaldisk|virtualdisk|"
+                         r"storagepool|bitlocker\w*|partitionaccesspath|diskimage)")
+
+# A disk or volume opened raw, by any program: Windows' \\.\PhysicalDrive0 and \\.\E:, Git Bash's //./ and /dev/sda.
+RAW_DRIVE = re.compile(r"[\\/]{2}[.?][\\/](physicaldrive|[a-z]:)|/dev/(sd[a-z]|nvme\d|hd[a-z]|mmcblk|disk\d)",
+                       re.IGNORECASE)
+
+# Programs that run the text given to them: a disk writer may hide inside their quotes.
+LAUNCHERS = {"powershell", "pwsh", "cmd", "bash", "sh", "wsl", "python", "py", "start-process", "saps", "start",
+             "invoke-expression", "iex", "invoke-command", "icm", "runas", "sudo", "gsudo"}
+
+# One word of a launcher's text: quotes, braces and separators split words, so "Get-Disk | Clear-Disk" gives both.
+LAUNCHED_WORD = re.compile(r"[^\s\"'`;|&(){}\[\]]+")
+
 # git options that take the next word as their value.
 GIT_OPTIONS_WITH_VALUE = {"-C", "-c", "--git-dir", "--work-tree"}
 
@@ -155,6 +177,28 @@ def qemu_problem(command_line):
         if CLAUDE_QEMU_NAME.search(command.text) is None:
             return ("Name Claude's QEMU (-name claude or -name claude-<what>), so a copy left running is found at "
                     "the end of the turn (CLAUDE.md rule 2).")
+    return None
+
+
+# Whether a word names a disk writer: a program, a script (.ps1, .py) or a cmdlet.
+def disk_writer(word):
+    name = re.sub(r"\.(ps1|py|cmd|bat)$", "", program_name(word))
+    return name in DISK_PROGRAMS or name.startswith("mkfs") or DISK_CMDLET.fullmatch(name) is not None
+
+
+# Why a command line breaks rule 3, or None: Claude writes to no disk; only the user's own command writes, to the USB
+# stick named by serial. A guard against Claude's mistakes, not a sandbox: a script Claude wrote could still call a
+# writer, which Windows refuses without the administrator rights Claude does not have.
+def disk_write(command_line):
+    raw = RAW_DRIVE.search(command_line)
+    if raw is not None:
+        return f"'{raw.group(0)}' opens a disk raw: Claude writes to no disk (CLAUDE.md rule 3)."
+    for command in commands_run(command_line):
+        words = LAUNCHED_WORD.findall(command.text) if command.program in LAUNCHERS else [command.program]
+        writer = next((word for word in words if disk_writer(word)), None)
+        if writer is not None:
+            return (f"'{writer}' changes disks, partitions or boot settings: Claude writes to no disk, the user runs it "
+                    f"(CLAUDE.md rule 3). Get-Disk, Get-Partition and Get-Volume only read.")
     return None
 
 
@@ -360,11 +404,11 @@ def check_qemu(event):
               f"Stop-Process -Id it, then check Get-Process qemu-system-* (CLAUDE.md rule 2).")
 
 
-# The commands check (PreToolUse, Bash and PowerShell): blocks forbidden flags, breaks of the branch flow and QEMU
-# shown or unnamed; asks before slow runs; reminds of the docs before a commit.
+# The commands check (PreToolUse, Bash and PowerShell): blocks forbidden flags, disk writes, breaks of the branch flow
+# and QEMU shown or unnamed; asks before slow runs; reminds of the docs before a commit.
 def check_commands(event):
     command_line = event.get("tool_input", {}).get("command", "")
-    problem = forbidden_flags(command_line) or qemu_problem(command_line)
+    problem = forbidden_flags(command_line) or disk_write(command_line) or qemu_problem(command_line)
     if problem is None and any(name in ("commit", "merge") for name, _ in git_subcommands(command_line)):
         branch = git("rev-parse", "--abbrev-ref", "HEAD")
         merging = git("rev-parse", "-q", "--verify", "MERGE_HEAD") != ""

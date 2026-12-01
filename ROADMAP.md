@@ -114,7 +114,11 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
 
 ## Phase 3: Interrupts, time, cores ← current
 
-- [ ] A USB stick image; the test laptop's disk checked expendable, BitLocker off or its key saved, Secure Boot off
+- [x] A USB stick image; the test laptop's disk checked expendable, BitLocker off or its key saved, Secure Boot off ([plan](docs/architecture/usb-stick.md))
+  - [x] 1. A hook refusing Claude's disk-writing commands (diskpart, Format-Volume, Clear-Disk, dd, raw drives) (`disk-write-hook`)
+  - [x] 2. The stick's checks, tested: serial from a git-ignored file, on USB, not boot or system, 1-256 GB (`usb-stick-checks`)
+  - [x] 3. The user's script: GPT, one 1 GiB FAT32 partition, `build/boot/` copied and read back (`usb-stick-write`)
+  - [x] 4. The laptop, by the user: its disk expendable, BitLocker off; Secure Boot off (Dec 1 2026)
 - [ ] The first real boot: the test laptop (Intel Kaby Lake, no serial port: the screen only), from the stick (asked first)
 - [ ] The dev PC from the stick; BitLocker's recovery key checked before Secure Boot goes off (asked first)
 - [ ] Exceptions and the interrupt table, with the panic screen on faults
