@@ -1,6 +1,6 @@
 # ClowderOS
 
-An operating system written from scratch, its kernel included, for games, productivity and media; what it is and why: `README.md`. Techy is fine: it is not meant for everyone. Same workflow as the user's GameEngine and Ocelot projects (where they live: `CLAUDE.local.md`, git-ignored).
+An operating system written from scratch, its kernel included, for games, productivity and media; what it is and why: `README.md`. Techy is fine: it is not meant for everyone. Same workflow as the user's GameEngine and Ocelot projects (paths: `CLAUDE.local.md`).
 
 Current phase and work order: `ROADMAP.md`. Research and the plan: `docs/research/OS_PLAN.md` (phases), `NVIDIA.md` (the GPU path), `STEAM.md` (Steam, Proton, anti-cheat).
 
@@ -20,8 +20,8 @@ Tools, versions, flags: `docs/architecture/build.md`.
 
 1. **IMPORTANT: never any personal information in the repo, so it can go public** (the user's rule, Nov 25, 2026). No names, emails, usernames, local paths (`C:\Users\...`), serial numbers, keys or details of the user's own devices, in files or commit messages.
    - Machine-specific values (the disk allow list's serials) live in git-ignored local files beside a committed example template; local notes go in `CLAUDE.local.md`. Git's hooks check every commit (`docs/architecture/personal-check.md`); grep the staged diff too.
-2. **IMPORTANT: close every QEMU you start, in the same step:** hidden (`-display none`), a serial log, seconds long; never end a turn with one running. A window only when the user asks, through the runner's `--visible`, which waits for them to close it. Slow runs (Linux's test suites) only when the user asks. How: `drive-qemu` skill.
-3. **IMPORTANT: the dev PC's disks hold Windows and every project.** The kernel writes only to disks named in the allow list by serial number; everything else is read-only in code, not by convention. Real machines boot only when the user asks, from USB sticks.
+2. **IMPORTANT: close every QEMU you start, in the same step:** hidden (`-display none`), a serial log, seconds long; never end a turn with one running. A window or a slow run only when the user asks (`--visible`). How: `drive-qemu` skill.
+3. **IMPORTANT: the dev PC's disks hold Windows and every project.** The kernel writes only to disks named in the allow list by serial number; everything else is read-only in code, not by convention. Real machines boot only when the user asks, from USB sticks. Claude writes to no disk; only the user's command writes, to the USB stick named by serial (the user's rule, Dec 1, 2026).
 4. **IMPORTANT: research before building anything new:** how Linux, the BSDs, Managarm, Asterinas, Haiku and the specs do it, with sources and numbers, saved in `docs/research/` when substantial; explain the plan; build after the user's go. New work goes on `ROADMAP.md` before any code.
 5. **Tests first, and each seen to fail:** plant a bug in the code it guards, watch the test catch it, undo the bug (`add-test` skill). Run the suite only before committing finished work. Never `-DNDEBUG` or `-ffast-math`.
 6. **Linux's interface to the letter:** system calls, `/dev`, `/proc` and `/sys` behave as Linux's man pages and Linux's tests say, with Linux's numbers and error codes. Where we differ, a comment says why. Linux's code is never copied in, only its behaviour.
