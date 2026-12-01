@@ -52,5 +52,14 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 - The partition type: the EFI system partition's is set last, as Windows gives no letter to one. Whether the UEFI specification needs it on a stick is unchecked: its site answered 403, and the guides found say only that firmware looks for `\EFI\BOOT\BOOTX64.EFI` on a FAT file system. A refusal leaves basic data, said aloud.
 - The user's first run stopped after the erase: `Clear-Disk` left the MBR stick initialized as MBR, not raw as assumed, and `Initialize-Disk` refused. Each style is now made GPT its own way (raw initialized, MBR converted by `Set-Disk`, GPT kept), so the run repeats from where it stopped.
 - The second run wrote the stick: GPT, one 1024 MiB FAT32 partition labelled `CLOWDEROS`; Windows accepted the EFI type and even kept the letter. Read back by Claude afterwards: the three boot files identical to `build/boot`, beside Windows' own `System Volume Information`.
-- Not run by Claude: the hook blocks it, and only its parts are tested.
-- The step's last stage, by the user (Dec 1 2026): the test laptop's disk holds nothing that matters, BitLocker is off, Secure Boot off. The stick and the laptop are ready for the first real boot. Both PowerShell scripts read by PowerShell's parser without running; thirteen planted bugs across the checks and the writing each failed a test.
+- Not run by Claude: the hook blocks it, and only its parts are tested. Both PowerShell scripts read by PowerShell's parser without running; thirteen planted bugs across the checks and the writing each failed a test.
+- The step's last stage, by the user (Dec 1 2026): the test laptop's disk holds nothing that matters, BitLocker is off, Secure Boot off. The stick and the laptop are ready for the first real boot.
+
+### `first-real-boot` (Dec 1, 2026)
+
+- Whisker's first boot on real hardware, the test laptop (Intel Kaby Lake, 2 cores, 4 threads, 8 GB) from the stick, at the first try: every boot line to `ioUnmap`'s check, then the halt; no panic, no reset. Read from the user's photos of the screen; no code changed.
+- No serial port: the loopback check found none, warned `no serial console on COM1 (error -19)` (`ENODEV`) in yellow, and the screen carried the log alone.
+- The screen: 1920x1080 at 32 bits a pixel, 240x67 cells of 8x16, as Linux's rule picks for 1920x1080 (`docs/architecture/console.md`).
+- The firmware's memory map: 47 regions (QEMU's: a handful), 7901 MiB usable; the direct map 7973 MiB in pages up to 1 GiB; the page array 127680 KiB; 68712 KiB of loader memory reclaimed; the buddy 7843 MiB free, 2016 MiB of it below 4 GiB; `Memory: 8031528K/8164504K available`.
+- The CPU: SMEP and SMAP on, no UMIP (Kaby Lake has none), each checked by CPUID before use; ChaCha20 seeded from RDSEED and RDRAND.
+- Every time stamp `0.000000`: no clock yet, this phase's work (the invariant TSC, the APIC timer).

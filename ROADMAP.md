@@ -116,11 +116,11 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
 
 - [x] A USB stick image; the test laptop's disk checked expendable, BitLocker off or its key saved, Secure Boot off ([plan](docs/architecture/usb-stick.md))
   - [x] 1. A hook refusing Claude's disk-writing commands (diskpart, Format-Volume, Clear-Disk, dd, raw drives) (`disk-write-hook`)
-  - [x] 2. The stick's checks, tested: serial from a git-ignored file, on USB, not boot or system, 1-256 GB (`usb-stick-checks`)
+  - [x] 2. The stick's checks, tested: serial from a git-ignored file, on USB, not boot or system, 2 GiB-256 GB (`usb-stick-checks`)
   - [x] 3. The user's script: GPT, one 1 GiB FAT32 partition, `build/boot/` copied and read back (`usb-stick-write`)
   - [x] 4. The laptop, by the user: its disk expendable, BitLocker off; Secure Boot off (Dec 1 2026)
-- [ ] The first real boot: the test laptop (Intel Kaby Lake, no serial port: the screen only), from the stick (asked first)
-- [ ] The dev PC from the stick; BitLocker's recovery key checked before Secure Boot goes off (asked first)
+- [x] The first real boot: the test laptop (Intel Kaby Lake, no serial port: the screen only), from the stick (`first-real-boot`)
+- [ ] Later, when the user wants (Dec 1 2026): the dev PC from the stick; BitLocker's key checked before Secure Boot goes off
 - [ ] Exceptions and the interrupt table, with the panic screen on faults
 - [ ] Boot tests faulting on purpose: writing code or read-only data, the stack's guard page; each a page-fault panic
 - [ ] ACPI tables by our own code; uACPI boxed in `src/acpi/`, pinned in `external/`
@@ -131,7 +131,7 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
 - [ ] KASLR from RDSEED: the kernel and the direct map, vmalloc and page array at random places
 - [ ] The clock interface (real and fake); a command channel over serial; random numbers reseeded each minute
 
-**Milestone:** a clock and a counter per core, every thread running, in QEMU, on the test laptop (4) and on the dev PC (16).
+**Milestone:** a clock and a counter per core, every thread running, in QEMU, on the test laptop (4); on the dev PC (16) when the user wants.
 
 ## Phase 4: Processes and system calls
 
