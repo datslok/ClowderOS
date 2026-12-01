@@ -47,7 +47,7 @@ Tools, versions, flags: `docs/architecture/build.md`.
 - **Limine boots it first; our own UEFI loader later** (the user's choice, Nov 25, 2026): the kernel depends only on the Limine protocol's hand-over, so the loader can be swapped.
 - **uACPI for ACPI's bytecode** (the user's go, Nov 25, 2026; MIT): only `src/acpi/` includes it, behind our own small interface, so it can be replaced. Plain ACPI tables (cores, interrupt controllers) are parsed by our own code.
 - **make, with Clang and lld** (the user's choice, Nov 25, 2026): two kinds of output (the freestanding kernel, Windows test programs) are two rules; `compile_commands.json` from Clang's `-MJ`. Why not CMake, and when Ninja: `docs/research/OS_PLAN.md`.
-- **Licence: decided later** (the user's choice, Nov 25, 2026). Private repo, no licence file; an OSI licence is needed before sharing it with NVIDIA's firmware.
+- **Licence: none until ClowderOS is usable** (the user's choice, Nov 25 and Dec 1, 2026). The repo may go public before; no licence file until then. An OSI licence is needed before sharing it with NVIDIA's firmware.
 - **Speaks Linux's language at both edges** (the user's choice, Nov 25, 2026):
   - toward programs: Linux's system calls (x86-64 numbers and behaviour), `/dev`, `/proc`, `/sys`, so Steam, Proton, Mesa, SDL3 and NVIDIA's user-space driver run unchanged (Managarm, Asterinas do this);
   - toward NVIDIA's open kernel module (MIT): a glue layer answering the Linux kernel functions it calls, as Haiku's port did.
