@@ -177,7 +177,7 @@ Each ends in something you can run and see.
 | 0 | Repo, Clang build, C test framework, docs check, hooks, visible runner, QEMU runner, `drive-qemu` | A test kernel boots hidden in QEMU, logs over serial, exits with a code |
 | 1 | Boot with Limine, framebuffer console with our own font, serial log, panic screen | "Hello" on screen in QEMU |
 | 2 | Memory map, buddy allocator, paging, slab, kernel heap | Memory stats on screen; stress tests pass |
-| 3 | The first real-PC boot from a USB stick; interrupts and exceptions, ACPI, x2APIC, IOAPIC, TSC timer, all 16 threads | A clock and a counter per core, in QEMU and on the real PC |
+| 3 | The first real boots from a USB stick, the test laptop (Intel) before the dev PC; interrupts and exceptions, ACPI, x2APIC, IOAPIC, TSC timer, all 16 threads | A clock and a counter per core, in QEMU and on the real PC |
 | 4 | Threads, scheduler, user mode, system calls, ELF loading | A static Linux "hello world" runs unchanged |
 | 5 | Files: VFS, initramfs, tmpfs, `/dev`, `/proc`, pipes, `fork`, `exec` | A static busybox shell |
 | 6 | PCI, xHCI, USB keyboard and mouse | Typing into the shell on the real PC |
@@ -199,7 +199,7 @@ Later and optional: our own UEFI loader, Secure Boot with our own key, webcams.
 GameEngine's workflow, in Ocelot's newer form: research before building, tests first with planted bugs, `ROADMAP.md` as the truth, feature branches, docs kept small by `tools/docs_check.py` and hooks, LF line endings everywhere [inf]. What changes for an OS:
 
 - **Hidden runs are QEMU runs:** no window, a serial log, seconds long, closed in the same step; a hook catches any QEMU left running.
-- **Real-PC boots only when the user asks,** from a USB stick, with the disk allow list in force.
+- **Real boots (the test laptop first, then the dev PC) only when the user asks,** from a USB stick, with the disk allow list in force.
 - **Settings and commands:** kernel settings in one named place each, reachable from the kernel's command line; a command channel over serial so a running kernel can be asked for state, as GameEngine's `--send` [inf].
 - **Idle costs nothing:** no timer ticks on idle cores, so the OS stays out of a game's way (Ocelot's lightweight goal) [inf].
 

@@ -10,7 +10,7 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
 - Useful at every phase: a shell long before a desktop, a desktop long before Steam.
 - Linux's interface is the boundary: programs and NVIDIA's driver see Linux; inside, the design is ours.
 - Linux's own test suites (LTP, gVisor's tests, kselftest) are the judge, with a shrinking list of expected failures.
-- Never write to a disk not on the allow list; the real PC boots only when the user asks.
+- Never write to a disk not on the allow list; real machines (the test laptop, then the dev PC) boot only when the user asks.
 - No personal information in the repo, so it can go public: machine-specific values live in git-ignored files.
 - Modular: a folder per system behind its header; drivers, file systems and system calls plug in.
 - Cost grows with what is used, not with what exists; idle costs nothing, so games get the machine.
@@ -113,8 +113,9 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
 
 ## Phase 3: Interrupts, time, cores
 
-- [ ] A USB stick image; BitLocker's recovery key checked before Secure Boot goes off
-- [ ] The first boot on the real PC from the stick (asked first)
+- [ ] A USB stick image; the test laptop's disk checked expendable, BitLocker off or its key saved, Secure Boot off
+- [ ] The first real boot: the test laptop (Intel Kaby Lake, no serial port: the screen only), from the stick (asked first)
+- [ ] The dev PC from the stick; BitLocker's recovery key checked before Secure Boot goes off (asked first)
 - [ ] Exceptions and the interrupt table, with the panic screen on faults
 - [ ] Boot tests faulting on purpose: writing code or read-only data, the stack's guard page; each a page-fault panic
 - [ ] ACPI tables by our own code; uACPI boxed in `src/acpi/`, pinned in `external/`
@@ -125,7 +126,7 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
 - [ ] KASLR from RDSEED: the kernel and the direct map, vmalloc and page array at random places
 - [ ] The clock interface (real and fake); a command channel over serial; random numbers reseeded each minute
 
-**Milestone:** a clock and a counter per core, all 16 threads running, in QEMU and on the real PC.
+**Milestone:** a clock and a counter per core, every thread running, in QEMU, on the test laptop (4) and on the dev PC (16).
 
 ## Phase 4: Processes and system calls
 

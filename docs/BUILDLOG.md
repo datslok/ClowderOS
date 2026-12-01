@@ -182,3 +182,8 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 - Measured in QEMU (256 MiB, a plain boot 2.5 s): every byte of every block, 26 s. Only each page's first and last words, and one block in 64 whole: 9.4 s, of which 4.3 s was the buddy zeroing every block (`init_on_alloc`); without it, 5.5 s. The boot test runs with `init_on_alloc=0`, and the Windows test checks the zeroing.
 - The checks: zeroed when the buddy zeroes; no block of the round's order left on the lists after `-ENOMEM`; no fewer pages free after; the last order-10 round as big as the first, so everything merged. QEMU: 55 order-10 blocks, 61,636 pages at order 0, 3 more pages free after (the slab's drain).
 - Seen to fail, on Windows: a split leaving the handed-out block on its list, merges stopping below order 10, freed pages lost, zeroing skipped. In QEMU: the order-10 round given order-9 blocks (QEMU died), a `kmalloc` class too small (the slab's link check panicked first), an odd-sized block handed out twice (`test-stress: a kmalloc block changed while held`). A 64 B duplicate hit vmalloc's own records first.
+
+### `laptop-first` (Dec 1, 2026)
+
+- The user found an old laptop (Intel Kaby Lake, 2017) for testing, and chose it as the first real machine: its disk holds nothing that matters, so the kernel's first steps on real hardware risk nothing; it is Intel where the dev PC is AMD, so code working on only one shows; and testing does not take the gaming PC. The dev PC follows.
+- It has no serial port: on it, the log is the screen. Its model is in `CLAUDE.local.md`, as the user's own device.
