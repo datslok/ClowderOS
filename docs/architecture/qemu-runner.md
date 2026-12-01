@@ -15,6 +15,7 @@ One script boots the kernel in QEMU the way CLAUDE.md rule 2 asks: hidden, named
 | `... --screendump` | At the time limit, the screen in `build/<name>.png` |
 | `... --want panicked` | A pass needs the kernel to panic instead (a boot test that panics on purpose); `passed` by default |
 | `... --expect <text>` | A pass needs the text in the serial log too; repeatable, each missing one printed |
+| `... --reject <text>` | A pass needs the text absent from the serial log (a call stack through the wrong frame); repeatable, each found one printed |
 | `... --screen-when <text>` | Once the serial log holds the text, the screen in `build/<name>.ppm` and QEMU closed: `screen taken`, the ending wanted then, for a kernel that waits so its screen can be checked |
 | `... --expect-screen <text>` | A pass needs the screen to show the text too, read back by `tools/screen_check.py`; `#rrggbb <text>` wants its every cell in that colour; repeatable, each missing one printed |
 | `python -I tools/test_qemu_run.py` | Its tests, also run by `make test`; no real QEMU starts |
@@ -27,6 +28,7 @@ A name is lowercase letters, digits and dashes, since it goes into QEMU's argume
 |---|---|---|
 | The kernel writes `0x10` to `isa-debug-exit` | `passed` | 0 |
 | The same, but an `--expect` text is not in the serial log | `serial text missing` | 1 |
+| The same, every `--expect` found, but a `--reject` text is in the serial log | `serial text rejected` | 1 |
 | The kernel writes `0x20` | `failed` | 1 |
 | The kernel panics: `0x30` (`src/arch/qemu.h`) | `panicked`; `passed` with `--want panicked` and every `--expect` found | 1, or 0 when wanted |
 | The kernel passes when a panic was wanted | `passed, not panicked` | 1 |

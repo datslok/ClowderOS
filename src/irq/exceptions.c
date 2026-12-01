@@ -1,10 +1,14 @@
 #include "irq/exceptions.h"
 
-#include "arch/idt.h"
+#include "arch/cpu.h"
 #include "arch/page.h"
+#include "lib/format.h"
+#include "lib/symbols.h"
+#include "log/log.h"
 #include "log/panic.h"
 
 static constexpr unsigned EXCEPTION_VECTORS = 32;
+static constexpr unsigned VECTOR_PAGE_FAULT = 14;
 
 // Linux's words (do_error_trap's and die's strings); 7, 18, 20, 21 and 28-30 the SDM's and APM's, as the Linux files
 // read hold no string for them.
@@ -43,6 +47,121 @@ const char *exceptionName(unsigned vector) {
     return NAMES[vector] != nullptr ? NAMES[vector] : "reserved exception";
 }
 
+// The page fault's error code (SDM figure 7-11), Linux's X86_PF_* bits.
+enum : uint64_t {
+    PAGE_FAULT_PROTECTION = 1 << 0,
+    PAGE_FAULT_WRITE = 1 << 1,
+    PAGE_FAULT_USER = 1 << 2,
+    PAGE_FAULT_RESERVED = 1 << 3,
+    PAGE_FAULT_FETCH = 1 << 4,
+    PAGE_FAULT_KEY = 1 << 5,
+    PAGE_FAULT_RMP = 1ull << 31,
+};
+
+static const char *pageFaultReason(uint64_t code) {
+    if ((code & PAGE_FAULT_PROTECTION) == 0) {
+        return "not-present page";
+    }
+    if ((code & PAGE_FAULT_RESERVED) != 0) {
+        return "reserved bit violation";
+    }
+    if ((code & PAGE_FAULT_KEY) != 0) {
+        return "protection keys violation";
+    }
+    return (code & PAGE_FAULT_RMP) != 0 ? "RMP violation" : "permissions violation";
+}
+
+// Linux's show_fault_oops, kernel mode only until user mode comes. Linux tells no-execute from SMEP by the page's
+// entry; a refused fetch is SMEP only in the user half, so the address's half says which here. uid 0: there is no
+// other yet.
+static void writePageFault(struct Log *log, uint64_t code, uint64_t address) {
+    if ((code & (PAGE_FAULT_PROTECTION | PAGE_FAULT_FETCH)) == (PAGE_FAULT_PROTECTION | PAGE_FAULT_FETCH)) {
+        if (address >= TOP_HALF_START) {
+            logWriteTo(log, LOG_CRIT, "kernel tried to execute NX-protected page - exploit attempt? (uid: 0)");
+        } else {
+            logWriteTo(log, LOG_CRIT, "unable to execute userspace code (SMEP?) (uid: 0)");
+        }
+    }
+    if (address < PAGE_SIZE) {
+        logWriteTo(log, LOG_ALERT, "BUG: kernel NULL pointer dereference, address: %p", (void *)address);
+    } else {
+        logWriteTo(log, LOG_ALERT, "BUG: unable to handle page fault for address: %p", (void *)address);
+    }
+    const char *access = (code & PAGE_FAULT_FETCH) != 0   ? "instruction fetch"
+                         : (code & PAGE_FAULT_WRITE) != 0 ? "write access"
+                                                          : "read access";
+    logWriteTo(log, LOG_ALERT, "#PF: %s %s in kernel mode", (code & PAGE_FAULT_USER) != 0 ? "user" : "supervisor",
+               access);
+    logWriteTo(log, LOG_ALERT, "#PF: error_code(0x%04llx) - %s", (unsigned long long)code, pageFaultReason(code));
+}
+
+// Linux's %pS: the symbol holding the address itself, as RIP is where the fault was, not a return address.
+static void writeIp(struct Log *log, const struct InterruptFrame *frame, const struct SymbolTable *symbols) {
+    const struct Symbol *symbol = symbols != nullptr ? symbolsFind(symbols, frame->rip) : nullptr;
+    if (symbol == nullptr) {
+        logWriteTo(log, LOG_WARNING, "RIP: %04llx:%#llx", (unsigned long long)frame->cs,
+                   (unsigned long long)frame->rip);
+        return;
+    }
+    // 0x spelled out, as %#llx writes a zero offset as a bare 0 and Linux's %pS writes 0x0.
+    logWriteTo(log, LOG_WARNING, "RIP: %04llx:%s+0x%llx/0x%llx", (unsigned long long)frame->cs,
+               symbolsName(symbols, symbol), (unsigned long long)(frame->rip - symbol->address),
+               (unsigned long long)symbol->size);
+}
+
+// Linux's show_opcodes: "%42ph <%02x> %21ph", the byte at RIP in angle brackets.
+static void writeCode(struct Log *log, const struct ExceptionState *state) {
+    uint64_t start = state->frame->rip - EXCEPTION_CODE_BEFORE;
+    if (state->code == nullptr) {
+        logWriteTo(log, LOG_WARNING, "Code: Unable to access opcode bytes at %#llx.", (unsigned long long)start);
+        return;
+    }
+    char line[sizeof("Code: ") + EXCEPTION_CODE_SIZE * 3 + 2];
+    size_t length = formatText(line, sizeof(line), "Code:");
+    for (size_t index = 0; index < EXCEPTION_CODE_SIZE; index++) {
+        const char *format = index == EXCEPTION_CODE_BEFORE ? " <%02x>" : " %02x";
+        length += formatText(line + length, sizeof(line) - length, format, state->code[index]);
+    }
+    logWriteTo(log, LOG_WARNING, "%s", line);
+}
+
+// Linux's show_iret_regs and __show_regs, three registers a line.
+static void writeRegisters(struct Log *log, const struct ExceptionState *state) {
+    const struct InterruptFrame *frame = state->frame;
+    logWriteTo(log, LOG_WARNING, "RSP: %04llx:%016llx EFLAGS: %08llx", (unsigned long long)frame->ss,
+               (unsigned long long)frame->rsp, (unsigned long long)frame->rflags);
+    const char *const names[] = {"RAX", "RBX", "RCX", "RDX", "RSI", "RDI", "RBP", "R08",
+                                 "R09", "R10", "R11", "R12", "R13", "R14", "R15"};
+    const uint64_t values[] = {frame->rax, frame->rbx, frame->rcx, frame->rdx, frame->rsi,
+                               frame->rdi, frame->rbp, frame->r8,  frame->r9,  frame->r10,
+                               frame->r11, frame->r12, frame->r13, frame->r14, frame->r15};
+    for (size_t index = 0; index < sizeof(values) / sizeof(values[0]); index += 3) {
+        logWriteTo(log, LOG_WARNING, "%s: %016llx %s: %016llx %s: %016llx", names[index],
+                   (unsigned long long)values[index], names[index + 1], (unsigned long long)values[index + 1],
+                   names[index + 2], (unsigned long long)values[index + 2]);
+    }
+    logWriteTo(log, LOG_WARNING, "FS:  %016llx(%04x) GS:%016llx(%04x) knlGS:%016llx", (unsigned long long)state->fsBase,
+               state->fs, (unsigned long long)state->gsBase, state->gs, (unsigned long long)state->kernelGsBase);
+    logWriteTo(log, LOG_WARNING, "CS:  %04llx DS: %04x ES: %04x CR0: %016llx", (unsigned long long)frame->cs, state->ds,
+               state->es, (unsigned long long)state->cr0);
+    logWriteTo(log, LOG_WARNING, "CR2: %016llx CR3: %016llx CR4: %016llx", (unsigned long long)state->cr2,
+               (unsigned long long)state->cr3, (unsigned long long)state->cr4);
+}
+
+void exceptionReport(struct Log *log, const struct ExceptionState *state, const struct SymbolTable *symbols) {
+    const struct InterruptFrame *frame = state->frame;
+    bool pageFault = frame->vector == VECTOR_PAGE_FAULT;
+    if (pageFault) {
+        writePageFault(log, frame->errorCode, state->cr2);
+    }
+    // Linux's __die_header: a page fault dies as "Oops", the rest by their names; [#1], as the first oops panics.
+    logWriteTo(log, LOG_WARNING, "Oops: %s: %04llx [#1]", pageFault ? "Oops" : exceptionName((unsigned)frame->vector),
+               (unsigned long long)(frame->errorCode & 0xffff));
+    writeIp(log, frame, symbols);
+    writeCode(log, state);
+    writeRegisters(log, state);
+}
+
 // One table for every core, a page of its own so it can be made read-only once filled.
 static alignas(PAGE_SIZE) struct IdtGate idt[IDT_VECTORS];
 
@@ -51,7 +170,35 @@ void exceptionsStart(void) {
     idtLoad(idt);
 }
 
+// The code bytes only when all of them are the kernel's code, which is mapped and readable.
+static const unsigned char *codeAround(uint64_t rip, const struct PanicSetup *setup) {
+    if (rip < setup->codeStart + EXCEPTION_CODE_BEFORE || rip + EXCEPTION_CODE_AFTER + 1 > setup->codeEnd) {
+        return nullptr;
+    }
+    return (const unsigned char *)(rip - EXCEPTION_CODE_BEFORE);
+}
+
+// CR2 first, before anything could fault and change it; every line prints from here on, then the panic, its call
+// stack walked from the faulting function's frame.
 void interruptDispatch(struct InterruptFrame *frame) {
-    panic("%s, vector %llu, error code %#llx, at %p", exceptionName((unsigned)frame->vector),
-          (unsigned long long)frame->vector, (unsigned long long)frame->errorCode, (void *)frame->rip);
+    uint64_t cr2 = cpuReadCr2();
+    logPanicMode(&kernelLog);
+    const struct PanicSetup *setup = panicCurrentSetup();
+    struct ExceptionState state = {
+        .frame = frame,
+        .cr0 = cpuReadCr0(),
+        .cr2 = cr2,
+        .cr3 = cpuReadCr3(),
+        .cr4 = cpuReadCr4(),
+        .fsBase = cpuReadMsr(MSR_FS_BASE),
+        .gsBase = cpuReadMsr(MSR_GS_BASE),
+        .kernelGsBase = cpuReadMsr(MSR_KERNEL_GS_BASE),
+        .ds = cpuReadDs(),
+        .es = cpuReadEs(),
+        .fs = cpuReadFs(),
+        .gs = cpuReadGs(),
+        .code = codeAround(frame->rip, setup),
+    };
+    exceptionReport(&kernelLog, &state, setup->symbols);
+    panicFrom(frame->rbp, "Fatal exception");
 }

@@ -40,3 +40,10 @@ void panicReport(struct Log *log, const char *message, const uintptr_t *returnAd
 // Interrupts off, the report on the kernel's log with the caller's call stack, then the core halts for good. A panic
 // inside the panic writes its format unformatted straight to the consoles, once, and halts.
 [[noreturn]] [[gnu::format(printf, 1, 2)]] void panic(const char *format, ...);
+
+// The same, the call stack walked from framePointer: a fault's, so it starts at the faulting function's caller rather
+// than in the handler.
+[[noreturn]] [[gnu::format(printf, 2, 3)]] void panicFrom(uintptr_t framePointer, const char *format, ...);
+
+// What panicSetup was last given: the code's bounds and the symbols, which a fault's report uses too.
+const struct PanicSetup *panicCurrentSetup(void);

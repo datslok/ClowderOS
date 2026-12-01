@@ -25,7 +25,7 @@ All from MSYS2's UCRT64 packages, installed with `pacman -S`; MSYS2 is not on th
 | `make` | All three, and `compile_commands.json` | |
 | `make test` | Builds and runs `build/tests.exe` (`TEST_ARGUMENTS=` passes it a filter or `--times`), the format and docs checks, each `tools/**/test_*.py`, then the boot tests | |
 | `make boot-tests` | Every boot test in `BOOT_TESTS`, one after another, seconds each (`docs/architecture/boot.md`) | |
-| `make boot-test`, `make boot-panic-test`, `make boot-nested-panic-test`, `make boot-panic-screen-test`, `make boot-screen-test`, `make boot-screen-large-test`, `make boot-settings-test`, `make boot-cpu-max-test`, `make boot-double-free-test`, `make boot-double-kfree-test`, `make boot-bad-vfree-test`, `make boot-stress-test`, `make boot-invalid-opcode-test` | One boot test: builds `build/<name>/` and boots it in a hidden QEMU | |
+| `make boot-test`, `make boot-panic-test`, `make boot-nested-panic-test`, `make boot-panic-screen-test`, `make boot-screen-test`, `make boot-screen-large-test`, `make boot-settings-test`, `make boot-cpu-max-test`, `make boot-double-free-test`, `make boot-double-kfree-test`, `make boot-bad-vfree-test`, `make boot-stress-test`, `make boot-invalid-opcode-test`, `make boot-null-read-test` | One boot test: builds `build/<name>/` and boots it in a hidden QEMU | |
 | `make clean` | Deletes `build/` and `compile_commands.json` | |
 
 Source files are found by the makefile, so a new file needs no makefile line. Each object writes a dependency file (`-MMD -MP`), so a changed header rebuilds what includes it.

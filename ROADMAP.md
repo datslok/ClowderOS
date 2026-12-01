@@ -124,7 +124,7 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
 - [ ] Exceptions and the interrupt table, with the panic screen on faults ([plan](docs/research/INTERRUPTS.md))
   - [x] 1. Our GDT in Linux's layout and a TSS, loaded first in the boot, CS reloaded (`gdt-tss`)
   - [x] 2. The `.S` rule, 256 entry stubs, the IDT of interrupt gates, one C entry; every vector panics (`idt-stubs`)
-  - [ ] 3. Linux's oops lines, the call stack from the faulting frame; a boot test of `ud2` and a null read (`exception-report`)
+  - [x] 3. Linux's oops lines, the call stack from the faulting frame; a boot test of `ud2` and a null read (`exception-report`)
   - [ ] 4. IST stacks for #DF, NMI, #MC, #DB from vmalloc; a #DF in a guard page says the stack guard was hit (`ist-stacks`)
   - [ ] 5. Page rights changed after mapping; the IDT's page read-only once filled (`idt-readonly`)
 - [ ] Boot tests faulting on purpose: writing code or read-only data, the stack's guard page; each a page-fault panic

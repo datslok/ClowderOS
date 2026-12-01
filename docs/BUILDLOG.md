@@ -80,3 +80,12 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 - `irq/` started (layer 6): the exception names, the table, and for now a panic on every exception. In QEMU `ud2` panics `invalid opcode, vector 6`; the call stack starts inside the handler and skips the faulting function, fixed by the next stage's report.
 - The table-register struct for `lgdt` and `lidt` merged into one in `arch/gdt.h`.
 - Eleven tests; five planted bugs (vector 21 dropped from the mask, into's privilege moved to vector 5, every stub pushing a fake error code, the gate's middle offset shifted by 15, two frame fields swapped) each failed one. With the mask wrong, the stub test still passed, as stubs and C read the same mask: the test against the manuals' list caught it.
+
+### `exception-report` (Dec 1, 2026)
+
+- A kernel fault prints Linux's oops lines to the letter, read from Linux's fault.c, dumpstack.c and process_64.c: the page fault's three lines, `Oops: <name>: <code> [#1]`, RIP named, the 64 code bytes around it, the registers, then `Kernel panic - not syncing: Fatal exception`.
+- The call stack starts at the faulting function's frame (`panicFrom`): before, it started inside the handler and skipped the faulting function. In QEMU the null read names `runPanicTests+0x36` with `<48> 8b 00` (`mov (%rax),%rax`) at RIP.
+- Code bytes are read only when all 64 lie in the kernel's code, so the report cannot fault again; NX told from SMEP by the address's half, where Linux reads the page's entry.
+- A test found a real bug before any plant: `%#llx` writes a zero offset as `0`, Linux's `%pS` as `0x0`.
+- The walk plant (the stack from the handler's own frame) first passed the boot test, as its expected lines matched either stack. The runner gained `--reject`, and the entry's common path an ELF symbol, so such a walk names `interruptCommon` and fails.
+- Eleven report tests, two boot tests (`ud2`, a null read), one runner test; nine planted bugs (the reason's order, NX and SMEP swapped, RIP's bracket moved, RIP looked up less 1, the null bound, the error code's mask, two registers swapped, the walk's frame, the runner's reject inverted) each failed a test.

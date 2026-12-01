@@ -67,7 +67,8 @@ BOOT_FILES := $(BOOT_FOLDER)/EFI/BOOT/BOOTX64.EFI $(BOOT_FOLDER)/limine.conf $(B
 # ends as wanted and these lines are in its serial log, so the log and the panic are checked on QEMU's own hardware.
 BOOT_TESTS := boot-test boot-panic-test boot-nested-panic-test boot-panic-screen-test boot-screen-test \
     boot-screen-large-test boot-settings-test boot-cpu-max-test boot-double-free-test boot-double-kfree-test \
-    boot-no-random-test boot-corrupt-link-test boot-bad-vfree-test boot-stress-test boot-invalid-opcode-test
+    boot-no-random-test boot-corrupt-link-test boot-bad-vfree-test boot-stress-test boot-invalid-opcode-test \
+    boot-null-read-test
 boot-test_COMMAND_LINE := test-exit
 boot-test_RUN := --expect "[    0.000000] ClowderOS, kernel Whisker $(VERSION) (clang " --expect "] Hello!" \
     --expect "[    0.000000] boot: serial console on COM1 at 115200 baud" \
@@ -129,10 +130,23 @@ boot-panic-screen-test_RUN := --screen-when "] ---[ end Kernel panic" \
     --expect-screen "\#ff6e6e KERNEL PANIC!" \
     --expect-screen "\#ffffff test-panic on the command line" \
     --expect-screen "\#ff6e6e [    0.000000] Call trace:"
-# ud2 on purpose: the interrupt table catches the invalid opcode, and the kernel panics naming it.
+# ud2 on purpose: the interrupt table catches the invalid opcode; Linux's oops lines, RIP in the faulting function,
+# the code around it with ud2's bytes (0f 0b) at RIP, then the panic, its call stack from the faulting function's
+# caller: never through the entry's common path or the handler, as a walk from the handler's own frame would be.
 boot-invalid-opcode-test_COMMAND_LINE := test-exit test-invalid-opcode
-boot-invalid-opcode-test_RUN := --want panicked \
-    --expect "] Kernel panic - not syncing: invalid opcode, vector 6, error code 0, at ffffffff8"
+boot-invalid-opcode-test_RUN := --want panicked --expect "] Oops: invalid opcode: 0000 [\#1]" \
+    --expect "] RIP: 0010:runPanicTests+0x" --expect " <0f> 0b " --expect "] RSP: 0018:" \
+    --expect "] CS:  0010 DS: 0000 ES: 0000 CR0: " --expect "] Kernel panic - not syncing: Fatal exception" \
+    --expect "]  \#0 ffffffff8" --expect " kernelMainOnOwnStack+0x" --reject " interruptCommon+" \
+    --reject " interruptDispatch+"
+# A read of address 0: a page fault, Linux's three lines naming it a NULL pointer dereference.
+boot-null-read-test_COMMAND_LINE := test-exit test-null-read
+boot-null-read-test_RUN := --want panicked \
+    --expect "] BUG: kernel NULL pointer dereference, address: 0000000000000000" \
+    --expect "] \#PF: supervisor read access in kernel mode" \
+    --expect "] \#PF: error_code(0x0000) - not-present page" --expect "] Oops: Oops: 0000 [\#1]" \
+    --expect "] RIP: 0010:runPanicTests+0x" --expect "] CR2: 0000000000000000 CR3: " \
+    --expect "] Kernel panic - not syncing: Fatal exception"
 # A page given back to the buddy twice: the kernel's buddy panics, naming the block.
 boot-double-free-test_COMMAND_LINE := test-exit test-double-free
 boot-double-free-test_RUN := --want panicked --expect "] Kernel panic - not syncing: bad free of the block at " \

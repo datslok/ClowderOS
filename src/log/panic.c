@@ -93,18 +93,17 @@ static size_t appendText(char *line, size_t length, size_t room, const char *tex
     stop();
 }
 
-void panic(const char *format, ...) {
+const struct PanicSetup *panicCurrentSetup(void) {
+    return &settings;
+}
+
+[[noreturn]] static void panicList(uintptr_t framePointer, const char *format, va_list arguments) {
     cpuInterruptsOff();
     depth++;
     if (depth > 1) {
         panicAgain(format);
     }
-    va_list arguments;
-    va_start(arguments, format);
     formatTextList(message, sizeof(message), format, arguments);
-    va_end(arguments);
-    // From this function's own frame: the first return address is into its caller.
-    uintptr_t framePointer = (uintptr_t)__builtin_frame_address(0);
     struct FrameBounds bounds = {
         .low = framePointer,
         .high = settings.stackTop,
@@ -115,4 +114,17 @@ void panic(const char *format, ...) {
     size_t frameCount = framesWalk(framePointer, &bounds, returnAddresses, PANIC_FRAMES_MAX);
     panicReport(&kernelLog, message, returnAddresses, frameCount, settings.symbols, settings.screen);
     stop();
+}
+
+void panic(const char *format, ...) {
+    va_list arguments;
+    va_start(arguments, format);
+    // From this function's own frame: the first return address is into its caller.
+    panicList((uintptr_t)__builtin_frame_address(0), format, arguments);
+}
+
+void panicFrom(uintptr_t framePointer, const char *format, ...) {
+    va_list arguments;
+    va_start(arguments, format);
+    panicList(framePointer, format, arguments);
 }

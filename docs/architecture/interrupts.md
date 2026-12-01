@@ -2,7 +2,7 @@
 
 Covers: `src/arch/gdt.c`, `src/arch/gdt.h`, `src/arch/idt.c`, `src/arch/idt.h`, `src/arch/interrupt_stubs.S`, `src/irq/exceptions.c`, `src/irq/exceptions.h`
 
-How the kernel catches the CPU's exceptions: the GDT and TSS each core loads, the interrupt table, its entry stubs, and what the kernel does with each exception. Why this design and how Linux, the BSDs, Managarm, Asterinas and Haiku do it: `docs/research/INTERRUPTS.md`. Tests: `tests/gdt_test.c`, `tests/idt_test.c`.
+How the kernel catches the CPU's exceptions: the GDT and TSS each core loads, the interrupt table, its entry stubs, and what the kernel does with each exception. Why this design and how Linux, the BSDs, Managarm, Asterinas and Haiku do it: `docs/research/INTERRUPTS.md`. Tests: `tests/gdt_test.c`, `tests/idt_test.c`, `tests/exception_report_test.c`.
 
 ## The GDT and TSS
 
@@ -26,5 +26,26 @@ How the kernel catches the CPU's exceptions: the GDT and TSS each core loads, th
 
 ## What an exception does
 
-- **For now, every one is a panic** naming it, Linux's words (`exceptionName`, from Linux's traps.c; the SDM's where the Linux files read hold none): `invalid opcode, vector 6, error code 0, at ffffffff800012dc`. The call stack starts in `interruptDispatch`, so the faulting function is missing; the oops report replaces this.
-- **At boot:** `boot: IDT: 256 interrupt gates, each vector its own stub`, checked by `boot-test`; `boot-invalid-opcode-test` runs `ud2` and checks the panic.
+For now every exception is fatal: `interruptDispatch` reads CR2 first, before anything could fault and change it, puts the log in panic mode (every line prints), writes Linux's oops lines (`exceptionReport`), then panics `Fatal exception`, Linux's `oops_end`. NMI and machine checks get real handlers later (the roadmap).
+
+```
+BUG: kernel NULL pointer dereference, address: 0000000000000000
+#PF: supervisor read access in kernel mode
+#PF: error_code(0x0000) - not-present page
+Oops: Oops: 0000 [#1]
+RIP: 0010:runPanicTests+0x36/0x19c
+Code: 67 03 00 01 0f 84 ... 48 8b 45 e8 <48> 8b 00 80 3d 1c 67 ...
+RSP: 0018:ffffffff80433e90 EFLAGS: 00010046
+RAX: 0000000000000000 RBX: 00003fff80000000 RCX: 000000000000001b
+...
+CR2: 0000000000000000 CR3: 000000000fe45000 CR4: 00000000000000a0
+Kernel panic - not syncing: Fatal exception
+```
+
+- **A page fault's lines,** Linux's `show_fault_oops`, at the alert level: `BUG: kernel NULL pointer dereference` below the first page, else `BUG: unable to handle page fault for address:`; who and what (`supervisor`, `instruction fetch`, `write access` or `read access`); the error code and its reason in Linux's order: not present, reserved bit, protection key, RMP, else `permissions violation`. A refused fetch from a present page first says `kernel tried to execute NX-protected page - exploit attempt? (uid: 0)`, or `unable to execute userspace code (SMEP?)` in the user half: Linux reads the page's entry to tell them apart, the address's half says the same here.
+- **The oops line,** Linux's `__die_header`: `Oops: <name>: <error code> [#1]`, a page fault named `Oops`, the rest by `exceptionName` (Linux's words from its traps.c, the SDM's where the Linux files read hold none). No ` SMP` or ` PTI` after it: neither is on yet.
+- **RIP,** Linux's `%pS`: the symbol holding RIP itself, as RIP is where the fault was; a return address is looked up less 1, a fault's never, so one on a function's first byte names that function. Offsets as `0x0`, as Linux's, not C's bare `0`.
+- **The code around RIP,** Linux's `show_opcodes`: 42 bytes before, RIP's in angle brackets, 21 after; only when all 64 lie in the kernel's code (`panicCurrentSetup`'s bounds), as reading anywhere else could fault again. Otherwise `Code: Unable to access opcode bytes at 0x<address>.`
+- **The registers,** Linux's `show_iret_regs` and `__show_regs`: SS:RSP and RFLAGS, the fifteen three a line, FS's and GS's bases and selectors, CS, DS, ES, CR0, CR2, CR3, CR4. At the default level, Linux's `KERN_DEFAULT`.
+- **The call stack** starts at the faulting function's frame (`panicFrom(frame->rbp, ...)`), so its first entry is the faulting function's caller and neither the handler nor the entry's common path is in it; the RIP line names the faulting function itself. The common path has an ELF symbol, so a walk through it would say so.
+- **At boot:** `boot: IDT: 256 interrupt gates, each vector its own stub`, checked by `boot-test`. `boot-invalid-opcode-test` runs `ud2`: the oops, `<0f> 0b` at RIP, the call stack from `kernelMainOnOwnStack`, and neither `interruptCommon` nor `interruptDispatch` in it (`--reject`). `boot-null-read-test` reads address 0: the three page-fault lines and CR2 0.
