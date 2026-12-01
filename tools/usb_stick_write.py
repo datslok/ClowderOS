@@ -7,13 +7,27 @@ Run from the repo root, in an administrator PowerShell: python -I tools/usb_stic
 """
 
 import ctypes
+import hashlib
 import json
+import shutil
 import subprocess
 import sys
 from dataclasses import dataclass
 from pathlib import Path
 
 TOOLS = Path(__file__).resolve().parent
+BOOT_FOLDER = TOOLS.parent / "build" / "boot"
+
+# What the boot folder must hold (docs/architecture/external.md): the firmware's file on a USB stick, Limine's
+# settings and the kernel.
+BOOT_FILES = ["EFI/BOOT/BOOTX64.EFI", "limine.conf", "whisker.elf"]
+
+# One partition is enough for the boot folder (a few MiB) and small enough that Windows formats it FAT32 on any build.
+PARTITION_SIZE = 2**30
+LABEL = "CLOWDEROS"
+
+# The EFI system partition's GPT type. Set last: Windows gives no drive letter to one, and the files go in by letter.
+ESP_TYPE = "{c12a7328-f81f-11d2-ba4b-00a0c93ec93b}"
 SETTINGS = TOOLS / "usb-stick.local.json"
 EXAMPLE = TOOLS / "usb-stick.example.json"
 
@@ -113,6 +127,48 @@ def describe(disk):
     return "\n".join(lines)
 
 
+# Whether the user's answer is the word yes: a bare y or Enter could be a slip.
+def confirmed(answer):
+    return answer.strip().lower() == "yes"
+
+
+# The boot folder's files that make has not built.
+def missing_boot_files(folder):
+    return [name for name in BOOT_FILES if not (folder / name).is_file()]
+
+
+# A string as PowerShell's single-quoted literal, where only a doubled quote stands for a quote: nothing in it runs.
+def quoted(text):
+    return "'" + text.replace("'", "''") + "'"
+
+
+# The PowerShell erasing the stick and making its partition; prints the new partition's drive letter. It checks the
+# disk again first, in the same script, as Windows may have renumbered the disks since the check.
+def write_script(number, serial):
+    return f"""
+$ErrorActionPreference = 'Stop'
+$disk = Get-Disk -Number {number}
+if ("$($disk.SerialNumber)".Trim() -ne {quoted(serial)} -or "$($disk.BusType)" -ne 'USB' -or $disk.IsBoot -or
+        $disk.IsSystem) {{
+    throw 'Disk {number} is no longer the stick: nothing written.'
+}}
+if ($disk.PartitionStyle -ne 'RAW') {{ Clear-Disk -Number {number} -RemoveData -RemoveOEM -Confirm:$false }}
+Initialize-Disk -Number {number} -PartitionStyle GPT
+$part = New-Partition -DiskNumber {number} -Size {PARTITION_SIZE} -AssignDriveLetter
+Format-Volume -Partition $part -FileSystem FAT32 -NewFileSystemLabel {LABEL} -Confirm:$false | Out-Null
+(Get-Partition -DiskNumber {number} -PartitionNumber $part.PartitionNumber).DriveLetter
+"""
+
+
+# The files of the source folder whose copy differs or is missing, by path with forward slashes.
+def differing_files(source, copy):
+    def digest(file):
+        return hashlib.sha256(file.read_bytes()).digest() if file.is_file() else None
+
+    files = sorted(file.relative_to(source).as_posix() for file in source.rglob("*") if file.is_file())
+    return [file for file in files if digest(source / file) != digest(copy / file)]
+
+
 # Runs a PowerShell script and returns what it printed; a failure stops with PowerShell's own message.
 def powershell(script):
     result = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", script], capture_output=True,
@@ -122,16 +178,48 @@ def powershell(script):
     return result.stdout
 
 
-def main():
-    if not ctypes.windll.shell32.IsUserAnAdmin():
-        sys.exit("Run this from an administrator PowerShell: reading BitLocker's state and writing a disk need it.")
+# The checked stick, or a stop with every reason and the USB disks plugged in.
+def find_stick():
     disks = disks_from_json(powershell(DISKS_QUERY))
-    problems = stick_problems(disks, serial_from(SETTINGS))
+    serial = serial_from(SETTINGS)
+    problems = stick_problems(disks, serial)
     if problems:
         usb = [disk for disk in disks if disk.bus == "USB"]
         sys.exit("\n".join(["Not written:"] + problems + ["", "USB disks now:"] + [describe(disk) for disk in usb]))
-    stick = next(disk for disk in disks if disk.serial.strip() == serial_from(SETTINGS))
-    print(f"The stick, checked:\n{describe(stick)}\nNothing written yet: the writing is the next stage.")
+    return next(disk for disk in disks if disk.serial.strip() == serial)
+
+
+# Copies the boot folder onto the new partition, flushes Windows' cache and reads every file back.
+def copy_boot_folder(letter):
+    root = Path(f"{letter}:/")
+    shutil.copytree(BOOT_FOLDER, root, dirs_exist_ok=True)
+    powershell(f"Write-VolumeCache -DriveLetter {letter}")
+    differing = differing_files(BOOT_FOLDER, root)
+    if differing:
+        sys.exit(f"Read back different from build/boot: {', '.join(differing)}. Run the script again.")
+
+
+def main():
+    if not ctypes.windll.shell32.IsUserAnAdmin():
+        sys.exit("Run this from an administrator PowerShell: reading BitLocker's state and writing a disk need it.")
+    missing = missing_boot_files(BOOT_FOLDER)
+    if missing:
+        sys.exit(f"build/boot lacks {', '.join(missing)}: run make first.")
+    stick = find_stick()
+    print(f"{describe(stick)}\n\nEverything on this disk will be erased.")
+    if not confirmed(input("Type yes to write ClowderOS to it: ")):
+        sys.exit("Nothing written.")
+    letter = powershell(write_script(stick.number, stick.serial)).strip()
+    if len(letter) != 1 or not letter.isalpha():
+        sys.exit(f"The partition got no drive letter ({letter!r}): Windows' automount may be off. Nothing copied.")
+    copy_boot_folder(letter)
+    part = f"-DiskNumber {stick.number} -PartitionNumber 1"
+    esp = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command",
+                          f"$ErrorActionPreference = 'Stop'; Set-Partition {part} -GptType '{ESP_TYPE}'"],
+                         capture_output=True, text=True)
+    if esp.returncode != 0:
+        print(f"Note: the partition stays a basic data one (Windows refused the EFI type: {esp.stderr.strip()}).")
+    print(f"Written and read back: {', '.join(BOOT_FILES)}. Eject the stick in Windows before unplugging it.")
 
 
 if __name__ == "__main__":

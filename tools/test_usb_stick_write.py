@@ -82,6 +82,51 @@ class TheStick(unittest.TestCase):
         self.assertEqual(len(problems(replace(STICK, bus="NVMe", boot=True, encrypted=True))), 3)
 
 
+class Writing(unittest.TestCase):
+    # Only the word yes erases the stick; anything else, a bare y or Enter included, stops.
+    def test_only_yes_confirms(self):
+        for answer in ["yes", "YES", " yes\n"]:
+            self.assertTrue(usb_stick_write.confirmed(answer), answer)
+        for answer in ["", "y", "ye", "yes please", "no", "\n"]:
+            self.assertFalse(usb_stick_write.confirmed(answer), answer)
+
+    # The write script checks the disk again before erasing it: Windows may have renumbered the disks since the check.
+    def test_script_checks_before_erasing(self):
+        script = usb_stick_write.write_script(3, "STICK-0001")
+        guard = script.index("'STICK-0001'")
+        self.assertLess(guard, script.index("Clear-Disk"))
+        self.assertLess(guard, script.index("Initialize-Disk"))
+        for word in ["Get-Disk -Number 3", "'USB'", "IsBoot", "IsSystem", "throw", "$ErrorActionPreference = 'Stop'"]:
+            self.assertIn(word, script)
+
+    # A quote in a serial cannot end PowerShell's string and run the rest as a command.
+    def test_serial_is_quoted(self):
+        script = usb_stick_write.write_script(3, "A'; Clear-Disk 0; '")
+        self.assertIn("'A''; Clear-Disk 0; '''", script)
+
+    # The boot folder must hold the firmware's file, Limine's settings and the kernel; make builds it, not the script.
+    def test_boot_folder_complete(self):
+        with tempfile.TemporaryDirectory() as folder:
+            boot = Path(folder)
+            self.assertEqual(len(usb_stick_write.missing_boot_files(boot)), 3)
+            for name in usb_stick_write.BOOT_FILES:
+                (boot / name).parent.mkdir(parents=True, exist_ok=True)
+                (boot / name).write_bytes(b"x")
+            self.assertEqual(usb_stick_write.missing_boot_files(boot), [])
+
+    # Every file is read back from the stick and compared: a changed byte or a missing file is named.
+    def test_copies_compared(self):
+        with tempfile.TemporaryDirectory() as source, tempfile.TemporaryDirectory() as copy:
+            for folder in [source, copy]:
+                (Path(folder) / "EFI").mkdir()
+                (Path(folder) / "EFI/a.efi").write_bytes(b"\x00\x01")
+                (Path(folder) / "b.elf").write_bytes(b"kernel")
+            self.assertEqual(usb_stick_write.differing_files(Path(source), Path(copy)), [])
+            (Path(copy) / "b.elf").write_bytes(b"kernal")
+            (Path(copy) / "EFI/a.efi").unlink()
+            self.assertEqual(usb_stick_write.differing_files(Path(source), Path(copy)), ["EFI/a.efi", "b.elf"])
+
+
 class ReadingDisks(unittest.TestCase):
     # PowerShell's JSON as the query prints it: a partition with no letter has null among its paths.
     def test_json(self):

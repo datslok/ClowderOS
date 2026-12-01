@@ -45,3 +45,9 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 - In Python, not PowerShell: the checks are a plain function tested in `make test` like the other tools; Pester as shipped with Windows dates from 2016 and would be a second framework. PowerShell only reads the disks, as JSON.
 - On the dev PC (read by hand, BitLocker's part left out as it needs administrator rights): the Windows NVMe refused on three counts, the other NVMe on two, the sound card's 0 GB USB "disk" on its size; the stick passes.
 - Eight planted bugs, one a check, each failed 1-2 tests. A missed one first: accepting the placeholder still refused, as no disk matched, but with a wrong message; the test now checks the message names the file to fill in.
+
+### `usb-stick-write` (Dec 1, 2026)
+
+- The writing: after the word `yes`, one PowerShell script re-checks the disk by serial (Windows may renumber disks meanwhile), clears it, makes it GPT with one 1 GiB FAT32 partition; the boot folder is copied, flushed and read back by SHA-256.
+- The partition type: the EFI system partition's is set last, as Windows gives no letter to one. Whether the UEFI specification needs it on a stick is unchecked: its site answered 403, and the guides found say only that firmware looks for `\EFI\BOOT\BOOTX64.EFI` on a FAT file system. A refusal leaves basic data, said aloud.
+- Not run by Claude: the hook blocks it, and only its parts are tested. Both PowerShell scripts read by PowerShell's parser without running; thirteen planted bugs across the checks and the writing each failed a test.
