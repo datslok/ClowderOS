@@ -163,3 +163,7 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 - Measured with `--times`: buddy 0.08 s, slab 0.17 s, vmalloc 0.5 s. The buddy's zero check through `REQUIRE_EQUAL` a byte took it to 1.0 s; a word at a time, 0.19.
 - Seen to fail, the buddy: no cache drain when out, no merging, a split handing out the wrong half, `BUDDY_ZERO` ignored, free pages miscounted, a cache drain stopping early, the next block's bytes zeroed, a cached block handed out twice.
 - The slab: a power class one too small, 89-96 B in the 64 B class, `__GFP_ZERO` ignored, a big block one order short; a slab given back with a slot out crashed the test program. vmalloc: no room made for a huge page, a page kept on vfree, no guard page, `vzalloc` not zeroed, mapped executable.
+
+### `new-session-skill` (Dec 1, 2026)
+
+- The end-of-session routine was a private memory note since the first day, written before CLAUDE.md's "a rule, not a memory"; now a skill, `new-session`, from Ocelot's (the user's go). The memory note is gone; the progress note stays private, as it holds what the repo can't.
