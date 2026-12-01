@@ -99,6 +99,15 @@ class Writing(unittest.TestCase):
         for word in ["Get-Disk -Number 3", "'USB'", "IsBoot", "IsSystem", "throw", "$ErrorActionPreference = 'Stop'"]:
             self.assertIn(word, script)
 
+    # Clear-Disk left the dev PC's MBR stick initialized as MBR (Dec 1 2026), so Initialize-Disk refused: each partition
+    # style the cleared disk may have is made GPT its own way, and a run stopped halfway can be repeated.
+    def test_any_partition_style_becomes_gpt(self):
+        script = usb_stick_write.write_script(3, "STICK-0001")
+        self.assertIn("NumberOfPartitions -gt 0", script)
+        self.assertIn("'RAW') { Initialize-Disk -Number 3 -PartitionStyle GPT }", script)
+        self.assertIn("'MBR') { Set-Disk -Number 3 -PartitionStyle GPT }", script)
+        self.assertLess(script.index("Clear-Disk"), script.index("Set-Disk"))
+
     # A quote in a serial cannot end PowerShell's string and run the rest as a command.
     def test_serial_is_quoted(self):
         script = usb_stick_write.write_script(3, "A'; Clear-Disk 0; '")

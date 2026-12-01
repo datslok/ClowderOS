@@ -50,4 +50,5 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 
 - The writing: after the word `yes`, one PowerShell script re-checks the disk by serial (Windows may renumber disks meanwhile), clears it, makes it GPT with one 1 GiB FAT32 partition; the boot folder is copied, flushed and read back by SHA-256.
 - The partition type: the EFI system partition's is set last, as Windows gives no letter to one. Whether the UEFI specification needs it on a stick is unchecked: its site answered 403, and the guides found say only that firmware looks for `\EFI\BOOT\BOOTX64.EFI` on a FAT file system. A refusal leaves basic data, said aloud.
+- The user's first run stopped after the erase: `Clear-Disk` left the MBR stick initialized as MBR, not raw as assumed, and `Initialize-Disk` refused. Each style is now made GPT its own way (raw initialized, MBR converted by `Set-Disk`, GPT kept), so the run repeats from where it stopped.
 - Not run by Claude: the hook blocks it, and only its parts are tested. Both PowerShell scripts read by PowerShell's parser without running; thirteen planted bugs across the checks and the writing each failed a test.

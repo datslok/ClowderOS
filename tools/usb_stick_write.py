@@ -143,7 +143,8 @@ def quoted(text):
 
 
 # The PowerShell erasing the stick and making its partition; prints the new partition's drive letter. It checks the
-# disk again first, in the same script, as Windows may have renumbered the disks since the check.
+# disk again first, in the same script, as Windows may have renumbered the disks since the check. Clear-Disk can leave
+# an MBR disk initialized as MBR (the dev PC's stick did), so each style is made GPT its own way; a stopped run repeats.
 def write_script(number, serial):
     return f"""
 $ErrorActionPreference = 'Stop'
@@ -152,8 +153,10 @@ if ("$($disk.SerialNumber)".Trim() -ne {quoted(serial)} -or "$($disk.BusType)" -
         $disk.IsSystem) {{
     throw 'Disk {number} is no longer the stick: nothing written.'
 }}
-if ($disk.PartitionStyle -ne 'RAW') {{ Clear-Disk -Number {number} -RemoveData -RemoveOEM -Confirm:$false }}
-Initialize-Disk -Number {number} -PartitionStyle GPT
+if ($disk.NumberOfPartitions -gt 0) {{ Clear-Disk -Number {number} -RemoveData -RemoveOEM -Confirm:$false }}
+$style = "$((Get-Disk -Number {number}).PartitionStyle)"
+if ($style -eq 'RAW') {{ Initialize-Disk -Number {number} -PartitionStyle GPT }}
+if ($style -eq 'MBR') {{ Set-Disk -Number {number} -PartitionStyle GPT }}
 $part = New-Partition -DiskNumber {number} -Size {PARTITION_SIZE} -AssignDriveLetter
 Format-Volume -Partition $part -FileSystem FAT32 -NewFileSystemLabel {LABEL} -Confirm:$false | Out-Null
 (Get-Partition -DiskNumber {number} -PartitionNumber $part.PartitionNumber).DriveLetter
