@@ -52,6 +52,7 @@ Tools, versions, flags: `docs/architecture/build.md`.
   - toward programs: Linux's system calls (x86-64 numbers and behaviour), `/dev`, `/proc`, `/sys`, so Steam, Proton, Mesa, SDL3 and NVIDIA's user-space driver run unchanged (Managarm, Asterinas do this);
   - toward NVIDIA's open kernel module (MIT): a glue layer answering the Linux kernel functions it calls, as Haiku's port did.
 - **Why:** games (Steam, Overwatch through Proton) are a goal; Overwatch's anti-cheat is not in the kernel, so it runs on Linux. Linux's interface is the boundary condition; inside, the design is ours.
+- **Apps in Caracal** (the user's choice, Dec 1, 2026), the user's own language: ours and the default for new ones; the kernel stays C, the compositor too until Caracal calls C (`docs/research/APPS.md`).
 - **To check in the research:** that NVIDIA's closed Vulkan driver (DLSS, full speed) runs unchanged on a faithful port of the same release's module; otherwise Mesa's NVK (10-20% slower in new games, Nov 2026).
 
 ## Docs

@@ -136,7 +136,7 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
 - [ ] CR4's SMEP, SMAP and UMIP pinned, as Linux's `cr4_pinned_bits`, once user code could reach a write to CR4
 - [ ] The `add-syscall` skill: Linux's number, its man page's behaviour, an LTP test, the expected-failures list
 
-**Milestone:** a static Linux "hello world" runs unchanged.
+**Milestone:** a static Linux "hello world" runs unchanged, and one in Caracal ([apps](docs/research/APPS.md)).
 
 ## Phase 5: Files
 
@@ -186,6 +186,7 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
 - [ ] evdev (`/dev/input`), a udev-style device list
 - [ ] Our DRM core on the firmware framebuffer (dumb buffers, modesetting)
 - [ ] Weston first, as a check of the kernel's side; then our own compositor in C
+- [ ] Caracal apps' windows over Wayland, spoken directly; research Caracal calling C ([apps](docs/research/APPS.md))
 
 **Milestone:** a terminal window on our own desktop.
 
@@ -225,8 +226,8 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
 
 ## Phase 15: Everyday use
 
-- [ ] A browser (Firefox, Ocelot when ready), video playback, a file manager
-- [ ] A settings app, an installer
+- [ ] A browser (Firefox, Ocelot when ready), video playback
+- [ ] A file manager, a settings app, an installer, in Caracal ([apps](docs/research/APPS.md))
 
 **Milestone:** a day of normal use.
 
