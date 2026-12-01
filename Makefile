@@ -68,7 +68,8 @@ BOOT_FILES := $(BOOT_FOLDER)/EFI/BOOT/BOOTX64.EFI $(BOOT_FOLDER)/limine.conf $(B
 BOOT_TESTS := boot-test boot-panic-test boot-nested-panic-test boot-panic-screen-test boot-screen-test \
     boot-screen-large-test boot-settings-test boot-cpu-max-test boot-double-free-test boot-double-kfree-test \
     boot-no-random-test boot-corrupt-link-test boot-bad-vfree-test boot-stress-test boot-invalid-opcode-test \
-    boot-null-read-test boot-stack-overflow-test boot-idt-write-test
+    boot-null-read-test boot-stack-overflow-test boot-idt-write-test boot-write-kern-test boot-write-ro-test \
+    boot-exec-rodata-test boot-exec-stack-test boot-exec-kmalloc-test boot-exec-vmalloc-test
 boot-test_COMMAND_LINE := test-exit
 boot-test_RUN := --expect "[    0.000000] ClowderOS, kernel Whisker $(VERSION) (clang " --expect "] Hello!" \
     --expect "[    0.000000] boot: serial console on COM1 at 115200 baud" \
@@ -163,6 +164,32 @@ boot-null-read-test_RUN := --want panicked \
     --expect "] \#PF: error_code(0x0000) - not-present page" --expect "] Oops: Oops: 0000 [\#1]" \
     --expect "] RIP: 0010:runPanicTests+0x" --expect "] CR2: 0000000000000000 CR3: " \
     --expect "] Kernel panic - not syncing: Fatal exception"
+# Linux's lkdtm cases (test-fault=, src/init/main.c), a test each, named after the case: a write to the kernel's code
+# or read-only data, a page present but not writable; a run of read-only data, the stack, kmalloc or vmalloc memory,
+# a page present but not executable. A protection missing, the case logs FAIL and the boot passes.
+boot-write-kern-test_COMMAND_LINE := test-exit test-fault=WRITE_KERN
+boot-write-ro-test_COMMAND_LINE := test-exit test-fault=WRITE_RO
+boot-exec-rodata-test_COMMAND_LINE := test-exit test-fault=EXEC_RODATA
+boot-exec-stack-test_COMMAND_LINE := test-exit test-fault=EXEC_STACK
+boot-exec-kmalloc-test_COMMAND_LINE := test-exit test-fault=EXEC_KMALLOC
+boot-exec-vmalloc-test_COMMAND_LINE := test-exit test-fault=EXEC_VMALLOC
+WRITE_FAULT_RUN := --want panicked --expect "] boot: test-fault: attempting bad write at ffffffff8" \
+    --expect "] BUG: unable to handle page fault for address: ffffffff8" \
+    --expect "] \#PF: supervisor write access in kernel mode" \
+    --expect "] \#PF: error_code(0x0003) - permissions violation" --expect "] RIP: 0010:runFaultTest+0x" \
+    --expect "] Kernel panic - not syncing: Fatal exception" --reject "test-fault: FAIL"
+EXEC_FAULT_RUN := --want panicked --expect "] boot: test-fault: attempting bad execution at " \
+    --expect "] kernel tried to execute NX-protected page - exploit attempt? (uid: 0)" \
+    --expect "] \#PF: supervisor instruction fetch in kernel mode" \
+    --expect "] \#PF: error_code(0x0011) - permissions violation" \
+    --expect "] Kernel panic - not syncing: Fatal exception" --reject "test-fault: FAIL"
+boot-write-kern-test_RUN := $(WRITE_FAULT_RUN)
+boot-write-ro-test_RUN := $(WRITE_FAULT_RUN)
+# Where a symbol names the place, RIP says the fetch failed there.
+boot-exec-rodata-test_RUN := $(EXEC_FAULT_RUN) --expect "] RIP: 0010:RETURN_CODE+0x0/0x1"
+boot-exec-stack-test_RUN := $(EXEC_FAULT_RUN) --expect "] RIP: 0010:bootStack+0x"
+boot-exec-kmalloc-test_RUN := $(EXEC_FAULT_RUN)
+boot-exec-vmalloc-test_RUN := $(EXEC_FAULT_RUN)
 # A page given back to the buddy twice: the kernel's buddy panics, naming the block.
 boot-double-free-test_COMMAND_LINE := test-exit test-double-free
 boot-double-free-test_RUN := --want panicked --expect "] Kernel panic - not syncing: bad free of the block at " \

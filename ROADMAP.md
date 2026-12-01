@@ -127,7 +127,7 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
   - [x] 3. Linux's oops lines, the call stack from the faulting frame; a boot test of `ud2` and a null read (`exception-report`)
   - [x] 4. IST stacks for #DF, NMI, #MC, #DB from vmalloc; a #DF in a guard page says the stack guard was hit (`ist-stacks`)
   - [x] 5. Page rights changed after mapping; the IDT's page read-only once filled (`idt-readonly`)
-- [ ] Boot tests faulting on purpose: writing code or read-only data, each a page-fault panic (the guard page's: `ist-stacks`)
+- [x] Faulting on purpose, as Linux's lkdtm: writing code or read-only data; running rodata, stack, kmalloc, vmalloc (`boot-fault-wx`)
 - [ ] ACPI tables by our own code; uACPI boxed in `src/acpi/`, pinned in `external/`
 - [ ] x2APIC, IOAPIC; the invariant TSC as the clock, the deadline timer or the APIC timer
 - [ ] NMI and #MC handled, not panics: Linux's nested-NMI entry, the machine-check banks read and logged
