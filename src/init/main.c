@@ -29,10 +29,12 @@
 // block over its slab's page, which the slab must catch; test-bad-vfree frees a vmalloc buffer twice. test-screen logs
 // a line at three levels and waits, not exiting, so the runner can take the screen's picture. test-stress runs the
 // allocators' stress test on real pages (mm/memory_stress.h), panicking on what it finds. test-invalid-opcode runs
-// ud2, which the interrupt table must catch; test-null-read reads address 0, never mapped, a page fault.
+// ud2, which the interrupt table must catch; test-null-read reads address 0, never mapped, a page fault;
+// test-stack-overflow recurses into the boot stack's guard page, a #DF the IST's stack must catch.
 static bool testExit;
 static bool testInvalidOpcode;
 static bool testNullRead;
+static bool testStackOverflow;
 static bool testPanic;
 static bool testPanicInPanic;
 static bool testDoubleFree;
@@ -53,6 +55,7 @@ static const struct Setting TEST_SETTINGS[] = {
     {.name = "test-stress", .type = SETTING_BOOL, .variable = &testStress},
     {.name = "test-invalid-opcode", .type = SETTING_BOOL, .variable = &testInvalidOpcode},
     {.name = "test-null-read", .type = SETTING_BOOL, .variable = &testNullRead},
+    {.name = "test-stack-overflow", .type = SETTING_BOOL, .variable = &testStackOverflow},
 };
 
 static constexpr uint64_t BYTES_PER_MIB = 1024 * 1024;
@@ -232,6 +235,19 @@ static void runCorruptLinkTest(void) {
     }
 }
 
+// Each call takes 256 bytes more of the stack, until one runs into its guard page. The depth's limit is volatile, so
+// the compiler can neither see the recursion is endless nor turn it into a loop.
+static volatile unsigned overflowLimit = ~0u;
+
+[[gnu::noinline]] static unsigned overflowStack(unsigned depth) {
+    volatile unsigned char room[256];
+    room[0] = (unsigned char)depth;
+    if (depth == overflowLimit) {
+        return room[0];
+    }
+    return overflowStack(depth + 1) + room[0];
+}
+
 // Not inlined, so a test panic is two of the kernel's frames deep: the call stack shows the walk goes on.
 [[gnu::noinline]] static void runPanicTests(void) {
     if (testPanicInPanic) {
@@ -245,6 +261,9 @@ static void runCorruptLinkTest(void) {
     volatile uint64_t *volatile nowhere = nullptr;
     if (testNullRead) {
         (void)*nowhere;
+    }
+    if (testStackOverflow) {
+        overflowStack(0);
     }
     if (testPanic) {
         panic("test-panic on the command line");
@@ -295,6 +314,16 @@ static void runStressTest(void) {
     logInfo("test-stress: passed");
 }
 
+// Once vmalloc is up: until then a #DF runs on the stack that broke, so a boot stack overflow resets the machine.
+static void startExceptionStacks(void) {
+    int error = exceptionsStartStacks(&bootCpuTables);
+    if (error != 0) {
+        panic("no IST stacks (error %d)", error);
+    }
+    logInfo("IST: #DF, NMI, #DB, #MC each on its own %zu KiB stack, a guard page below it",
+            EXCEPTION_STACK_SIZE / 1024);
+}
+
 // The panic's settings, kept for the second half of the boot; and whether each console started.
 static struct PanicSetup panicSettings;
 static bool serialStarted;
@@ -307,6 +336,7 @@ static bool screenStarted;
 [[noreturn]] static void kernelMainOnOwnStack(void) {
     panicSettings.stackTop = kernelMemory.bootStackTop;
     panicSetup(&panicSettings);
+    exceptionsWatchStack("TASK", kernelMemory.bootStackBottom, kernelMemory.bootStackTop);
     ptrdiff_t screenOffset = (char *)kernelMemory.framebuffer - (char *)bootInfo.framebuffer.address;
     memorySwitch(&bootInfo, &kernelMemory);
     if (screenStarted) {
@@ -315,6 +345,7 @@ static bool screenStarted;
     memoryLogSwitch(&kernelMemory);
     kernelRandomStart();
     memoryStartPages(&bootInfo, &kernelMemory);
+    startExceptionStacks();
     runPanicTests();
     runStressTest();
     runScreenTest();

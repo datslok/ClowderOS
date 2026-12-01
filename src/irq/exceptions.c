@@ -1,14 +1,21 @@
 #include "irq/exceptions.h"
 
 #include "arch/cpu.h"
+#include "arch/gdt.h"
 #include "arch/page.h"
+#include "lib/errno.h"
 #include "lib/format.h"
 #include "lib/symbols.h"
 #include "log/log.h"
 #include "log/panic.h"
+#include "mm/vmalloc.h"
 
 static constexpr unsigned EXCEPTION_VECTORS = 32;
+static constexpr unsigned VECTOR_DEBUG = 1;
+static constexpr unsigned VECTOR_NMI = 2;
+static constexpr unsigned VECTOR_DOUBLE_FAULT = 8;
 static constexpr unsigned VECTOR_PAGE_FAULT = 14;
+static constexpr unsigned VECTOR_MACHINE_CHECK = 18;
 
 // Linux's words (do_error_trap's and die's strings); 7, 18, 20, 21 and 28-30 the SDM's and APM's, as the Linux files
 // read hold no string for them.
@@ -148,15 +155,40 @@ static void writeRegisters(struct Log *log, const struct ExceptionState *state) 
                (unsigned long long)state->cr3, (unsigned long long)state->cr4);
 }
 
+const struct GuardedStack *exceptionGuardHit(const struct GuardedStack *stacks, size_t count, uint64_t address) {
+    for (size_t index = 0; index < count; index++) {
+        if (address < stacks[index].bottom && address >= stacks[index].bottom - PAGE_SIZE) {
+            return &stacks[index];
+        }
+    }
+    return nullptr;
+}
+
+// What the fault dies as in Linux's die(): an overflow as "stack guard page" with error code 0, a page fault as
+// "Oops", the rest by their names; a page fault's or double fault's own lines first.
+static const char *writeCause(struct Log *log, const struct ExceptionState *state) {
+    const struct InterruptFrame *frame = state->frame;
+    if (state->guardHit != nullptr) {
+        logWriteTo(log, LOG_EMERG, "BUG: %s stack guard page was hit at %p (stack is %p..%p)", state->guardHit->name,
+                   (void *)state->cr2, (void *)state->guardHit->bottom, (void *)state->guardHit->top);
+        return "stack guard page";
+    }
+    if (frame->vector == VECTOR_PAGE_FAULT) {
+        writePageFault(log, frame->errorCode, state->cr2);
+        return "Oops";
+    }
+    if (frame->vector == VECTOR_DOUBLE_FAULT) {
+        logWriteTo(log, LOG_EMERG, "PANIC: double fault, error_code: 0x%llx", (unsigned long long)frame->errorCode);
+    }
+    return exceptionName((unsigned)frame->vector);
+}
+
 void exceptionReport(struct Log *log, const struct ExceptionState *state, const struct SymbolTable *symbols) {
     const struct InterruptFrame *frame = state->frame;
-    bool pageFault = frame->vector == VECTOR_PAGE_FAULT;
-    if (pageFault) {
-        writePageFault(log, frame->errorCode, state->cr2);
-    }
-    // Linux's __die_header: a page fault dies as "Oops", the rest by their names; [#1], as the first oops panics.
-    logWriteTo(log, LOG_WARNING, "Oops: %s: %04llx [#1]", pageFault ? "Oops" : exceptionName((unsigned)frame->vector),
-               (unsigned long long)(frame->errorCode & 0xffff));
+    const char *cause = writeCause(log, state);
+    uint64_t errorCode = state->guardHit != nullptr ? 0 : frame->errorCode;
+    // Linux's __die_header; [#1], as the first oops panics.
+    logWriteTo(log, LOG_WARNING, "Oops: %s: %04llx [#1]", cause, (unsigned long long)(errorCode & 0xffff));
     writeIp(log, frame, symbols);
     writeCode(log, state);
     writeRegisters(log, state);
@@ -168,6 +200,48 @@ static alignas(PAGE_SIZE) struct IdtGate idt[IDT_VECTORS];
 void exceptionsStart(void) {
     idtFill(idt, (uintptr_t)interruptStubs);
     idtLoad(idt);
+}
+
+static struct GuardedStack watched[EXCEPTION_STACKS_WATCHED];
+static size_t watchedCount;
+
+void exceptionsWatchStack(const char *name, uintptr_t bottom, uintptr_t top) {
+    if (watchedCount < EXCEPTION_STACKS_WATCHED) {
+        watched[watchedCount++] = (struct GuardedStack){.name = name, .bottom = bottom, .top = top};
+    }
+}
+
+// Linux's IST stacks and their names (arch/x86/kernel/dumpstack_64.c).
+static const struct {
+    unsigned vector;
+    unsigned ist;
+    const char *name;
+} IST_STACKS[] = {
+    {.vector = VECTOR_DOUBLE_FAULT, .ist = IST_DOUBLE_FAULT, .name = "#DF"},
+    {.vector = VECTOR_NMI, .ist = IST_NMI, .name = "NMI"},
+    {.vector = VECTOR_DEBUG, .ist = IST_DEBUG, .name = "#DB"},
+    {.vector = VECTOR_MACHINE_CHECK, .ist = IST_MACHINE_CHECK, .name = "#MC"},
+};
+static constexpr size_t IST_STACK_COUNT = sizeof(IST_STACKS) / sizeof(IST_STACKS[0]);
+
+int exceptionsStartStacks(struct CpuTables *tables) {
+    void *stacks[IST_STACK_COUNT] = {};
+    for (size_t index = 0; index < IST_STACK_COUNT; index++) {
+        stacks[index] = vmalloc(EXCEPTION_STACK_SIZE);
+        if (stacks[index] == nullptr) {
+            for (size_t freed = 0; freed < index; freed++) {
+                vfree(stacks[freed]);
+            }
+            return -ENOMEM;
+        }
+    }
+    for (size_t index = 0; index < IST_STACK_COUNT; index++) {
+        uintptr_t bottom = (uintptr_t)stacks[index];
+        tables->tss.ist[IST_STACKS[index].ist - 1] = bottom + EXCEPTION_STACK_SIZE;
+        idtSetStack(idt, IST_STACKS[index].vector, IST_STACKS[index].ist);
+        exceptionsWatchStack(IST_STACKS[index].name, bottom, bottom + EXCEPTION_STACK_SIZE);
+    }
+    return 0;
 }
 
 // The code bytes only when all of them are the kernel's code, which is mapped and readable.
@@ -199,6 +273,12 @@ void interruptDispatch(struct InterruptFrame *frame) {
         .gs = cpuReadGs(),
         .code = codeAround(frame->rip, setup),
     };
+    if (frame->vector == VECTOR_DOUBLE_FAULT || frame->vector == VECTOR_PAGE_FAULT) {
+        state.guardHit = exceptionGuardHit(watched, watchedCount, cr2);
+    }
     exceptionReport(&kernelLog, &state, setup->symbols);
+    if (state.guardHit != nullptr) {
+        panicFrom(frame->rbp, "%s stack guard hit", state.guardHit->name);
+    }
     panicFrom(frame->rbp, "Fatal exception");
 }

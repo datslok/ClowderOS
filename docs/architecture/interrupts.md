@@ -2,7 +2,7 @@
 
 Covers: `src/arch/gdt.c`, `src/arch/gdt.h`, `src/arch/idt.c`, `src/arch/idt.h`, `src/arch/interrupt_stubs.S`, `src/irq/exceptions.c`, `src/irq/exceptions.h`
 
-How the kernel catches the CPU's exceptions: the GDT and TSS each core loads, the interrupt table, its entry stubs, and what the kernel does with each exception. Why this design and how Linux, the BSDs, Managarm, Asterinas and Haiku do it: `docs/research/INTERRUPTS.md`. Tests: `tests/gdt_test.c`, `tests/idt_test.c`, `tests/exception_report_test.c`.
+How the kernel catches the CPU's exceptions: the GDT and TSS each core loads, the interrupt table, its entry stubs, and what the kernel does with each exception. Why this design and how Linux, the BSDs, Managarm, Asterinas and Haiku do it: `docs/research/INTERRUPTS.md`. Tests: `tests/gdt_test.c`, `tests/idt_test.c`, `tests/exception_report_test.c`; the boot tests in `docs/architecture/boot.md`.
 
 ## The GDT and TSS
 
@@ -49,3 +49,16 @@ Kernel panic - not syncing: Fatal exception
 - **The registers,** Linux's `show_iret_regs` and `__show_regs`: SS:RSP and RFLAGS, the fifteen three a line, FS's and GS's bases and selectors, CS, DS, ES, CR0, CR2, CR3, CR4. At the default level, Linux's `KERN_DEFAULT`.
 - **The call stack** starts at the faulting function's frame (`panicFrom(frame->rbp, ...)`), so its first entry is the faulting function's caller and neither the handler nor the entry's common path is in it; the RIP line names the faulting function itself. The common path has an ELF symbol, so a walk through it would say so.
 - **At boot:** `boot: IDT: 256 interrupt gates, each vector its own stub`, checked by `boot-test`. `boot-invalid-opcode-test` runs `ud2`: the oops, `<0f> 0b` at RIP, the call stack from `kernelMainOnOwnStack`, and neither `interruptCommon` nor `interruptDispatch` in it (`--reject`). `boot-null-read-test` reads address 0: the three page-fault lines and CR2 0.
+
+## The IST's stacks
+
+- **Four stacks a core,** Linux's: #DF, NMI, #DB and #MC each on its own 8 KiB (`EXCEPTION_STACK_SIZE`, Linux's `EXCEPTION_STKSZ`), in Linux's IST order 1-4 (`IST_DOUBLE_FAULT` and the rest, `arch/idt.h`). They come when the stack in use may be the broken thing: a #DF from an overflow, an NMI or machine check at any moment.
+- **From vmalloc,** by `exceptionsStartStacks` right after memory is up (`init/main.c`): vmalloc leaves an unmapped guard page after every range, so below any range lies another's guard page or free space, and an IST stack's overflow faults too. All four are had before anything changes; failing that, they are freed, `-ENOMEM`, and the boot panics. The same code serves every core once SMP comes.
+- **The order matters:** each stack's top goes into the TSS first, then its gate is moved onto it (`idtSetStack`). A gate naming an empty slot would load RSP with 0. Until then, from `exceptionsStart` to here, every gate runs on the stack it came in on, as Linux's early IDT; a boot stack overflow that early still resets the machine.
+- **At boot:** `boot: IST: #DF, NMI, #DB, #MC each on its own 8 KiB stack, a guard page below it`, checked by `boot-test`.
+
+## Stack overflows
+
+- **Watched stacks** (`exceptionsWatchStack`): the boot stack as `TASK` (from `init/main.c`, `KernelMemory`'s bottom and top), the IST's as `#DF`, `NMI`, `#DB`, `#MC`, Linux's names; room for 8 (`EXCEPTION_STACKS_WATCHED`).
+- **A #DF or #PF whose CR2 lies in a watched stack's guard page** (`exceptionGuardHit`, the page below its bottom) is an overflow: the CPU could not push a #PF's frame on a full stack and raised a #DF, on its own stack. Linux's `handle_stack_overflow`: `BUG: TASK stack guard page was hit at <address> (stack is <bottom>..<top>)`, the oops as `stack guard page` with error code 0 and no page fault's lines, then `Kernel panic - not syncing: TASK stack guard hit`. A #DF elsewhere says `PANIC: double fault, error_code: 0x0`, Linux's, and dies as `double fault`.
+- **`boot-stack-overflow-test`** recurses 256 bytes a call into the boot stack's guard page: the BUG line, RIP in `overflowStack`, the panic. With the #DF's gate left off its IST stack, or its stack's top set to its bottom, QEMU resets and closes: the test fails.

@@ -164,6 +164,7 @@ void memoryStart(const struct BootInfo *info, struct KernelMemory *memory) {
     buildDirectMap(info, tables, memory->pageTable);
     mapKernelImage(info, tables, memory->pageTable);
     memory->framebuffer = mapScreen(info, tables, memory->pageTable);
+    memory->bootStackBottom = (uintptr_t)bootStack + PAGE_SIZE;
     memory->bootStackTop = (uintptr_t)bootStack + sizeof(bootStack);
     logInfo("page tables: %llu KiB, not yet switched to",
             (unsigned long long)((freeBefore - earlyMemoryFreeBytes(&earlyMemory)) / BYTES_PER_KIB));

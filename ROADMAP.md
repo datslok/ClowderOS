@@ -125,9 +125,9 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
   - [x] 1. Our GDT in Linux's layout and a TSS, loaded first in the boot, CS reloaded (`gdt-tss`)
   - [x] 2. The `.S` rule, 256 entry stubs, the IDT of interrupt gates, one C entry; every vector panics (`idt-stubs`)
   - [x] 3. Linux's oops lines, the call stack from the faulting frame; a boot test of `ud2` and a null read (`exception-report`)
-  - [ ] 4. IST stacks for #DF, NMI, #MC, #DB from vmalloc; a #DF in a guard page says the stack guard was hit (`ist-stacks`)
+  - [x] 4. IST stacks for #DF, NMI, #MC, #DB from vmalloc; a #DF in a guard page says the stack guard was hit (`ist-stacks`)
   - [ ] 5. Page rights changed after mapping; the IDT's page read-only once filled (`idt-readonly`)
-- [ ] Boot tests faulting on purpose: writing code or read-only data, the stack's guard page; each a page-fault panic
+- [ ] Boot tests faulting on purpose: writing code or read-only data, each a page-fault panic (the guard page's: `ist-stacks`)
 - [ ] ACPI tables by our own code; uACPI boxed in `src/acpi/`, pinned in `external/`
 - [ ] x2APIC, IOAPIC; the invariant TSC as the clock, the deadline timer or the APIC timer
 - [ ] NMI and #MC handled, not panics: Linux's nested-NMI entry, the machine-check banks read and logged

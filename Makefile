@@ -68,7 +68,7 @@ BOOT_FILES := $(BOOT_FOLDER)/EFI/BOOT/BOOTX64.EFI $(BOOT_FOLDER)/limine.conf $(B
 BOOT_TESTS := boot-test boot-panic-test boot-nested-panic-test boot-panic-screen-test boot-screen-test \
     boot-screen-large-test boot-settings-test boot-cpu-max-test boot-double-free-test boot-double-kfree-test \
     boot-no-random-test boot-corrupt-link-test boot-bad-vfree-test boot-stress-test boot-invalid-opcode-test \
-    boot-null-read-test
+    boot-null-read-test boot-stack-overflow-test
 boot-test_COMMAND_LINE := test-exit
 boot-test_RUN := --expect "[    0.000000] ClowderOS, kernel Whisker $(VERSION) (clang " --expect "] Hello!" \
     --expect "[    0.000000] boot: serial console on COM1 at 115200 baud" \
@@ -84,7 +84,8 @@ boot-test_RUN := --expect "[    0.000000] ClowderOS, kernel Whisker $(VERSION) (
     --expect "] boot: vmalloc area: 32 TiB, 1 mapping of the boot's taken over, 4004 KiB in use" \
     --expect "] boot: TLB: flushed a page at a time up to 33 pages, whole above; both checked" \
     --expect "] boot: vmalloc: 2 MiB pages where they fit, 4 KiB the rest; vzalloc and vfree checked" \
-    --expect "] boot: ioUnmap: a second mapping of the screen's page taken back, checked"
+    --expect "] boot: ioUnmap: a second mapping of the screen's page taken back, checked" \
+    --expect "] boot: IST: \#DF, NMI, \#DB, \#MC each on its own 8 KiB stack, a guard page below it"
 # QEMU's fullest CPU, with what its default lacks: 1 GiB pages, SMEP, SMAP, UMIP, so the kernel's paths for them run.
 boot-cpu-max-test_COMMAND_LINE := test-exit
 boot-cpu-max-test_RUN := --cpu max --expect ", pages up to 1 GiB" \
@@ -139,6 +140,13 @@ boot-invalid-opcode-test_RUN := --want panicked --expect "] Oops: invalid opcode
     --expect "] CS:  0010 DS: 0000 ES: 0000 CR0: " --expect "] Kernel panic - not syncing: Fatal exception" \
     --expect "]  \#0 ffffffff8" --expect " kernelMainOnOwnStack+0x" --reject " interruptCommon+" \
     --reject " interruptDispatch+"
+# Endless recursion into the boot stack's guard page: the CPU cannot push the #PF's frame and raises a #DF, which
+# runs on its IST stack and names the stack that overflowed, Linux's words. Without the IST, the machine resets.
+boot-stack-overflow-test_COMMAND_LINE := test-exit test-stack-overflow
+boot-stack-overflow-test_RUN := --want panicked \
+    --expect "] BUG: TASK stack guard page was hit at ffffffff8" --expect " (stack is ffffffff8" \
+    --expect "] Oops: stack guard page: 0000 [\#1]" --expect "] RIP: 0010:overflowStack+0x" \
+    --expect "] Kernel panic - not syncing: TASK stack guard hit"
 # A read of address 0: a page fault, Linux's three lines naming it a NULL pointer dereference.
 boot-null-read-test_COMMAND_LINE := test-exit test-null-read
 boot-null-read-test_RUN := --want panicked \

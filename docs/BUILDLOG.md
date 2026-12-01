@@ -89,3 +89,12 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 - A test found a real bug before any plant: `%#llx` writes a zero offset as `0`, Linux's `%pS` as `0x0`.
 - The walk plant (the stack from the handler's own frame) first passed the boot test, as its expected lines matched either stack. The runner gained `--reject`, and the entry's common path an ELF symbol, so such a walk names `interruptCommon` and fails.
 - Eleven report tests, two boot tests (`ud2`, a null read), one runner test; nine planted bugs (the reason's order, NX and SMEP swapped, RIP's bracket moved, RIP looked up less 1, the null bound, the error code's mask, two registers swapped, the walk's frame, the runner's reject inverted) each failed a test.
+
+### `ist-stacks` (Dec 1, 2026)
+
+- #DF, NMI, #DB and #MC each on its own 8 KiB stack from vmalloc, Linux's sizes and IST order; vmalloc's guard pages, one after every range, leave an unmapped page below each stack too. The four are had before any gate moves.
+- A gate is moved onto its stack only after the stack's top is in the TSS: one naming an empty slot loads RSP with 0. Until vmalloc is up the gates run on the interrupted stack, as Linux's early IDT.
+- A #DF or #PF whose CR2 lies in a watched stack's guard page says which stack overflowed, Linux's `handle_stack_overflow` to the word, and panics `TASK stack guard hit`.
+- `boot-stack-overflow-test` recurses into the boot stack's guard page and reaches the panic screen; with the gate left off its IST stack, or the stack's top set to its bottom, QEMU resets and closes, the failure the IST prevents. The next roadmap item's guard-page test is this one.
+- Again `%#llx` would have printed Linux's `error_code: 0x0` as `0`; written `0x%llx`.
+- Five new tests; five planted bugs (the gate's IST dropped, the guard's lowest byte missed, the overflow's error code kept, the stack's top at its bottom, the #DF not checked for a guard hit) each failed a test, three of them a boot test.

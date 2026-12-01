@@ -107,3 +107,23 @@ TEST(exceptionsHaveLinuxsNames) {
     CHECK_EQUAL(exceptionName(32), "unexpected interrupt");
     CHECK_EQUAL(exceptionName(255), "unexpected interrupt");
 }
+
+// The IST's stacks are given to their gates only once they exist: idtFill leaves every gate on the stack it came in
+// on, as a gate naming an empty IST slot would load RSP with 0.
+TEST(gatesTakeTheirIstStacksLater) {
+    idtFill(idt, 0xffffffff80100000);
+    for (unsigned vector = 0; vector < IDT_VECTORS; vector++) {
+        CHECK_EQUAL(idt[vector].ist, (uint8_t)0);
+    }
+    idtSetStack(idt, 8, IST_DOUBLE_FAULT);
+    CHECK_EQUAL(idt[8].ist, (uint8_t)1);
+    CHECK_EQUAL(gateTarget(&idt[8]), 0xffffffff80100000 + 8 * INTERRUPT_STUB_SIZE);
+}
+
+// Linux's IST order (arch/x86/include/asm/page_64_types.h): #DF, NMI, #DB, #MC, as 1-4.
+TEST(theIstSlotsAreLinuxs) {
+    CHECK_EQUAL(IST_DOUBLE_FAULT, 1);
+    CHECK_EQUAL(IST_NMI, 2);
+    CHECK_EQUAL(IST_DEBUG, 3);
+    CHECK_EQUAL(IST_MACHINE_CHECK, 4);
+}

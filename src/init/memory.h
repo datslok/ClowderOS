@@ -14,7 +14,8 @@
 struct KernelMemory {
     // The physical address of the kernel's own top-level table.
     uint64_t pageTable;
-    // The top of the kernel's own boot stack, whose guard page below it the tables leave unmapped.
+    // The kernel's own boot stack, [bottom, top); its guard page, below the bottom, the tables leave unmapped.
+    uintptr_t bootStackBottom;
     uintptr_t bootStackTop;
     // The screen's pixels in the kernel's tables, write-combining; nullptr without a screen.
     void *framebuffer;

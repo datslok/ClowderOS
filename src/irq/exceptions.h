@@ -21,6 +21,17 @@ static constexpr size_t EXCEPTION_CODE_BEFORE = 42;
 static constexpr size_t EXCEPTION_CODE_AFTER = 21;
 static constexpr size_t EXCEPTION_CODE_SIZE = EXCEPTION_CODE_BEFORE + 1 + EXCEPTION_CODE_AFTER;
 
+// A stack whose guard page, the unmapped page below its bottom, a fault's address may name: an overflow.
+struct GuardedStack {
+    // Linux's names: "TASK" for a thread's, "#DF", "NMI", "#DB", "#MC" for the IST's.
+    const char *name;
+    uintptr_t bottom;
+    uintptr_t top;
+};
+
+// The stack of count whose guard page holds address; nullptr for none.
+const struct GuardedStack *exceptionGuardHit(const struct GuardedStack *stacks, size_t count, uint64_t address);
+
 // What the report shows of a fault: the stubs' frame and what the CPU held when it came.
 struct ExceptionState {
     const struct InterruptFrame *frame;
@@ -38,11 +49,30 @@ struct ExceptionState {
     // EXCEPTION_CODE_SIZE bytes from RIP less EXCEPTION_CODE_BEFORE; none when they are not all the kernel's code,
     // as reading elsewhere could fault again.
     const unsigned char *code;
+    // The stack whose guard page CR2 names, for a #DF or #PF; nullptr for none.
+    const struct GuardedStack *guardHit;
 };
 
-// Linux's oops lines for a kernel fault, on log: a page fault's lines (fault.c's show_fault_oops), "Oops: <name>:
-// <error code> [#1]", RIP named from symbols, the code around it, the registers and control registers.
+// Linux's oops lines for a kernel fault, on log: an overflow's stack named (traps.c's handle_stack_overflow), else a
+// page fault's lines (fault.c's show_fault_oops) or a double fault's; "Oops: <name>: <error code> [#1]", RIP named
+// from symbols, the code around it, the registers and control registers.
 void exceptionReport(struct Log *log, const struct ExceptionState *state, const struct SymbolTable *symbols);
 
-// The one interrupt table, filled and loaded on this core.
+// The one interrupt table, filled and loaded on this core, every gate on the stack the exception came in on.
 void exceptionsStart(void);
+
+// The most stacks a guard hit is looked for in: the boot stack and the boot core's four IST stacks, room for more.
+static constexpr size_t EXCEPTION_STACKS_WATCHED = 8;
+
+// Adds a stack whose guard page a #DF or #PF is checked against; past EXCEPTION_STACKS_WATCHED it is not watched.
+void exceptionsWatchStack(const char *name, uintptr_t bottom, uintptr_t top);
+
+// The IST's stacks, Linux's EXCEPTION_STKSZ (8 KiB) each.
+static constexpr size_t EXCEPTION_STACK_SIZE = 8192;
+
+struct CpuTables;
+
+// On vmalloc: a stack for #DF, NMI, #DB and #MC each, a guard page below it (vmalloc leaves one after every range,
+// and below a range lies another's guard or free space), its top in tables' TSS, then its gate moved onto it, and
+// the stack watched. 0, or -ENOMEM with the gates left as they were.
+int exceptionsStartStacks(struct CpuTables *tables);

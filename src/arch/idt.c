@@ -29,6 +29,10 @@ void idtFill(struct IdtGate idt[IDT_VECTORS], uintptr_t stubs) {
     }
 }
 
+void idtSetStack(struct IdtGate idt[IDT_VECTORS], unsigned vector, unsigned ist) {
+    idt[vector].ist = (uint8_t)ist;
+}
+
 void idtLoad(const struct IdtGate idt[IDT_VECTORS]) {
     struct TableRegister value = {.limit = IDT_VECTORS * sizeof(struct IdtGate) - 1, .base = (uintptr_t)idt};
     __asm__ volatile("lidt %0" : : "m"(value) : "memory");

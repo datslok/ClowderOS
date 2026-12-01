@@ -167,3 +167,45 @@ TEST(theRegistersPrintAsLinuxsShowRegs) {
     CHECK(has(text, "] CS:  0010 DS: 0000 ES: 0000 CR0: 0000000080050033\n"));
     CHECK(has(text, "] CR2: ffff888000000000 CR3: 0000000001234000 CR4: 00000000003006b0\n"));
 }
+
+// A stack's guard page is the page below its bottom; the bottom itself and anything lower are not.
+TEST(aGuardHitNamesItsStack) {
+    const struct GuardedStack stacks[] = {
+        {.name = "TASK", .bottom = 0xffffffff80101000, .top = 0xffffffff80105000},
+        {.name = "#DF", .bottom = 0xffffc90000011000, .top = 0xffffc90000013000},
+    };
+    CHECK_EQUAL(exceptionGuardHit(stacks, 2, 0xffffffff80100ff8), &stacks[0]);
+    CHECK_EQUAL(exceptionGuardHit(stacks, 2, 0xffffffff80100000), &stacks[0]);
+    CHECK_EQUAL(exceptionGuardHit(stacks, 2, 0xffffc90000010000), &stacks[1]);
+    CHECK(exceptionGuardHit(stacks, 2, 0xffffffff80101000) == nullptr);
+    CHECK(exceptionGuardHit(stacks, 2, 0xffffffff800fffff) == nullptr);
+    CHECK(exceptionGuardHit(stacks, 0, 0xffffffff80100ff8) == nullptr);
+}
+
+// Linux's handle_stack_overflow (arch/x86/kernel/traps.c): the stack named, then die("stack guard page"), no page
+// fault's lines, whether a #DF (the CPU could not push the #PF's frame) or a #PF (a read of the guard page).
+TEST(aGuardHitSaysWhichStackOverflowed) {
+    static const struct GuardedStack task = {.name = "TASK", .bottom = 0xffffffff80101000, .top = 0xffffffff80105000};
+    struct ExceptionState fault = state(8, 0, 0xffffffff80100ff8);
+    fault.guardHit = &task;
+    const char *text = report(&fault, nullptr);
+    CHECK(has(
+        text,
+        "] BUG: TASK stack guard page was hit at ffffffff80100ff8 (stack is " "ffffffff80101000..ffffffff80105000)\n"));
+    CHECK(has(text, "] Oops: stack guard page: 0000 [#1]\n"));
+    CHECK(!has(text, "PANIC: double fault"));
+    fault = state(14, 0x2, 0xffffffff80100ff8);
+    fault.guardHit = &task;
+    text = report(&fault, nullptr);
+    CHECK(has(text, "] BUG: TASK stack guard page was hit at ffffffff80100ff8"));
+    CHECK(has(text, "] Oops: stack guard page: 0000 [#1]\n"));
+    CHECK(!has(text, "#PF"));
+}
+
+// Linux's exc_double_fault when no guard page was hit.
+TEST(aDoubleFaultElsewhereSaysSo) {
+    struct ExceptionState fault = state(8, 0, 0x1000);
+    const char *text = report(&fault, nullptr);
+    CHECK(has(text, "] PANIC: double fault, error_code: 0x0\n"));
+    CHECK(has(text, "] Oops: double fault: 0000 [#1]\n"));
+}
