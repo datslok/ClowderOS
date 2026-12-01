@@ -17,7 +17,7 @@ How the kernel names addresses: from the kernel ELF's own symbol table, read as 
 
 ## The table
 
-`src/lib/symbols.h`, on storage the caller gives (no allocator until phase 2):
+`src/lib/symbols.h`, on storage the caller gives, as it is read at the hand-over, before memory is set up:
 
 | Call | Does |
 |---|---|

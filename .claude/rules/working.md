@@ -12,7 +12,7 @@ The user's rules for how work is done, the same in each of their projects (Oct-N
 - **One roadmap item at a time:** once the user says go on one, do all its steps, tick it, then ask before the next. Never a whole phase in one turn; nothing that was not asked for.
 - **Research without asking** when it clearly helps, sized to the step: a quick look for a small one. Facts from memory are marked until checked.
 - **Plans:** parts that go together are bullets, not numbers (numbers read as a menu to pick from); real alternatives say "pick one".
-- **The user checks by eye:** fast unit tests run as part of the work; slow runs, boots they would look at, captures and timings only when asked, and then say exactly what to run and look at. A heavy or GPU run can spoil the user's game: ask first, stop at once if it is in the way.
+- **The user checks by eye:** fast unit tests run as part of the work; slow runs, boots they would look at, captures and timings only when asked, and then say exactly what to run and look at. A look at the screen is a command opening a window (the runner's `--visible`), never a picture file to open. A heavy or GPU run can spoil the user's game: ask first, stop at once if it is in the way.
 - **Never "still running"** without reading its log and the process list. The visible runner runs alone, never behind a pipe.
 - **Long runs in the background** (the suite, `tools/visible_tests.ps1`): write the docs meanwhile, commit only once its notification says it passed. After each merge, `make test` on `main` too: a hook test once passed only on feature branches.
 - **Unclear wording:** read the user's other projects' files before interpreting a rule (where: `CLAUDE.local.md`), and never present an interpretation as the rule.

@@ -9,7 +9,7 @@ The kernel's folders under `src/`, lowest layer first. A folder includes only fr
 | 2 | `boot/` | Limine's hand-over read into our own boot information; the only folder including Limine's header, so the loader can be swapped |
 | 2 | `settings/` | Kernel settings, each in one named place, set from the kernel's command line; below every system that declares settings |
 | 3 | `log/` | Serial output, log levels, the framebuffer console and its font, the panic screen |
-| 4 | `mm/` | Physical memory (the buddy allocator, per-core caches), page tables, the slab allocator, the kernel heap |
+| 4 | `mm/` | Physical memory (the buddy allocator, per-core caches), page tables, the slab allocator, the kernel heap, the vmalloc area and device mappings, the TLB flush, the memory stats and stress test |
 | 4 | `random/` | The kernel's random numbers: seeded at boot from the CPU's RDSEED and RDRAND, a ChaCha20 generator a core (`lib/random.h`) |
 | 5 | `acpi/` | ACPI tables by our own code; the only folder including uACPI |
 | 6 | `irq/` | Exceptions, the interrupt table, x2APIC, IOAPIC |
