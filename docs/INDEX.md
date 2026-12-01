@@ -54,4 +54,5 @@ Every doc, one line each.
 | `.claude/skills/docs-review/SKILL.md` | The docs review at the end of a phase |
 | `.claude/skills/drive-qemu/SKILL.md` | Booting the kernel in QEMU: the runner, the log, the screen, none left running |
 | `.claude/skills/add-test/SKILL.md` | Writing a unit test: checks, naming, seeing it fail |
+| `.claude/skills/merge-branch/SKILL.md` | Merging a finished branch: `--no-ff`, the suite on `main` only if it moved, pushed, deleted here and on GitHub |
 | `.claude/skills/new-session/SKILL.md` | Ending a session: everything committed and pushed, nothing left running, the docs and the progress note up to date |
