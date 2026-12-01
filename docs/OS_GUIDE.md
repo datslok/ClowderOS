@@ -154,3 +154,114 @@ The first is a *banner*, as Linux's first line is: the system, its version, the 
 ### Looking ahead
 
 Phase 2 gives the kernel memory of its own. So far, everything it uses was set aside when it was built, in fixed sizes. To do anything that grows, it must hand out memory as it goes, take it back, and tell the processor which addresses mean what.
+
+## Chapter 2: Memory
+
+Phase 2 gave the kernel memory of its own. At its start, everything Whisker used had been set aside when it was built, in fixed sizes, inside page tables the boot loader wrote. At its end, the kernel runs on tables of its own, hands out memory in any size from 8 bytes to many megabytes, takes it back, catches anyone who returns what was never theirs, and reports what it holds in Linux's own words.
+
+### Two kinds of address
+
+A computer's memory is one long row of bytes, each with a number: its *physical address*. QEMU's machine has 256 MiB of them; a gaming PC has tens of GiB. But no program, the kernel included, names those numbers directly. Every address an instruction uses is a *virtual address*, and the processor translates it into a physical one on the way, using tables the kernel writes.
+
+The detour is what lets the kernel decide what each program can see. Two programs can both use address 1000 and reach different memory, each in a world of its own. A region can be readable but not writable. An address can lead nowhere at all, so that touching it stops the program at once instead of quietly corrupting something. Virtual addresses are to memory what coordinates are to space: a description chosen for convenience, tied to the underlying thing by a transformation, and the transformation is the kernel's to choose.
+
+The translation works in *pages*, from the Latin *pagina*, a written leaf: blocks of 4 KiB, each starting at a multiple of 4096. An address splits into which page, and where within it. Only the page is translated; the position within it carries over unchanged.
+
+### Page tables
+
+The translation is stored as a tree four levels deep. Each table in it is itself one page, holding 512 entries. Of an address's bits, 36 are read 9 at a time: the first 9 pick an entry in the top table, which points to a table on the next level, whose entry the next 9 pick, and so on down to an entry naming the physical page. With 12 more bits for the position within the page, that makes 48 bits, 256 TiB of virtual addresses. The kernel keeps the upper half for itself.
+
+The tree grows only where it is used: an unmapped range costs one empty entry high up, not a table for every page below it. And a walk can stop early. An entry one level above the bottom can map 2 MiB in one go, one two levels up a whole GiB. These *huge pages* save tables, and they save something scarcer: room in the *TLB*, the *translation lookaside buffer*, the processor's small cache of recent translations. Walking four tables on every access would be slow, so the processor remembers the answers.
+
+The memo has a price. When the kernel changes a table, the processor may go on believing the old answer until it is told to forget, a *TLB flush*. Forget the flush, and the tables say one thing while the processor does another. Whisker flushes page by page up to 33 pages, and the whole cache above that, Linux's numbers; the boot checks both ways by changing a page and seeing that the change is seen.
+
+### A map of the kernel's half
+
+Whisker divides its half of the addresses into four areas, as Asterinas does:
+
+- **The direct map:** every byte of RAM, at a fixed distance from its physical address, so the kernel reaches any physical page by adding a constant. It has room for 64 TiB.
+- **The vmalloc area:** 32 TiB for mappings made as they are needed: the screen now, large buffers, later the memory of devices.
+- **The per-page array:** a record for every page of RAM (below), in 1 TiB of room.
+- **The kernel itself,** in the top 2 GiB.
+
+Room for 64 TiB of RAM in a machine with 256 MiB looks wasteful, and would be, if addresses cost anything. They do not; only the tables that map them do, and those grow with what is mapped.
+
+### Rights
+
+Each entry carries rights: may this page be written, and may its bytes be run as instructions? Whisker's rule is *W^X*, write *xor* execute: no page is both. Code can be run but not changed, data changed but not run. Bytes an attacker sneaks into memory cannot then be run, and code cannot be overwritten. The kernel obeys its own rule: the processor's *write protection* is switched on, so read-only means read-only for the kernel too, which is not the processor's default.
+
+Below the kernel's 16 KiB stack lies one page left unmapped, a *guard page*. A stack that grows too deep runs into it and faults at once, rather than writing over whatever lies below. It is a fence with nothing behind it.
+
+Switching to its own tables was the phase's most delicate moment: the kernel changes the map while standing on it. So it first moves to a stack that lies at the same address in both maps, then loads its tables, then tells the screen console that the screen now sits at a new address, before drawing a single letter.
+
+### Memory before memory
+
+Keeping track of free memory takes memory, which is a chicken-and-egg problem. Whisker solves it as Linux does. A simple *early allocator* hands out pages straight from the firmware's memory map, from the top down, and never takes any back. It serves the first page tables and the per-page array. Then it hands everything left to the real allocator and closes, so that no page can ever have two owners.
+
+The *per-page array* is one 64-byte record for each 4 KiB page of RAM: who owns the page, and what it is used for. That is 1.6% of RAM, 4 MiB of QEMU's 249. Finding a page's record is a multiplication and an addition. Where the map has holes with no RAM, the array's pages there all show one shared page of zeros, which costs almost nothing.
+
+### The buddy allocator
+
+Physical memory is handed out by a *buddy allocator*, a method Kenneth Knowlton published in 1965 and nearly every kernel still uses. Memory comes in blocks of 1, 2, 4 and so on up to 1024 pages, 4 KiB to 4 MiB; the power of two is the block's *order*, 0 to 10. A request for one page, when only a large block is free, splits it in half, and one half again, until a block of the right size is left. Each half is the other's *buddy*. When a block comes back and its buddy is free too, the two merge into the block they came from, and that block looks for its own buddy, and so on up.
+
+Finding the buddy needs no search, and the reason is worth a moment. A block of 2^k pages always starts at a multiple of 2^k pages. It and its buddy are the two halves of a block twice as big, so their page numbers differ in exactly one binary digit, digit k. The buddy is the block's own number with that digit flipped. At most 11 such steps, and memory is whole again.
+
+Three choices go beyond the textbook:
+
+- **Every bad free is caught.** A block given back must be one that was handed out, whole, at its size, and only once. Anything else stops the kernel with the reason. A double free is how corruption starts: two owners each believe they hold the same page, and each writes over the other.
+- **Every page is zeroed** as it is handed out, so nobody reads its last owner's secrets. Linux measured the cost at under 1%.
+- **Each core keeps a small stash** of single pages, up to 252, so it seldom touches the shared lists. This matters from phase 3, when sixteen cores ask at once. No timer tidies the stashes. They are emptied only when memory runs short, so an idle machine does no housekeeping at all.
+
+Memory below 4 GiB is handed out last: some devices can address no higher, and it is kept for them.
+
+### Small things: the slab
+
+Most requests are small: 40 bytes for a record, 200 for a name. A whole page for 40 bytes would waste 99% of it. The *slab*, Jeff Bonwick's design of 1994 for Sun's Solaris, cuts a page (or up to 8) into equal *slots*, one size per slab. Whisker has Linux's 13 sizes, powers of two from 8 bytes to 8 KiB plus 96 and 192, and `kmalloc`, the kernel's own `malloc`, takes the smallest that fits. Anything bigger is a block of the buddy's.
+
+In front of the slabs sit *magazines*, from Bonwick and Jonathan Adams's paper of 2001. A magazine is a stack of free slots that belongs to one core: a request pops one, a free pushes one, and nothing shared is touched. As with a rifle, the magazine is reloaded whole: a core that empties its magazine trades it for a full one from a shared store, rather than fetching slots one at a time. Two bits for each slot record whether it is handed out, so a slot freed twice is caught, whichever core frees it.
+
+### Defending the heap
+
+A free slot is not empty: it holds the address of the next free slot, so the list of free slots costs no extra memory. That convenience is also a weakness. A bug that writes a few bytes too far can overwrite such a link, and the slab would then hand out whatever address the link names: a classic first step of an attack on a kernel.
+
+Whisker hardens it in three ways, as Linux does and, in places, further:
+
+- **Links are scrambled:** each is stored mixed with a secret number and its own address, so a written link decodes to noise, and the same next slot is stored differently everywhere.
+- **Every link is checked** as it is read: it must lead to a free slot of the same slab. Linux does this only when debugging.
+- **Slots go out in a random order** on every new slab, drawn afresh each time, so nobody can arrange for their slot to lie next to the one they want to overwrite. Linux shuffles each slab with a rotation of one order, so learning one gives the rest away.
+
+All this needs secrets, and secrets need randomness. Each core has a *ChaCha20* generator, Daniel Bernstein's cipher of 2008, seeded at boot from two instructions, RDSEED and RDRAND, that sample electrical noise inside the processor. A pinch of genuine noise is stretched by mathematics into as many numbers as needed, none predictable without the pinch. After each refill the generator replaces its own key with fresh output, so a thief who later reads its memory cannot work back to the numbers it already gave. A processor with no working source stops the boot: a guessable seed would make every secret guessable, and a lock everyone can open is worse than none, because it is trusted.
+
+### Big things from scattered pages
+
+A large buffer has a problem. The buddy's largest block is 4 MiB, and as memory is used and freed, large unbroken blocks grow rare. But virtual addresses need not mirror physical ones. `vmalloc` takes a range of addresses in the vmalloc area and maps scattered pages behind it, so the buffer looks unbroken while its pages lie anywhere. Wherever 2 MiB of it fits, it uses a huge page.
+
+The area's ranges are kept in a *red-black tree*, a sorted tree that keeps itself balanced, so a search takes as many steps as the logarithm of the number of ranges. Each node also remembers the largest free range below it, so finding the lowest range that fits is a single walk down. Every range gets an unmapped guard page after it, like the stack's.
+
+The order of a free matters: first unmap, then flush, and only then give the pages back. In the other order, a stale translation on some core could write into a page someone else already owns.
+
+### Testing to destruction
+
+Allocators are where the subtlest bugs live: a block handed out twice works perfectly until both owners write. So phase 2 ended with stress tests of two kinds.
+
+- **On Windows,** the allocators' own code runs over fake memory: 100,000 random requests and frees each, against a simple model that knows what must be true after every step. Every block is filled with a pattern made from its own address and checked when it comes back, so any overlap shows, and shows where.
+- **In QEMU,** the kernel takes every free page, in every size from 4 MiB down to 4 KiB, writes and checks each, and gives them back; at the end everything must have merged into 4 MiB blocks again.
+
+They found a real bug. A freed buffer leaves its page tables behind, as Linux's do, and a later 2 MiB page landing on such a table could not be placed: `vmalloc` failed with half the memory free. The fix, Linux's, removes the empty table first. As with every test here, each check was first seen to fail, with a bug planted on purpose, so it is known to be able to.
+
+### Memory stats on screen
+
+The phase's goal was memory stats on the screen, in Linux's words, so that anyone who knows Linux can read them:
+
+```
+Memory: 246300K/255756K available (63K kernel code, 4K rwdata, 48K rodata, 0K init, 4265K bss, 9204K reserved, 0K cma-reserved)
+Node 0, zone    DMA32      1      1      1      2      7      6      5      4      4      6     55
+```
+
+The first line says that 246,300 KiB of the 255,756 KiB of RAM are free. The kernel's code is 63 KiB. Its 4 MiB of *bss*, memory that starts as zeros, is mostly the screen console's two grids of letters. The reserved 9 MiB are what was never the allocator's to give: the firmware's memory and the per-page array.
+
+The second line counts the free blocks of each order, 4 KiB on the left to 4 MiB on the right. Multiply each count by its block's size, add, and you get the first line's 246,300 KiB, because that is how the first line is computed. The shape is the point: 55 blocks of 4 MiB hold nearly all of it, so memory is barely fragmented.
+
+### Looking ahead
+
+Phase 3 brings time and company. The kernel gets a clock, so the zeros at the start of each log line finally move, and interrupts, so the hardware can tap it on the shoulder. It wakes the processor's other cores, all sixteen on the dev PC, and it boots for the first time on a real machine: an old laptop, whose disk risks nothing.

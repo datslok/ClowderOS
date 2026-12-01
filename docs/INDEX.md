@@ -12,6 +12,7 @@ Every doc, one line each.
 | `docs/buildlog/phase-1-part-1.md` | The build log's second part: phase 1 to logging, the docs checks, the boot hand-over, the log and the panic |
 | `docs/buildlog/phase-1-part-2.md` | The build log's third part: phase 1 from the console on, the settings, the symbols, the banner, the review |
 | `docs/buildlog/phase-2-part-1.md` | The build log's fourth part: phase 2 to the buddy's caches, the research, the mem functions, the page tables, the per-page array, the buddy |
+| `docs/buildlog/phase-2-part-2.md` | The build log's fifth part: phase 2 from the slab on, random numbers, vmalloc, the stats, the stress tests, the review |
 | `docs/architecture/boot.md` | The boot hand-over behind `src/boot/`, Limine's requests and checks, the command line, the boot tests |
 | `docs/architecture/build.md` | The toolchain and its versions, the makefile's two rules, the kernel's flags and why, the banner, the linker script |
 | `docs/architecture/docs-check.md` | The docs check: budgets, paths, index, coverage, layers, vendored headers, repeats; the report |

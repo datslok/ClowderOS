@@ -18,7 +18,7 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
 
 **Order of work:** as the phases sit in this file.
 
-**Status:** phase 1 done, checked by the user (Nov 26, 2026); phase 2 in progress.
+**Status:** phase 2 done, checked by the user (Dec 1, 2026); phase 3 in progress.
 
 ---
 
@@ -77,7 +77,7 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
 
 **Milestone:** "Hello" on screen in QEMU. ✔ (the banner and `Hello!` drawn in our own font, the log in colour, the panic screen's cat; the real PC moved to phase 3, where real hardware first differs)
 
-## Phase 2: Memory ← current
+## Phase 2: Memory (done, Nov 26-Dec 1 2026)
 
 - [x] Research: physical pages, paging, the slab, the mem functions; the plan ([plan](docs/research/MEMORY.md)) (`research-memory`)
 - [x] `memset`, `memcpy`, `memmove`, `memcmp` in `lib/`: `rep stosb`, and `rep movsq` as Xen on Zen 3 and 4 (`lib-memory`)
@@ -112,7 +112,7 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
 
 **Milestone:** memory stats on screen; stress tests pass. ✔ (Linux's `Memory:` and buddyinfo lines on screen, read back by `boot-screen-test`, checked by the user Dec 1 2026; the stress tests on Windows and in QEMU)
 
-## Phase 3: Interrupts, time, cores
+## Phase 3: Interrupts, time, cores ← current
 
 - [ ] A USB stick image; the test laptop's disk checked expendable, BitLocker off or its key saved, Secure Boot off
 - [ ] The first real boot: the test laptop (Intel Kaby Lake, no serial port: the screen only), from the stick (asked first)
