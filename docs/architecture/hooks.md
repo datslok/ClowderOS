@@ -17,12 +17,21 @@ The event is read as UTF-8 with an optional byte-order mark, which a PowerShell 
 
 | Check | Event | Does |
 |---|---|---|
-| `commands` | PreToolUse, Bash and PowerShell | Blocks forbidden flags in a build, breaks of the branch flow, and QEMU started shown or unnamed; asks before slow runs; reminds of the docs before a commit |
+| `commands` | PreToolUse, Bash and PowerShell | Blocks forbidden flags in a build, disk writes, breaks of the branch flow, and QEMU started shown or unnamed; asks before slow runs; reminds of the docs before a commit |
 | `build-files` | PreToolUse, Edit and Write | Blocks a forbidden flag written into the `Makefile` (or a `.mk` file) outside a `#` comment |
 | `format` | PostToolUse, Edit and Write | Formats the C file just written with `.clang-format` |
 | `qemu` | Stop | Keeps the turn going while one of Claude's QEMUs runs |
 
 **Forbidden flags** (rule 5): `-DNDEBUG` removes the asserts, `-ffast-math` changes floating-point results, `-Ofast` turns `-ffast-math` on. A command is blocked only when it builds (its program is make, Clang, GCC or a linker) or sets a `FLAGS` variable, so searching for or writing about the flags passes.
+
+**Disk writes** (rule 3): Claude writes to no disk; only the user's own command writes, to the USB stick named by serial. Blocked:
+
+- **Programs** (`DISK_PROGRAMS`): `diskpart`, `format`, `dd`, `mkfs*`, `cipher`, `fsutil`, `chkdsk`, `bcdboot`, `bcdedit`, `manage-bde`, `mountvol`, the Linux partitioners, and the user's `usb_stick_write` script. Some have read-only uses; Claude reads with `Get-Disk`, `Get-Partition` and `Get-Volume` instead, so no flag is guessed at.
+- **Cmdlets** (`DISK_CMDLET`): PowerShell's storage and BitLocker ones that change something (`Clear-Disk`, `Format-Volume`, `New-Partition`, `Set-Disk`, `Enable-BitLocker`...); the `Get-` ones pass.
+- **Hidden in a launcher:** the text after a program that runs text (`LAUNCHERS`: the shells, Python, `Start-Process`, `Invoke-Expression`, `sudo`) is split into words, quotes included, so `powershell -Command "Clear-Disk 2"` is caught. Elsewhere quoted text names nothing, so a commit message about `diskpart` passes.
+- **Raw drives** (`RAW_DRIVE`) anywhere in the line: `\\.\PhysicalDrive0`, `\\.\E:`, Git Bash's `//./` and `/dev/sda`.
+
+It guards against Claude's mistakes; it is not a sandbox. A script Claude wrote could still call a writer: Windows refuses those without administrator rights, which Claude does not have.
 
 **The branch flow** (rule 12): on `main`, every commit is blocked except the one finishing a merge (`MERGE_HEAD` exists), docs-only ones too. A merge into `main` needs `--no-ff`; `--abort`, `--continue` and `--quit` pass.
 

@@ -29,3 +29,12 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 
 - The user's rule, before the first stick is made: Claude writes to no disk; only the user's own command writes, and only to the USB stick named by its serial. In CLAUDE.md rule 3; the plan enforcing it (no administrator rights for Claude, a hook refusing disk commands, the script's checks) waits for the user's go. The user turned the test laptop's Secure Boot off the same day.
 - Rule 2 shortened to make room: slow runs and the window's wait are said in the working rule and the `drive-qemu` skill.
+
+### `disk-write-hook` (Dec 1, 2026)
+
+- Rule 3's guard, the USB stick step's first stage: the commands hook blocks every way Claude could write a disk, a partition or a boot setting, so the rule is checked, not remembered. Blocking too much is the safe failure; a harmless command blocked is told to the user and the list changed.
+- Whole programs are blocked, `fsutil` and `chkdsk` too, though they have read-only uses: guessing which flags write is where a miss would hide. Claude reads disks with `Get-Disk`, `Get-Partition`, `Get-Volume`.
+- Writers hide inside quotes (`powershell -Command "Clear-Disk 2"`), so a launcher's text is split into words, quotes included; raw drive paths are matched anywhere in the line, heredoc bodies too, and Git Bash's `/dev/sda` included, since MSYS2 maps it to a real disk.
+- It caught its first command at once: this entry, appended by a heredoc naming `/dev/sda`. Kept strict; docs naming raw drives are written with Edit.
+- Not a sandbox: a script Claude writes could call a writer. The second layer is Windows itself: Claude has no administrator rights, and every disk writer needs them.
+- Tests: 27 writers, 12 hidden ones, 14 readers and mentions that pass, an end-to-end block. Four planted bugs (diskpart dropped, no launcher scan, no raw paths, no cmdlets) each failed 1-3 tests.
