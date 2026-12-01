@@ -3,6 +3,7 @@
 #include <stdint.h>
 
 #include "arch/cpu.h"
+#include "arch/gdt.h"
 #include "arch/qemu.h"
 #include "arch/sections.h"
 #include "boot/boot.h"
@@ -70,6 +71,9 @@ static const struct PanicScreen panicScreen = {
     .logConsole = &screenConsole,
     .picture = &panicCat,
 };
+
+// The boot core's GDT and TSS: Limine's GDT lies in memory the buddy takes back, so ours is loaded first thing.
+static struct CpuTables bootCpuTables;
 
 // The kernel's page tables and boot stack (init/memory.h).
 static struct KernelMemory kernelMemory;
@@ -308,6 +312,8 @@ static bool screenStarted;
 // The boot's first half, on the loader's stack: the log, the hand-over, the settings, the consoles and the kernel's
 // page tables, built; then the move to the kernel's own stack, as the loader's lies in memory the switch unmaps.
 [[noreturn]] void kernelMain(void) {
+    cpuTablesInit(&bootCpuTables);
+    cpuTablesLoad(&bootCpuTables);
     // The walk's top is this frame: its two words are the loader's frame pointer and return address, never read.
     panicSettings = (struct PanicSetup){
         .codeStart = (uintptr_t)kernelCodeStart,
@@ -320,6 +326,8 @@ static bool screenStarted;
     logWriteTo(&kernelLog, LOG_NOTICE, "%s", kernelBanner);
     logWriteTo(&kernelLog, LOG_NOTICE, "Hello!");
     serialStarted = startSerialConsole();
+    logInfo("GDT: Linux's layout, kernel code %#x, user code %#x; TSS loaded", (unsigned)SELECTOR_KERNEL_CODE,
+            (unsigned)SELECTOR_USER_CODE);
     int error = bootReadHandOver(&bootInfo);
     if (error != 0) {
         panic("hand-over refused: %s (error %d)", bootInfo.refusal, error);

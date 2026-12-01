@@ -28,6 +28,7 @@ Every doc, one line each.
 | `docs/architecture/rbtree.md` | The red-black tree in `src/lib/`: intrusive, the colour in the parent word, the caller's keys, the rules, the augmented value's update |
 | `docs/architecture/vmalloc.md` | The vmalloc area in `src/mm/`: its addresses (free and busy trees, lowest fit with alignment and phase, guard pages, the boot's mappings taken over), the TLB flush, `vmalloc` and `vfree` with 2 MiB pages |
 | `docs/architecture/stress.md` | The allocators' stress tests: the pattern in `src/lib/`, the kernel's own on real pages in `src/mm/` (every free page in every order, then the heap) |
+| `docs/architecture/interrupts.md` | Exceptions in `src/arch/`: the GDT in Linux's layout and the TSS, loaded first in the boot; the interrupt table, its stubs and the fault report as they land |
 | `docs/architecture/random.md` | Random numbers: ChaCha20 in `src/lib/`, the generator with fast key erasure and `randomBelow`, seeding at boot from RDSEED and RDRAND in `src/random/`, the panic without them |
 | `docs/architecture/text-format.md` | The kernel's own printf in `src/lib/`: conversions, flags, widths, lengths, bounds |
 | `docs/architecture/log.md` | The log in `src/log/`: writing a line, Linux's levels, the ring, consoles, the serial port, the panic and its call stack |
@@ -45,6 +46,7 @@ Every doc, one line each.
 | `docs/research/VMALLOC.md` | The vmalloc area: finding free ranges (Linux's tree, vmem's lists), guard pages, freeing and the TLB, the boot's early mappings; the plan |
 | `docs/research/STRESS.md` | Stress tests and memory stats: how Linux, FreeBSD, Haiku, Managarm and Asterinas stress their allocators; Linux's boot line and `/proc` files for memory; the plan |
 | `docs/research/RANDOM.md` | Random numbers: RDRAND and RDSEED and their speed, Linux's and FreeBSD's ChaCha20 generators, the slab's hardening; the plan |
+| `docs/research/INTERRUPTS.md` | Exceptions and the interrupt table: the GDT and TSS, gates, entry stubs, IST stacks, what a kernel fault prints, from Linux, the BSDs, Managarm, Asterinas, Haiku and the manuals; the plan |
 | `docs/research/APPS.md` | Apps in Caracal, the user's language: why it fits, Wayland spoken directly, calling C for the GPU |
 | `docs/research/STEAM.md` | What Steam, Proton and Overwatch's anti-cheat need from the kernel |
 | `.claude/rules/docs.md` | The docs rules: a home for each kind of fact, the writing style, size budgets |
