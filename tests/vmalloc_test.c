@@ -381,15 +381,15 @@ static bool stressHoldArea(uint64_t virtual, uint64_t pages, bool held) {
 
 // A page's first and last 8 bytes, patterned or checked: vmalloc maps whole pages and never writes inside one, so a
 // page shared, lost or given back early shows in them as well as in every byte, at a 500th of the cost.
-static void stressFillPage(uint64_t virtual, uint64_t key) {
+static void patternFillPage(uint64_t virtual, uint64_t key) {
     for (uint64_t at = virtual; at < virtual + PAGE_SIZE; at += PAGE_SIZE - 8) {
-        stressFill(reach(nullptr, stressPhysical(at)), 8, at, key);
+        patternFill(reach(nullptr, stressPhysical(at)), 8, at, key);
     }
 }
 
 static bool stressPageIntact(uint64_t virtual, uint64_t key) {
     for (uint64_t at = virtual; at < virtual + PAGE_SIZE; at += PAGE_SIZE - 8) {
-        if (stressCheck(reach(nullptr, stressPhysical(at)), 8, at, key) != STRESS_INTACT) {
+        if (patternCheck(reach(nullptr, stressPhysical(at)), 8, at, key) != PATTERN_INTACT) {
             return false;
         }
     }
@@ -398,7 +398,7 @@ static bool stressPageIntact(uint64_t virtual, uint64_t key) {
 
 static bool stressPageZero(uint64_t virtual) {
     for (uint64_t at = virtual; at < virtual + PAGE_SIZE; at += PAGE_SIZE - 8) {
-        if (stressCheckZero(reach(nullptr, stressPhysical(at)), 8) != STRESS_INTACT) {
+        if (patternCheckZero(reach(nullptr, stressPhysical(at)), 8) != PATTERN_INTACT) {
             return false;
         }
     }
@@ -431,7 +431,7 @@ static void stressAllocate(size_t size, bool zero, uint64_t key) {
         if (zero) {
             REQUIRE(stressPageZero(at));
         }
-        stressFillPage(at, key);
+        patternFillPage(at, key);
     }
     REQUIRE(!isMapped(virtual + pages * PAGE_SIZE));
     REQUIRE(stressBufferCount < STRESS_MOST_BUFFERS);

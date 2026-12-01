@@ -173,3 +173,12 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 - CLAUDE.md's "a rule, not a memory" applied to Claude's older memory notes (the user's go): how the user wants work done is now `.claude/rules/working.md`, the Windows tooling lessons `.claude/rules/tooling.md`, and which hardware may be named is in `docs/architecture/personal-check.md`. The roadmap's ticks were already in the `docs-review` skill.
 - Only private facts stay in memory: who the user is, the progress note, and that the private word list is not filled yet.
 - New in the tooling rule, from this session: `make test` fails from Git Bash (MSYS2 loses the home folder), and files edited by a script are clang-formatted, as the format hook only sees Edit and Write.
+
+### `test-stress` (Dec 1, 2026)
+
+- Stress stage 4 of 4: the kernel's own stress test on real pages, `mm/memory_stress.h`, behind the `test-stress` switch; `boot-stress-test` runs it. Every free page taken in each order, 10 to 0 and 10 again, patterned, checked, given back; then 20,000 random `kmalloc` and `vmalloc` steps.
+- The pattern moved from `tests/stress_helpers.c` to `lib/pattern.h`, so the kernel and the Windows tests share it (renamed `patternFill`, `patternCheck`, `patternCheckZero`).
+- The held blocks are chained through their own first words, as taking all memory leaves none for a list.
+- Measured in QEMU (256 MiB, a plain boot 2.5 s): every byte of every block, 26 s. Only each page's first and last words, and one block in 64 whole: 9.4 s, of which 4.3 s was the buddy zeroing every block (`init_on_alloc`); without it, 5.5 s. The boot test runs with `init_on_alloc=0`, and the Windows test checks the zeroing.
+- The checks: zeroed when the buddy zeroes; no block of the round's order left on the lists after `-ENOMEM`; no fewer pages free after; the last order-10 round as big as the first, so everything merged. QEMU: 55 order-10 blocks, 61,636 pages at order 0, 3 more pages free after (the slab's drain).
+- Seen to fail, on Windows: a split leaving the handed-out block on its list, merges stopping below order 10, freed pages lost, zeroing skipped. In QEMU: the order-10 round given order-9 blocks (QEMU died), a `kmalloc` class too small (the slab's link check panicked first), an odd-sized block handed out twice (`test-stress: a kmalloc block changed while held`). A 64 B duplicate hit vmalloc's own records first.

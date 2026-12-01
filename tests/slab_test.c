@@ -1013,17 +1013,18 @@ static void stressAllocate(struct Random *random) {
     REQUIRE_EQUAL((uintptr_t)(address - ram) % stressAlignment(size), 0u);
     REQUIRE(!stressHold(address, size, true));
     if ((flags & __GFP_ZERO) != 0) {
-        REQUIRE_EQUAL(stressCheckZero(address, size), STRESS_INTACT);
+        REQUIRE_EQUAL(patternCheckZero(address, size), PATTERN_INTACT);
     }
     uint64_t key = randomU64(random);
-    stressFill(address, size, (uint64_t)(uintptr_t)address, key);
+    patternFill(address, size, (uint64_t)(uintptr_t)address, key);
     REQUIRE(stressBlockCount < STRESS_MOST_BLOCKS);
     stressBlocks[stressBlockCount++] = (struct StressBlock){.address = address, .size = size, .key = key};
 }
 
 static void stressFree(unsigned index) {
     struct StressBlock block = stressBlocks[index];
-    REQUIRE_EQUAL(stressCheck(block.address, block.size, (uint64_t)(uintptr_t)block.address, block.key), STRESS_INTACT);
+    REQUIRE_EQUAL(patternCheck(block.address, block.size, (uint64_t)(uintptr_t)block.address, block.key),
+                  PATTERN_INTACT);
     slabFree(&slab, block.address);
     stressHold(block.address, block.size, false);
     stressBlocks[index] = stressBlocks[--stressBlockCount];

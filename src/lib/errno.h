@@ -2,6 +2,7 @@
 // as Linux's system calls do (CLAUDE.md rule 6). Named and numbered as Linux's.
 #pragma once
 
+#define EIO 5
 #define E2BIG 7
 #define ENOEXEC 8
 #define ENOMEM 12

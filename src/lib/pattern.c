@@ -1,6 +1,6 @@
-#include "stress_helpers.h"
+#include "lib/pattern.h"
 
-#include <string.h>
+#include "lib/memory.h"
 
 // The pattern's 8-byte word at an 8-aligned address, so a word and its bytes agree wherever a block starts.
 static uint64_t patternWord(uint64_t alignedAddress, uint64_t key) {
@@ -17,7 +17,7 @@ static bool wordsFit(uint64_t address, size_t size) {
     return address % 8 == 0 && size % 8 == 0;
 }
 
-void stressFill(void *bytes, size_t size, uint64_t address, uint64_t key) {
+void patternFill(void *bytes, size_t size, uint64_t address, uint64_t key) {
     if (wordsFit(address, size)) {
         for (size_t offset = 0; offset < size; offset += 8) {
             uint64_t word = patternWord(address + offset, key);
@@ -30,7 +30,7 @@ void stressFill(void *bytes, size_t size, uint64_t address, uint64_t key) {
     }
 }
 
-size_t stressCheck(const void *bytes, size_t size, uint64_t address, uint64_t key) {
+size_t patternCheck(const void *bytes, size_t size, uint64_t address, uint64_t key) {
     size_t start = 0;
     if (wordsFit(address, size)) {
         while (start < size) {
@@ -47,10 +47,10 @@ size_t stressCheck(const void *bytes, size_t size, uint64_t address, uint64_t ke
             return offset;
         }
     }
-    return STRESS_INTACT;
+    return PATTERN_INTACT;
 }
 
-size_t stressCheckZero(const void *bytes, size_t size) {
+size_t patternCheckZero(const void *bytes, size_t size) {
     size_t start = 0;
     while (start + 8 <= size) {
         uint64_t word = 0;
@@ -65,5 +65,5 @@ size_t stressCheckZero(const void *bytes, size_t size) {
             return offset;
         }
     }
-    return STRESS_INTACT;
+    return PATTERN_INTACT;
 }

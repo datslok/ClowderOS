@@ -107,7 +107,7 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
   - [x] 1. Counters in the allocators; Linux's `Memory:` boot line and `/proc/buddyinfo`'s lines in the log (`memory-stats`)
   - [x] 2. Buddy, slab and vmalloc: 100,000 random steps each against a model, blocks patterned by address (`stress-host`)
   - [x] 3. vmalloc: a 2 MiB page over an empty table left by a freed buffer, freed after a flush (`vmalloc-huge-over-table`)
-  - [ ] 4. `test-stress` in QEMU: every free page taken in every order, patterned, checked, given back
+  - [x] 4. `test-stress` in QEMU: every free page taken in every order, patterned, checked, given back (`test-stress`)
 
 **Milestone:** memory stats on screen; stress tests pass.
 
