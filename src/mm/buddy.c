@@ -322,6 +322,20 @@ void buddyFree(struct Buddy *buddy, uint64_t physical, unsigned order) {
     }
 }
 
+// A reserved record is trusted to be an early table's, as Linux's free_reserved_page trusts its callers: the kernel
+// image and the loader's pages are reserved too, but no table lies in them.
+bool buddyFreeTablePage(struct Buddy *buddy, uint64_t physical) {
+    uint64_t page = physical / PAGE_SIZE;
+    bool early =
+        physical % PAGE_SIZE == 0 && page < buddy->setup.records && buddy->setup.pages[page].state == PAGE_RESERVED;
+    if (early) {
+        buddyAdd(buddy, physical, physical + PAGE_SIZE);
+        return true;
+    }
+    buddyFree(buddy, physical, 0);
+    return false;
+}
+
 struct Page *buddyPage(const struct Buddy *buddy, uint64_t physical) {
     uint64_t page = physical / PAGE_SIZE;
     return page < buddy->setup.records ? &buddy->setup.pages[page] : nullptr;

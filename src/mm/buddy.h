@@ -109,6 +109,10 @@ void buddyInit(struct Buddy *buddy, const struct BuddySetup *setup);
 // them: some firmware writes there).
 void buddyAdd(struct Buddy *buddy, uint64_t base, uint64_t end);
 
+// A page table's page given back: one buddyAllocate handed out is freed; one the early allocator made before the
+// buddy existed, its record reserved, is handed over as new RAM, as Linux's free_reserved_page: then true.
+bool buddyFreeTablePage(struct Buddy *buddy, uint64_t physical);
+
 // A block of 2^order pages at a multiple of its size, from above 4 GiB first, or only below it with BUDDY_LOW; zeroed
 // with BUDDY_ZERO or zeroEverything: 0 and its physical address; -EINVAL for an order past 10 or an unknown flag;
 // -ENOMEM when no block is free, every reclaimer asked (unless BUDDY_NO_RECLAIM) and the caches drained.

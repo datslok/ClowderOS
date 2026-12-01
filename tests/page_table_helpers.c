@@ -7,18 +7,32 @@
 
 void fakePhysicalInit(struct FakePhysical *fake, size_t most) {
     fake->used = 0;
+    memset(fake->freed, 0, sizeof(fake->freed));
+    fake->freedCount = 0;
     fake->most = most < FAKE_PHYSICAL_PAGES ? most : FAKE_PHYSICAL_PAGES;
+}
+
+// The lowest freed page, or a new one: freed pages come back, as long runs free tables again and again.
+static size_t pageToHandOut(const struct FakePhysical *fake) {
+    for (size_t index = 0; index < fake->used; index++) {
+        if (fake->freed[index]) {
+            return index;
+        }
+    }
+    return fake->used;
 }
 
 // Zeroed, as PageTableMemory promises: a table's entries start not present.
 static int allocate(void *context, uint64_t *physical) {
     struct FakePhysical *fake = context;
-    if (fake->used == fake->most) {
+    size_t index = pageToHandOut(fake);
+    if (index == fake->most) {
         return -ENOMEM;
     }
-    memset(fake->pages[fake->used], 0, PAGE_SIZE);
-    *physical = FAKE_PHYSICAL_BASE + fake->used * PAGE_SIZE;
-    fake->used++;
+    fake->freed[index] = false;
+    fake->used += index == fake->used;
+    memset(fake->pages[index], 0, PAGE_SIZE);
+    *physical = FAKE_PHYSICAL_BASE + index * PAGE_SIZE;
     return 0;
 }
 
@@ -29,11 +43,20 @@ static void *reach(void *context, uint64_t physical) {
     size_t index = (physical - FAKE_PHYSICAL_BASE) / PAGE_SIZE;
     bool isTable = physical >= FAKE_PHYSICAL_BASE && physical % PAGE_SIZE == 0 && index < fake->used;
     REQUIRE(isTable);
+    REQUIRE(!fake->freed[index]);
     return fake->pages[index];
 }
 
+// A page handed out and not yet freed.
+static void freePage(void *context, uint64_t physical) {
+    struct FakePhysical *fake = context;
+    reach(fake, physical);
+    fake->freed[(physical - FAKE_PHYSICAL_BASE) / PAGE_SIZE] = true;
+    fake->freedCount++;
+}
+
 struct PageTableMemory fakePhysicalMemory(struct FakePhysical *fake) {
-    return (struct PageTableMemory){.allocate = allocate, .reach = reach, .context = fake};
+    return (struct PageTableMemory){.allocate = allocate, .reach = reach, .free = freePage, .context = fake};
 }
 
 uint64_t fakeEntry(struct FakePhysical *fake, uint64_t table, size_t index) {

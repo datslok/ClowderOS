@@ -144,3 +144,11 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 - The user's choice: ClowderOS's own apps in Caracal, the user's own language, and the default for new ones; the kernel stays C, the compositor too until Caracal can call C.
 - `docs/research/APPS.md` holds why it fits (Caracal's library makes system calls directly, so it runs from phase 4) and what it needs: Wayland spoken directly, and calling C for NVIDIA's Vulkan driver.
 - Roadmap: a Caracal hello world in phase 4's milestone, the Wayland and calling-C step in phase 10, the file manager, settings app and installer in Caracal in phase 15.
+
+### `vmalloc-huge-over-table` (Dec 1, 2026)
+
+- Stress stage 3 of 4, found by stage 2's vmalloc stress test before it was committed: a small buffer freed leaves its table (tables stay, as Linux's), and a later 2 MiB piece landing on that slot got `-EEXIST`, so `vmalloc` returned `nullptr` with half the RAM free.
+- As Linux's `vmap_try_huge_pmd` and x86's `pmd_free_pte_page` (read in Linux's master): the table unhooked, one `invlpg` for the paging-structure caches, then freed. `pageTableUnhookEmptyTable` checks the table empty first, which Linux assumes; 512 reads, only on this path.
+- `PageTableMemory` got `free`. Tables come from two places: the buddy's go back with `buddyFree`; an early allocator's (reserved, never the buddy's: the screen's mapping) is handed over with `buddyAdd`, as Linux's `free_reserved_page`. `buddyFreeTablePage` picks, and says which, so the boot's count of tables held (`tablePagesHeld`, was `tablePagesTaken`) stays true.
+- The tests' table pages (`page_table_helpers.c`) are handed out again once freed, or a long run ran out of its 128: the first stress run after the fix failed with 127 used. Reaching a freed page fails the test.
+- Seen to fail: no room made, the table freed before the flush, no flush, the table never freed, emptiness not checked or stopping one entry short, a huge page unhooked as a table, an unaligned unhook, an early table freed as the buddy's (a bad free), every table handed over as new RAM (a double free missed).

@@ -9,6 +9,9 @@ struct PageTableMemory {
     int (*allocate)(void *context, uint64_t *physical);
     // Where the kernel reaches a table's physical page: the direct map, or the tests' buffer.
     void *(*reach)(void *context, uint64_t physical);
+    // A table's page given back, once nothing reaches it and the TLB is flushed; nullptr where tables never go back
+    // (the early allocator's).
+    void (*free)(void *context, uint64_t physical);
     void *context;
 };
 
@@ -41,6 +44,13 @@ int pageTableMapRepeated(const struct PageTableMemory *memory, uint64_t root, ui
 // range not canonical or wrapping, a range cutting a huge page or reaching a shared table (a repeated range is never
 // unmapped), and then nothing is cleared.
 int pageTableUnmap(const struct PageTableMemory *memory, uint64_t root, uint64_t virtual, uint64_t size);
+
+// Detaches the empty 4 KiB-page table under the 2 MiB entry for virtual, 2 MiB-aligned, so a huge page can go there:
+// 0 and the table's physical address, its entry cleared; 0 and 0 when the entry is not present. The caller flushes
+// the TLB, so no paging-structure cache still reaches the table, and only then frees it (Linux's
+// pmd_free_pte_page). -EEXIST, and nothing changed, for a huge page there or a table with a page still mapped
+// (Linux assumes it empty; checking costs 512 reads, only here); -EINVAL for virtual not aligned or not canonical.
+int pageTableUnhookEmptyTable(const struct PageTableMemory *memory, uint64_t root, uint64_t virtual, uint64_t *table);
 
 // What one virtual address is mapped to: the physical address it reaches, the size of the page holding it, and the
 // leaf entry's bits other than the address.

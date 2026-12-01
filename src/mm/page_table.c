@@ -7,6 +7,7 @@
 
 // Levels counted from the top: 0 the top table, 1 the 1 GiB entries, 2 the 2 MiB entries, 3 the 4 KiB ones.
 static constexpr unsigned LEVEL_1G = 1;
+static constexpr unsigned LEVEL_2M = 2;
 static constexpr unsigned LEVEL_4K = 3;
 
 // The most physical address an entry holds: 52 bits.
@@ -101,6 +102,42 @@ int pageTableMap(const struct PageTableMemory *memory, uint64_t root, uint64_t v
         size -= pageSize;
     }
     return 0;
+}
+
+static bool tableIsEmpty(const struct PageTableMemory *memory, uint64_t table) {
+    const uint64_t *entries = tableAt(memory, table);
+    for (size_t index = 0; index < PAGE_TABLE_ENTRIES; index++) {
+        if ((entries[index] & PAGE_PRESENT) != 0) {
+            return false;
+        }
+    }
+    return true;
+}
+
+int pageTableUnhookEmptyTable(const struct PageTableMemory *memory, uint64_t root, uint64_t virtual, uint64_t *table) {
+    *table = 0;
+    if (virtual % PAGE_SIZE_2M != 0 || !pageIsCanonical(virtual)) {
+        return -EINVAL;
+    }
+    uint64_t current = root;
+    for (unsigned level = 0;; level++) {
+        uint64_t *slot = &tableAt(memory, current)[indexAt(virtual, level)];
+        if ((*slot & PAGE_PRESENT) == 0) {
+            return 0;
+        }
+        if ((*slot & (PAGE_HUGE | PAGE_SHARED_TABLE)) != 0) {
+            return -EEXIST;
+        }
+        current = *slot & PAGE_ADDRESS_MASK;
+        if (level == LEVEL_2M) {
+            if (!tableIsEmpty(memory, current)) {
+                return -EEXIST;
+            }
+            *slot = 0;
+            *table = current;
+            return 0;
+        }
+    }
 }
 
 // The shared table whose entries are level's (LEVEL_4K: each the leaf; above it: each the shared table below), made
