@@ -1,10 +1,12 @@
 #include "arch/paging.h"
 #include "boot/boot.h"
 #include "lib/errno.h"
+#include "lib/random.h"
 #include "mm/layout.h"
 #include "mm/page_array.h"
 #include "mm/vmalloc.h"
 #include "page_table_helpers.h"
+#include "stress_helpers.h"
 #include "test.h"
 
 #include <stdlib.h>
@@ -344,5 +346,147 @@ TEST(aMappingFailingPartWayIsUndone) {
     CHECK_EQUAL(freeAtFlush, free - 513);
     CHECK_EQUAL(buddyFreePages(&buddy), free);
     CHECK_EQUAL(area.freeBytes, AREA_SIZE);
+    CHECK_EQUAL(liveLists, 0);
+}
+
+// The stress test's model: the buffers handed out, the area's pages they and their guard pages hold, and the RAM's
+// pages mapped for them.
+struct StressBuffer {
+    uint64_t virtual;
+    uint64_t pages;
+    uint64_t key;
+};
+
+static constexpr unsigned STRESS_MOST_BUFFERS = 1024;
+static struct StressBuffer stressBuffers[STRESS_MOST_BUFFERS];
+static unsigned stressBufferCount;
+static uint64_t stressHeldPages;
+static bool stressAreaHeld[AREA_SIZE / PAGE_SIZE];
+static bool stressRamHeld[RAM_PAGES];
+
+static uint64_t stressPhysical(uint64_t virtual) {
+    return translate(virtual).physical;
+}
+
+// Whether any page of the buffer, its guard page included, was held in the area, after setting each to held.
+static bool stressHoldArea(uint64_t virtual, uint64_t pages, bool held) {
+    bool anyWas = false;
+    for (uint64_t page = (virtual - VMALLOC_START) / PAGE_SIZE; page <= (virtual - VMALLOC_START) / PAGE_SIZE + pages;
+         page++) {
+        anyWas |= stressAreaHeld[page];
+        stressAreaHeld[page] = held;
+    }
+    return anyWas;
+}
+
+// A page's first and last 8 bytes, patterned or checked: vmalloc maps whole pages and never writes inside one, so a
+// page shared, lost or given back early shows in them as well as in every byte, at a 500th of the cost.
+static void stressFillPage(uint64_t virtual, uint64_t key) {
+    for (uint64_t at = virtual; at < virtual + PAGE_SIZE; at += PAGE_SIZE - 8) {
+        stressFill(reach(nullptr, stressPhysical(at)), 8, at, key);
+    }
+}
+
+static bool stressPageIntact(uint64_t virtual, uint64_t key) {
+    for (uint64_t at = virtual; at < virtual + PAGE_SIZE; at += PAGE_SIZE - 8) {
+        if (stressCheck(reach(nullptr, stressPhysical(at)), 8, at, key) != STRESS_INTACT) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static bool stressPageZero(uint64_t virtual) {
+    for (uint64_t at = virtual; at < virtual + PAGE_SIZE; at += PAGE_SIZE - 8) {
+        if (stressCheckZero(reach(nullptr, stressPhysical(at)), 8) != STRESS_INTACT) {
+            return false;
+        }
+    }
+    return true;
+}
+
+// 1 B to 4 MiB, as many of each power of two as of any other, so 2 MiB pieces and their fallback come up often.
+static size_t stressSize(struct Random *random) {
+    return 1 + randomBelow(random, 1u << (1 + randomBelow(random, 22)));
+}
+
+static uint64_t stressPagesOf(size_t size) {
+    return (size + PAGE_SIZE - 1) / PAGE_SIZE;
+}
+
+static void stressAllocate(size_t size, bool zero, uint64_t key) {
+    uint64_t virtual = addressOf(vmallocAllocate(&vm, size, zero));
+    REQUIRE(virtual != 0);
+    uint64_t pages = stressPagesOf(size);
+    REQUIRE_EQUAL(virtual % PAGE_SIZE, 0u);
+    REQUIRE(virtual >= VMALLOC_START && virtual + (pages + 1) * PAGE_SIZE <= VMALLOC_START + AREA_SIZE);
+    REQUIRE(!stressHoldArea(virtual, pages, true));
+    for (uint64_t at = virtual; at < virtual + pages * PAGE_SIZE; at += PAGE_SIZE) {
+        struct PageTranslation translation = translate(at);
+        REQUIRE_EQUAL(translation.flags & (KERNEL_FLAGS | PAGE_PRESENT), KERNEL_FLAGS | PAGE_PRESENT);
+        uint64_t physical = stressPhysical(at);
+        REQUIRE(physical >= RAM_BASE && physical - RAM_BASE < RAM_SIZE);
+        REQUIRE(!stressRamHeld[(physical - RAM_BASE) / PAGE_SIZE]);
+        stressRamHeld[(physical - RAM_BASE) / PAGE_SIZE] = true;
+        if (zero) {
+            REQUIRE(stressPageZero(at));
+        }
+        stressFillPage(at, key);
+    }
+    REQUIRE(!isMapped(virtual + pages * PAGE_SIZE));
+    REQUIRE(stressBufferCount < STRESS_MOST_BUFFERS);
+    stressBuffers[stressBufferCount++] = (struct StressBuffer){.virtual = virtual, .pages = pages, .key = key};
+    stressHeldPages += pages;
+}
+
+static void stressFree(unsigned index) {
+    struct StressBuffer buffer = stressBuffers[index];
+    for (uint64_t at = buffer.virtual; at < buffer.virtual + buffer.pages * PAGE_SIZE; at += PAGE_SIZE) {
+        REQUIRE(stressPageIntact(at, buffer.key));
+        stressRamHeld[(stressPhysical(at) - RAM_BASE) / PAGE_SIZE] = false;
+    }
+    vmallocFree(&vm, (const void *)(uintptr_t)buffer.virtual);
+    for (uint64_t at = buffer.virtual; at < buffer.virtual + buffer.pages * PAGE_SIZE; at += PAGE_SIZE) {
+        REQUIRE(!isMapped(at));
+    }
+    stressHoldArea(buffer.virtual, buffer.pages, false);
+    stressHeldPages -= buffer.pages;
+    stressBuffers[index] = stressBuffers[--stressBufferCount];
+}
+
+// 100,000 random requests and frees against a model of the area and the RAM: each buffer page-aligned in the area,
+// its guard page unmapped, overlapping no other buffer or guard page; each page mapped writable, never executable,
+// into RAM no other buffer holds; zeroed when asked, its pattern intact when freed, unmapped after. A request never
+// fails while the buffers hold at most half the RAM; past that a buffer is freed instead. Pages and lists always add
+// up, and everything freed leaves the buddy whole.
+TEST(randomVmallocsAndFreesMatchAModel) {
+    start();
+    memset(stressAreaHeld, 0, sizeof(stressAreaHeld));
+    memset(stressRamHeld, 0, sizeof(stressRamHeld));
+    stressBufferCount = 0;
+    stressHeldPages = 0;
+    struct Random random;
+    const uint8_t seed[RANDOM_SEED_SIZE] = {17};
+    randomSeed(&random, seed);
+    for (unsigned step = 0; step < STRESS_STEPS; step++) {
+        size_t size = stressSize(&random);
+        bool zero = randomBelow(&random, 4) == 0;
+        uint64_t key = randomU64(&random);
+        bool roomy = stressHeldPages + stressPagesOf(size) <= RAM_PAGES / 2;
+        if (stressBufferCount == 0 || (roomy && randomBelow(&random, 2) == 0)) {
+            if (roomy) {
+                stressAllocate(size, zero, key);
+            }
+        } else {
+            stressFree(randomBelow(&random, stressBufferCount));
+        }
+        REQUIRE_EQUAL(buddyFreePages(&buddy) + stressHeldPages, RAM_PAGES);
+        REQUIRE_EQUAL(liveLists, (int)stressBufferCount);
+        REQUIRE_EQUAL(badFrees, 0u);
+    }
+    while (stressBufferCount > 0) {
+        stressFree(stressBufferCount - 1);
+    }
+    CHECK_EQUAL(buddyFreePages(&buddy), RAM_PAGES);
     CHECK_EQUAL(liveLists, 0);
 }

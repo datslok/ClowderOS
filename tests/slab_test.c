@@ -1,4 +1,5 @@
 #include "mm/slab.h"
+#include "stress_helpers.h"
 #include "test.h"
 
 #include <string.h>
@@ -956,4 +957,104 @@ TEST(everyOrderOfASlabsSlotsIsAsLikely) {
     for (unsigned code = 0; code < 24; code++) {
         CHECK(counts[code] > 60 && counts[code] < 140);
     }
+}
+
+// The stress test's model: the blocks handed out, and which of the RAM's 8-byte pieces they hold (every block is
+// aligned to 8 at least).
+struct StressBlock {
+    unsigned char *address;
+    size_t size;
+    uint64_t key;
+};
+
+static constexpr size_t STRESS_PIECE = 8;
+static constexpr unsigned STRESS_MOST_BLOCKS = 4096;
+static struct StressBlock stressBlocks[STRESS_MOST_BLOCKS];
+static unsigned stressBlockCount;
+static bool stressPieceHeld[RAM_SIZE / STRESS_PIECE];
+
+// Whether any of the block's pieces is held, after setting each to held.
+static bool stressHold(const unsigned char *address, size_t size, bool held) {
+    bool anyWas = false;
+    size_t first = (size_t)(address - ram) / STRESS_PIECE;
+    for (size_t piece = first; piece < first + (size + STRESS_PIECE - 1) / STRESS_PIECE; piece++) {
+        anyWas |= stressPieceHeld[piece];
+        stressPieceHeld[piece] = held;
+    }
+    return anyWas;
+}
+
+// The alignment slabAllocate promises a size: the class's when a power of two (32 for 96, 64 for 192), a page past
+// the classes.
+static size_t stressAlignment(size_t size) {
+    if (size > SLAB_LARGEST_CLASS) {
+        return PAGE_SIZE;
+    }
+    // The smallest class that fits, read plainly: the model of the slab's faster table.
+    uint32_t class = 0;
+    for (unsigned index = 0; index < SLAB_CLASSES && class == 0; index++) {
+        class = slab.caches[index].size >= size ? slab.caches[index].size : 0;
+    }
+    return class == 96 ? 32 : class == 192 ? 64 : class;
+}
+
+// 1 B to 64 KiB, as many of each power of two as of any other, so the small classes and the buddy's blocks are both
+// asked for often.
+static size_t stressSize(struct Random *random) {
+    return 1 + randomBelow(random, 1u << (1 + randomBelow(random, 16)));
+}
+
+static void stressAllocate(struct Random *random) {
+    size_t size = stressSize(random);
+    gfp_t flags = randomBelow(random, 4) == 0 ? __GFP_ZERO : GFP_KERNEL;
+    unsigned char *address = slabAllocate(&slab, size, flags);
+    REQUIRE(address != nullptr);
+    REQUIRE(address >= ram && address + size <= ram + RAM_SIZE);
+    REQUIRE_EQUAL((uintptr_t)(address - ram) % stressAlignment(size), 0u);
+    REQUIRE(!stressHold(address, size, true));
+    if ((flags & __GFP_ZERO) != 0) {
+        REQUIRE_EQUAL(stressCheckZero(address, size), STRESS_INTACT);
+    }
+    uint64_t key = randomU64(random);
+    stressFill(address, size, (uint64_t)(uintptr_t)address, key);
+    REQUIRE(stressBlockCount < STRESS_MOST_BLOCKS);
+    stressBlocks[stressBlockCount++] = (struct StressBlock){.address = address, .size = size, .key = key};
+}
+
+static void stressFree(unsigned index) {
+    struct StressBlock block = stressBlocks[index];
+    REQUIRE_EQUAL(stressCheck(block.address, block.size, (uint64_t)(uintptr_t)block.address, block.key), STRESS_INTACT);
+    slabFree(&slab, block.address);
+    stressHold(block.address, block.size, false);
+    stressBlocks[index] = stressBlocks[--stressBlockCount];
+}
+
+// 100,000 random requests and frees on four cores with magazines, a block often freed on another core than the one
+// that asked, against a model of the bytes handed out: each block inside the RAM, aligned as promised, holding no
+// byte already out, zeroed when asked, its pattern intact when freed (no link or magazine written into it); every
+// page either the buddy's or the slab's; after everything is freed and drained, every page the buddy's again.
+TEST(randomKmallocsAndFreesMatchAModel) {
+    startWithMagazines();
+    memset(stressPieceHeld, 0, sizeof(stressPieceHeld));
+    stressBlockCount = 0;
+    struct Random random;
+    const uint8_t seed[RANDOM_SEED_SIZE] = {13};
+    randomSeed(&random, seed);
+    for (unsigned step = 0; step < STRESS_STEPS; step++) {
+        runningCore = randomBelow(&random, COUNT(magazines));
+        if (stressBlockCount == 0 || randomBelow(&random, 2) == 0) {
+            stressAllocate(&random);
+        } else {
+            stressFree(randomBelow(&random, stressBlockCount));
+        }
+        REQUIRE_EQUAL(buddyFreePages(&buddy) + slabPages(&slab), RAM_SIZE / PAGE_SIZE);
+        REQUIRE_EQUAL(badFrees, 0u);
+        REQUIRE_EQUAL(corruptLinks, 0u);
+    }
+    while (stressBlockCount > 0) {
+        stressFree(stressBlockCount - 1);
+    }
+    slabDrain(&slab);
+    CHECK_EQUAL(slabPages(&slab), 0u);
+    CHECK_EQUAL(buddyFreePages(&buddy), RAM_SIZE / PAGE_SIZE);
 }
