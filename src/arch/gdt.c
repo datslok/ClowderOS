@@ -50,12 +50,6 @@ void cpuTablesInit(struct CpuTables *tables) {
     gdtTssEntry(&tables->gdt[GDT_TSS], (uintptr_t)&tables->tss, sizeof(tables->tss) - 1);
 }
 
-// What lgdt reads: the table's limit (its size less 1) and its address.
-struct [[gnu::packed]] TableRegister {
-    uint16_t limit;
-    uint64_t base;
-};
-
 void cpuTablesLoad(struct CpuTables *tables) {
     struct TableRegister gdt = {.limit = sizeof(tables->gdt) - 1, .base = (uintptr_t)tables->gdt};
     // CS cannot be moved to: a far return pops the new CS with the address to go on at.

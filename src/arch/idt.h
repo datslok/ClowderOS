@@ -1,0 +1,80 @@
+// The interrupt table and the frame its entry stubs build (docs/research/INTERRUPTS.md). One table for every core;
+// every vector a present interrupt gate to its own stub, so interrupts are off when a handler starts, as in Linux and
+// the BSDs. Read by interrupt_stubs.S too, so its C parts are hidden from the assembler.
+#pragma once
+
+// The vectors whose exceptions push an error code, a bit each: 8, 10-14, 17, 21, 29, 30 (SDM table 7-1, APM 8.2).
+// Linux's EXCEPTION_ERRCODE_MASK leaves out 21 and 30: right only while CET and SEV are off.
+#define EXCEPTION_ERROR_CODES 0x60227d00
+
+#define IDT_VECTORS 256
+// Each entry stub's room: the stubs are an array at this stride, as Haiku's, so a vector's is found by arithmetic.
+#define INTERRUPT_STUB_SIZE 16
+
+#ifndef __ASSEMBLER__
+
+#include <stdint.h>
+
+// The SDM's 64-bit gate (figure 7-8).
+struct IdtGate {
+    uint16_t offsetLow;
+    uint16_t selector;
+    // The IST's stack, 1-7, or 0 for none.
+    uint8_t ist;
+    // The type (0xE, an interrupt gate), the privilege that may raise it by int n, the present bit.
+    uint8_t attributes;
+    uint16_t offsetMiddle;
+    uint32_t offsetHigh;
+    uint32_t reserved;
+};
+static_assert(sizeof(struct IdtGate) == 16);
+
+// What the stubs leave on the stack for interruptDispatch, lowest address first: the registers in Linux's pt_regs
+// order, the vector, the error code (0 where the CPU pushes none), then the CPU's own five words. 176 bytes: the CPU
+// aligns the stack to 16 before its push, so C is called with it aligned, without Linux's 8-byte alignment flag.
+struct InterruptFrame {
+    uint64_t r15;
+    uint64_t r14;
+    uint64_t r13;
+    uint64_t r12;
+    uint64_t rbp;
+    uint64_t rbx;
+    uint64_t r11;
+    uint64_t r10;
+    uint64_t r9;
+    uint64_t r8;
+    uint64_t rax;
+    uint64_t rcx;
+    uint64_t rdx;
+    uint64_t rsi;
+    uint64_t rdi;
+    uint64_t vector;
+    uint64_t errorCode;
+    uint64_t rip;
+    uint64_t cs;
+    uint64_t rflags;
+    uint64_t rsp;
+    uint64_t ss;
+};
+static_assert(sizeof(struct InterruptFrame) % 16 == 0);
+
+// The 256 stubs, INTERRUPT_STUB_SIZE bytes apart (interrupt_stubs.S).
+extern const char interruptStubs[];
+
+// The C entry every stub calls, on the stack the interrupt came in on; defined by irq/, the layer that handles them.
+void interruptDispatch(struct InterruptFrame *frame);
+
+static inline bool exceptionHasErrorCode(unsigned vector) {
+    return vector < 32 && (EXCEPTION_ERROR_CODES >> vector & 1) != 0;
+}
+
+// An interrupt gate to handler in the kernel's code segment, present; ist 0-7, privilege 0 or 3.
+struct IdtGate idtGate(uintptr_t handler, unsigned ist, unsigned privilege);
+
+// Every vector's gate to its stub, stubs + vector * INTERRUPT_STUB_SIZE; vectors 3 and 4 (int3, into) at privilege
+// 3, as Linux's, so user code may raise them, any other int n faulting.
+void idtFill(struct IdtGate idt[IDT_VECTORS], uintptr_t stubs);
+
+void idtLoad(const struct IdtGate idt[IDT_VECTORS]);
+
+#endif
