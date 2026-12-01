@@ -22,6 +22,7 @@ Every doc, one line each.
 | `docs/architecture/personal-check.md` | The git hooks refusing a commit with personal details: home folders, emails, the private list |
 | `docs/architecture/qemu-runner.md` | The QEMU runner: hidden boots, the kernel's exit codes, the time limit, QMP's screendump and quit |
 | `docs/architecture/hooks.md` | The Claude Code hooks: what each checks, how it is registered and tested |
+| `docs/architecture/usb-stick.md` | The user's script writing the boot folder to the USB stick: the serial in a local file, the checks before any write |
 | `docs/architecture/memory.md` | Memory: the kernel's `memset`, `memcpy`, `memmove`, `memcmp` in `src/lib/` and why each is built so; the early allocator, the layout, page tables, the direct map, the kernel's image, device memory, the per-page array and the buddy allocator in `src/mm/`; memory at boot |
 | `docs/architecture/slab.md` | The slab and `kmalloc` in `src/mm/`: Linux's classes, slab sizes, the free list and its two bits a slot, encoded links and their checks, the per-core magazines, bad frees, big blocks from the buddy |
 | `docs/architecture/rbtree.md` | The red-black tree in `src/lib/`: intrusive, the colour in the parent word, the caller's keys, the rules, the augmented value's update |

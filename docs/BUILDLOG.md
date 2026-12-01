@@ -38,3 +38,10 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 - It caught its first command at once: this entry, appended by a heredoc naming `/dev/sda`. Kept strict; docs naming raw drives are written with Edit.
 - Not a sandbox: a script Claude writes could call a writer. The second layer is Windows itself: Claude has no administrator rights, and every disk writer needs them.
 - Tests: 27 writers, 12 hidden ones, 14 readers and mentions that pass, an end-to-end block. Four planted bugs (diskpart dropped, no launcher scan, no raw paths, no cmdlets) each failed 1-3 tests.
+
+### `usb-stick-checks` (Dec 1, 2026)
+
+- The stick script's checks, before it writes anything: the serial from a git-ignored file names exactly one disk, on USB, not Windows' boot or system disk, 2 GiB to 256 GB, no BitLocker. The stick is a 32 GB one (28.6 GiB), a Windows install stick before; the user chose to wipe it and start clean.
+- In Python, not PowerShell: the checks are a plain function tested in `make test` like the other tools; Pester as shipped with Windows dates from 2016 and would be a second framework. PowerShell only reads the disks, as JSON.
+- On the dev PC (read by hand, BitLocker's part left out as it needs administrator rights): the Windows NVMe refused on three counts, the other NVMe on two, the sound card's 0 GB USB "disk" on its size; the stick passes.
+- Eight planted bugs, one a check, each failed 1-2 tests. A missed one first: accepting the placeholder still refused, as no disk matched, but with a wrong message; the test now checks the message names the file to fill in.
