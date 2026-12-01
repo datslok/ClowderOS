@@ -103,11 +103,12 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
   - [x] 8. Unmapping, tables kept as Linux's; the TLB flushed a page at a time up to 33 pages, whole above (`vmalloc-unmap`)
   - [x] 9. `vmalloc`, `vzalloc`, `vfree`: 2 MiB pages where they fit; pages and range freed only after the flush (`vmalloc-pages`)
   - [x] 10. `iounmap`; a failed `ioMap` undone; a boot test of a bad `vfree` (`iounmap`)
-- [ ] Stress tests on Windows (allocator logic) and in QEMU (real pages); memory stats on screen ([plan](docs/research/STRESS.md))
+- [x] Stress tests on Windows (allocator logic) and in QEMU (real pages); memory stats on screen ([plan](docs/research/STRESS.md))
   - [x] 1. Counters in the allocators; Linux's `Memory:` boot line and `/proc/buddyinfo`'s lines in the log (`memory-stats`)
   - [x] 2. Buddy, slab and vmalloc: 100,000 random steps each against a model, blocks patterned by address (`stress-host`)
   - [x] 3. vmalloc: a 2 MiB page over an empty table left by a freed buffer, freed after a flush (`vmalloc-huge-over-table`)
   - [x] 4. `test-stress` in QEMU: every free page taken in every order, patterned, checked, given back (`test-stress`)
+  - [x] 5. The screen test reads the `Memory:` and `DMA32` lines back from QEMU's picture (`memory-stats-screen`)
 
 **Milestone:** memory stats on screen; stress tests pass.
 
