@@ -167,3 +167,9 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 ### `new-session-skill` (Dec 1, 2026)
 
 - The end-of-session routine was a private memory note since the first day, written before CLAUDE.md's "a rule, not a memory"; now a skill, `new-session`, from Ocelot's (the user's go). The memory note is gone; the progress note stays private, as it holds what the repo can't.
+
+### `memories-to-rules` (Dec 1, 2026)
+
+- CLAUDE.md's "a rule, not a memory" applied to Claude's older memory notes (the user's go): how the user wants work done is now `.claude/rules/working.md`, the Windows tooling lessons `.claude/rules/tooling.md`, and which hardware may be named is in `docs/architecture/personal-check.md`. The roadmap's ticks were already in the `docs-review` skill.
+- Only private facts stay in memory: who the user is, the progress note, and that the private word list is not filled yet.
+- New in the tooling rule, from this session: `make test` fails from Git Bash (MSYS2 loses the home folder), and files edited by a script are clang-formatted, as the format hook only sees Edit and Write.
