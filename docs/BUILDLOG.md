@@ -19,4 +19,8 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 
 ## Phase 3: Interrupts, time, cores
 
-Nothing built yet.
+### `test-after-merge-rule` (Dec 1, 2026)
+
+- The suite on `main` after a merge now runs only when `main` moved while the branch was open (the user's go, after asking whether it ever helps). With `main` unmoved, the merge holds the branch's files exactly: close-phase-2's branch and merge had the same tree, `e8baba2`, so the run repeated the branch's.
+- The rule's old reason, a hook test passing only on feature branches (phase 0), went when that test got a fake `git`; no test reads the real branch now.
+- The merge steps, spread over CLAUDE.md rule 12, two lines of the working rule and habit, became the `merge-branch` skill (the user's go: a procedure is a skill), with the two snags of Dec 1: `git branch -d` refusing when GitHub's copy is behind, and a branch never pushed having nothing to delete there.

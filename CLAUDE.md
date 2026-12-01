@@ -30,7 +30,7 @@ Tools, versions, flags: `docs/architecture/build.md`.
 9. **Settings:** every kernel setting in one named place, set from the kernel's command line.
 10. **No duplication:** search before writing; merge near-copies into one function; each tuning value in one named place. Exception: speed (keep the fast form, say why in a comment).
 11. **Not by hand:** booting (Limine) and ACPI's bytecode (uACPI), both vendored unmodified in `external/`, pinned and hash-checked. Anything else from outside needs the user's go.
-12. **Branches:** one per feature, descriptive commits. Merge into `main` with `--no-ff`, push, delete the branch locally and on GitHub. Commits are authored by the user only.
+12. **Branches:** one per feature, descriptive commits. Merged into `main` with `--no-ff`, pushed, deleted (`merge-branch` skill). Commits are authored by the user only.
 13. **IMPORTANT: the finished OS as capable, fast and secure as it can be; never a weaker design because it is easier to build** (the user's rule, Nov 26, 2026). The order of work may start simple, but what the OS ends up with may not: no shortcut stays in. Untrusted input (programs, devices, disks, the network) is checked at the boundary.
     - Cost grows with what is used, not with what exists; idle costs nothing (no timer ticks on idle cores), so games get the machine. Each plan says what its cost grows with. Measure before optimising.
 14. **IMPORTANT: two failed tries, then stop and consult the user:** say what failed and why it might, and suggest research or another approach. Never a third blind attempt.
