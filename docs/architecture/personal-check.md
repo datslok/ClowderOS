@@ -22,6 +22,8 @@ Each find prints as `personal: file:line: detail` and fails the commit. Lines a 
 
 The author's name on a commit is not checked: commits carry it by design.
 
+**Hardware** (the user's rule, Nov 25, 2026): the hardware the OS targets (Ryzen 7800X3D, RTX 5080, NVMe, RTL8125, an X670 board) may be named, as what the project is built for; the brands and models of the user's own peripherals may not, and live in `CLAUDE.local.md`.
+
 ## Cost
 
 A fraction of a second per commit, growing with the lines it adds; nothing when idle.

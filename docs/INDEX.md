@@ -46,6 +46,8 @@ Every doc, one line each.
 | `docs/research/STEAM.md` | What Steam, Proton and Overwatch's anti-cheat need from the kernel |
 | `.claude/rules/docs.md` | The docs rules: a home for each kind of fact, the writing style, size budgets |
 | `.claude/rules/code-style.md` | Code style: 1TBS, names, C23, errors, modular folders |
+| `.claude/rules/working.md` | Working with the user: explain first, choices, one item at a time, runs they check by eye, git |
+| `.claude/rules/tooling.md` | Tooling on this Windows PC: PowerShell builds, edits without heredocs, line endings, planted bugs |
 | `.claude/skills/compact-docs/SKILL.md` | Shrinking a doc under its budget without losing a fact |
 | `.claude/skills/docs-review/SKILL.md` | The docs review at the end of a phase |
 | `.claude/skills/drive-qemu/SKILL.md` | Booting the kernel in QEMU: the runner, the log, the screen, none left running |

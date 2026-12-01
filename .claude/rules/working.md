@@ -1,0 +1,19 @@
+---
+paths:
+  - "**"
+---
+
+# Working with the user
+
+The user's rules for how work is done, the same in each of their projects (Oct-Nov 2026). Who they are, and anything private, stays in Claude's memory.
+
+- **Explain before building,** tests included: the approach, any maths, and above all the software side (why this data structure, interface, C feature or cost; the alternatives not taken). Then wait for the go. "Let's go" to an offered explanation means explain.
+- **Choices:** each option's pros and cons, then a recommendation and why. Only real trade-offs: when one design is better and another only easier, rule 13 has answered it, so state the better one and go on.
+- **One roadmap item at a time:** once the user says go on one, do all its steps, tick it, then ask before the next. Never a whole phase in one turn; nothing that was not asked for.
+- **Research without asking** when it clearly helps, sized to the step: a quick look for a small one. Facts from memory are marked until checked.
+- **Plans:** parts that go together are bullets, not numbers (numbers read as a menu to pick from); real alternatives say "pick one".
+- **The user checks by eye:** fast unit tests run as part of the work; slow runs, boots they would look at, captures and timings only when asked, and then say exactly what to run and look at. A heavy or GPU run can spoil the user's game: ask first, stop at once if it is in the way.
+- **Never "still running"** without reading its log and the process list. The visible runner runs alone, never behind a pipe.
+- **Long runs in the background** (the suite, `tools/visible_tests.ps1`): write the docs meanwhile, commit only once its notification says it passed. After each merge, `make test` on `main` too: a hook test once passed only on feature branches.
+- **Unclear wording:** read the user's other projects' files before interpreting a rule (where: `CLAUDE.local.md`), and never present an interpretation as the rule.
+- **Git:** ask before merging a finished branch; once yes, merge, push and delete it without asking again. A one-sentence subject and a prose body with the why and the numbers; long messages from a file (`git commit -F`). Never `git checkout -- <file>` over other uncommitted work: copy it to the scratchpad and back.
