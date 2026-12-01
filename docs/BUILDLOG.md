@@ -63,3 +63,11 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 - The firmware's memory map: 47 regions (QEMU's: a handful), 7901 MiB usable; the direct map 7973 MiB in pages up to 1 GiB; the page array 127680 KiB; 68712 KiB of loader memory reclaimed; the buddy 7843 MiB free, 2016 MiB of it below 4 GiB; `Memory: 8031528K/8164504K available`.
 - The CPU: SMEP and SMAP on, no UMIP (Kaby Lake has none), each checked by CPUID before use; ChaCha20 seeded from RDSEED and RDRAND.
 - Every time stamp `0.000000`: no clock yet, this phase's work (the invariant TSC, the APIC timer).
+
+### `gdt-tss` (Dec 1, 2026)
+
+- Research first, for the whole step: `docs/research/INTERRUPTS.md`, from Linux's source, FreeBSD, OpenBSD, Managarm, Asterinas, Haiku, the Intel SDM (Sept 2026: interrupts are its chapter 7 now) and AMD's APM. All six kernels use interrupt gates and assembly stubs; four of six give #DF its own IST stack, Asterinas none.
+- Our own GDT, as Limine's lies in reclaimable memory and has no TSS, so no IST. Linux's layout to the entry, not FreeBSD's or Managarm's: user programs see the selectors (`0x33`, `0x2b`, `0x23`).
+- The descriptors built from Linux's flags by one function; the tests check Linux's values, which Asterinas writes out too, so two sources agree.
+- Loaded first in `kernelMain`, CS reloaded by `lretq`; `boot-test` checks the line, `boot-cpu-max-test` boots with it too.
+- Six tests; four planted bugs (the flag bits shifted, the TSS base's high half off by a bit, the I/O map's base one short, the accessed bit dropped) each failed one.

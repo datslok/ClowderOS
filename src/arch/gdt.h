@@ -1,0 +1,62 @@
+// A core's GDT and TSS (docs/research/INTERRUPTS.md). Linux's layout to the entry, so user programs see Linux's
+// selectors (0x33, 0x2b, 0x23) in their registers, signal frames and ptrace; the order is SYSRET's: user data between
+// the 32- and 64-bit user code. The TSS holds the IST stacks' tops and, with user mode, RSP0.
+#pragma once
+
+#include <stdint.h>
+
+// Linux's GDT_ENTRY_* (arch/x86/include/asm/segment.h); the TSS takes two entries. 10-15 (LDT, TLS, the CPU and node
+// number) are Linux's too, left empty until their system calls come.
+enum : uint8_t {
+    GDT_KERNEL32_CODE = 1,
+    GDT_KERNEL_CODE = 2,
+    GDT_KERNEL_DATA = 3,
+    GDT_USER32_CODE = 4,
+    GDT_USER_DATA = 5,
+    GDT_USER_CODE = 6,
+    GDT_TSS = 8,
+    GDT_ENTRIES = 16,
+};
+
+// A selector is an entry's index times 8, with the privilege level in its low bits: 3 for user segments.
+static constexpr uint16_t SELECTOR_KERNEL_CODE = GDT_KERNEL_CODE * 8;
+static constexpr uint16_t SELECTOR_KERNEL_DATA = GDT_KERNEL_DATA * 8;
+static constexpr uint16_t SELECTOR_USER32_CODE = GDT_USER32_CODE * 8 + 3;
+static constexpr uint16_t SELECTOR_USER_DATA = GDT_USER_DATA * 8 + 3;
+static constexpr uint16_t SELECTOR_USER_CODE = GDT_USER_CODE * 8 + 3;
+static constexpr uint16_t SELECTOR_TSS = GDT_TSS * 8;
+
+// The IST's seven stacks; a gate names one by its index plus 1 (0 means no switch).
+static constexpr unsigned TSS_IST_COUNT = 7;
+
+// The SDM's 64-bit TSS (figure 10-11), Linux's struct x86_hw_tss.
+struct [[gnu::packed]] Tss {
+    uint32_t reserved1;
+    // The stacks for privilege levels 0-2; RSP0 is the kernel's when user code is interrupted.
+    uint64_t rsp[3];
+    uint64_t reserved2;
+    uint64_t ist[TSS_IST_COUNT];
+    uint32_t reserved3;
+    uint32_t reserved4;
+    uint16_t reserved5;
+    uint16_t ioMapBase;
+};
+static_assert(sizeof(struct Tss) == 104);
+
+// One core's tables. Aligned to their size rounded up, so the TSS never crosses a page, as Linux asserts (its
+// errata, the SDM's advice).
+struct CpuTables {
+    alignas(256) uint64_t gdt[GDT_ENTRIES];
+    struct Tss tss;
+};
+static_assert(sizeof(struct CpuTables) <= 256);
+
+// The two entries of a 64-bit TSS descriptor, type 9 (available), present.
+void gdtTssEntry(uint64_t entries[2], uint64_t base, uint32_t limit);
+
+// Linux's segments, a TSS with no stacks yet and its I/O map past its limit, so user port I/O faults.
+void cpuTablesInit(struct CpuTables *tables);
+
+// Loads the GDT, reloads CS by a far return, SS with the kernel's data and DS, ES, FS, GS with null (as Linux's
+// "DS: 0000 ES: 0000"), then the TSS. Once per tables: the TSS's load marks it busy, and a second load faults.
+void cpuTablesLoad(struct CpuTables *tables);

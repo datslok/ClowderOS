@@ -67,7 +67,8 @@ BOOT_TESTS := boot-test boot-panic-test boot-nested-panic-test boot-panic-screen
     boot-no-random-test boot-corrupt-link-test boot-bad-vfree-test boot-stress-test
 boot-test_COMMAND_LINE := test-exit
 boot-test_RUN := --expect "[    0.000000] ClowderOS, kernel Whisker $(VERSION) (clang " --expect "] Hello!" \
-    --expect "[    0.000000] boot: serial console on COM1 at 115200 baud" --expect "] boot: memory map: " \
+    --expect "[    0.000000] boot: serial console on COM1 at 115200 baud" \
+    --expect "] boot: GDT: Linux's layout, kernel code 0x10, user code 0x33; TSS loaded" --expect "] boot: memory map: " \
     --expect "] boot: screen console: 160x50 cells of 8x16" --expect "] boot: early allocator: " \
     --expect "] boot: direct map: " --expect "] boot: kernel image: " --expect "] boot: screen mapped: " \
     --expect "] boot: page tables: " \

@@ -121,10 +121,16 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
   - [x] 4. The laptop, by the user: its disk expendable, BitLocker off; Secure Boot off (Dec 1 2026)
 - [x] The first real boot: the test laptop (Intel Kaby Lake, no serial port: the screen only), from the stick (`first-real-boot`)
 - [ ] Later, when the user wants (Dec 1 2026): the dev PC from the stick; BitLocker's key checked before Secure Boot goes off
-- [ ] Exceptions and the interrupt table, with the panic screen on faults
+- [ ] Exceptions and the interrupt table, with the panic screen on faults ([plan](docs/research/INTERRUPTS.md))
+  - [x] 1. Our GDT in Linux's layout and a TSS, loaded first in the boot, CS reloaded (`gdt-tss`)
+  - [ ] 2. The `.S` rule, 256 entry stubs, the IDT of interrupt gates, one C entry; every vector panics (`idt-stubs`)
+  - [ ] 3. Linux's oops lines, the call stack from the faulting frame; a boot test of `ud2` and a null read (`exception-report`)
+  - [ ] 4. IST stacks for #DF, NMI, #MC, #DB from vmalloc; a #DF in a guard page says the stack guard was hit (`ist-stacks`)
+  - [ ] 5. Page rights changed after mapping; the IDT's page read-only once filled (`idt-readonly`)
 - [ ] Boot tests faulting on purpose: writing code or read-only data, the stack's guard page; each a page-fault panic
 - [ ] ACPI tables by our own code; uACPI boxed in `src/acpi/`, pinned in `external/`
 - [ ] x2APIC, IOAPIC; the invariant TSC as the clock, the deadline timer or the APIC timer
+- [ ] NMI and #MC handled, not panics: Linux's nested-NMI entry, the machine-check banks read and logged
 - [ ] All cores started, per-core data, locks; no timer ticks on idle cores; the slab's sizes from the core count
 - [ ] Each core drains its own page caches and magazines when memory runs out, as FreeBSD's `sched_bind` to each
 - [ ] TLB shootdowns across cores, AMD's `invlpgb` when present; freed pages reused only after every flush
