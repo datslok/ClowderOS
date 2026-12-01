@@ -107,3 +107,12 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 - `boot-idt-write-test` writes to the table where `sidt` says it is: `error_code(0x0003) - permissions violation`. Hiding the table's address, Linux's other half, waits for KASLR.
 - `memory.md` had reached its 20 KB budget with this; its page-table sections moved whole to `paging.md` in a commit of their own before this one.
 - Six tests; five planted bugs (clear ignored, holes skipped, any bit allowed, the section not mapped apart, the IDT out of the section) each failed one, two of them a boot test.
+
+### `boot-fault-wx` (Dec 2, 2026)
+
+- Six boot tests fault on purpose, Linux's lkdtm cases by its names (`drivers/misc/lkdtm/perms.c`, read through GitHub's API): `WRITE_KERN`, `WRITE_RO`, `EXEC_RODATA`, `EXEC_STACK`, `EXEC_KMALLOC`, `EXEC_VMALLOC`. Each kind of mapping the kernel makes (its image's code, read-only data and data, the direct map, vmalloc) is now seen to refuse the access it must, on the CPU, not only in the tables' read-back.
+- One choice setting, `test-fault=`, not six switches: the cases are a table, as lkdtm's, and its `lkdtm.cpoint_type=` takes the same names.
+- An exec case writes a `ret` and calls it, where lkdtm copies its `do_nothing()` (for function descriptors on other CPUs); a write case puts back the byte it read. A missing protection then returns and logs `FAIL`, and the boot goes on, which the test refuses.
+- Left out: `EXEC_DATA` (the boot stack lies in the image's data, the same mapping as `EXEC_STACK`), `WRITE_RO_AFTER_INIT` (`boot-idt-write-test`), the user-space cases (no user mode yet).
+- The expected lines are written once for the write cases and once for the exec cases; the tests are listed in `BOOT_TESTS` by name, as the docs check reads only plain words there. Listing them through variables hid every boot test from it, which it caught.
+- Six planted bugs (code writable, read-only data writable or executable, the boot stack's data, the direct map and vmalloc executable, each with the boot's read-back of it loosened) each failed its test with `test-fault: FAIL`. All six faulted as wanted on the first run; each boot takes about 3 s.

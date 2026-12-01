@@ -6,7 +6,7 @@ Tags: **[read]** is stated in a source, **[inf]** is our inference, **[unverifie
 
 ## Sources
 
-- Linux (github.com/torvalds/linux, master, Dec 2026): `arch/x86/kernel/idt.c`, `head_64.S`, `traps.c`, `dumpstack.c`, `process_64.c`, `cpu/common.c`; `arch/x86/entry/entry_64.S`, `calling.h`; `arch/x86/include/asm/idtentry.h`, `segment.h`, `ptrace.h`, `desc.h`, `processor.h`, `page_64_types.h`, `cpu_entry_area.h`, `trap_pf.h`; `arch/x86/mm/fault.c`, `cpu_entry_area.c`; `arch/x86/Makefile`; `Documentation/arch/x86/kernel-stacks.rst`.
+- Linux (github.com/torvalds/linux, master, Dec 2026): `arch/x86/kernel/idt.c`, `head_64.S`, `traps.c`, `dumpstack.c`, `process_64.c`, `cpu/common.c`; `arch/x86/entry/entry_64.S`, `calling.h`; `arch/x86/include/asm/idtentry.h`, `segment.h`, `ptrace.h`, `desc.h`, `processor.h`, `page_64_types.h`, `cpu_entry_area.h`, `trap_pf.h`; `arch/x86/mm/fault.c`, `cpu_entry_area.c`; `drivers/misc/lkdtm/perms.c`; `arch/x86/Makefile`; `Documentation/arch/x86/kernel-stacks.rst`.
 - FreeBSD (freebsd-src, main): `sys/amd64/amd64/machdep.c`, `exception.S`, `trap.c`; `sys/x86/include/segments.h`, `frame.h`; `sys/amd64/include/intr_machdep.h`.
 - OpenBSD (src, master): `sys/arch/amd64/amd64/machdep.c`, `trap.c`, `cpu.c`; `include/segments.h`, `cpu_full.h`.
 - Managarm (master): `kernel/thor/arch/x86/ints.cpp`, `stubs.S`, `cpu.cpp`, `thor-internal/arch/cpu.hpp`; `kernel/thor/generic/main.cpp`, `kernel-stack.hpp`.

@@ -31,7 +31,8 @@
 // allocators' stress test on real pages (mm/memory_stress.h), panicking on what it finds. test-invalid-opcode runs
 // ud2, which the interrupt table must catch; test-null-read reads address 0, never mapped, a page fault;
 // test-stack-overflow recurses into the boot stack's guard page, a #DF the IST's stack must catch; test-idt-write
-// writes to the interrupt table where sidt says it is, which must fault once it is read-only.
+// writes to the interrupt table where sidt says it is, which must fault once it is read-only. test-fault= names one of
+// Linux's lkdtm cases (runFaultTest).
 static bool testExit;
 static bool testInvalidOpcode;
 static bool testNullRead;
@@ -45,6 +46,22 @@ static bool testCorruptLink;
 static bool testBadVfree;
 static bool testScreen;
 static bool testStress;
+
+// Linux's lkdtm cases (drivers/misc/lkdtm/perms.c) by its names, as its lkdtm.cpoint_type= takes them; "none" first.
+// Each must end in a page fault. The boot stack lies in the image's data, so EXEC_STACK covers lkdtm's EXEC_DATA; the
+// data read-only after init is boot-idt-write-test's.
+enum FaultTest {
+    FAULT_NONE,
+    FAULT_WRITE_KERN,
+    FAULT_WRITE_RO,
+    FAULT_EXEC_RODATA,
+    FAULT_EXEC_STACK,
+    FAULT_EXEC_KMALLOC,
+    FAULT_EXEC_VMALLOC
+};
+static const char *const FAULT_TESTS[] = {"none",       "WRITE_KERN",   "WRITE_RO",    "EXEC_RODATA",
+                                          "EXEC_STACK", "EXEC_KMALLOC", "EXEC_VMALLOC"};
+static int testFault;
 static const struct Setting TEST_SETTINGS[] = {
     {.name = "test-exit", .type = SETTING_BOOL, .variable = &testExit},
     {.name = "test-panic", .type = SETTING_BOOL, .variable = &testPanic},
@@ -59,6 +76,11 @@ static const struct Setting TEST_SETTINGS[] = {
     {.name = "test-null-read", .type = SETTING_BOOL, .variable = &testNullRead},
     {.name = "test-stack-overflow", .type = SETTING_BOOL, .variable = &testStackOverflow},
     {.name = "test-idt-write", .type = SETTING_BOOL, .variable = &testIdtWrite},
+    {.name = "test-fault",
+     .type = SETTING_CHOICE,
+     .variable = &testFault,
+     .choices = FAULT_TESTS,
+     .choiceCount = sizeof(FAULT_TESTS) / sizeof(FAULT_TESTS[0])},
 };
 
 static constexpr uint64_t BYTES_PER_MIB = 1024 * 1024;
@@ -251,6 +273,55 @@ static volatile unsigned overflowLimit = ~0u;
     return overflowStack(depth + 1) + room[0];
 }
 
+// x86's ret, what lkdtm copies as its do_nothing(): run where the page allows it, it returns, so a missing no-execute
+// bit shows as the boot going on. Const, so it lies in the image's read-only data.
+static const uint8_t RETURN_CODE[] = {0xc3};
+
+// lkdtm's execute_location: the ret written where the code is not, then called.
+[[gnu::noinline]] static void runAt(uint8_t *place, bool write) {
+    if (place == nullptr) {
+        panic("test-fault: no memory to run in");
+    }
+    if (write) {
+        *(volatile uint8_t *)place = RETURN_CODE[0];
+    }
+    logInfo("test-fault: attempting bad execution at %p", (void *)place);
+    ((void (*)(void))(uintptr_t)place)();
+    logError("test-fault: FAIL: returned");
+}
+
+// Each case logs where it goes first, as lkdtm's. Writes put back the byte read, so a missing protection changes
+// nothing but the test's result.
+[[gnu::noinline]] static void runFaultTest(void) {
+    volatile uint8_t *target = nullptr;
+    uint8_t stack[16];
+    switch (testFault) {
+    case FAULT_WRITE_KERN:
+        target = (volatile uint8_t *)(uintptr_t)&runAt;
+        break;
+    case FAULT_WRITE_RO:
+        target = (volatile uint8_t *)(uintptr_t)RETURN_CODE;
+        break;
+    case FAULT_EXEC_RODATA:
+        runAt((uint8_t *)(uintptr_t)RETURN_CODE, false);
+        return;
+    case FAULT_EXEC_STACK:
+        runAt(stack, true);
+        return;
+    case FAULT_EXEC_KMALLOC:
+        runAt(kmalloc(sizeof(RETURN_CODE), GFP_KERNEL), true);
+        return;
+    case FAULT_EXEC_VMALLOC:
+        runAt(vmalloc(PAGE_SIZE), true);
+        return;
+    default:
+        return;
+    }
+    logInfo("test-fault: attempting bad write at %p", (void *)target);
+    *target = *target;
+    logError("test-fault: FAIL: survived bad write");
+}
+
 // Not inlined, so a test panic is two of the kernel's frames deep: the call stack shows the walk goes on.
 [[gnu::noinline]] static void runPanicTests(void) {
     if (testPanicInPanic) {
@@ -356,6 +427,7 @@ static bool screenStarted;
     startExceptionStacks();
     memoryProtectAfterInit(&bootInfo, &kernelMemory);
     runPanicTests();
+    runFaultTest();
     runStressTest();
     runScreenTest();
     if (serialStarted && screenStarted && panicSettings.exitsQemu) {
