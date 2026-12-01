@@ -110,7 +110,7 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
   - [x] 4. `test-stress` in QEMU: every free page taken in every order, patterned, checked, given back (`test-stress`)
   - [x] 5. The screen test reads the `Memory:` and `DMA32` lines back from QEMU's picture (`memory-stats-screen`)
 
-**Milestone:** memory stats on screen; stress tests pass.
+**Milestone:** memory stats on screen; stress tests pass. ✔ (Linux's `Memory:` and buddyinfo lines on screen, read back by `boot-screen-test`, checked by the user Dec 1 2026; the stress tests on Windows and in QEMU)
 
 ## Phase 3: Interrupts, time, cores
 
