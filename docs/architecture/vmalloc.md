@@ -51,4 +51,11 @@ The boot maps the screen before `kmalloc` exists, so `io_map.c` (`mm/io_map.h`) 
 
 ## Cost
 
-O(log n) a request, a take and a release, n the ranges; one record a range; nothing runs when idle. One core until phase 3, so no lock yet.
+O(log n) a request, a take and a release, n the ranges; one record a range; nothing runs when idle.
+
+## Many cores
+
+- **The area's trees** are under one lock (Linux's `vmap_area_lock` and `free_vmap_area_lock` in one), with interrupts off, held for one function's walk, never while a range is mapped. Its records come from `kmalloc` under it; a bad free is told outside it.
+- **Owners** say what a range holds with `vmallocAreaSetUse`; `vfree` and `ioUnmap` first claim the range (`vmallocAreaClaim`, Linux's `find_unlink_vmap_area`), which marks it as holding nothing, so of two cores freeing one buffer at once the second is refused before anything is unmapped twice.
+- **The tables** need no lock: ranges differ, and a missing table is hooked in by compare-exchange (`paging.md`).
+- Tests: `tests/vmalloc_area_cores_test.c`, on threads.

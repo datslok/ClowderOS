@@ -158,17 +158,16 @@ int vmallocAreaReserve(struct VmallocArea *area, uint64_t size, uint64_t align, 
     if (length == 0 || align > area->setup.size || search > area->setup.size) {
         return -ENOMEM;
     }
+    uint64_t flags = spinLockIrqSave(&area->lock);
     struct VmallocRange *free = lowestFit(area, length, search, align, phase);
-    if (free == nullptr) {
-        return -ENOMEM;
+    int error = -ENOMEM;
+    if (free != nullptr) {
+        uint64_t start = free->start + offsetIn(free, align, phase);
+        error = carve(area, free, start, start + length);
+        *address = error == 0 ? start : *address;
     }
-    uint64_t start = free->start + offsetIn(free, align, phase);
-    int error = carve(area, free, start, start + length);
-    if (error != 0) {
-        return error;
-    }
-    *address = start;
-    return 0;
+    spinUnlockIrqRestore(&area->lock, flags);
+    return error;
 }
 
 int vmallocAreaTake(struct VmallocArea *area, uint64_t start, uint64_t size) {
@@ -178,24 +177,53 @@ int vmallocAreaTake(struct VmallocArea *area, uint64_t start, uint64_t size) {
         length > areaEnd - start) {
         return -EINVAL;
     }
+    uint64_t flags = spinLockIrqSave(&area->lock);
     struct VmallocRange *free = rangeAtOrBefore(&area->free, start);
-    if (free == nullptr || free->end < start + length) {
-        return -EBUSY;
+    int error = -EBUSY;
+    if (free != nullptr && free->end >= start + length) {
+        error = carve(area, free, start, start + length);
     }
-    return carve(area, free, start, start + length);
+    spinUnlockIrqRestore(&area->lock, flags);
+    return error;
 }
 
-struct VmallocRange *vmallocAreaFind(const struct VmallocArea *area, uint64_t address) {
+// The lock held.
+static struct VmallocRange *busyAt(const struct VmallocArea *area, uint64_t address) {
     struct VmallocRange *range = rangeAtOrBefore(&area->busy, address);
     return range != nullptr && range->start == address ? range : nullptr;
 }
 
-uint64_t vmallocAreaRelease(struct VmallocArea *area, uint64_t address) {
-    struct VmallocRange *range = vmallocAreaFind(area, address);
-    if (range == nullptr) {
-        area->setup.badFree(area->setup.context, address);
-        return 0;
+struct VmallocRange *vmallocAreaFind(struct VmallocArea *area, uint64_t address) {
+    uint64_t flags = spinLockIrqSave(&area->lock);
+    struct VmallocRange *range = busyAt(area, address);
+    spinUnlockIrqRestore(&area->lock, flags);
+    return range;
+}
+
+void vmallocAreaSetUse(struct VmallocArea *area, uint64_t address, enum VmallocUse use, void *owner) {
+    uint64_t flags = spinLockIrqSave(&area->lock);
+    struct VmallocRange *range = busyAt(area, address);
+    if (range != nullptr) {
+        range->use = use;
+        range->owner = owner;
     }
+    spinUnlockIrqRestore(&area->lock, flags);
+}
+
+struct VmallocRange *vmallocAreaClaim(struct VmallocArea *area, uint64_t address, enum VmallocUse use) {
+    uint64_t flags = spinLockIrqSave(&area->lock);
+    struct VmallocRange *range = busyAt(area, address);
+    if (range != nullptr && range->use == use) {
+        range->use = VMALLOC_USE_NONE;
+    } else {
+        range = nullptr;
+    }
+    spinUnlockIrqRestore(&area->lock, flags);
+    return range;
+}
+
+// The range at address back with the free ones beside it, the lock held: its size, the guard page not counted.
+static uint64_t release(struct VmallocArea *area, struct VmallocRange *range) {
     rbErase(&area->busy, &range->node, nullptr);
     range->use = VMALLOC_USE_NONE;
     range->owner = nullptr;
@@ -223,6 +251,18 @@ uint64_t vmallocAreaRelease(struct VmallocArea *area, uint64_t address) {
         area->setup.freeRecord(area->setup.context, range);
     } else {
         insertByStart(&area->free, range, updateLargest);
+    }
+    return size;
+}
+
+// badFree told outside the lock: it panics in the kernel, which must not hold the area.
+uint64_t vmallocAreaRelease(struct VmallocArea *area, uint64_t address) {
+    uint64_t flags = spinLockIrqSave(&area->lock);
+    struct VmallocRange *range = busyAt(area, address);
+    uint64_t size = range != nullptr ? release(area, range) : 0;
+    spinUnlockIrqRestore(&area->lock, flags);
+    if (range == nullptr) {
+        area->setup.badFree(area->setup.context, address);
     }
     return size;
 }

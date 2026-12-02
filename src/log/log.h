@@ -7,6 +7,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "arch/spinlock.h"
 #include "lib/ratelimit.h"
 #include "log/buffer.h"
 #include "settings/settings.h"
@@ -46,15 +47,20 @@ struct LogConsole {
     struct LogConsole *next;
 };
 
+// Many cores log at once (docs/research/LOGGING.md): the ring is under a short lock taken with interrupts off, held
+// to copy one record in or out; the consoles are printed by one core at a time, the one that set printing, as Linux's
+// console lock. A core finding another printing leaves its line in the ring and goes on: the printing core prints it
+// before it lets go. So no core waits on a slow console but the one printing, and lines never interleave.
 struct Log {
     struct LogBuffer buffer;
+    struct SpinLock bufferLock;
     struct LogConsole *consoles;
     // The time since boot; none until the clock starts (time/kernel_clock.h), so lines show 0, as Linux's first do.
     uint64_t (*clock_ns)(void);
     int consoleLevel;
     // Linux's ignore_loglevel: every line prints, whatever the console level.
     bool ignoreLevel;
-    bool flushing;
+    bool printing;
 };
 
 // The kernel's log, ready before any code runs: lines logged before a console exists wait in its ring.
@@ -64,6 +70,7 @@ extern struct Log kernelLog;
 extern const struct SettingsTable logSettings;
 
 // Adds a console; it is sent every line still in the ring at once, then each new one.
+// Both wait while another core prints; never from a console's own functions.
 void logAddConsole(struct Log *log, struct LogConsole *console);
 void logRemoveConsole(struct Log *log, struct LogConsole *console);
 

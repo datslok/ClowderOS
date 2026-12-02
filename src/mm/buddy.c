@@ -137,19 +137,22 @@ static void cacheUnlink(struct BuddyCache *cache, enum BuddyPool pool, struct Pa
     cache->pages[pool] -= 1u << order;
 }
 
-// As Linux's rmqueue_bulk: max(batch >> order, 2) blocks from the pool's lists, fewer when they run out.
+// As Linux's rmqueue_bulk: max(batch >> order, 2) blocks from the pool's lists, fewer when they run out, under one
+// hold of the shared lock. The cache's lock is held, so interrupts are already off.
 static void cacheFill(struct Buddy *buddy, struct BuddyCache *cache, enum BuddyPool pool, unsigned order) {
     unsigned blocks = buddy->setup.cacheBatch >> order;
     if (blocks < 2) {
         blocks = 2;
     }
+    spinLock(&buddy->lock);
     for (unsigned block = 0; block < blocks; block++) {
         uint64_t physical = 0;
         if (take(buddy, pool, order, &physical) != 0) {
-            return;
+            break;
         }
         cachePush(cache, pool, &buddy->setup.pages[physical / PAGE_SIZE], order);
     }
+    spinUnlock(&buddy->lock);
 }
 
 static int cacheTake(struct Buddy *buddy, struct BuddyCache *cache, enum BuddyPool pool, unsigned order,
@@ -168,8 +171,10 @@ static int cacheTake(struct Buddy *buddy, struct BuddyCache *cache, enum BuddyPo
 }
 
 // Gives the cache's oldest blocks in pool back to the buddy, an order at a time in turn as Linux's
-// free_pcppages_bulk, until it holds keep pages or fewer.
+// free_pcppages_bulk, until it holds keep pages or fewer, under one hold of the shared lock. The cache's lock is
+// held, so interrupts are already off.
 static void cacheDrain(struct Buddy *buddy, struct BuddyCache *cache, enum BuddyPool pool, uint64_t keep) {
+    spinLock(&buddy->lock);
     for (unsigned order = 0; cache->pages[pool] > keep; order = (order + 1) % BUDDY_CACHE_ORDERS) {
         struct Page *record = cache->oldest[pool][order];
         if (record != nullptr) {
@@ -177,17 +182,21 @@ static void cacheDrain(struct Buddy *buddy, struct BuddyCache *cache, enum Buddy
             freeBlock(buddy, (uint64_t)(record - buddy->setup.pages), order);
         }
     }
+    spinUnlock(&buddy->lock);
 }
 
-// Every core's caches back to the buddy, so their blocks can merge: whether any held a page. Until phase 3 starts
-// the other cores only one runs; then another core's cache is drained on that core, as Linux's drain_all_pages.
+// Every core's caches back to the buddy, so their blocks can merge: whether any held a page. Another core's cache is
+// drained from here under its lock, as Linux's drain_all_pages does since its caches have one.
 static bool drainCaches(struct Buddy *buddy) {
     bool drained = false;
     for (unsigned core = 0; core < buddy->setup.cacheCount; core++) {
+        struct BuddyCache *cache = &buddy->setup.caches[core];
+        uint64_t flags = spinLockIrqSave(&cache->lock);
         for (unsigned pool = 0; pool < BUDDY_POOLS; pool++) {
-            drained |= buddy->setup.caches[core].pages[pool] != 0;
-            cacheDrain(buddy, &buddy->setup.caches[core], pool, 0);
+            drained |= cache->pages[pool] != 0;
+            cacheDrain(buddy, cache, pool, 0);
         }
+        spinUnlockIrqRestore(&cache->lock, flags);
     }
     return drained;
 }
@@ -195,10 +204,17 @@ static bool drainCaches(struct Buddy *buddy) {
 // From pool, through the running core's cache for the orders it holds.
 static int takeFrom(struct Buddy *buddy, enum BuddyPool pool, unsigned order, uint64_t *physical) {
     struct BuddyCache *cache = cacheNow(buddy);
+    int error = 0;
     if (cache != nullptr && order < BUDDY_CACHE_ORDERS) {
-        return cacheTake(buddy, cache, pool, order, physical);
+        uint64_t flags = spinLockIrqSave(&cache->lock);
+        error = cacheTake(buddy, cache, pool, order, physical);
+        spinUnlockIrqRestore(&cache->lock, flags);
+        return error;
     }
-    return take(buddy, pool, order, physical);
+    uint64_t flags = spinLockIrqSave(&buddy->lock);
+    error = take(buddy, pool, order, physical);
+    spinUnlockIrqRestore(&buddy->lock, flags);
+    return error;
 }
 
 // Above 4 GiB first, unless the flags ask for below.
@@ -219,6 +235,7 @@ void buddyAdd(struct Buddy *buddy, uint64_t base, uint64_t end) {
     }
     uint64_t page = (base + PAGE_SIZE - 1) / PAGE_SIZE;
     uint64_t endPage = end / PAGE_SIZE;
+    uint64_t flags = spinLockIrqSave(&buddy->lock);
     while (page < endPage) {
         unsigned order = 0;
         while (order < PAGE_MAX_ORDER && page % (2ull << order) == 0 && page + (2ull << order) <= endPage) {
@@ -231,17 +248,22 @@ void buddyAdd(struct Buddy *buddy, uint64_t base, uint64_t end) {
         freeBlock(buddy, page, order);
         page += 1ull << order;
     }
+    spinUnlockIrqRestore(&buddy->lock, flags);
 }
 
+// Released, so a core walking the list (reclaim, without the lock) sees the reclaimer whole.
 void buddyAddReclaimer(struct Buddy *buddy, struct BuddyReclaimer *reclaimer) {
+    uint64_t flags = spinLockIrqSave(&buddy->lock);
     reclaimer->next = buddy->reclaimers;
-    buddy->reclaimers = reclaimer;
+    __atomic_store_n(&buddy->reclaimers, reclaimer, __ATOMIC_RELEASE);
+    spinUnlockIrqRestore(&buddy->lock, flags);
 }
 
 // Every reclaimer asked: whether any gave a page back.
 static bool reclaim(struct Buddy *buddy) {
     uint64_t pages = 0;
-    for (struct BuddyReclaimer *reclaimer = buddy->reclaimers; reclaimer != nullptr; reclaimer = reclaimer->next) {
+    for (struct BuddyReclaimer *reclaimer = __atomic_load_n(&buddy->reclaimers, __ATOMIC_ACQUIRE); reclaimer != nullptr;
+         reclaimer = reclaimer->next) {
         pages += reclaimer->reclaim(reclaimer->context);
     }
     return pages != 0;
@@ -309,17 +331,29 @@ void buddyFree(struct Buddy *buddy, uint64_t physical, unsigned order) {
         return;
     }
     uint64_t page = physical / PAGE_SIZE;
+    // Claimed in one atomic step: of two cores freeing the block at once, the second finds it no longer handed out
+    // and is refused, as freeIsGood refuses a cached block. Until it is pushed, no merge takes it.
+    enum PageState used = PAGE_USED;
+    if (!__atomic_compare_exchange_n(&buddy->setup.pages[page].state, &used, PAGE_CACHED, false, __ATOMIC_ACQUIRE,
+                                     __ATOMIC_RELAXED)) {
+        buddy->setup.badFree(buddy->setup.context, physical, order, BUDDY_ALREADY_FREE);
+        return;
+    }
     struct BuddyCache *cache = cacheNow(buddy);
     if (cache == nullptr || order >= BUDDY_CACHE_ORDERS) {
+        uint64_t flags = spinLockIrqSave(&buddy->lock);
         freeBlock(buddy, page, order);
+        spinUnlockIrqRestore(&buddy->lock, flags);
         return;
     }
     enum BuddyPool pool = poolOf(page);
+    uint64_t flags = spinLockIrqSave(&cache->lock);
     cachePush(cache, pool, &buddy->setup.pages[page], order);
     uint64_t held = cache->pages[pool];
     if (held >= buddy->setup.cacheHigh) {
         cacheDrain(buddy, cache, pool, held > buddy->setup.cacheBatch ? held - buddy->setup.cacheBatch : 0);
     }
+    spinUnlockIrqRestore(&cache->lock, flags);
 }
 
 // A reserved record is trusted to be an early table's, as Linux's free_reserved_page trusts its callers: the kernel

@@ -4,6 +4,7 @@
 
 #include "arch/cpu.h"
 #include "arch/io.h"
+#include "arch/spinlock.h"
 #include "irq/exceptions.h"
 #include "log/panic.h"
 
@@ -153,8 +154,19 @@ static const char *nmiUnknown(struct NmiCore *core, uint8_t reason, struct Inter
     return nullptr;
 }
 
-// Linux's default_do_nmi. Linux reads port 0x61 under a trylock, one core at a time; one core runs yet (the SMP
-// step's lock).
+// Port 0x61 is the platform's, not a core's: one core at a time reads it and handles what it says, as Linux's
+// nmi_reason_lock. Taken by trylock in a loop, as Linux's: between tries Linux runs a crash dump's callback, as the
+// core holding it may be the one dumping and waiting for this core (no crash dumps here yet).
+static struct SpinLock reasonLock;
+
+static const char *handleReason(struct NmiCore *core, uint8_t reason, struct InterruptFrame *frame) {
+    if ((reason & NMI_REASON_SERR) != 0) {
+        return systemError(core, reason, frame);
+    }
+    return ioCheckError(core, reason, frame);
+}
+
+// Linux's default_do_nmi.
 const char *nmiHandle(struct NmiCore *core, struct InterruptFrame *frame) {
     bool backToBack = frame->rip == core->lastRip;
     if (!backToBack) {
@@ -168,13 +180,16 @@ const char *nmiHandle(struct NmiCore *core, struct InterruptFrame *frame) {
         }
         return nullptr;
     }
+    while (!spinTryLock(&reasonLock)) {
+        cpuRelax();
+    }
     uint8_t reason = portReadByte(NMI_REASON_PORT);
     if ((reason & NMI_REASON_MASK) != 0) {
-        if ((reason & NMI_REASON_SERR) != 0) {
-            return systemError(core, reason, frame);
-        }
-        return ioCheckError(core, reason, frame);
+        const char *panic = handleReason(core, reason, frame);
+        spinUnlock(&reasonLock);
+        return panic;
     }
+    spinUnlock(&reasonLock);
     if (backToBack && core->swallow) {
         core->swallowed++;
         return nullptr;

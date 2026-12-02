@@ -137,3 +137,15 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 
 - "Machine check events logged" now once a record, as Linux master's `mce_log` (a plain `pr_info`); the twice-a-minute limit came from older kernels' `mce_notify_irq`, which master no longer has. The bootlog's records go without the line, queued as Linux's `MCP_QUEUE_LOG`.
 - Two tests changed first and seen failing (2 lines instead of 3; the line printed for a bootlog record).
+
+### `smp-locks` (Dec 2, 2026)
+
+- Linux's qspinlock in `src/arch/spinlock.c`, checked line by line against Linux master's `kernel/locking/qspinlock.c` and its headers: 512 pending tries on x86, the 8-bit pending byte, `lock bts` for pending, nodes for four nested contexts, a store-release unlock. Linux swaps the tail relaxed after a write barrier; ours is acquire-release, the same `xchg` on x86.
+- The interrupt flag moved from `arch/cpu.h` to `arch/interrupt_flag.h`, so the Windows tests put a fake in its place: they cannot run `cli`, and the code taking locks is now tested on real threads standing in for cores.
+- The log differs from its plan (`docs/research/LOGGING.md`): one lock across the port's output would make every core wait on the slowest console, so the ring has a short lock and one core prints for all, as Linux's console lock. Its look after letting go guards a race a few instructions wide that no test can open on demand; its other two locks were each caught 10 of 10 planted out.
+- The buddy's caches each got a lock, as Linux's since 5.19, so draining another core's cache as memory runs out is safe; the roadmap's later step now covers the slab's magazines only. A free claims its block by compare-exchange, so two cores freeing one block at once are caught.
+- The slab's magazines stay lock-free with interrupts off, as Linux's sheaves; a class's lists and store share one lock. A slot's bit is set atomically, and the used count moved to each core, as one count would bounce a cache line between cores on every `kmalloc`.
+- The kernel's page tables need no lock: a missing table is hooked in by compare-exchange, the loser's given back. The vmalloc area has one lock, and `vfree` and `ioUnmap` claim their range first, as Linux's `find_unlink_vmap_area`.
+- The IOAPIC has a lock a chip, the vectors Linux's `vector_lock`, port 0x61 Linux's `nmi_reason_lock` by trylock in a loop (Linux's own loop, not a skip); the handler table only atomic pointers.
+- A slab test crashed 1 run in 40: gdb showed two threads sharing one random generator, which the kernel gives each core. The test's fault; each test core now has its own.
+- Twenty-two new tests (nine spinlock, two log, two buddy, three slab, two vmalloc area, one page table, one vector, one NMI, one IOAPIC), all but two on threads, seen failing: thirty-one planted bugs, twenty-eight caught every time, three races most of the time or never (4 of 5, 3 of 5, the log's retry). Every threaded test ran 50 times together without a failure.

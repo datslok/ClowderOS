@@ -61,7 +61,7 @@ How each core's interrupt controller is brought up, how vectors 32-255 reach the
 - **0xfe, errors:** the ESR written then read, the EOI, `APIC error on CPU0: 40 : Received illegal vector` (`apicErrorText`, Linux's names); at warning level, where Linux's is debug, as nothing else shows it.
 - **Any other vector without a handler:** an EOI only when the ISR shows it in service (`apicAckUnexpected`), `Spurious interrupt (vector 0x41) on CPU#0. Acked` or `Not pending!`, as Linux's `spurious_interrupt`.
 - **The core's number** is 0 in these lines until the other cores start.
-- **Device vectors** (`vectorTake`, `vectorGive`): a 32-byte map a core (`struct VectorMap`, Linux's `irq_matrix`), the lowest vector from 0x20 below 0xeb (Linux's `FIRST_SYSTEM_VECTOR`), never 0x80, which 32-bit programs' `int 0x80` needs (Steam's 32-bit parts). Taken in the maps passed: an edge line's core, a level line's every core, as a level EOI reaches the IOAPICs by vector alone (Managarm's point). One map exists until the other cores start.
+- **Device vectors** (`vectorTake`, `vectorGive`): a 32-byte map a core (`struct VectorMap`, Linux's `irq_matrix`), the lowest vector from 0x20 below 0xeb (Linux's `FIRST_SYSTEM_VECTOR`), never 0x80, which 32-bit programs' `int 0x80` needs (Steam's 32-bit parts). Taken in the maps passed: an edge line's core, a level line's every core, as a level EOI reaches the IOAPICs by vector alone (Managarm's point). Every map is under one lock, Linux's `vector_lock`; the handler table needs none, each entry one pointer stored with release and read with acquire, so an interrupt never waits (`tests/vectors_cores_test.c`). One map exists until the other cores start.
 
 ## The IOAPICs
 
@@ -89,7 +89,7 @@ How each core's interrupt controller is brought up, how vectors 32-255 reach the
 
 **The COM1 check:** COM1's transmitter-empty interrupt on ISA IRQ 4, unmasked, interrupts on while a flag is polled (as the self-IPI), the port's interrupt turned off in the handler, then all of it given back. `IOAPIC: COM1's IRQ 4 on GSI 4, vector 0x20, taken`, or an error `never came`, not a panic, as the kernel runs on polled. Skipped without a working port (the test laptop) or an IOAPIC.
 
-**Locks:** each register select-then-access pair needs one once a second core runs (Linux's `ioapic_lock`); the step starting the other cores brings it.
+**Locks:** each pin change holds its chip's lock with interrupts off (Linux's `ioapic_lock`, one for all chips; one a chip costs the same), as the window is select-then-access and two cores at once would hit each other's register. Clearing takes it a pin at a time and logs outside it. A level line's end on a chip with the EOI register is one store and takes none. Tests: `tests/ioapic_test.c`, its fake chip counting every access made without the lock.
 
 ## The self-IPI check
 

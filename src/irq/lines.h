@@ -26,7 +26,7 @@ void irqLinesStart(const struct IrqLinesStartup *startup);
 
 // A routed line: its chip and pin, its vector on the boot core, how it signals.
 struct IrqLine {
-    const struct IoApic *chip;
+    struct IoApic *chip;
     unsigned pin;
     uint32_t gsi;
     uint8_t vector;

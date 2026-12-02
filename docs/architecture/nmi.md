@@ -28,7 +28,7 @@ After an NMI the CPU holds back the next one until an IRET, but any IRET: a faul
 `nmiHandle`, Linux's `default_do_nmi`, pure and tested on Windows:
 
 - **Every `NMI_LOCAL` handler runs,** as two sources may share one latched NMI; one claiming it ends it. If more than one claimed it, the next NMI at the same RIP that nobody claims is the second source's, already handled: swallowed and counted, as Linux's back-to-back check.
-- **Then port 0x61's reason:** bit 7, a PCI system error: `NMI: PCI system error (SERR) for reason %02x on CPU %d.`, `Dazed and confused, but trying to continue`, the line cleared and turned off (bit 2 written). Bit 6, an I/O channel check: `NMI: IOCK error (debug interrupt?) for reason %02x on CPU %d.`, the registers (`exceptionShowRegisters`), the line cleared (bit 3) and turned back on 2 s later, Linux's 20000 waits of 100 µs. `NMI_SERR` and `NMI_IO_CHECK` handlers may claim them first.
+- **Then port 0x61's reason:** bit 7, a PCI system error: `NMI: PCI system error (SERR) for reason %02x on CPU %d.`, `Dazed and confused, but trying to continue`, the line cleared and turned off (bit 2 written). Bit 6, an I/O channel check: `NMI: IOCK error (debug interrupt?) for reason %02x on CPU %d.`, the registers (`exceptionShowRegisters`), the line cleared (bit 3) and turned back on 2 s later, Linux's 20000 waits of 100 µs. `NMI_SERR` and `NMI_IO_CHECK` handlers may claim them first. The port is the platform's, so one core at a time reads and handles it, under Linux's `nmi_reason_lock`, taken by trylock in a loop as Linux's (`tests/nmi_cores_test.c`).
 - **Else unknown:** `NMI_UNKNOWN` handlers, then `Uhhuh. NMI received for unknown reason %02x on CPU %d.` and `Dazed and confused, but trying to continue`, each rate-limited, and the kernel goes on, Linux's default: some machines send NMIs "for bizarre random reasons".
 - **Settings,** Linux's, all off: `unknown_nmi_panic` (or `sysctl.kernel.unknown_nmi_panic=`) and `sysctl.kernel.panic_on_unrecovered_nmi=` panic on an unknown NMI or SERR, `sysctl.kernel.panic_on_io_nmi=` on IOCHK, each `NMI: Not continuing` (`NMI IOCK error: Not continuing`), the call stack from the interrupted code.
 - **Handlers** (`nmiRegister`, Linux's `register_nmi_handler`): run in the order added, or first (`NMI_FLAG_FIRST`); return `NMI_DONE`, `NMI_HANDLED` or how many sources they handled. Published by a release store, so an NMI reads the list without a lock; none is removed yet. Each is timed: one running 1 ms or more (`NMI_LONGEST_NS`, Linux's `nmi_longest_ns`) is logged when it is its longest yet, `INFO: NMI handler (<name>) took too long to run: 2.500 msecs`. None is registered yet but the boot test's; the SMP step adds stopping cores and backtraces.
@@ -43,7 +43,7 @@ An NMI may have interrupted a write to the log, so its lines go to the core's de
 
 ## Per core
 
-One core runs yet: the boot core's `struct NmiCore` (its latch, back-to-back state, counts, rate limits, deferred log of 8 KiB, two 4 KiB rings) and irq work list are static. Per-core data comes with the SMP step, which also adds the lock Linux takes around port 0x61.
+One core runs yet: the boot core's `struct NmiCore` (its latch, back-to-back state, counts, rate limits, deferred log of 8 KiB, two 4 KiB rings) and irq work list are static. Per-core data comes with the SMP step.
 
 ## Cost
 

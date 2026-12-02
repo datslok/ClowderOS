@@ -29,12 +29,22 @@ struct FakeIoApic {
     size_t writeCount;
     unsigned reads;
     unsigned eoiCount;
+    // Once set, the chip's lock: every register access after must hold it with interrupts off, else it is counted.
+    const struct SpinLock *lock;
+    unsigned unguarded;
 };
+
+static void checkGuarded(struct FakeIoApic *fake) {
+    if (fake->lock != nullptr && (fake->lock->value != SPIN_LOCKED || fakeInterruptsOn)) {
+        fake->unguarded++;
+    }
+}
 
 static struct FakeIoApic fakes[4];
 
 static uint32_t fakeRead(void *context, uint8_t reg) {
     struct FakeIoApic *fake = context;
+    checkGuarded(fake);
     fake->reads++;
     if (fake->allOnes) {
         return UINT32_MAX;
@@ -61,6 +71,7 @@ static void clearIrr(struct FakeIoApic *fake, unsigned pin) {
 // The remote IRR is read-only and survives writes; an edge entry has none (the 82093AA's way of ending one).
 static void fakeWrite(void *context, uint8_t reg, uint32_t value) {
     struct FakeIoApic *fake = context;
+    checkGuarded(fake);
     if (fake->writeCount < FAKE_WRITES_MOST) {
         fake->writes[fake->writeCount].reg = reg;
         fake->writes[fake->writeCount].value = value;
@@ -274,21 +285,43 @@ static uint64_t entry(uint32_t low, uint8_t destination) {
     return (uint64_t)destination << 56 | low;
 }
 
-static const struct IoApic *qemuChip(void) {
+static struct IoApic *qemuChip(void) {
     setReset(4);
     registerChip(0, FAKE_ADDRESS, 0);
     fakes[0].writeCount = 0;
     return &set.chips[0];
 }
 
-static void clearChip(const struct IoApic *chip) {
+static void clearChip(struct IoApic *chip) {
     collectFromNow(&kernelLog, &console, &collected);
     ioApicClear(chip);
     logRemoveConsole(&kernelLog, &console);
 }
 
+// Select-then-access is two accesses: another core's between them would hit the wrong register. Every pin change,
+// on a new chip and on one without the EOI register, holds the chip's lock with interrupts off; the EOI register,
+// one store, needs none.
+TEST(ioApicChangesPinsOnlyUnderTheChipsLock) {
+    for (unsigned version = 0x11; version <= 0x20; version += 0x0f) {
+        setReset(4);
+        fakes[0].version = version;
+        registerChip(0, FAKE_ADDRESS, 0);
+        struct IoApic *chip = &set.chips[0];
+        fakes[0].lock = &chip->lock;
+        fakes[0].entries[9] = 0x39 | APIC_LEVEL_TRIGGERED | IOAPIC_REMOTE_IRR;
+        clearChip(chip);
+        ioApicSetRoute(chip, 4, &(struct IoApicRoute){.vector = 0x21, .level = true});
+        ioApicMask(chip, 4, false);
+        ioApicMask(chip, 4, true);
+        ioApicEndLevel(chip, 4, 0x21);
+        CHECK_EQUAL(fakes[0].unguarded, 0u);
+        CHECK_EQUAL(chip->lock.value, 0u);
+        CHECK(fakeInterruptsOn);
+    }
+}
+
 TEST(ioApicClearsEveryPinToMasked) {
-    const struct IoApic *chip = qemuChip();
+    struct IoApic *chip = qemuChip();
     for (unsigned pin = 0; pin < 24; pin++) {
         fakes[0].entries[pin] = entry(0x30 + pin, 1);
     }
@@ -299,7 +332,7 @@ TEST(ioApicClearsEveryPinToMasked) {
 }
 
 TEST(ioApicLeavesSmiPinsAlone) {
-    const struct IoApic *chip = qemuChip();
+    struct IoApic *chip = qemuChip();
     fakes[0].entries[5] = IOAPIC_DELIVERY_SMI;
     clearChip(chip);
     CHECK_EQUAL(fakes[0].entries[5], (uint64_t)IOAPIC_DELIVERY_SMI);
@@ -308,7 +341,7 @@ TEST(ioApicLeavesSmiPinsAlone) {
 
 // The cleared entry's low word goes first, so the mask is up before the destination changes (ioapic_mask_entry).
 TEST(ioApicClearsTheLowWordFirst) {
-    const struct IoApic *chip = qemuChip();
+    struct IoApic *chip = qemuChip();
     fakes[0].entries[3] = entry(0x41 | APIC_LVT_MASKED, 1);
     clearChip(chip);
     int low = -1;
@@ -326,14 +359,14 @@ TEST(ioApicClearsTheLowWordFirst) {
 }
 
 TEST(ioApicMasksAPin) {
-    const struct IoApic *chip = qemuChip();
+    struct IoApic *chip = qemuChip();
     fakes[0].entries[3] = entry(0x41, 1);
     ioApicMask(chip, 3, true);
     CHECK_EQUAL(fakes[0].entries[3], entry(0x41 | APIC_LVT_MASKED, 1));
 }
 
 TEST(ioApicReadsBackAfterMasking) {
-    const struct IoApic *chip = qemuChip();
+    struct IoApic *chip = qemuChip();
     unsigned reads = fakes[0].reads;
     ioApicMask(chip, 3, true);
     CHECK_EQUAL(fakes[0].writeCount, 1u);
@@ -342,7 +375,7 @@ TEST(ioApicReadsBackAfterMasking) {
 }
 
 TEST(ioApicUnmasks) {
-    const struct IoApic *chip = qemuChip();
+    struct IoApic *chip = qemuChip();
     fakes[0].entries[3] = entry(0x41 | APIC_LVT_MASKED, 1);
     ioApicMask(chip, 3, false);
     CHECK_EQUAL(fakes[0].entries[3], entry(0x41, 1));
@@ -350,7 +383,7 @@ TEST(ioApicUnmasks) {
 
 // A level pin firmware left in service: made level if it was not, so the EOI register can end it.
 TEST(ioApicClearsAStuckRemoteIrr) {
-    const struct IoApic *chip = qemuChip();
+    struct IoApic *chip = qemuChip();
     fakes[0].entries[9] = 0x39 | APIC_LEVEL_TRIGGERED | IOAPIC_REMOTE_IRR;
     clearChip(chip);
     CHECK_EQUAL(fakes[0].eoiCount, 1u);
@@ -370,7 +403,7 @@ TEST(ioApicClearsAnOldChipsRemoteIrr) {
 }
 
 TEST(ioApicReportsAnIrrItCannotReset) {
-    const struct IoApic *chip = qemuChip();
+    struct IoApic *chip = qemuChip();
     fakes[0].entries[9] = 0x39 | APIC_LEVEL_TRIGGERED | IOAPIC_REMOTE_IRR;
     fakes[0].irrStuck[9] = true;
     clearChip(chip);
@@ -378,7 +411,7 @@ TEST(ioApicReportsAnIrrItCannotReset) {
 }
 
 TEST(ioApicRoutesWithTheHighWordFirst) {
-    const struct IoApic *chip = qemuChip();
+    struct IoApic *chip = qemuChip();
     const struct IoApicRoute route = {.vector = 0x20, .destination = 3, .level = true, .activeLow = true};
     ioApicSetRoute(chip, 4, &route);
     REQUIRE_EQUAL(fakes[0].writeCount, 2u);
@@ -389,14 +422,14 @@ TEST(ioApicRoutesWithTheHighWordFirst) {
 }
 
 TEST(ioApicRoutesAnEdgeLine) {
-    const struct IoApic *chip = qemuChip();
+    struct IoApic *chip = qemuChip();
     const struct IoApicRoute route = {.vector = 0x21};
     ioApicSetRoute(chip, 4, &route);
     CHECK_EQUAL(fakes[0].entries[4], entry(0x21 | APIC_LVT_MASKED, 0));
 }
 
 TEST(ioApicEndsALevelLineAtTheChip) {
-    const struct IoApic *chip = qemuChip();
+    struct IoApic *chip = qemuChip();
     fakes[0].entries[9] = 0x39 | APIC_LEVEL_TRIGGERED | IOAPIC_REMOTE_IRR;
     ioApicEndLevel(chip, 9, 0x39);
     CHECK_EQUAL(fakes[0].eoiCount, 1u);

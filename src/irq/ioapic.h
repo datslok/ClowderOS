@@ -1,11 +1,15 @@
 // The IOAPICs (docs/research/APIC.md): the chips that carry device lines (GSIs) to the cores' APICs. Registered from
 // the MADT with Linux's checks and log line (mp_register_ioapic), cleared as Linux's clear_IO_APIC, the ISA lines
 // mapped to GSIs from the MADT's overrides by Linux's rules (acpi/boot.c). Pure, over a register table, so the tests
-// run it on a fake chip. Each select-then-access pair needs a lock once a second core runs (Linux's ioapic_lock):
-// the step starting the other cores brings it. Cost: nothing at idle; one mapping a chip.
+// run it on a fake chip. Cost: nothing at idle; one mapping a chip.
+//
+// A chip's register window is select-then-access, so two cores at once would read or write each other's register:
+// each pin change holds the chip's lock with interrupts off (Linux's ioapic_lock, one for all chips; one a chip costs
+// the same and lets two chips change at once).
 #pragma once
 
 #include "acpi/madt.h"
+#include "arch/spinlock.h"
 
 #include <stddef.h>
 #include <stdint.h>
@@ -44,6 +48,7 @@ extern const struct IoApicOps ioApicWindowOps;
 static constexpr uint64_t IOAPIC_WINDOW_SIZE = 0x44;
 
 struct IoApic {
+    struct SpinLock lock;
     const struct IoApicOps *ops;
     void *context;
     uint32_t address;
@@ -77,10 +82,10 @@ int ioApicRegister(struct IoApicSet *set, const struct MadtIoApic *entry, const 
 
 // Linux's clear_IO_APIC, as firmware may leave pins on: every pin but SMI ones masked, a remote IRR left set cleared,
 // then the entry only masked. "Unable to reset IRR for apic: %d, pin :%d" when the IRR stays.
-void ioApicClear(const struct IoApic *chip);
+void ioApicClear(struct IoApic *chip);
 
 // The chip holding gsi and its pin there; nullptr, and Linux's "ERROR: Unable to locate IOAPIC for GSI %d", without.
-const struct IoApic *ioApicFind(const struct IoApicSet *set, uint32_t gsi, unsigned *pin);
+struct IoApic *ioApicFind(const struct IoApicSet *set, uint32_t gsi, unsigned *pin);
 
 // Where a pin's interrupt goes, and how its line signals.
 struct IoApicRoute {
@@ -93,15 +98,15 @@ struct IoApicRoute {
 
 // The pin's entry, fixed delivery in physical mode, masked; the high word written first, so the low word's mask
 // guards a half-written entry (Linux's __ioapic_write_entry).
-void ioApicSetRoute(const struct IoApic *chip, unsigned pin, const struct IoApicRoute *route);
+void ioApicSetRoute(struct IoApic *chip, unsigned pin, const struct IoApicRoute *route);
 
 // The pin masked or unmasked, its low word alone; after masking the entry is read back, as the chip may still send
 // an interrupt until a read orders the write (Managarm).
-void ioApicMask(const struct IoApic *chip, unsigned pin, bool masked);
+void ioApicMask(struct IoApic *chip, unsigned pin, bool masked);
 
 // Ends a level pin's interrupt on vector at the chip: its EOI register, or on chips before it the trigger flipped to
 // edge and back while masked (Linux's __eoi_ioapic_pin).
-void ioApicEndLevel(const struct IoApic *chip, unsigned pin, uint8_t vector);
+void ioApicEndLevel(struct IoApic *chip, unsigned pin, uint8_t vector);
 
 // A line's GSI and how it signals.
 struct IoApicLine {

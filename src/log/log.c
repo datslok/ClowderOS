@@ -1,5 +1,6 @@
 #include "log/log.h"
 
+#include "arch/cpu.h"
 #include "lib/format.h"
 
 #include <limits.h>
@@ -7,8 +8,6 @@
 static constexpr uint64_t NS_PER_SECOND = 1000000000;
 static constexpr uint64_t NS_PER_MICROSECOND = 1000;
 
-// No lock yet: one core. With more, one spinlock with interrupts off around the ring and the consoles, never taken
-// by a panic (docs/research/LOGGING.md).
 static char kernelLogStorage[LOG_BUFFER_SIZE];
 struct Log kernelLog = {
     .buffer = {.storage = kernelLogStorage, .size = sizeof(kernelLogStorage)},
@@ -68,11 +67,23 @@ static void printDropped(struct LogConsole *console, uint64_t dropped) {
 
 // The level is applied here, not when the line is kept, so a console added with a higher level sees the lines
 // hidden from the others.
+// One record copied out under the ring's lock, so it is printed with no lock held.
+static bool readRecord(struct Log *log, struct LogCursor *cursor, struct LogRecord *record, uint64_t *dropped) {
+    uint64_t flags = spinLockIrqSave(&log->bufferLock);
+    bool read = logBufferRead(&log->buffer, cursor, record, dropped);
+    spinUnlockIrqRestore(&log->bufferLock, flags);
+    return read;
+}
+
+static uint64_t nextSequence(struct Log *log) {
+    return __atomic_load_n(&log->buffer.nextSequence, __ATOMIC_SEQ_CST);
+}
+
 static void flushConsole(struct Log *log, struct LogConsole *console) {
     struct LogRecord record;
     uint64_t dropped = 0;
     bool printed = false;
-    while (logBufferRead(&log->buffer, &console->cursor, &record, &dropped)) {
+    while (readRecord(log, &console->cursor, &record, &dropped)) {
         if (dropped != 0) {
             printDropped(console, dropped);
             dropped = 0;
@@ -88,24 +99,44 @@ static void flushConsole(struct Log *log, struct LogConsole *console) {
     }
 }
 
-// A console that logs while printing does not recurse: its line is kept, and the pass repeats until no line was
-// added, so every console gets it.
-static void flush(struct Log *log) {
-    if (log->flushing) {
-        return;
-    }
-    log->flushing = true;
-    uint64_t seen;
-    do {
-        seen = log->buffer.nextSequence;
-        for (struct LogConsole *console = log->consoles; console != nullptr; console = console->next) {
-            flushConsole(log, console);
-        }
-    } while (seen != log->buffer.nextSequence);
-    log->flushing = false;
+static bool startPrinting(struct Log *log) {
+    return !__atomic_exchange_n(&log->printing, true, __ATOMIC_ACQUIRE);
 }
 
-void logRemoveConsole(struct Log *log, struct LogConsole *console) {
+// Sequentially consistent, a full barrier on x86 (xchg): the look at the ring that follows cannot be made before it.
+static void stopPrinting(struct Log *log) {
+    __atomic_store_n(&log->printing, false, __ATOMIC_SEQ_CST);
+}
+
+// Prints every line the consoles have not, unless another core is printing: then that core prints them. A console
+// that logs while printing finds this core printing, so it does not recurse: its line is kept and the pass repeats
+// until no line was added. After letting go, one more look: a line kept just before, by a core that found this one
+// still printing, would otherwise wait for the next line logged (Linux's console_unlock retries the same way).
+static void flush(struct Log *log) {
+    while (startPrinting(log)) {
+        uint64_t seen;
+        do {
+            seen = nextSequence(log);
+            for (struct LogConsole *console = log->consoles; console != nullptr; console = console->next) {
+                flushConsole(log, console);
+            }
+        } while (seen != nextSequence(log));
+        stopPrinting(log);
+        if (nextSequence(log) == seen) {
+            return;
+        }
+    }
+}
+
+// Changing the consoles waits until no core is printing, so the printing core never walks a list being changed.
+// Never from a console's own functions: their core is the one printing.
+static void waitToPrint(struct Log *log) {
+    while (!startPrinting(log)) {
+        cpuRelax();
+    }
+}
+
+static void unlinkConsole(struct Log *log, struct LogConsole *console) {
     for (struct LogConsole **link = &log->consoles; *link != nullptr; link = &(*link)->next) {
         if (*link == console) {
             *link = console->next;
@@ -114,16 +145,26 @@ void logRemoveConsole(struct Log *log, struct LogConsole *console) {
     }
 }
 
+void logRemoveConsole(struct Log *log, struct LogConsole *console) {
+    waitToPrint(log);
+    unlinkConsole(log, console);
+    stopPrinting(log);
+}
+
 // Consoles print in the order they were added; adding one twice moves it to the end and replays it.
 void logAddConsole(struct Log *log, struct LogConsole *console) {
-    logRemoveConsole(log, console);
+    waitToPrint(log);
+    unlinkConsole(log, console);
+    uint64_t flags = spinLockIrqSave(&log->bufferLock);
     console->cursor = logBufferOldest(&log->buffer);
+    spinUnlockIrqRestore(&log->bufferLock, flags);
     console->next = nullptr;
     struct LogConsole **link = &log->consoles;
     while (*link != nullptr) {
         link = &(*link)->next;
     }
     *link = console;
+    stopPrinting(log);
     flush(log);
 }
 
@@ -143,7 +184,9 @@ void logWriteRecord(struct Log *log, int level, uint64_t time_ns, const char *te
     if (level < LOG_EMERG || level > LOG_DEBUG) {
         level = LOG_WARNING;
     }
+    uint64_t flags = spinLockIrqSave(&log->bufferLock);
     logBufferAppend(&log->buffer, (uint8_t)level, time_ns, text, length);
+    spinUnlockIrqRestore(&log->bufferLock, flags);
     flush(log);
 }
 
@@ -200,5 +243,8 @@ void logPanicMode(struct Log *log) {
     if (log->consoleLevel != 0) {
         log->consoleLevel = LOG_CONSOLE_LEVEL_EVERYTHING;
     }
-    log->flushing = false;
+    // Both freed whoever holds them, as Linux's zap_locks: a core stopped while holding one must not hang the panic.
+    // Until a panic stops the other cores (the NMI step on ROADMAP.md), one still running may garble a line.
+    log->bufferLock = (struct SpinLock){};
+    stopPrinting(log);
 }

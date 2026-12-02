@@ -1,6 +1,7 @@
 #include "irq/lines.h"
 
 #include "arch/cpu.h"
+#include "arch/interrupt_flag.h"
 #include "irq/apic.h"
 #include "lib/errno.h"
 #include "log/log.h"
@@ -42,7 +43,7 @@ int irqLineTakeIsa(unsigned isaIrq, InterruptHandler *handler, struct IrqLine *l
         return -ENOENT;
     }
     unsigned pin;
-    const struct IoApic *chip = ioApicFind(&chips, isaLine->gsi, &pin);
+    struct IoApic *chip = ioApicFind(&chips, isaLine->gsi, &pin);
     if (chip == nullptr) {
         return -ENOENT;
     }

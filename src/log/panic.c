@@ -2,6 +2,7 @@
 
 #include "arch/cpu.h"
 #include "arch/frames.h"
+#include "arch/interrupt_flag.h"
 #include "arch/qemu.h"
 #include "lib/format.h"
 #include "log/deferred.h"

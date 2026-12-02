@@ -247,7 +247,7 @@ TEST(panicModeLeavesASilentLogSilent) {
 // its lines for a flush that never comes back.
 TEST(panicModePrintsEvenInTheMiddleOfALine) {
     startLog();
-    log.flushing = true;
+    log.printing = true;
     logPanicMode(&log);
     logWriteTo(&log, LOG_EMERG, "seen");
     CHECK_EQUAL(screen.text, "[    0.000000] seen\n");

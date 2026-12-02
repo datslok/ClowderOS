@@ -69,15 +69,23 @@ struct SlabSheaf {
 };
 
 // One core's magazines, Linux's slub_percpu_sheaves: a main and a spare a class, nullptr until first used, the spare
-// empty, full or nullptr. Touched by its own core only, so no lock; with interrupts off once phase 3 brings them, as
-// FreeBSD's and Haiku's; 208 bytes.
+// empty, full or nullptr. Touched by its own core only, with interrupts off, so no lock, as Linux's local lock and
+// FreeBSD's and Haiku's; slabDrain's reach into other cores' is the exception (slabDrain). With the slots this core
+// handed out less those it took back, by class (negative when it frees more than it hands out): a count on every core
+// would bounce one cache line between them on every request. 312 bytes.
 struct SlabMagazines {
     struct SlabSheaf *main[SLAB_CLASSES];
     struct SlabSheaf *spare[SLAB_CLASSES];
+    int64_t slotsUsed[SLAB_CLASSES];
 };
 
-// One class's slabs.
+// One class's slabs. Its lists, its slabs' free lists and counts, and its store are under lock, taken with interrupts
+// off and held around one step (a slot, a magazine's fill, a magazine to or from the store), never with another
+// class's: a magazine is a slot of another class, or of its own. Linux keeps two, the node's list_lock and the barn's;
+// each is taken once a magazine's worth of requests, so one is not where cores wait. A slot's handed-out bit is
+// outside it, set and cleared atomically.
 struct SlabCache {
+    struct SpinLock lock;
     uint32_t size;
     // A slab's slots, its order, and where a free slot keeps the next's address: Linux's offset, the middle rounded
     // down to 8 bytes, so a small overflow from the slot before does not reach it.
@@ -96,11 +104,12 @@ struct SlabCache {
     // goes back and forth to the buddy at a slab's edge.
     uint32_t keepEmpty;
     uint64_t slabs;
-    // Slots handed out by slabAllocate (the magazines' own included), their bit set; in magazines, theirs clear.
+    // Slots handed out by slabAllocate (the magazines' own included), their bit set; in magazines, theirs clear. Only
+    // without magazines; with them each core counts its own (slabSlotsUsed sums them).
     uint64_t slotsUsed;
     // A magazine's slots: Linux's calculate_sheaf_capacity, rounded up so a magazine fills a class.
     uint32_t sheafCapacity;
-    // The class's store, linked through the magazines' next: shared by every core, under a lock from phase 3.
+    // The class's store, linked through the magazines' next: shared by every core, under lock.
     struct SlabSheaf *fullSheaves;
     struct SlabSheaf *emptySheaves;
     uint32_t fullCount;
@@ -159,14 +168,17 @@ void slabFree(struct Slab *slab, const void *address);
 const char *slabBadFreeName(enum SlabBadFree why);
 
 // Every core's magazines and every store back to the slabs, and the magazines freed; then every empty slab, the kept
-// ones too, back to the buddy: returns the pages given back. Until phase 3 starts the other cores only one runs; then
-// each core drains its own.
+// ones too, back to the buddy: returns the pages given back. Another core's magazines are reached into without their
+// core: safe while the other cores only halt, as until the scheduler; before then each core drains its own (ROADMAP.md,
+// "Each core drains its own ... magazines").
 uint64_t slabDrain(struct Slab *slab);
 
 // The pages held in slabs and kmalloc blocks.
 uint64_t slabPages(const struct Slab *slab);
 // The free slots in magazines, every core's and the stores': for statistics, as it reads them all.
-uint64_t slabCachedSlots(const struct Slab *slab);
+uint64_t slabCachedSlots(struct Slab *slab);
+// The slots of class handed out and not yet freed, every core's counts summed: for statistics.
+int64_t slabSlotsUsed(const struct Slab *slab, unsigned class);
 
 // The kernel's heap, Linux's names, on the slab kmallocUse names: nullptr from kmalloc before it is named.
 void kmallocUse(struct Slab *slab);

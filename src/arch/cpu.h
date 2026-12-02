@@ -169,36 +169,6 @@ static inline void cpuLoadPat(uint64_t layout) {
     __builtin_unreachable();
 }
 
-static inline void cpuInterruptsOff(void) {
-    __asm__ volatile("cli" : : : "memory");
-}
-
-static inline void cpuInterruptsOn(void) {
-    __asm__ volatile("sti" : : : "memory");
-}
-
-// RFLAGS' interrupt flag.
-static constexpr uint64_t CPU_FLAGS_INTERRUPTS = 1u << 9;
-
-// Interrupts off; the flags before, for cpuInterruptsRestore.
-static inline uint64_t cpuInterruptsSave(void) {
-    uint64_t flags;
-    __asm__ volatile("pushfq; pop %0; cli" : "=r"(flags) : : "memory");
-    return flags;
-}
-
-static inline void cpuInterruptsRestore(uint64_t flags) {
-    if ((flags & CPU_FLAGS_INTERRUPTS) != 0) {
-        cpuInterruptsOn();
-    }
-}
-
-// Idle until an interrupt: sti holds interrupts off for one more instruction, so none comes between a check made with
-// them off and the hlt, and none is missed. Interrupts are off again on return.
-static inline void cpuWaitForInterrupt(void) {
-    __asm__ volatile("sti; hlt; cli" : : : "memory");
-}
-
 // An IRET to the next instruction, on the same stack: it ends the CPU's NMI blocking, as any IRET does (SDM 7.7.2),
 // the way FreeBSD's hwpmc leaves NMI mode. In 64-bit mode CS and SS cannot be pushed directly, so through a register.
 static inline void cpuReturnToSelf(void) {
