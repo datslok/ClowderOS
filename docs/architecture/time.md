@@ -54,13 +54,14 @@ Linux's `tsc_refine_calibration_work`, when the rate came from the PM timer (`cl
 - **Else the APIC timer one-shot,** divide by 1 (Haiku's; Linux divides by 16): one count is the finest wait, and 2^31 counts are still 2 s at 1 GHz. Its rate is kept as counts per TSC cycle (32.32 fixed point), so a refined TSC rate carries over with nothing to redo. From CPUID's hypervisor leaf 0x40000010 EBX, else CPUID 0x15's crystal (which drives it on Intel), else measured: masked, counting down from 2^32 − 1 over 30 ms of the TSC, each end a count between two TSC reads under 50,000 cycles apart, placed at their middle. A count is the wait times the rate, rounded up, clamped to Linux's 0xf to 0x7fffffff; a longer wait fires early and is set again. `APIC: timer: one-shot, divide by 1, <MHz>, <source>`. Disarmed by an initial count of 0.
 - **Not masked to disarm:** Linux also masks the LVT (AMD erratum 411, some Intel CPUs firing anyway); a stray interrupt here finds nothing due, so the mask's extra writes are saved.
 - **The boot's check:** an event 1 ms ahead, waited for with interrupts on, given 100 ms more; `timer: lapic on vector 0xec; an event 1 ms ahead fired <µs> after its time`, else a panic, `timer: <name>: an event 1 ms ahead never fired`, as nothing could wake an idle core.
-- **In QEMU (TCG):** no TSC deadline; the APIC timer measures within 50 ppm of QEMU's 1 GHz; the 1 ms event fires 0.6 to 1.7 ms late, emulation's cost.
+- **Every other core** (`timerStartCore`): the boot core's choice and APIC timer rate, as Linux's other cores reuse the boot CPU's `lapic_timer_period`; its own queue; no check, nothing armed, nothing logged.
+- **In QEMU (TCG):** no TSC deadline; the APIC timer measures within 50 ppm of QEMU's 1 GHz; the 1 ms event fires 0.6 to 1.7 ms late, emulation's cost, and up to 1.9 ms with three other cores spinning while they wait for go.
 
 ## Idle
 
-With nothing to run, the boot core halts with interrupts on (`cpuWaitForInterrupt`: `sti; hlt; cli`, as `sti` holds interrupts off one more instruction, so none is lost between the check and the halt). No tick: only a due event or a device wakes it. `test-idle` (`boot-test`) arms an event 1.5 s on and exits when it wakes the core.
+With nothing to run, each core halts with interrupts on (`cpuWaitForInterrupt`: `sti; hlt; cli`, as `sti` holds interrupts off one more instruction, so none is lost between the check and the halt). No tick: only a due event or a device wakes it. `test-idle` (`boot-test`) arms an event 1.5 s on and exits when it wakes the core.
 
 ## Not yet
 
-- **Across cores:** TSC_ADJUST and the warp test, and a timer queue a core, come when the other cores start.
+- **Across cores:** TSC_ADJUST and the warp test, the roadmap's next stage.
 - **Deep sleep:** only `hlt` (C1) is used; deeper C-states on CPUs without ARAT would need a broadcast timer.

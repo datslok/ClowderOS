@@ -70,16 +70,27 @@ void exceptionsSetMachineCheck(void (*handler)(struct InterruptFrame *frame));
 // The one interrupt table, filled and loaded on this core, every gate on the stack the exception came in on.
 void exceptionsStart(void);
 
-// The most stacks a guard hit is looked for in: the boot stack and the boot core's four IST stacks, room for more.
+// The most stacks a guard hit is looked for in, a core: its task stack and its four IST stacks, room for more.
 static constexpr size_t EXCEPTION_STACKS_WATCHED = 8;
 
-// Adds a stack whose guard page a #DF or #PF is checked against; past EXCEPTION_STACKS_WATCHED it is not watched.
+// Adds a stack of this core's whose guard page a #DF or #PF on it is checked against; past EXCEPTION_STACKS_WATCHED
+// it is not watched.
 void exceptionsWatchStack(const char *name, uintptr_t bottom, uintptr_t top);
 
 struct CpuTables;
 
-// On vmalloc: a stack for #DF, NMI, #DB and #MC each, a guard page below it (vmalloc leaves one after every range,
-// and below a range lies another's guard or free space), its top in tables' TSS, then its gate moved onto it (the
-// NMI's to its own entry, nmiEntry, which needs that stack; nmiStart first), and the stack watched. 0, or -ENOMEM
-// with the gates left as they were.
+// On vmalloc: a stack for #DF, NMI, #DB and #MC each, zeroed, a guard page below it (vmalloc leaves one after every
+// range, and below a range lies another's guard or free space), its top in tables' TSS. For any core's tables. 0, or
+// -ENOMEM with nothing taken.
+int exceptionsMakeStacks(struct CpuTables *tables);
+
+// Watches, on this core, the IST stacks whose tops are in tables' TSS.
+void exceptionsWatchStacks(const struct CpuTables *tables);
+
+// The boot core's: its stacks made, then each gate moved onto its stack (the NMI's to its own entry, nmiEntry, which
+// needs that stack; nmiStart first), and the stacks watched. 0, or -ENOMEM with the gates left as they were.
 int exceptionsStartStacks(struct CpuTables *tables);
+
+// Another core's: the one interrupt table loaded, its gates already on their stacks, and the IST stacks in its
+// tables (exceptionsMakeStacks) watched.
+void exceptionsStartCore(const struct CpuTables *tables);

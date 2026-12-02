@@ -49,6 +49,13 @@ void memorySwitch(struct BootInfo *info, struct KernelMemory *memory);
 // right, the TLB flushed, read back and logged, as Linux's mark_rodata_ro. Panics on failure.
 void memoryProtectAfterInit(const struct BootInfo *info, struct KernelMemory *memory);
 
+// The CR4 protections the switch turned on (global pages, SMEP, SMAP, UMIP), which every other core turns on too.
+uint64_t memoryProtections(const struct KernelMemory *memory);
+
+// The loader's reclaimable memory to the buddy, once no core runs in it (smp/release.h); logged. Nothing reads the
+// hand-over's loader-side parts again: the core list, the kernel file.
+void memoryReclaimLoader(const struct BootInfo *info, struct KernelMemory *memory);
+
 // Logs what the switch turned on, once the console draws at the screen's new address.
 void memoryLogSwitch(const struct KernelMemory *memory);
 
@@ -62,10 +69,10 @@ void memoryUnmap(const void *address);
 // so every read and write reaches the device in order, and writable. 0 or ioMap's error.
 int memoryMapRegisters(uint64_t physical, uint64_t size, void **address);
 
-// On the kernel's tables: maps the per-page array (mm/page_array.h) from the early allocator and fills it, every RAM
-// page reserved; then hands what the early allocator left to the buddy (mm/buddy.h), zeroing as init_on_alloc says and
-// panicking on a bad free, closes the early allocator and adds the loader's reclaimable memory. Reads back a record
-// and a page from the buddy; logs the array's size, the memory reclaimed and the free memory. Then starts kmalloc
+// page reserved; then makes room for each core counted (smp/cores.h): page caches, magazines, lock nodes; hands what
+// the early allocator left to the buddy (mm/buddy.h), zeroing as init_on_alloc says and panicking on a bad free, and
+// closes the early allocator; the loader's memory waits for memoryReclaimLoader. Reads back a record
+// and a page from the buddy; logs the array's size and the free memory. Then starts kmalloc
 // (mm/slab.h), panicking on a bad kfree, and checks a block of every class and a big one; then the vmalloc area
 // (mm/vmalloc_area.h), handed the boot's mappings, checked with a range reserved and released; the TLB's flush
 // (mm/tlb.h), checked by a page remapped; vmalloc (mm/vmalloc.h), checked with a huge page and a small one;

@@ -346,12 +346,20 @@ uint32_t apicCoreId(void) {
     return apic->ops->id(apic->context);
 }
 
-static void sendAndWait(uint32_t destination, uint32_t command) {
-    const struct Apic *apic = mine();
+static void sendOn(const struct Apic *apic, uint32_t destination, uint32_t command) {
     apic->ops->sendIpi(apic->context, destination, command);
     if (apic->ops == &apicXapicOps) {
         xapicWaitIdle(apic->context);
     }
+}
+
+static void sendAndWait(uint32_t destination, uint32_t command) {
+    sendOn(mine(), destination, command);
+}
+
+void apicSendInit(const struct Apic *apic, uint32_t apicId) {
+    sendOn(apic, apicId, APIC_LEVEL_TRIGGERED | APIC_ICR_ASSERT | APIC_DELIVERY_INIT);
+    sendOn(apic, apicId, APIC_LEVEL_TRIGGERED | APIC_DELIVERY_INIT);
 }
 
 void apicSelfIpi(unsigned vector) {
@@ -399,13 +407,13 @@ static bool x2apicLocked(void) {
     return (cpuReadMsr(MSR_XAPIC_DISABLE_STATUS) & XAPIC_DISABLE_STATUS_LEGACY_DISABLED) != 0;
 }
 
-static struct ApicFacts readFacts(const struct ApicStartup *startup) {
+static struct ApicFacts readFacts(bool optOut, bool keepOff) {
     struct ApicFacts facts = {
         .hasX2apic = cpuHas(CPU_X2APIC),
         .base = cpuReadMsr(MSR_APIC_BASE),
         .locked = x2apicLocked(),
-        .optOut = startup->optOut,
-        .noX2apic = noX2apic,
+        .optOut = optOut,
+        .noX2apic = keepOff,
     };
     uint64_t on = APIC_BASE_ENABLE | APIC_BASE_X2APIC;
     if ((facts.base & on) == on) {
@@ -473,8 +481,28 @@ static void checkSelfIpi(void) {
     logInfo("APIC: self-IPI on vector %#x taken and ended", (unsigned)VECTOR_IRQ_WORK);
 }
 
+// The boot core's APIC, as every other core takes it: its ops, and the xAPIC's page, at the same address on each.
+static struct Apic bootApic;
+
+void apicStartCore(void) {
+    bool x2apic = bootApic.ops == &apicX2apicOps;
+    struct ApicFacts facts = readFacts(false, !x2apic);
+    struct ApicChoice choice = apicChoose(&facts);
+    if (choice.x2apic != x2apic) {
+        panic("APIC: CPU#%u cannot take the boot core's mode, %s", thisCoreNumber(), bootApic.ops->routing);
+    }
+    for (unsigned i = 0; i < choice.writeCount; i++) {
+        cpuWriteMsr(MSR_APIC_BASE, choice.writes[i]);
+    }
+    *mine() = bootApic;
+    struct ApicCoreReport report;
+    apicSetUpCore(mine(), apicLint(nullptr, 0, MADT_ALL_CPUS, false), &report);
+    logStale(&report);
+    THIS_CORE(kernelMaxLvt) = apicMaxLvt(apicRead(mine(), APIC_VERSION));
+}
+
 void apicStart(const struct ApicStartup *startup) {
-    struct ApicFacts facts = readFacts(startup);
+    struct ApicFacts facts = readFacts(startup->optOut, noX2apic);
     struct ApicChoice choice = apicChoose(&facts);
     for (unsigned i = 0; i < choice.writeCount; i++) {
         cpuWriteMsr(MSR_APIC_BASE, choice.writes[i]);
@@ -485,6 +513,7 @@ void apicStart(const struct ApicStartup *startup) {
     } else {
         useXapic(startup, facts.base);
     }
+    bootApic = *mine();
     const struct Madt *madt = startup->madt;
     uint32_t acpiId = bootAcpiId(madt, apicCoreId());
     struct ApicLint lint =

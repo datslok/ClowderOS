@@ -8,6 +8,9 @@
 // memory"; docs/research/BOOT.md).
 static constexpr uint64_t LOWEST_USABLE_ADDRESS = 1024 * 1024;
 
+// A kernel stack, each core's and the boot's: Linux's THREAD_SIZE on x86-64 without KASAN, 16 KiB.
+static constexpr uint64_t KERNEL_STACK_SIZE = 16 * 1024;
+
 // All of RAM, physical address p at DIRECT_MAP_START + p: 64 TiB, a quarter of the kernel's half.
 static constexpr uint64_t DIRECT_MAP_START = 0xffff800000000000;
 static constexpr uint64_t DIRECT_MAP_SIZE = 64ull << 40;

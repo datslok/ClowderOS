@@ -4,7 +4,9 @@
 #include "arch/paging.h"
 #include "arch/per_core.h"
 #include "arch/sections.h"
+#include "arch/spinlock.h"
 #include "lib/errno.h"
+#include "lib/memory.h"
 #define LOG_PREFIX "boot: "
 #include "log/log.h"
 #include "log/panic.h"
@@ -17,15 +19,16 @@
 #include "mm/page_array.h"
 #include "mm/tlb.h"
 #include "random/kernel_random.h"
+#include "smp/cores.h"
 
 static constexpr uint64_t BYTES_PER_KIB = 1024;
 static constexpr uint64_t BYTES_PER_MIB = 1024 * 1024;
 // Written into a page from the buddy at boot and read back: no address looks like it.
 static constexpr uint64_t BUDDY_CHECK_PATTERN = 0x5a5a5a5a5a5a5a5a;
 
-// The kernel's boot stack: 16 KiB, Linux's THREAD_SIZE on x86-64, above a guard page the tables leave unmapped, so an
+// The kernel's boot stack: a kernel stack's size (mm/layout.h), above a guard page the tables leave unmapped, so an
 // overflow faults instead of writing over the data below. Static: Limine's stack lies in its reclaimable memory.
-static constexpr size_t BOOT_STACK_SIZE = 16 * 1024;
+static constexpr size_t BOOT_STACK_SIZE = KERNEL_STACK_SIZE;
 static alignas(PAGE_SIZE) unsigned char bootStack[PAGE_SIZE + BOOT_STACK_SIZE];
 
 // The early allocator's lists, static: about 10 KB.
@@ -187,12 +190,16 @@ void memoryStart(const struct BootInfo *info, struct KernelMemory *memory) {
             (unsigned long long)((freeBefore - earlyMemoryFreeBytes(&earlyMemory)) / BYTES_PER_KIB));
 }
 
-// Each CR4 bit set only when the CPU has its feature, and recorded for the log.
+// Each CR4 bit set only when the CPU has its feature, and recorded for the log and the other cores.
 static uint64_t protectionsFor(struct KernelMemory *memory) {
     memory->globalPages = cpuHas(CPU_GLOBAL_PAGES);
     memory->smep = cpuHas(CPU_SMEP);
     memory->smap = cpuHas(CPU_SMAP);
     memory->umip = cpuHas(CPU_UMIP);
+    return memoryProtections(memory);
+}
+
+uint64_t memoryProtections(const struct KernelMemory *memory) {
     return (memory->globalPages ? CR4_GLOBAL_PAGES : 0) | (memory->smep ? CR4_SMEP : 0) |
            (memory->smap ? CR4_SMAP : 0) | (memory->umip ? CR4_UMIP : 0);
 }
@@ -231,8 +238,31 @@ static void panicOnBadFree(void *context, uint64_t physical, unsigned order, enu
     panic("bad free of the block at %llx, order %u: %s", (unsigned long long)physical, order, buddyBadFreeName(why));
 }
 
-// One page cache per core; one core runs until phase 3 starts the others and gives each its own.
-static struct BuddyCache pageCaches[1];
+// A page cache, slab magazines and lock queue nodes a core, for every core counted (smp/cores.h), made before the
+// buddy: arrays, not per-core data, as other cores reach them (a lock's queue, a drain).
+static struct BuddyCache *pageCaches;
+static struct SlabMagazines *slabMagazines;
+
+// Room from the early allocator, whole pages, zeroed, reached through the kernel's direct map; panics without it.
+static void *takeCoreRoom(size_t size) {
+    uint64_t bytes = alignUp(size);
+    uint64_t physical = 0;
+    int error = earlyMemoryAllocate(&earlyMemory, bytes, PAGE_SIZE, &physical);
+    if (error != 0) {
+        panic("no room for %u cores' caches (error %d)", smpCores.possible, error);
+    }
+    void *room = (void *)(DIRECT_MAP_START + physical);
+    memset(room, 0, bytes);
+    return room;
+}
+
+static void makeCoreRoom(void) {
+    unsigned cores = smpCores.possible;
+    pageCaches = takeCoreRoom(cores * sizeof(struct BuddyCache));
+    slabMagazines = takeCoreRoom(cores * sizeof(struct SlabMagazines));
+    struct SpinNodes *nodes = takeCoreRoom(cores * sizeof(struct SpinNodes));
+    spinLockUseCores(&(struct SpinCores){.nodes = nodes, .count = cores, .thisCore = thisCoreNumber});
+}
 
 static unsigned runningCore(void *context) {
     (void)context;
@@ -248,7 +278,7 @@ static void startBuddy(const struct BootInfo *info, struct Buddy *buddy, struct 
         .badFree = panicOnBadFree,
         .zeroEverything = buddyInitOnAlloc(),
         .caches = pageCaches,
-        .cacheCount = sizeof(pageCaches) / sizeof(pageCaches[0]),
+        .cacheCount = smpCores.possible,
         .core = runningCore,
         .cacheBatch = buddyCacheBatch(),
         .cacheHigh = buddyCacheHigh(),
@@ -273,6 +303,11 @@ static uint64_t reclaimLoaderMemory(const struct BootInfo *info, struct Buddy *b
         }
     }
     return bytes;
+}
+
+void memoryReclaimLoader(const struct BootInfo *info, struct KernelMemory *memory) {
+    uint64_t reclaimed = reclaimLoaderMemory(info, &memory->buddy);
+    logInfo("loader memory: %llu KiB reclaimed", (unsigned long long)(reclaimed / BYTES_PER_KIB));
 }
 
 // Read back: a page from the buddy holds what is written to it through the direct map, and its return restores the
@@ -345,10 +380,7 @@ static void checkKmalloc(struct Slab *slab) {
     }
 }
 
-// Magazines a core, as the page caches.
-static struct SlabMagazines slabMagazines[1];
-
-// kmalloc on the buddy, sized for one core until phase 3 counts them.
+// kmalloc on the buddy, its slabs sized by the cores counted, as SLUB by num_present_cpus.
 static void startKmalloc(struct KernelMemory *memory) {
     const struct SlabSetup setup = {
         .buddy = &memory->buddy,
@@ -358,9 +390,9 @@ static void startKmalloc(struct KernelMemory *memory) {
         .corruptLink = panicOnCorruptLink,
         .random = runningCoreRandom,
         .zeroEverything = buddyInitOnAlloc(),
-        .cores = 1,
+        .cores = smpCores.possible,
         .magazines = slabMagazines,
-        .magazineCount = sizeof(slabMagazines) / sizeof(slabMagazines[0]),
+        .magazineCount = smpCores.possible,
         .core = runningCore,
     };
     slabInit(&memory->slab, &setup);
@@ -612,9 +644,8 @@ void memoryStartPages(const struct BootInfo *info, struct KernelMemory *memory) 
     }
     logInfo("page array: %llu KiB for %llu MiB of RAM, %zu B a page", (unsigned long long)(mappedBytes / BYTES_PER_KIB),
             (unsigned long long)(ramPages * PAGE_SIZE / BYTES_PER_MIB), sizeof(struct Page));
+    makeCoreRoom();
     startBuddy(info, &memory->buddy, pages);
-    uint64_t reclaimed = reclaimLoaderMemory(info, &memory->buddy);
-    logInfo("loader memory: %llu KiB reclaimed", (unsigned long long)(reclaimed / BYTES_PER_KIB));
     checkBuddy(&memory->buddy);
     logInfo("buddy: %llu MiB free, %llu MiB of it below 4 GiB; %llu pages in the cores' caches",
             (unsigned long long)(buddyFreePages(&memory->buddy) * PAGE_SIZE / BYTES_PER_MIB),

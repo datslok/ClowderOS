@@ -113,6 +113,11 @@ static void machineCheck(struct InterruptFrame *frame) {
 }
 
 void mceStart(void) {
+    exceptionsSetMachineCheck(machineCheck);
+    mceStartThisCore();
+}
+
+void mceStartThisCore(void) {
     struct MceThisCore *core = mine();
     core->core = (struct MceCore){
         .ops = &CPU_OPS,
@@ -123,7 +128,6 @@ void mceStart(void) {
         .symbols = panicCurrentSetup()->symbols,
     };
     core->drain = (struct IrqWork){.run = drain};
-    exceptionsSetMachineCheck(machineCheck);
     core->started = mceStartCore(&core->core);
 }
 

@@ -48,14 +48,14 @@ KERNEL_SOURCES := $(call findFiles,src,*.c) $(GENERATED_SOURCES)
 # Assembly, preprocessed by Clang (.S), for what C cannot say: the interrupt entry stubs.
 KERNEL_ASSEMBLY := $(call findFiles,src,*.S)
 KERNEL_OBJECTS := $(KERNEL_SOURCES:%.c=$(BUILD)/kernel/%.o) $(KERNEL_ASSEMBLY:%.S=$(BUILD)/kernel/%.o)
-# The tests build the kernel's lib/, arch/, boot/, settings/, log/, mm/, irq/, acpi/, time/ and mce/ too: their C needs
+# The tests build the kernel's lib/, arch/, boot/, settings/, log/, mm/, irq/, acpi/, time/, smp/ and mce/ too: their C needs
 # no hardware, or reaches it through the fake ports (tests/fake), so it is tested on Windows. arch/'s assembly too, never run: the
 # tests read the stubs' bytes. Not boot/limine.c: it holds the requests a real Limine answers; nor arch/per_core.c: it
 # reads the linker script's per-core section and writes GS, which Windows keeps its thread data in (tests/fake).
 TEST_SOURCES := $(call findFiles,tests,*.c) $(call findFiles,src/lib,*.c)     $(filter-out src/arch/per_core.c,$(call findFiles,src/arch,*.c)) \
     $(call findFiles,src/settings,*.c) $(call findFiles,src/log,*.c) $(call findFiles,src/mm,*.c) \
     $(call findFiles,src/irq,*.c) $(call findFiles,src/acpi,*.c) $(call findFiles,src/time,*.c) \
-    $(call findFiles,src/mce,*.c) $(GENERATED_SOURCES) \
+    $(call findFiles,src/mce,*.c) $(filter-out src/smp/release.c,$(call findFiles,src/smp,*.c)) $(GENERATED_SOURCES) \
     $(filter-out src/boot/limine.c,$(call findFiles,src/boot,*.c))
 TEST_ASSEMBLY := $(call findFiles,src/arch,*.S)
 TEST_OBJECTS := $(TEST_SOURCES:%.c=$(BUILD)/tests/%.o) $(TEST_ASSEMBLY:%.S=$(BUILD)/tests/%.o)
@@ -71,7 +71,7 @@ BOOT_TESTS := boot-test boot-panic-test boot-nested-panic-test boot-panic-screen
     boot-screen-large-test boot-settings-test boot-cpu-max-test boot-double-free-test boot-double-kfree-test \
     boot-no-random-test boot-corrupt-link-test boot-bad-vfree-test boot-stress-test boot-invalid-opcode-test \
     boot-null-read-test boot-stack-overflow-test boot-idt-write-test boot-write-kern-test boot-write-ro-test \
-    boot-exec-rodata-test boot-exec-stack-test boot-exec-kmalloc-test boot-exec-vmalloc-test     boot-write-per-core-test boot-smp-test \
+    boot-exec-rodata-test boot-exec-stack-test boot-exec-kmalloc-test boot-exec-vmalloc-test     boot-write-per-core-test boot-smp-test boot-nr-cpus-test boot-nosmp-test \
     boot-xapic-test boot-untrusted-tsc-test boot-nmi-test boot-nmi-panic-test boot-nested-nmi-test \
     boot-mce-poll-test boot-mce-panic-test boot-mce-twice-test boot-mce-intel-test
 boot-test_COMMAND_LINE := test-exit test-idle
@@ -102,7 +102,8 @@ boot-test_RUN := --expect "[    0.000000] ClowderOS, kernel Whisker $(VERSION) (
     --expect "] tsc: calibrated over the lowest of 3 windows of 50 ms" --reject "] tsc: CPUID 0x16 names" \
     --expect "] ACPI: Using ACPI (MADT) for SMP configuration information" \
     --expect "] CPU topo: Allowing 1 present CPUs plus 0 hotplug CPUs" --reject "MADT refused" \
-    --expect "] boot: 8259: moved to vectors 0x30-0x3f, every line masked" --expect "] x2apic enabled" \
+    --expect "] boot: 8259: moved to vectors 0x30-0x3f, every line masked" \
+    --expect "] x2apic: enabled by BIOS, switching to x2apic ops" --expect "] setup_percpu: NR_CPUS:8192 " \
     --expect "] APIC: Switched APIC routing to: physical x2apic" \
     --expect "] APIC: self-IPI on vector 0xf6 taken and ended" --reject "Spurious" --reject "APIC: Stale" \
     --reject "APIC error" --expect "] IOAPIC[0]: apic_id 0, version 32, address 0xfec00000, GSI 0-23" \
@@ -110,7 +111,7 @@ boot-test_RUN := --expect "[    0.000000] ClowderOS, kernel Whisker $(VERSION) (
     --reject "never came" --expect "] APIC: timer: one-shot, divide by 1, " --expect " MHz, measured against the TSC" \
     --expect "] timer: lapic on vector 0xec; an event 1 ms ahead fired " --reject "TSC deadline timer available" \
     --expect "] tsc: Refined TSC clocksource calibration: " --reject "kept the boot's" \
-    --expect "] boot: test-idle: woken from halt by the timer after 15"
+    --expect "] smp: Brought up 1 node, 1 CPU" --expect "] boot: test-idle: woken from halt by the timer after 15"
 # The xAPIC's page instead of x2APIC's MSRs, as on a Ryzen 1000 or 2000 or a DMAR opt-out, by Linux's nox2apic.
 boot-xapic-test_COMMAND_LINE := test-exit nox2apic
 boot-xapic-test_RUN := --expect "] APIC: Switched APIC routing to: physical flat" \
@@ -125,7 +126,27 @@ boot-smp-test_RUN := --smp 4,maxcpus=8 --expect "] ACPI: no legacy devices prese
     --expect "] ACPI: IOAPIC (id[0x00] address[0xfec00000] gsi_base[0])" \
     --expect "] ACPI: INT_SRC_OVR (bus 0 bus_irq 0 global_irq 2 dfl dfl)" \
     --expect "] ACPI: INT_SRC_OVR (bus 0 bus_irq 9 global_irq 9 high level)" \
-    --expect "] CPU topo: Allowing 4 present CPUs plus 4 hotplug CPUs"
+    --expect "] CPU topo: Allowing 4 present CPUs plus 4 hotplug CPUs" \
+    --expect "] setup_percpu: NR_CPUS:8192 nr_cpumask_bits:4 nr_cpu_ids:4 nr_node_ids:1" \
+    --expect "] smp: 3 cores moved off the loader's memory: 3 to start, each through its own GS; 0 parked" \
+    --expect "] boot: loader memory: " --expect "] smp: Bringing up secondary CPUs ..." \
+    --expect "] mce: CPU 1: 10 banks" --expect "] mce: CPU 2: 10 banks" --expect "] mce: CPU 3: 10 banks" \
+    --expect "] smpboot: x86: Booting SMP configuration:" --expect "] .... node  \#0, CPUs:      \#1 \#2 \#3" \
+    --expect "] smp: Brought up 1 node, 4 CPUs" --reject "never left" --reject "kept" --reject "never came" \
+    --reject "in the MADT" --reject "APIC: Stale" --reject "Spurious" --reject "APIC error"
+# nr_cpus=2 on 4 cores: room for 2, the others ignored, as Linux, parked off the loader's memory and sent INIT.
+boot-nr-cpus-test_COMMAND_LINE := test-exit nr_cpus=2
+boot-nr-cpus-test_RUN := --smp 4 --expect "] CPU topo: CPU limit of 2 reached. Ignoring further CPUs" \
+    --expect "] setup_percpu: NR_CPUS:8192 nr_cpumask_bits:2 nr_cpu_ids:2 nr_node_ids:1" \
+    --expect "] smp: 3 cores moved off the loader's memory: 1 to start, each through its own GS; 2 parked" \
+    --expect "] boot: loader memory: " --expect "] .... node  \#0, CPUs:      \#1" \
+    --expect "] smp: Brought up 1 node, 2 CPUs" --reject "never left" --reject "never came" --reject "in the MADT"
+# nosmp on 2 cores: room for both, as Linux's nr_cpu_ids, the other parked and sent INIT.
+boot-nosmp-test_COMMAND_LINE := test-exit nosmp
+boot-nosmp-test_RUN := --smp 2 --expect "] setup_percpu: NR_CPUS:8192 nr_cpumask_bits:2 nr_cpu_ids:2 nr_node_ids:1" \
+    --expect "] smp: 1 core moved off the loader's memory: 0 to start, each through its own GS; 1 parked" \
+    --expect "] boot: loader memory: " --expect "] smp: Brought up 1 node, 1 CPU" --reject "Booting SMP" \
+    --reject "never left"
 # QEMU's fullest CPU, with what its default lacks: 1 GiB pages, SMEP, SMAP, UMIP, so the kernel's paths for them run.
 boot-cpu-max-test_COMMAND_LINE := test-exit
 boot-cpu-max-test_RUN := --cpu max --expect ", pages up to 1 GiB" \

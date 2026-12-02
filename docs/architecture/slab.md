@@ -9,7 +9,7 @@ The kernel's heap: `kmalloc`, `kzalloc` and `kfree`, with Linux's names and beha
 - **Linux's:** powers of two from 8 B to 8 KiB, and 96 and 192 (13 caches, `SLAB_CLASSES`). A size goes to the smallest class holding it: up to 192 B by Linux's `size_index` table, `(size - 1) / 8`, above by the size's bit width.
 - **Alignment:** a power of two is aligned to its own size, 96 to 32 and 192 to 64, as Linux promises: slots sit at multiples of their size from a slab's start, and a slab of order k starts at a multiple of 2^k pages.
 - **Slab sizes:** Linux's `calculate_order`, the smallest order with room for 4 × (fls(cores) + 1) slots, at most 8 pages (`SLAB_MAX_ORDER`, Linux's `slub_max_order`). For the dev PC's 16 threads: 1 page up to 128 B, 2 pages for 192 and 256, 4 for 512, 8 from 1 KiB (4 slots of 8 KiB). Linux's second rule, at most a sixteenth wasted, never changes a class's order at any core count (tested), so it is left out until caches of other sizes come.
-- **Cores:** the kernel says one until phase 3 counts them; then the slabs grow to the sizes above (`ROADMAP.md`).
+- **Cores:** the cores counted (`docs/architecture/smp.md`), as SLUB counts `num_present_cpus`: 4 in `boot-smp-test`, 1 in most boot tests.
 - **Past 8 KiB:** a block of the buddy's, page-aligned, of the smallest order holding it, as Linux's `kmalloc_large`; past `KMALLOC_MAX_SIZE` (4 MiB, the buddy's largest) `nullptr`, as the buddy refuses the order.
 
 ## Slabs
@@ -78,4 +78,4 @@ A request is a table lookup, a pop from the core's magazine and a bit; a free up
 
 ## At boot
 
-After the buddy, `memoryStartPages` starts `kmalloc` on it, with a core's magazines (one core until phase 3), a block of every class and one of 24 KiB written, read back and freed, the magazines drained, and every slab back: `boot: slab: 13 classes, 8 B to 8192 B, slabs of up to 8 pages, magazines of 5 to 63 slots; kmalloc checked`. A double `kfree` panics: `bad kfree of ffff80000fe4e000: already free` (`boot-double-kfree-test`).
+After the buddy, `memoryStartPages` starts `kmalloc` on it, with magazines for every core counted, a block of every class and one of 24 KiB written, read back and freed, the magazines drained, and every slab back: `boot: slab: 13 classes, 8 B to 8192 B, slabs of up to 8 pages, magazines of 5 to 63 slots; kmalloc checked`. A double `kfree` panics: `bad kfree of ffff80000fe4e000: already free` (`boot-double-kfree-test`).

@@ -6,7 +6,8 @@
 
 #include "lib/random.h"
 
-// Seeds the running core's generator and logs where from; panics with no source.
+// Seeds the running core's generator, each core from its own RDSEED and RDRAND; the boot core logs where from. Panics
+// with no source.
 void kernelRandomStart(void);
 
 // The running core's generator, used with interrupts off once phase 3 brings them.

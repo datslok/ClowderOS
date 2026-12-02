@@ -36,6 +36,8 @@
 #include "mm/memory_stress.h"
 #include "random/kernel_random.h"
 #include "settings/settings.h"
+#include "smp/cores.h"
+#include "smp/release.h"
 #include "time/kernel_clock.h"
 #include "time/kernel_timer.h"
 
@@ -177,9 +179,9 @@ static int applySettings(const struct BootInfo *info) {
     if (info->commandLineCut) {
         logWarning("command line cut at %zu bytes, Linux's limit", COMMAND_LINE_SIZE - 1);
     }
-    const struct SettingsTable tables[] = {logSettings,  fontSettings, buddySettings,
-                                           acpiSettings, apicSettings, clockSettings,
-                                           nmiSettings,  mceSettings,  SETTINGS_TABLE(TEST_SETTINGS)};
+    const struct SettingsTable tables[] = {
+        logSettings,   fontSettings, buddySettings, acpiSettings, apicSettings,
+        clockSettings, nmiSettings,  mceSettings,   smpSettings,  SETTINGS_TABLE(TEST_SETTINGS)};
     size_t tableCount = sizeof(tables) / sizeof(tables[0]);
     if (settingsCheckTables(tables, tableCount) != 0) {
         panic("a setting's name is declared twice");
@@ -519,6 +521,36 @@ static void startClock(void) {
 }
 
 // Once the clock and the APIC run; then the clock's refinement, which needs a timer.
+// Once the clock runs, for the wait's timeout: every other core moved off the loader's memory onto the kernel's, so
+// that memory goes to the buddy; kept, and logged, while a core is still in it.
+static void releaseCores(void) {
+    const struct SmpReleaseSetup setup = {
+        .pageTable = kernelMemory.pageTable,
+        .cr4 = memoryProtections(&kernelMemory),
+        .now = clockNow,
+        .madt = acpiKernelMadt(),
+    };
+    size_t missing = smpReleaseCores(&bootInfo, &setup);
+    if (missing != 0) {
+        logError("loader memory: kept, %zu cores still run in it", missing);
+        return;
+    }
+    memoryReclaimLoader(&bootInfo, &kernelMemory);
+}
+
+// Another core's systems once the boot core says go, in the boot core's order, as Linux's start_secondary: its NMI
+// state, its generator from its own RDSEED and RDRAND, its banks, its APIC in the boot core's mode, its irq work, its
+// timer; then its banks' poll.
+static void startCoreSystems(void) {
+    nmiStart();
+    kernelRandomStart();
+    mceStartThisCore();
+    apicStartCore();
+    irqWorkStart();
+    timerStartCore();
+    mceStartPolling();
+}
+
 static void startTimers(void) {
     timerStart();
     clockStartRefinement();
@@ -681,9 +713,11 @@ static bool screenStarted;
     memoryProtectAfterInit(&bootInfo, &kernelMemory);
     startAcpi();
     startClock();
+    releaseCores();
     startInterrupts();
     startTimers();
     mceStartPolling();
+    smpStartCores(startCoreSystems, clockNow);
     runNmiWaitTest();
     runMceWaitTest();
     runMceTwiceTest();
@@ -740,6 +774,7 @@ static bool screenStarted;
         panic("per-core: the boot core's copy not reached through GS");
     }
     logInfo("per-core: %zu B a core; the boot core's copy reached through GS, checked", perCoreSize());
+    smpCountCores(bootInfo.coreCount, bootInfo.coresRefusal);
     memoryStart(&bootInfo, &kernelMemory);
     cpuSwitchStack(kernelMemory.bootStackTop, kernelMainOnOwnStack);
 }

@@ -1,0 +1,60 @@
+# The other cores
+
+Covers: `src/smp/`
+
+How the kernel counts the cores and makes room for them. The research, Limine's way and Linux's, and the plan for the rest of the roadmap's step: `docs/research/SMP.md`. Per-core data: `docs/architecture/per-core.md`; locks: `docs/architecture/locks.md`.
+
+## Limine's list
+
+- **The MP request** (`src/boot/limine.c`) makes Limine wake every core and park it in its own memory. It asks for x2APIC: without it Limine skips every core whose APIC ID is past 0xfe. So Limine turns x2APIC on in each core, and the APIC's mode choice logs Linux's `x2apic: enabled by BIOS, switching to x2apic ops` (`docs/architecture/apic.md`).
+- **The copy** (`src/boot/limine_copy.c`) keeps only `coreCount`, `coresX2apic` and where the boot core is on the list. The list stays in Limine's memory, read through `bootCoreAt` until that memory is reclaimed: its size has no roof but the machine's, so it is not copied.
+- **Our numbers:** the boot core is 0, the others follow in Limine's order, as Linux numbers the boot CPU 0. `bootCoreAt(info, n, &core)` gives core `n`'s APIC ID and ACPI processor UID in one step.
+- **Not trusted blindly:** no answer, an empty list or one without the boot core (`bsp_lapic_id`) leaves the boot core alone, and `coresRefusal` says why; the boot logs `smp: only the boot core: <why>`.
+
+## How many
+
+`smpCount` (`src/smp/cores.c`, pure) turns the loader's count and the settings into two numbers, as Linux's kernel/smp.c:
+
+| Count | Linux's | Is |
+|---|---|---|
+| `possible` | `nr_cpu_ids` | The cores room is made for: the loader's count, at most `SMP_MOST_CORES` (8192, Linux's `NR_CPUS` under `CONFIG_MAXSMP`), lowered by `nr_cpus=` |
+| `started` | `setup_max_cpus` | The cores run, the boot core included: at most `maxcpus=`; `nosmp` and `maxcpus=0` leave the boot core alone |
+
+- **Settings, Linux's to the letter:** `nosmp` is `maxcpus=0`, the last word winning; `nr_cpus=` is taken only when above 0 and below the cores found. Where we differ: Linux's `nosmp` also turns the IOAPIC off on x86; ours keeps it: one core still takes its devices' interrupts through it, and Linux keeps its own `noapic` for turning it off.
+- **Lines:** past the limit, `CPU topo: CPU limit of 2 reached. Ignoring further CPUs` (Linux's `pr_warn_once`); always setup_percpu's `setup_percpu: NR_CPUS:8192 nr_cpumask_bits:4 nr_cpu_ids:4 nr_node_ids:1` (Linux's masks are off-stack under `MAXSMP`, so the bits are `nr_cpu_ids`).
+- **When:** `smpCountCores` right after the settings, before memory starts: the slab is sized before ACPI's tables are read, so the count comes from Limine. The MADT later lists the same cores (`CPU topo: Allowing 4 present CPUs plus 4 hotplug CPUs`).
+
+## Room for each core
+
+- **Arrays, not per-core data,** as other cores reach them (a lock's queue, a drain): the lock queue's nodes, the buddy's page caches and the slab's magazines, `possible` of each, from the early allocator before the buddy starts (`src/init/memory.c`). 768 bytes a core: 192, 320 and 256.
+- **Cache-line aligned:** `struct BuddyCache` and `struct SlabMagazines` start on a 64-byte line, as `struct SpinNodes` does, so neighbouring cores never share one.
+- **The slab's sizes** follow `possible`, as SLUB's follow `num_present_cpus` (`docs/architecture/slab.md`).
+## Off the loader's memory
+
+Limine parks each core in its own memory: its code, stack, GDT and page tables. `smpReleaseCores` (`src/smp/release.c`) moves every core out before that memory goes to the buddy, once the clock runs, as the wait has a timeout (the user's choice of an early release into a waiting room, Dec 2, 2026; `docs/research/SMP.md`).
+
+- **A start each** (`struct SmpCoreStart`, `src/smp/start.h`), from `kmalloc`. A core to start (number below `started`) also gets its per-core copy (whole pages from `kmalloc`), its GDT and TSS in that copy (`coreTables`, as Linux's `gdt_page` and `cpu_tss_rw`), its four IST stacks (`exceptionsMakeStacks`) and a 16 KiB kernel stack (`KERNEL_STACK_SIZE`, Linux's `THREAD_SIZE`), both from vmalloc above guard pages. Without room, it is parked instead.
+- **The release** (`bootReleaseCore`): the start's address in Limine's `extra_argument`, then `goto_address` by a release store, as the protocol says. All cores run at once.
+- **On Limine's stack and tables,** `coreEntry` turns on no-execute and Linux's PAT, which the kernel's tables use. The start lies in the kernel's direct map, which Limine's tables lack, so it is read only after `cpuEnterTables`: one piece of assembly loads the kernel's tables, then the stack top from the start, touching no stack in between.
+- **A parked core** (`maxcpus=`, `nr_cpus=`, `nosmp`, or no room) has a top of 0: it sets its step to arrived and spins with interrupts off on no stack, never again touching the loader's memory, until INIT (below).
+- **A core to start,** `coreArrive` on its own stack: write protection and the boot core's CR4 protections (global pages, SMEP, SMAP, UMIP; `memoryProtections`), its GDT and TSS, GS (`perCoreUse`), the one interrupt table, its stacks watched for guard hits. It stores the number its GS gives, sets its step to arrived, then spins until `go`, as Linux's cores wait in `cpuhp_ap_sync_alive`.
+- **The wait** (`smpWaitForStep`, pure): Linux's 10 s (`cpuhp_wait_for_sync_state`). A core that reached another's per-core copy panics. One that never arrives is logged, `smp: CPU#2 (APIC ID 0x2) never left the loader's memory`, and the loader's memory is kept (`boot: loader memory: kept, 2 cores still run in it`).
+- **The line:** how many moved, to start and parked (the wording: `docs/architecture/boot-tests.md`), 3.6 ms after the clock in QEMU with 4 cores; then `boot: loader memory: 50696 KiB reclaimed` (`memoryReclaimLoader`).
+- **The MADT's check:** the MADT's enabled cores and the loader's, by APIC ID, both sorted (`lib/sort.h`, Linux's heapsort) and walked together (`smpCompareCores`); each on one list only is a warning, `smp: APIC ID 0x6 is in the MADT, but the loader did not start it`, or `... was started by the loader, but is not in the MADT`. Cores the MADT lists disabled (hotplug, or Online Capable, which Limine ignores) are not compared.
+
+## Started
+
+`smpStartCores` runs once the boot core's APIC, timers and banks' poll run, logging Linux's `smp: Bringing up secondary CPUs ...` first:
+
+- **A parked core is sent INIT** (`apicSendInit`, Linux's `send_init_sequence`): it stops spinning and waits for a STARTUP IPI at the reset vector, as a core Linux never woke; our own trampoline can start it later. Seen in QEMU's monitor (`info registers -a`): `CS=f000`, `EIP=fff0`, halted.
+- **Go,** then each core runs its systems (`startCoreSystems` in `src/init/main.c`, as Linux's `start_secondary`): its NMI state, its generator from its own RDSEED and RDRAND, its banks (`mceStartThisCore`: the #MC's handler is the boot core's, sealed), its APIC in the boot core's mode with both pins masked (`apicStartCore`), its irq work, its timer at the boot core's rate (`timerStartCore`), its banks' poll. Each logs its banks, `mce: CPU 3: 10 banks, polled every 300 s`.
+- **Online,** then idle: halted with interrupts on, no timer armed but the banks' 5-minute poll (Linux's too); only a due event or an interrupt sent to it wakes it.
+- **The boot core waits** Linux's 10 s for each to come online (`CPU#2 (APIC ID 0x2) never came online` otherwise), then logs Linux's lines (`smpLogBroughtUp`): `smpboot: x86: Booting SMP configuration:`, `.... node  #0, CPUs:      #1 #2 #3` (`announce_cpu`'s columns, one wider than the possible cores' digits), `smp: Brought up 1 node, 4 CPUs`. Linux continues the CPUs' line to its record's end; ours wraps past 100 columns, under the first line's numbers. Linux's `Total of 4 processors activated (... BogoMIPS)` is not logged: there is no delay loop to measure.
+- **In QEMU,** 3 cores are online within 4 ms of go.
+- **Not yet:** only the boot core changes mappings; the others never touch what it unmaps until the roadmap's TLB shootdowns. A panic does not yet stop the other cores (the roadmap's NMI step), and the TSC is not yet checked across them (the next stage).
+
+## Tests
+
+- `tests/smp_count_test.c`: the counts under each setting and the limit; `tests/boot_copy_test.c`: the list's copy, the boot core found anywhere on it, broken lists refused, a release running the entry with its argument, only another listed core released; `tests/smp_arrival_test.c`: the wait on a fake clock, a core reaching its step during it, one given up after the timeout; `tests/smp_lines_test.c`: Linux's bring-up lines and their widths, the wrap, the boot core alone, the MADT's check; `tests/sort_test.c`; `tests/apic_test.c`: INIT asserted, then deasserted. Sixteen planted bugs, each caught.
+- `boot-test`: the `setup_percpu` line and `Brought up 1 node, 1 CPU`. `boot-smp-test` (`--smp 4,maxcpus=8`): `nr_cpu_ids:4`, 3 to start, the loader's memory reclaimed, each core's banks, the bring-up lines, no core lost, no MADT warning. `boot-nr-cpus-test` (`--smp 4`, `nr_cpus=2`): the limit line, `nr_cpu_ids:2`, 1 to start and 2 parked, 2 CPUs up. `boot-nosmp-test` (`--smp 2`, `nosmp`): `nr_cpu_ids:2`, 0 to start, 1 parked, 1 CPU.
+- Seen failing: GS never pointed at the core's copy (its first per-core write faulted on the template); a parked core never saying it arrived (with QEMU given 20 s, the boot logged it lost and kept the loader's memory; in `boot-nr-cpus-test` the boot outlasts the runner's 10 s); a core's APIC never started (its timer panicked). INIT's effect is seen only by the look above: the runner keeps no monitor answers.

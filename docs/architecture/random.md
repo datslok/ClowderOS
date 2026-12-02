@@ -15,7 +15,7 @@ The kernel's random numbers, for the slab's hardening first, later KASLR, `getra
 - **A refill** runs blocks 0 to 3 under the key (nonce zero). The first block's first 32 bytes become the next key, so the old one is gone at once: Bernstein's fast key erasure, as Linux's `crng_fast_key_erasure`. The other 224 bytes are handed out in order; the refill's buffer is zeroed.
 - **Each byte handed out is zeroed** in the generator, as Linux's batches, so a later look at its memory finds nothing it gave.
 - **`randomBytes`, `randomU32`, `randomU64`**; `randomBelow(bound)` is uniform in `[0, bound)` as Linux's `get_random_u32_below`, by Lemire's method: a sample whose low half of sample × bound falls below 2^32 mod bound is drawn again, so no value is likelier. 0 for a bound of 0.
-- **One a core**, touched by its own core only, so no lock; interrupts off around it once phase 3 brings them.
+- **One a core**, each seeded from its own core's RDSEED and RDRAND as it starts (`docs/architecture/smp.md`), touched by its own core only, so no lock; interrupts off around it.
 
 ## Seeding at boot
 
@@ -26,7 +26,7 @@ The kernel's random numbers, for the slab's hardening first, later KASLR, `getra
 - **The seed** is every passing source's 8 samples XORed into 4 words, and the cycle counter (`rdtsc`, as Linux's `random_get_entropy`; read for entropy, never as time). XOR keeps it as unpredictable as the best source. The seed is zeroed after use.
 - **No source, no boot:** with neither working the kernel panics, `no random source: the CPU has no working RDSEED or RDRAND`, as a guessable seed would make every secret drawn from it guessable. Every x86-64 CPU since 2015 has both, the dev PC's Zen 4 too. Linux would gather timer jitter instead, weak in a virtual machine.
 - **QEMU:** the runner gives its default CPU `+rdrand,+rdseed` (`docs/architecture/qemu-runner.md`); `boot-no-random-test` boots the plain `qemu64` and expects the panic.
-- **Logged:** `random: ChaCha20 generator seeded from RDSEED and RDRAND`.
+- **Logged** by the boot core only: `random: ChaCha20 generator seeded from RDSEED and RDRAND`.
 - **Reseeding** each minute, as Linux's `CRNG_RESEED_INTERVAL`, comes with phase 3's clock (`ROADMAP.md`).
 
 ## Cost

@@ -13,6 +13,10 @@
 // wake an idle core.
 void timerStart(void);
 
+// Another core's, once its APIC runs: the boot core's choice and the APIC timer's rate it found, as Linux's other
+// cores reuse the boot CPU's lapic_timer_period; nothing armed, nothing logged.
+void timerStartCore(void);
+
 // event (its expire filled) runs from the timer's interrupt once the clock reaches deadlineNs; an event already armed
 // moves. From any context.
 void timerArm(struct TimerEvent *event, uint64_t deadlineNs);

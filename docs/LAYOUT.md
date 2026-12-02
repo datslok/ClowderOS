@@ -4,7 +4,7 @@ The kernel's folders under `src/`, lowest layer first. A folder includes only fr
 
 | Layer | Folder | Holds |
 |---|---|---|
-| 0 | `lib/` | Freestanding basics: memory and string functions, little-endian loads from unaligned bytes, formatting, UTF-8 decoding, the command line's words and values, ELF symbol tables, lists, red-black trees, bitmaps, checked arithmetic, crc32c, ChaCha20 and the random generator on it, the stress tests' pattern, Linux's rate limit. No hardware, so the Windows unit tests build it too |
+| 0 | `lib/` | Freestanding basics: memory and string functions, little-endian loads from unaligned bytes, formatting, UTF-8 decoding, the command line's words and values, ELF symbol tables, lists, red-black trees, bitmaps, checked arithmetic, crc32c, ChaCha20 and the random generator on it, the stress tests' pattern, Linux's rate limit, Linux's heapsort. No hardware, so the Windows unit tests build it too |
 | 1 | `arch/` | x86-64: instructions, registers and MSRs, port I/O, descriptor tables, the interrupt and `syscall` entry stubs, context switching, per-core data, spinlocks |
 | 2 | `boot/` | Limine's hand-over read into our own boot information; the only folder including Limine's header, so the loader can be swapped |
 | 2 | `settings/` | Kernel settings, each in one named place, set from the kernel's command line; below every system that declares settings |
@@ -33,4 +33,4 @@ The kernel's folders under `src/`, lowest layer first. A folder includes only fr
 
 Outside `src/`: `external/` (Limine, uACPI, later NVIDIA's module; vendored unmodified), `tests/` (unit tests on Windows, boot tests in QEMU), `tools/` (scripts), `docs/`.
 
-Planned from `docs/research/OS_PLAN.md` and changed as code shows a better order; each change says why in `docs/BUILDLOG.md`. Folders are created as phases need them: `lib/`, `arch/`, `boot/`, `settings/`, `log/`, `mm/`, `random/`, `acpi/`, `irq/`, `time/`, `mce/` and `init/` exist so far. `tools/docs_check.py` checks includes against this table.
+Planned from `docs/research/OS_PLAN.md` and changed as code shows a better order; each change says why in `docs/BUILDLOG.md`. Folders are created as phases need them: `lib/`, `arch/`, `boot/`, `settings/`, `log/`, `mm/`, `random/`, `acpi/`, `irq/`, `time/`, `smp/`, `mce/` and `init/` exist so far. `tools/docs_check.py` checks includes against this table.

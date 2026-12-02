@@ -147,8 +147,10 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
 - [ ] All cores started, per-core data, locks (IOAPIC's too), vectors a core; no idle ticks; slab sizes by core count ([plan](docs/research/SMP.md))
   - [x] 1. Linux's qspinlock, interrupt-saving forms; the log, IOAPIC, allocators, vmalloc and vectors under locks (`smp-locks`)
   - [x] 2. Per-core data as Linux's section, read through GS; each core's copy of today's boot-core state (`per-core-data`)
-  - [ ] 3. Limine's MP list checked against the MADT; every core released, its tables, APIC, timer, banks; nosmp, maxcpus
-  - [ ] 4. Vectors from the core with most free; Linux's TSC warp test with TSC_ADJUST; slab and caches by core count
+  - [x] 3. Limine's MP list in the boot information; nr_cpus, maxcpus, nosmp; lock nodes, caches, magazines by count (`smp-release`)
+  - [x] 4. Every core moved off the loader's memory before its reclaim: kernel tables, stack, GDT, TSS, IDT, GS (`smp-release`)
+  - [x] 5. Each core started: APIC, timer, banks, random, NMI, then idle; parked ones sent INIT; MADT checked (`smp-release`)
+  - [ ] 6. Vectors from the core with most free; Linux's TSC warp test with TSC_ADJUST; the page caches' size by core count
 - [ ] Our own trampoline (INIT-SIPI-SIPI) for cores brought back online, resume from sleep and our own loader
 - [ ] NMIs across cores (stop on panic, backtraces of all), the #MC rendezvous of Intel's broadcast ([plan](docs/research/NMI_MCE.md))
 - [ ] Each core drains its own slab magazines when memory runs out, as FreeBSD's `sched_bind`; before cores allocate

@@ -3,6 +3,7 @@
 #include "arch/cpu.h"
 #include "arch/gdt.h"
 #include "arch/page.h"
+#include "arch/per_core.h"
 #include "arch/sections.h"
 #include "irq/vectors.h"
 #include "lib/errno.h"
@@ -209,12 +210,17 @@ void exceptionsStart(void) {
     idtLoad(idt);
 }
 
-static struct GuardedStack watched[EXCEPTION_STACKS_WATCHED];
-static size_t watchedCount;
+// A core's own stacks: a guard is hit on the core whose stack overflowed, so each looks only at its own.
+struct WatchedStacks {
+    struct GuardedStack stacks[EXCEPTION_STACKS_WATCHED];
+    size_t count;
+};
+PER_CORE static struct WatchedStacks watched;
 
 void exceptionsWatchStack(const char *name, uintptr_t bottom, uintptr_t top) {
-    if (watchedCount < EXCEPTION_STACKS_WATCHED) {
-        watched[watchedCount++] = (struct GuardedStack){.name = name, .bottom = bottom, .top = top};
+    struct WatchedStacks *mine = THIS_CORE_POINTER(watched);
+    if (mine->count < EXCEPTION_STACKS_WATCHED) {
+        mine->stacks[mine->count++] = (struct GuardedStack){.name = name, .bottom = bottom, .top = top};
     }
 }
 
@@ -231,7 +237,7 @@ static const struct {
 };
 static constexpr size_t IST_STACK_COUNT = sizeof(IST_STACKS) / sizeof(IST_STACKS[0]);
 
-int exceptionsStartStacks(struct CpuTables *tables) {
+int exceptionsMakeStacks(struct CpuTables *tables) {
     void *stacks[IST_STACK_COUNT] = {};
     for (size_t index = 0; index < IST_STACK_COUNT; index++) {
         // Zeroed: the NMI's entry keeps a flag on its stack that must start clear.
@@ -244,16 +250,37 @@ int exceptionsStartStacks(struct CpuTables *tables) {
         }
     }
     for (size_t index = 0; index < IST_STACK_COUNT; index++) {
-        uintptr_t bottom = (uintptr_t)stacks[index];
-        tables->tss.ist[IST_STACKS[index].ist - 1] = bottom + EXCEPTION_STACK_SIZE;
+        tables->tss.ist[IST_STACKS[index].ist - 1] = (uintptr_t)stacks[index] + EXCEPTION_STACK_SIZE;
+    }
+    return 0;
+}
+
+void exceptionsWatchStacks(const struct CpuTables *tables) {
+    for (size_t index = 0; index < IST_STACK_COUNT; index++) {
+        uintptr_t top = tables->tss.ist[IST_STACKS[index].ist - 1];
+        exceptionsWatchStack(IST_STACKS[index].name, top - EXCEPTION_STACK_SIZE, top);
+    }
+}
+
+int exceptionsStartStacks(struct CpuTables *tables) {
+    int error = exceptionsMakeStacks(tables);
+    if (error != 0) {
+        return error;
+    }
+    for (size_t index = 0; index < IST_STACK_COUNT; index++) {
         if (IST_STACKS[index].vector == VECTOR_NMI) {
             idtSetGate(idt, VECTOR_NMI, (uintptr_t)nmiEntry, IST_NMI);
         } else {
             idtSetStack(idt, IST_STACKS[index].vector, IST_STACKS[index].ist);
         }
-        exceptionsWatchStack(IST_STACKS[index].name, bottom, bottom + EXCEPTION_STACK_SIZE);
     }
+    exceptionsWatchStacks(tables);
     return 0;
+}
+
+void exceptionsStartCore(const struct CpuTables *tables) {
+    idtLoad(idt);
+    exceptionsWatchStacks(tables);
 }
 
 // The code bytes only when all of them are the kernel's code, which is mapped and readable.
@@ -312,7 +339,8 @@ void interruptDispatch(struct InterruptFrame *frame) {
     const struct PanicSetup *setup = panicCurrentSetup();
     struct ExceptionState state = stateOf(frame, cr2, setup);
     if (frame->vector == VECTOR_DOUBLE_FAULT || frame->vector == VECTOR_PAGE_FAULT) {
-        state.guardHit = exceptionGuardHit(watched, watchedCount, cr2);
+        const struct WatchedStacks *mine = THIS_CORE_POINTER(watched);
+        state.guardHit = exceptionGuardHit(mine->stacks, mine->count, cr2);
     }
     exceptionReport(&kernelLog, &state, setup->symbols);
     if (state.guardHit != nullptr) {
