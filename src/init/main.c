@@ -71,6 +71,10 @@ static bool testNestedNmi;
 // test-mce-wait: once the poll runs, the boot waits for an error the machine-check banks log (the runner's QEMU
 // injects one when it sees the waiting line) and goes on.
 static bool testMceWait;
+// test-mce-twice: the boot waits for a machine-check exception, then for a second: one while MCIP is still set would
+// shut the core down, so surviving both shows the handler cleared it (the runner's QEMU injects each when it sees the
+// line waiting for it).
+static bool testMceTwice;
 
 // test-idle: the boot ends idle, halted with interrupts on, and exits once a timer event 1.5 s on wakes it: past the
 // clock's refinement at 1 s, so the boot test sees it and the core woken from halt by the timer.
@@ -110,6 +114,7 @@ static const struct Setting TEST_SETTINGS[] = {
     {.name = "test-nmi-wait", .type = SETTING_BOOL, .variable = &testNmiWait},
     {.name = "test-nested-nmi", .type = SETTING_BOOL, .variable = &testNestedNmi},
     {.name = "test-mce-wait", .type = SETTING_BOOL, .variable = &testMceWait},
+    {.name = "test-mce-twice", .type = SETTING_BOOL, .variable = &testMceTwice},
     {.name = "test-fault",
      .type = SETTING_CHOICE,
      .variable = &testFault,
@@ -542,6 +547,21 @@ static void runMceWaitTest(void) {
     logInfo("test-mce-wait: the banks' error logged, the boot goes on");
 }
 
+static void runMceTwiceTest(void) {
+    if (!testMceTwice) {
+        return;
+    }
+    logInfo("test-mce-twice: waiting for a machine check");
+    while (mceExceptions() == 0) {
+        cpuWaitForInterrupt();
+    }
+    logInfo("test-mce-twice: one survived, waiting for a second");
+    while (mceExceptions() == 1) {
+        cpuWaitForInterrupt();
+    }
+    logInfo("test-mce-twice: a second survived: MCIP was cleared");
+}
+
 // The iret frame lies just above the frame C is given (interrupt_stubs.S): once a nested NMI has come, it returns to
 // the entry's repeat, no longer to the interrupted code.
 static volatile unsigned nestedRuns;
@@ -657,6 +677,7 @@ static bool screenStarted;
     mceStartPolling();
     runNmiWaitTest();
     runMceWaitTest();
+    runMceTwiceTest();
     runNestedNmiTest();
     runPanicTests();
     runFaultTest();

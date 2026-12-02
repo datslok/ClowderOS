@@ -27,7 +27,7 @@ How the kernel catches the CPU's exceptions: the GDT and TSS each core loads, th
 
 ## What an exception does
 
-For now every exception but the NMI is fatal: `interruptDispatch` reads CR2 first, before anything could fault and change it, puts the log in panic mode (every line prints), writes Linux's oops lines (`exceptionReport`), then panics `Fatal exception`, Linux's `oops_end`. The NMI has its own entry and handling (`docs/architecture/nmi.md`); one reaching `interruptDispatch` came before that entry had its stack, and is ignored, as Linux ignores NMIs before its IDT is whole. Machine checks get a real handler later (the roadmap). `exceptionShowRegisters` writes the RIP line, the code and the registers for a context that goes on (an NMI's IOCHK), Linux's `show_regs`.
+For now every exception but the NMI is fatal: `interruptDispatch` reads CR2 first, before anything could fault and change it, puts the log in panic mode (every line prints), writes Linux's oops lines (`exceptionReport`), then panics `Fatal exception`, Linux's `oops_end`. The NMI has its own entry and handling (`docs/architecture/nmi.md`); one reaching `interruptDispatch` came before that entry had its stack, and is ignored, as Linux ignores NMIs before its IDT is whole. A machine check goes to its handler once one is set (`exceptionsSetMachineCheck`, `docs/architecture/mce.md`), before CR4.MCE turns them on. `exceptionShowRegisters` writes the RIP line, the code and the registers for a context that goes on (an NMI's IOCHK), Linux's `show_regs`.
 
 ```
 BUG: kernel NULL pointer dereference, address: 0000000000000000

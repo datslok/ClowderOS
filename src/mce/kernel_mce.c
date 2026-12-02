@@ -1,7 +1,10 @@
 #include "mce/kernel_mce.h"
 
 #include "arch/cpu.h"
+#include "irq/exceptions.h"
+#include "irq/work.h"
 #include "log/log.h"
+#include "log/panic.h"
 #include "mce/mce.h"
 #include "time/kernel_clock.h"
 #include "time/kernel_timer.h"
@@ -43,6 +46,9 @@ static struct MceCpu readCpu(void) {
         .vendor = vendor,
         .family = cpuFamily(),
         .model = cpuModel(),
+        .stepping = cpuStepping(),
+        .overflowRecovery = vendor == MCE_VENDOR_AMD && cpuHas(CPU_MCA_OVERFLOW_RECOVERY),
+        .succor = vendor == MCE_VENDOR_AMD && cpuHas(CPU_SUCCOR),
         .signature = cpuid(1, 0).eax,
         .cpu = 0,
         .apicId = initialApicId(),
@@ -75,6 +81,28 @@ static void poll(struct TimerEvent *, uint64_t now_ns) {
     armPoll(now_ns);
 }
 
+static void drain(struct IrqWork *) {
+    mceDrain(&bootCore);
+}
+
+static struct IrqWork drainWork = {.run = drain};
+
+// Linux's exc_machine_check_kernel: the banks graded on the #MC's own stack; a fatal error printed straight into the
+// log, as a panic may write it, then the panic, its call stack from the interrupted code; else the records printed
+// by irq work once the #MC has returned.
+static void machineCheck(struct InterruptFrame *frame) {
+    struct MceRegisters registers = {.ip = frame->rip, .cs = (uint16_t)frame->cs, .tsc = cpuReadTsc()};
+    struct McePanic verdict;
+    if (!mceHandle(&bootCore, &registers, &verdict)) {
+        logPanicMode(&kernelLog);
+        mcePanicReport(&bootCore, &verdict, &kernelLog);
+        panicFrom(frame->rbp, "%s", verdict.message);
+    }
+    if (mcePending(&bootCore)) {
+        irqWorkQueue(&drainWork);
+    }
+}
+
 void mceStart(void) {
     bootCore = (struct MceCore){
         .ops = &CPU_OPS,
@@ -82,7 +110,9 @@ void mceStart(void) {
         .config = &mceConfig,
         .log = &kernelLog,
         .clock_ns = now,
+        .symbols = panicCurrentSetup()->symbols,
     };
+    exceptionsSetMachineCheck(machineCheck);
     started = mceStartCore(&bootCore);
 }
 
@@ -92,6 +122,10 @@ void mceStartPolling(void) {
     }
     pollEvent = (struct TimerEvent){.expire = poll};
     armPoll(clockNow());
+}
+
+uint64_t mceExceptions(void) {
+    return __atomic_load_n(&bootCore.exceptions, __ATOMIC_RELAXED);
 }
 
 uint64_t mceLogged(void) {

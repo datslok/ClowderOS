@@ -121,3 +121,14 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 - The poll writes the log directly, from the timer's interrupt, as the TSC refine does; the #MC's lines will go through the deferred log. The rate-limited write moved from `nmi.c` into the log (`logWriteLimitedTo`) for both.
 - QEMU's monitor `mce 0 1 0x9000000000000000 0 0 0` puts a corrected error in bank 1; the poll at 2.000 s logged Linux's four lines, the signature (`60fb1`) and microcode (`1000065`) as the unit tests had them.
 - Twenty-two tests (twenty machine-check, a settings handler, a boot test); forty-two planted bugs each failed one: four plants first left a name unused and stopped the build, one (a PADDRV bank taking poison as usable) passed until a test case was added. The boot test hung and timed out with the poll never armed, or with one bank only.
+
+### `mce-handler` (Dec 2, 2026)
+
+- The #MC handled as Linux's `do_machine_check`, its grades `severity.c`'s, both read from Linux's master before the code: AMD's short chain of checks, Intel's table of rules, the first match winning. The research's summary of the table was right but too short to build from.
+- Intel's table keeps Linux's memory-failure rules, so taking pages off in phase 4 changes no grade; its two SEAM rules (inside a TDX guest) are left out, as this kernel is no TDX host. An action-required error from user mode panics until processes exist; its handling went on the roadmap.
+- The #MC keeps whole records, as Linux's pool, not lines in a deferred log as the plan said: the poll's rate limits and the records' printing then stay outside the #MC, and a panic prints the records in Linux's `mce_panic` order. A ring of 64 a core, one an #MC bank, needs no lock: only the #MC fills it, only irq work empties it.
+- `irq/` is below `mce/`, so the exception code calls the #MC's handler through a pointer the boot sets, read-only once the boot seals its data, as the IDT.
+- Intel's broadcast #MC is decided as Linux's Monarch decides it with one core, so its messages are Linux's (`Fatal machine check`, `from unknown source`); the rendezvous waits for the SMP step.
+- Three boot tests through QEMU's monitor: a PCC error panics `Fatal local machine check` with Linux's lines and RIP named; two deferred errors in a row survive, which QEMU allows only if MCIP was cleared; on a Skylake, an action-optional error is logged by irq work. With the MCG_STATUS write planted out, QEMU died at the second #MC.
+- Linux's first look stops at the first fatal bank, marking only the banks before it valid, so banks past it are never scanned: a unit test of mine assumed otherwise and was rewritten.
+- Seventeen tests (fourteen machine-check, three boot), seen failing: twenty planted bugs each failed one, after four plants were rewritten (they left a name unused, so `-Werror` stopped the build) and two cases added (a kept error left alone; an unsignalled error not cleared).

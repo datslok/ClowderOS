@@ -506,3 +506,302 @@ TEST(mceRoundsTheDeadlineToASecond) {
     CHECK_EQUAL(mceRoundDeadline(10'200'000'000, 0, 2), 9'994'000'000u);
     CHECK_EQUAL(mceRoundDeadline(10'200'000'000, 10'100'000'000, 0), 10'200'000'000u);
 }
+
+// --- The grades (Linux's severity.c) ---
+
+static constexpr uint64_t MCG_RIPV = 1;
+static constexpr uint64_t MCG_EIPV = 2;
+static constexpr uint64_t MCG_MCIP = 4;
+static constexpr uint64_t MCG_GOOD = MCG_RIPV | MCG_EIPV | MCG_MCIP;
+// Action required: an uncorrected, signalled data load with its address, as Intel's SER CPUs report one.
+static constexpr uint64_t AR_DATA_LOAD =
+    UNCORRECTED | MCI_STATUS_S | MCI_STATUS_AR | MCI_STATUS_ADDRV | MCI_STATUS_MISCV | 0x134;
+static constexpr uint64_t AR_INSTRUCTION_FETCH = (AR_DATA_LOAD & ~0xffffull) | 0x150;
+
+// The grade of status with mcgStatus, inside an #MC unless polled; why in reason.
+static const char *reason;
+static enum MceSeverity grade(uint64_t status, uint64_t mcgStatus, enum MceContext context, bool exception) {
+    struct MceRecord record = {.status = status, .mcgStatus = mcgStatus, .bank = 1};
+    reason = "untouched";
+    return mceSeverity(&core, &record, context, exception, &reason);
+}
+
+// CS's ring says user; the kernel unless RIP is both restartable and the culprit and in recoverable code.
+TEST(mceErrorContextFollowsLinux) {
+    struct MceRecord record = {.mcgStatus = MCG_GOOD, .cs = 0x33};
+    CHECK_EQUAL(mceErrorContext(&record, true), MCE_IN_USER);
+    record.cs = 0x10;
+    CHECK_EQUAL(mceErrorContext(&record, false), MCE_IN_KERNEL);
+    CHECK_EQUAL(mceErrorContext(&record, true), MCE_IN_KERNEL_RECOV);
+    record.mcgStatus = MCG_RIPV | MCG_MCIP;
+    CHECK_EQUAL(mceErrorContext(&record, true), MCE_IN_KERNEL);
+}
+
+// Intel's table, first match wins: the rules before the SER ones, then those needing SER.
+TEST(mceGradesIntelsRules) {
+    started("", SKYLAKE, CAP_10_BANKS);
+    CHECK_EQUAL(grade(CORRECTED & ~MCI_STATUS_VAL, MCG_GOOD, MCE_IN_KERNEL, true), MCE_NO_SEVERITY);
+    CHECK_EQUAL(reason, "Invalid");
+    CHECK_EQUAL(grade(UNCORRECTED & ~MCI_STATUS_EN, MCG_GOOD, MCE_IN_KERNEL, true), MCE_NO_SEVERITY);
+    CHECK_EQUAL(reason, "Not enabled");
+    CHECK_EQUAL(grade(UNCORRECTED | MCI_STATUS_PCC, MCG_GOOD, MCE_IN_KERNEL, true), MCE_PANIC_SEVERITY);
+    CHECK_EQUAL(reason, "Processor context corrupt");
+    CHECK_EQUAL(grade(UNCORRECTED, MCG_RIPV | MCG_EIPV, MCE_IN_KERNEL, true), MCE_PANIC_SEVERITY);
+    CHECK_EQUAL(reason, "MCIP not set in MCA handler");
+    CHECK_EQUAL(grade(UNCORRECTED, MCG_MCIP, MCE_IN_KERNEL, true), MCE_PANIC_SEVERITY);
+    CHECK_EQUAL(reason, "Neither restart nor error IP");
+    CHECK_EQUAL(grade(CORRECTED, MCG_EIPV | MCG_MCIP, MCE_IN_KERNEL, true), MCE_PANIC_SEVERITY);
+    CHECK_EQUAL(reason, "In kernel and no restart IP");
+    // Outside an #MC, MCIP and the IPs do not count.
+    CHECK_EQUAL(grade(UNCORRECTED | MCI_STATUS_S, 0, MCE_IN_KERNEL, false), MCE_SOME_SEVERITY);
+    CHECK_EQUAL(reason, "Action optional: unknown MCACOD");
+
+    CHECK_EQUAL(grade(CORRECTED, MCG_GOOD, MCE_IN_KERNEL, true), MCE_KEEP_SEVERITY);
+    CHECK_EQUAL(reason, "Non signaled machine check");
+    CHECK_EQUAL(grade(UNCORRECTED | MCI_STATUS_S | 0x10c3, MCG_GOOD, MCE_IN_KERNEL, true), MCE_AO_SEVERITY);
+    CHECK_EQUAL(reason, "Action optional: memory scrubbing error");
+    CHECK_EQUAL(grade(UNCORRECTED | MCI_STATUS_S | 0x17a, MCG_GOOD, MCE_IN_KERNEL, true), MCE_AO_SEVERITY);
+    CHECK_EQUAL(reason, "Action optional: last level cache writeback error");
+    CHECK_EQUAL(grade(UNCORRECTED | MCI_STATUS_OVER, MCG_GOOD, MCE_IN_KERNEL, true), MCE_UCNA_SEVERITY);
+    CHECK_EQUAL(reason, "Uncorrected no action required");
+    CHECK_EQUAL(grade(UNCORRECTED | MCI_STATUS_AR, MCG_GOOD, MCE_IN_KERNEL, true), MCE_PANIC_SEVERITY);
+    CHECK_EQUAL(reason, "Illegal combination (UCNA with AR=1)");
+    CHECK_EQUAL(grade(AR_DATA_LOAD | MCI_STATUS_OVER, MCG_GOOD, MCE_IN_USER, true), MCE_PANIC_SEVERITY);
+    CHECK_EQUAL(reason, "Action required with lost events");
+    CHECK_EQUAL(grade(AR_DATA_LOAD, MCG_RIPV | MCG_MCIP, MCE_IN_USER, true), MCE_KEEP_SEVERITY);
+    CHECK_EQUAL(reason, "Action required but unaffected thread is continuable");
+    CHECK_EQUAL(grade(AR_DATA_LOAD, MCG_GOOD, MCE_IN_KERNEL_RECOV, true), MCE_AR_SEVERITY);
+    CHECK_EQUAL(reason, "Action required: data load in error recoverable area of kernel");
+    CHECK_EQUAL(grade(AR_DATA_LOAD, MCG_GOOD, MCE_IN_USER, true), MCE_AR_SEVERITY);
+    CHECK_EQUAL(reason, "Action required: data load error in a user process");
+    CHECK_EQUAL(grade(AR_INSTRUCTION_FETCH, MCG_GOOD, MCE_IN_USER, true), MCE_AR_SEVERITY);
+    CHECK_EQUAL(reason, "Action required: instruction fetch error in a user process");
+    CHECK_EQUAL(grade(AR_DATA_LOAD, MCG_GOOD, MCE_IN_KERNEL, true), MCE_PANIC_SEVERITY);
+    CHECK_EQUAL(reason, "Data load in unrecoverable area of kernel");
+    CHECK_EQUAL(grade(AR_INSTRUCTION_FETCH, MCG_GOOD, MCE_IN_KERNEL, true), MCE_PANIC_SEVERITY);
+    CHECK_EQUAL(reason, "Instruction fetch error in kernel");
+    CHECK_EQUAL(grade(UNCORRECTED | MCI_STATUS_S | MCI_STATUS_AR, MCG_GOOD, MCE_IN_USER, true), MCE_PANIC_SEVERITY);
+    CHECK_EQUAL(reason, "Action required: unknown MCACOD");
+    CHECK_EQUAL(grade(UNCORRECTED | MCI_STATUS_S | MCI_STATUS_OVER, MCG_GOOD, MCE_IN_KERNEL, true), MCE_SOME_SEVERITY);
+    CHECK_EQUAL(reason, "Action optional with lost events");
+}
+
+// Without SER: corrected kept; uncorrected overflowed or in the kernel panics, in user code is UC.
+TEST(mceGradesIntelWithoutSer) {
+    started("", SKYLAKE, 10 | 1ull << 8);
+    CHECK_EQUAL(grade(CORRECTED, MCG_GOOD, MCE_IN_KERNEL, true), MCE_KEEP_SEVERITY);
+    CHECK_EQUAL(reason, "Corrected error");
+    CHECK_EQUAL(grade(UNCORRECTED | MCI_STATUS_OVER, MCG_GOOD, MCE_IN_USER, true), MCE_PANIC_SEVERITY);
+    CHECK_EQUAL(reason, "Overflowed uncorrected");
+    CHECK_EQUAL(grade(UNCORRECTED, MCG_GOOD, MCE_IN_KERNEL, true), MCE_PANIC_SEVERITY);
+    CHECK_EQUAL(reason, "Uncorrected in kernel");
+    CHECK_EQUAL(grade(UNCORRECTED, MCG_GOOD, MCE_IN_USER, true), MCE_UC_SEVERITY);
+    CHECK_EQUAL(reason, "Uncorrected");
+}
+
+// Skylake-X's patrol scrub signature, through CMCI: action optional from stepping 4 in banks 13-18 only.
+TEST(mceGradesSkylakeXsPatrolScrub) {
+    struct MceCpu skylakeX = SKYLAKE;
+    skylakeX.model = 0x55;
+    skylakeX.stepping = 4;
+    started("", skylakeX, 20 | 1ull << 8 | 1ull << 24);
+    struct MceRecord record = {
+        .status = CORRECTED | MCI_STATUS_ADDRV | MCI_STATUS_MISCV | 0x001000c5, .mcgStatus = 0, .bank = 13};
+    CHECK_EQUAL(mceSeverity(&core, &record, MCE_IN_KERNEL, false, &reason), MCE_AO_SEVERITY);
+    CHECK_EQUAL(reason, "Uncorrected Patrol Scrub Error");
+    record.bank = 12;
+    CHECK_EQUAL(mceSeverity(&core, &record, MCE_IN_KERNEL, false, &reason), MCE_KEEP_SEVERITY);
+    record.bank = 18;
+    CHECK_EQUAL(mceSeverity(&core, &record, MCE_IN_KERNEL, false, &reason), MCE_AO_SEVERITY);
+    core.cpu.stepping = 3;
+    CHECK_EQUAL(mceSeverity(&core, &record, MCE_IN_KERNEL, false, &reason), MCE_KEEP_SEVERITY);
+    core.cpu = SKYLAKE;
+    CHECK_EQUAL(mceSeverity(&core, &record, MCE_IN_KERNEL, false, &reason), MCE_KEEP_SEVERITY);
+}
+
+// AMD's checks: PCC, deferred, corrected; then without overflow recovery or SUCCOR every uncorrected error panics;
+// with them, only one in the kernel. A reason only for a panic.
+TEST(mceGradesAmdsWay) {
+    started("", QEMU64, CAP_10_BANKS);
+    CHECK_EQUAL(grade(UNCORRECTED | MCI_STATUS_PCC, MCG_GOOD, MCE_IN_USER, true), MCE_PANIC_SEVERITY);
+    CHECK_EQUAL(reason, "Processor Context Corrupt");
+    CHECK_EQUAL(grade(UNCORRECTED | MCI_STATUS_DEFERRED, MCG_GOOD, MCE_IN_KERNEL, true), MCE_DEFERRED_SEVERITY);
+    CHECK_EQUAL(reason, "untouched");
+    CHECK_EQUAL(grade(CORRECTED, MCG_GOOD, MCE_IN_KERNEL, true), MCE_KEEP_SEVERITY);
+    CHECK_EQUAL(grade(UNCORRECTED | MCI_STATUS_OVER, MCG_GOOD, MCE_IN_USER, true), MCE_PANIC_SEVERITY);
+    CHECK_EQUAL(reason, "Overflowed uncorrected error without MCA Overflow Recovery");
+    CHECK_EQUAL(grade(UNCORRECTED, MCG_GOOD, MCE_IN_USER, true), MCE_PANIC_SEVERITY);
+    CHECK_EQUAL(reason, "Uncorrected error without MCA Recovery");
+
+    struct MceCpu zen = ZEN;
+    zen.overflowRecovery = true;
+    zen.succor = true;
+    started("", zen, 16 | 1ull << 8);
+    CHECK_EQUAL(grade(UNCORRECTED | MCI_STATUS_OVER, MCG_GOOD, MCE_IN_KERNEL, true), MCE_PANIC_SEVERITY);
+    CHECK_EQUAL(reason, "Uncorrected unrecoverable error in kernel context");
+    CHECK_EQUAL(grade(UNCORRECTED | MCI_STATUS_OVER, MCG_GOOD, MCE_IN_USER, true), MCE_AR_SEVERITY);
+    CHECK_EQUAL(grade(UNCORRECTED, MCG_GOOD, MCE_IN_KERNEL_RECOV, true), MCE_AR_SEVERITY);
+    CHECK_EQUAL(reason, "untouched");
+}
+
+// --- The #MC (Linux's do_machine_check) ---
+
+static struct McePanic verdict;
+static bool handled(uint64_t mcgStatus, uint16_t cs) {
+    *slot(0x17a) = mcgStatus;
+    struct MceRegisters registers = {.ip = 0xffffffff80001234, .cs = cs, .tsc = 0x1000};
+    verdict = (struct McePanic){};
+    return mceHandle(&core, &registers, &verdict);
+}
+
+// AMD's #MC is the core's own: a fatal bank panics at once, the banks and MCG_STATUS untouched for the firmware.
+TEST(mceFatalLocalMachineCheckPanics) {
+    started("", QEMU64, CAP_10_BANKS);
+    *slot(legacy(3, 1)) = UNCORRECTED | MCI_STATUS_PCC | MCI_STATUS_ADDRV;
+    *slot(legacy(3, 2)) = 0x5000;
+    CHECK(!handled(MCG_RIPV | MCG_MCIP, 0x10));
+    CHECK_EQUAL(verdict.message, "Fatal local machine check");
+    CHECK_EQUAL(verdict.reason, "Processor Context Corrupt");
+    CHECK(verdict.hasFinal);
+    CHECK_EQUAL(verdict.final.bank, 3u);
+    CHECK_EQUAL(verdict.final.addr, 0x5000u);
+    CHECK_EQUAL(writeCount, 0u);
+    CHECK_EQUAL(core.exceptions, 1u);
+}
+
+// A survivable #MC: the signalled error queued and its bank cleared; a corrected one left for the poll; MCIP cleared
+// last; the record printed only by the drain, with " Exception" and the RIP line.
+TEST(mceSurvivableMachineCheckClearsMcip) {
+    started("", SKYLAKE, CAP_10_BANKS);
+    *slot(legacy(2, 1)) = UNCORRECTED | MCI_STATUS_S;
+    *slot(legacy(4, 1)) = CORRECTED;
+    CHECK(handled(MCG_GOOD, 0x10));
+    CHECK_EQUAL(*slot(legacy(2, 1)), 0u);
+    CHECK_EQUAL(*slot(legacy(4, 1)), CORRECTED);
+    REQUIRE(writeCount > 0);
+    CHECK_EQUAL(written[writeCount - 1], 0x17au);
+    CHECK_EQUAL(*slot(0x17a), 0u);
+    CHECK(!logged("Machine Check"));
+    CHECK(mcePending(&core));
+    mceDrain(&core);
+    CHECK(!mcePending(&core));
+    CHECK(logged("] mce: [Hardware Error]: Machine check events logged\n"));
+    CHECK(logged("] mce: [Hardware Error]: CPU 0: Machine Check Exception: 7 Bank 2: b100000000000000\n"));
+    CHECK(logged("] mce: [Hardware Error]: RIP 10:<ffffffff80001234> \n"));
+    CHECK(logged("] mce: [Hardware Error]: TSC 1000 \n"));
+    CHECK_EQUAL(core.logged, 1u);
+}
+
+// Errors the #MC grades kept or deferred are the poll's (or CMCI's): neither queued nor cleared, though signalled.
+TEST(mceLeavesKeptErrorsForThePoll) {
+    started("", SKYLAKE, CAP_10_BANKS);
+    *slot(legacy(2, 1)) = AR_DATA_LOAD;
+    // Not signalled (no S, with SER): not this #MC's, even though graded "Not enabled", which would be cleared.
+    *slot(legacy(6, 1)) = UNCORRECTED & ~MCI_STATUS_EN;
+    CHECK(handled(MCG_RIPV | MCG_MCIP | MCG_STATUS_LMCES, 0x10));
+    CHECK_EQUAL(*slot(legacy(2, 1)), AR_DATA_LOAD);
+    CHECK_EQUAL(*slot(legacy(6, 1)), UNCORRECTED & ~MCI_STATUS_EN);
+    CHECK(!mcePending(&core));
+
+    started("", QEMU64, CAP_10_BANKS);
+    *slot(legacy(5, 1)) = UNCORRECTED | MCI_STATUS_S | MCI_STATUS_DEFERRED;
+    CHECK(handled(MCG_GOOD, 0x10));
+    CHECK_EQUAL(*slot(legacy(5, 1)), UNCORRECTED | MCI_STATUS_S | MCI_STATUS_DEFERRED);
+    CHECK(!mcePending(&core));
+    CHECK_EQUAL(*slot(0x17a), 0u);
+}
+
+// Without EIPV RIP is not the culprit: !INEXACT!; in the kernel's code it is named, as Linux's %pS.
+TEST(mceRipLineNamesTheSymbol) {
+    static struct Symbol symbols[1];
+    static char names[16];
+    static struct SymbolTable table;
+    symbolsInit(&table, symbols, 1, names, sizeof(names));
+    symbolsAdd(&table, 0xffffffff80001200, 0x100, SYMBOL_FUNCTION, "copyPage", 8);
+    symbolsFinish(&table);
+    started("", SKYLAKE, CAP_10_BANKS);
+    core.symbols = &table;
+    *slot(legacy(2, 1)) = UNCORRECTED | MCI_STATUS_S;
+    CHECK(handled(MCG_RIPV | MCG_MCIP, 0x10));
+    mceDrain(&core);
+    CHECK(logged("] mce: [Hardware Error]: RIP !INEXACT! 10:<ffffffff80001234> {copyPage+0x34/0x100}\n"));
+}
+
+// Intel's broadcast #MC, decided as Linux's Monarch with one core: a fatal error panics after the scan; nothing found
+// is an unknown source. AMD's local #MC with nothing found goes on.
+TEST(mceBroadcastMachineCheckReigns) {
+    started("", SKYLAKE, CAP_10_BANKS);
+    *slot(legacy(1, 1)) = UNCORRECTED | MCI_STATUS_S | MCI_STATUS_PCC;
+    CHECK(!handled(MCG_GOOD, 0x10));
+    CHECK_EQUAL(verdict.message, "Fatal machine check");
+    CHECK_EQUAL(verdict.reason, "Processor context corrupt");
+    CHECK_EQUAL(verdict.final.bank, 1u);
+    CHECK_EQUAL(*slot(legacy(1, 1)), UNCORRECTED | MCI_STATUS_S | MCI_STATUS_PCC);
+
+    started("", SKYLAKE, CAP_10_BANKS);
+    CHECK(!handled(MCG_GOOD, 0x10));
+    CHECK_EQUAL(verdict.message, "Fatal machine check from unknown source");
+    CHECK(!verdict.hasFinal);
+
+    started("", SKYLAKE, CAP_10_BANKS);
+    *slot(legacy(1, 1)) = UNCORRECTED | MCI_STATUS_S | MCI_STATUS_PCC;
+    CHECK(!handled(MCG_GOOD | MCG_STATUS_LMCES, 0x10));
+    CHECK_EQUAL(verdict.message, "Fatal local machine check");
+
+    started("", QEMU64, CAP_10_BANKS);
+    CHECK(handled(MCG_GOOD, 0x10));
+    CHECK_EQUAL(*slot(0x17a), 0u);
+}
+
+// An action-required error in the kernel: Linux's table panics, at the first look.
+TEST(mceKernelDataLoadPanics) {
+    started("", SKYLAKE, CAP_10_BANKS);
+    *slot(legacy(2, 1)) = AR_DATA_LOAD;
+    CHECK(!handled(MCG_GOOD | MCG_STATUS_LMCES, 0x10));
+    CHECK_EQUAL(verdict.message, "Fatal local machine check");
+    CHECK_EQUAL(verdict.reason, "Data load in unrecoverable area of kernel");
+}
+
+// An action-required error from user mode: Linux signals the task; until processes exist, a panic.
+TEST(mceUserModeErrorPanicsUntilProcesses) {
+    started("", SKYLAKE, CAP_10_BANKS);
+    *slot(legacy(2, 1)) = AR_DATA_LOAD;
+    CHECK(!handled(MCG_GOOD | MCG_STATUS_LMCES, 0x33));
+    CHECK_EQUAL(verdict.message, "Machine check in user mode before processes");
+}
+
+// Linux's mce_panic: corrected records first, then uncorrected ones but the final, then the final, then why. Only
+// the banks up to the fatal one are scanned: Linux's first look stops there, marking the valid banks as it goes.
+TEST(mcePanicReportPrintsInLinuxsOrder) {
+    started("", SKYLAKE, CAP_10_BANKS);
+    *slot(legacy(0, 1)) = UNCORRECTED | MCI_STATUS_S;
+    *slot(legacy(1, 1)) = CORRECTED | MCI_STATUS_S;
+    *slot(legacy(2, 1)) = UNCORRECTED | MCI_STATUS_S | MCI_STATUS_PCC;
+    *slot(legacy(3, 1)) = UNCORRECTED | MCI_STATUS_S;
+    CHECK(!handled(MCG_GOOD, 0x10));
+    mcePanicReport(&core, &verdict, &log);
+    CHECK(!logged("Bank 3:"));
+    const char *corrected = strstr(seen.text, "Bank 1: 9100000000000000");
+    const char *uncorrected = strstr(seen.text, "Bank 0: b100000000000000");
+    const char *final = strstr(seen.text, "Bank 2: b300000000000000");
+    const char *why = strstr(seen.text, "] mce: [Hardware Error]: Machine check: Processor context corrupt\n");
+    REQUIRE(corrected != nullptr && uncorrected != nullptr && final != nullptr && why != nullptr);
+    CHECK(corrected < uncorrected && uncorrected < final && final < why);
+    CHECK_EQUAL(timesLogged("Bank 2:"), 1u);
+    CHECK(!mcePending(&core));
+}
+
+// The pool holds one record a bank; past it records are lost, and the drain says so.
+TEST(mcePoolFullLosesRecords) {
+    started("", SKYLAKE, CAP_10_BANKS);
+    for (unsigned exception = 0; exception < 7; exception++) {
+        for (unsigned bank = 0; bank < 10; bank++) {
+            *slot(legacy(bank, 1)) = UNCORRECTED | MCI_STATUS_S;
+        }
+        CHECK(handled(MCG_GOOD, 0x10));
+    }
+    CHECK_EQUAL(core.lost, 6u);
+    mceDrain(&core);
+    CHECK_EQUAL(core.logged, 64u);
+    CHECK(logged("MCE records pool full!"));
+}

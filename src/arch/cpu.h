@@ -49,6 +49,9 @@ static constexpr struct CpuFeature CPU_HYPERVISOR = {.leaf = 1, .reg = CPUID_ECX
 static constexpr struct CpuFeature CPU_MCE = {.leaf = 1, .reg = CPUID_EDX, .bit = 7};
 static constexpr struct CpuFeature CPU_MCA = {.leaf = 1, .reg = CPUID_EDX, .bit = 14};
 static constexpr struct CpuFeature CPU_SMCA = {.leaf = 0x80000007, .reg = CPUID_EBX, .bit = 3};
+// AMD's: an overflowed uncorrected error is not fatal; SUCCOR, uncorrected errors contained (poison), so recoverable.
+static constexpr struct CpuFeature CPU_MCA_OVERFLOW_RECOVERY = {.leaf = 0x80000007, .reg = CPUID_EBX, .bit = 0};
+static constexpr struct CpuFeature CPU_SUCCOR = {.leaf = 0x80000007, .reg = CPUID_EBX, .bit = 1};
 
 // The TSC ticks at one rate whatever the core's speed or sleep state (docs/research/TIME.md).
 static constexpr struct CpuFeature CPU_INVARIANT_TSC = {.leaf = 0x80000007, .reg = CPUID_EDX, .bit = 8};
