@@ -132,6 +132,7 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
   - [x] 1. The RSDP from Limine, checked; the XSDT (RSDT without one); each table mapped read-only and logged (`acpi-tables`)
   - [x] 2. The MADT: CPUs, IOAPICs, overrides, NMIs, Linux's rules and lines; the runner's `--smp` (`acpi-madt`)
   - [x] 3. The FADT: SCI, boot-architecture bits, PM timer, reset register; short FADTs, 32/64-bit fields (`acpi-fadt`)
+- [x] The visible runner past its bar: a line a check, a progress line a boot test (`runner-progress`)
 - [ ] x2APIC, IOAPIC; the invariant TSC as the clock, the deadline timer or the APIC timer ([plan](docs/research/APIC.md), [time](docs/research/TIME.md))
   - [x] 1. The local APIC: x2APIC, else xAPIC; Linux's bring-up, LINT pins from the MADT; the 8259s masked (`apic-local`)
   - [x] 2. The IOAPICs: Linux's checks, cleared, the ISA table from overrides, a GSI routed; COM1's interrupt (`apic-ioapic`)

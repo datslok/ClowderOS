@@ -336,6 +336,37 @@ class Options(unittest.TestCase):
         self.assertEqual(code, 1)
 
 
+class Progress(unittest.TestCase):
+    # The bar's look, as tests.exe draws it (tests/progress.c): 30 wide, the share, the place, then the boot's end.
+    def test_the_line(self):
+        line = qemu_run.progress_line((5, 27), "boot-xapic-test", qemu_run.Outcome("passed"), 3.14)
+        self.assertEqual(line, "[#####-------------------------]  18%  5/27  boot-xapic-test  passed in 3.1 s")
+        line = qemu_run.progress_line((27, 27), "boot-test", qemu_run.Outcome("timed out"), 10.0)
+        self.assertEqual(line, "[##############################] 100%  27/27  boot-test  timed out in 10.0 s")
+
+    def test_the_place_is_checked(self):
+        self.assertEqual(qemu_run.place("5/27"), (5, 27))
+        for text in ["0/27", "28/27", "5", "a/b", "5/0"]:
+            with self.assertRaises(qemu_run.argparse.ArgumentTypeError):
+                qemu_run.place(text)
+
+    def main(self, *arguments):
+        with unittest.mock.patch.object(qemu_run.msys, "program", lambda name: "qemu"), \
+                unittest.mock.patch.object(qemu_run, "run", return_value=qemu_run.Outcome("passed")), \
+                unittest.mock.patch.object(qemu_run.window, "write") as write, \
+                unittest.mock.patch.object(qemu_run.time, "monotonic", side_effect=[100.0, 103.5]), \
+                unittest.mock.patch("sys.stdout"):
+            return qemu_run.main(list(arguments)), write
+
+    # The window hears of a boot only when the run is one of a numbered list; the time is from start to end.
+    def test_the_window_gets_a_line_with_a_place(self):
+        code, write = self.main("check", "--progress", "2/3")
+        self.assertEqual(code, 0)
+        write.assert_called_once_with("[####################----------]  66%  2/3  check  passed in 3.5 s")
+        _, write = self.main("check")
+        write.assert_not_called()
+
+
 class Qmp(unittest.TestCase):
     # quit may close the connection before its reply: QMP's spec says to expect that.
     def test_quit_accepts_a_closed_connection(self):
