@@ -154,6 +154,21 @@ void logWriteTo(struct Log *log, int level, const char *format, ...) {
     va_end(arguments);
 }
 
+void logWriteLimitedTo(struct Log *log, struct RateLimit *limit, uint64_t now_ns, const char *function, int level,
+                       const char *format, ...) {
+    unsigned suppressed = 0;
+    if (!rateLimitAllows(limit, now_ns, &suppressed)) {
+        return;
+    }
+    if (suppressed != 0) {
+        logWriteTo(log, LOG_WARNING, "%s: %u callbacks suppressed", function, suppressed);
+    }
+    va_list arguments;
+    va_start(arguments, format);
+    logWriteListTo(log, level, format, arguments);
+    va_end(arguments);
+}
+
 void logWrite(int level, const char *format, ...) {
     va_list arguments;
     va_start(arguments, format);

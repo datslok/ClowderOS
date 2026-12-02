@@ -7,6 +7,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "lib/ratelimit.h"
 #include "log/buffer.h"
 #include "settings/settings.h"
 
@@ -71,6 +72,11 @@ void logRemoveConsole(struct Log *log, struct LogConsole *console);
 [[gnu::format(printf, 3, 0)]] void logWriteListTo(struct Log *log, int level, const char *format, va_list arguments);
 [[gnu::format(printf, 3, 4)]] void logWriteTo(struct Log *log, int level, const char *format, ...);
 [[gnu::format(printf, 2, 3)]] void logWrite(int level, const char *format, ...);
+
+// Linux's printk_ratelimited: the line only when limit allows it at now_ns, after the count held back, under function's
+// name ("%s: %u callbacks suppressed", a warning).
+[[gnu::format(printf, 6, 7)]] void logWriteLimitedTo(struct Log *log, struct RateLimit *limit, uint64_t now_ns,
+                                                     const char *function, int level, const char *format, ...);
 
 // Keeps and prints a line already formatted, with the time it was written at: a deferred line's (log/deferred.h).
 void logWriteRecord(struct Log *log, int level, uint64_t time_ns, const char *text, size_t length);

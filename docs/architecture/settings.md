@@ -48,8 +48,9 @@ settingsApply(line, tables, tableCount, &report, &unknown);
 | `SETTING_CHOICE` | `int` | The index of the value among `choices`, exactly as written |
 | `SETTING_STRING` | `char[size]` | The value copied, at most `size - 1` characters |
 | `SETTING_PRESET` | `int` | Set to `preset` whatever the value, as Linux's `quiet` and `debug` |
+| `SETTING_HANDLER` | the handler's | `handler` called with each word's value (`nullptr` for none), as Linux's `__setup` functions: words of one name add up (`mce=`); its error refuses the word |
 
-- **One pass, the last wins:** each word sets its setting as it comes, so a repeated name ends with its last value. A setting with no value but a boolean or a preset is refused, as Linux's `parse_one`.
+- **One pass, the last wins:** each word sets its setting as it comes, so a repeated name ends with its last value; a handler sees every word and decides. A setting with no value but a boolean or a preset is refused, as Linux's `parse_one`.
 - **A refused value** keeps the default, the boot going on, reported as Linux's `parse_args` words it: ``Booting kernel: `abc' invalid for parameter `loglevel'``, or ``too large`` for a string past its room. A value outside its range is invalid, as `kstrtoint`'s `-ERANGE` is.
 - **Problems go out through the caller's `SettingsReport`** (an error and a notice, each a format and its arguments), as `settings/` sits below the log.
 - **Unknown words are init's,** as Linux's `unknown_bootoption`: without `=` its arguments, with one its environment, a repeated environment name keeping its first place with the new value (by its exact name). Not init's: a name with a dot (a module's, left for its loader, as NVIDIA's `nvidia.NVreg_...`), and the boot loaders' `BOOT_IMAGE=...` and anything starting `kexec`. They are listed in one notice, the arguments first: `Unknown kernel command line parameters "single x=1", will be passed to user space.` Kept in `SettingsUnknown` for init (phase 5), with what follows `--` (`afterDashes`, `nullptr` without one).
@@ -72,11 +73,12 @@ settingsApply(line, tables, tableCount, &report, &unknown);
 | `acpiSettings` (`src/acpi/acpi.c`) | `acpi=` | Linux's `force` (the default: there is no list of machines to keep from), `off` (no tables read), `rsdt` (the RSDT, not the XSDT) (`docs/architecture/acpi.md`) |
 | `apicSettings` (`src/irq/apic.c`) | `nox2apic` | The xAPIC's page, not x2APIC's MSRs, unless firmware locked x2APIC on (`docs/architecture/apic.md`) |
 | `clockSettings` (`src/time/kernel_clock.c`) | `tsc=` | `auto` (the default: the TSC must say it is invariant) or Linux's `reliable` (trusted without it, as QEMU's software CPU needs) (`docs/architecture/time.md`) |
+| `mceSettings` (`src/mce/mce.c`) | `mce=`, `nomce`, `mce.check_interval=` | Linux's machine-check words, each `mce=` adding one; the poll's interval in seconds (`docs/architecture/mce.md`) |
 | `TEST_SETTINGS` (`src/init/main.c`) | `test-exit`, `test-panic`, `test-panic-in-panic`, `test-double-free`, `test-double-kfree`, `test-screen`, `test-idle`, ... | The boot tests' switches (`docs/architecture/boot.md`) |
 
 ## Tests
 
 - `tests/command_line_test.c`: white space, `=` (first, empty, none, a leading one), quotes (around a value, a word, inside a word, never closed, a lone one), `--` (bare, with a value, at the end), names (dashes, case, prefixes).
-- `tests/settings_test.c`: each type's value, a bare boolean, the last value winning, a preset ignoring its value, dashes, strings with quotes and at their room; each refused value and its message, ranges, a string too large; unknown words to init's arguments and environment, a repeated environment name, modules' and boot loaders' words dropped, `--`, init's two limits; names declared twice.
+- `tests/settings_test.c`: each type's value, a bare boolean, the last value winning, a preset ignoring its value, a handler seeing each word, dashes, strings with quotes and at their room; each refused value and its message, ranges, a string too large; unknown words to init's arguments and environment, a repeated environment name, modules' and boot loaders' words dropped, `--`, init's two limits; names declared twice.
 - `tests/kernel_settings_test.c`: the log's levels by `loglevel=`, `quiet` and `debug`, any number, a refused one; `ignore_loglevel` printing a debug line at level 0; `console.font=` against the screen's rule and back to `auto`; `init_on_alloc` on, off and on; `pcp_batch` and `pcp_high` by default, set, a 0 batch refused; the kernel's tables naming each setting once.
 - `tests/value_test.c`: every boolean Linux takes and some it refuses, the length respected; each base, signs, the newline, malformed numbers, the exact 64-bit edges; each size suffix, malformed sizes, sizes past 64 bits.

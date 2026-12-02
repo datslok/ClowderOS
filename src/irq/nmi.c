@@ -77,31 +77,15 @@ static struct Log *lines(struct NmiCore *core) {
     return deferredLogTarget(&core->log);
 }
 
-// Linux's printk_ratelimited, the held-back count said first under the calling function's name.
-[[gnu::format(printf, 5, 6)]] static void writeLimited(struct NmiCore *core, struct RateLimit *limit,
-                                                       const char *function, int level, const char *format, ...) {
-    unsigned suppressed = 0;
-    if (!rateLimitAllows(limit, now(core), &suppressed)) {
-        return;
-    }
-    if (suppressed != 0) {
-        logWriteTo(lines(core), LOG_WARNING, "%s: %u callbacks suppressed", function, suppressed);
-    }
-    va_list arguments;
-    va_start(arguments, format);
-    logWriteListTo(lines(core), level, format, arguments);
-    va_end(arguments);
-}
-
 // Linux's nmi_check_duration.
 static void checkDuration(struct NmiCore *core, struct NmiAction *action, uint64_t duration_ns) {
     if (duration_ns < NMI_LONGEST_NS || duration_ns < action->longest_ns) {
         return;
     }
     action->longest_ns = duration_ns;
-    writeLimited(core, &core->tooLong, __func__, LOG_INFO,
-                 "INFO: NMI handler (%s) took too long to run: %llu.%03u msecs", action->name,
-                 (unsigned long long)(duration_ns / 1'000'000), (unsigned)(duration_ns % 1'000'000 / 1000));
+    logWriteLimitedTo(lines(core), &core->tooLong, now(core), __func__, LOG_INFO,
+                      "INFO: NMI handler (%s) took too long to run: %llu.%03u msecs", action->name,
+                      (unsigned long long)(duration_ns / 1'000'000), (unsigned)(duration_ns % 1'000'000 / 1000));
 }
 
 // Linux's nmi_handle: every handler, as one NMI may stand for several sources; how many they handled.
@@ -159,12 +143,13 @@ static const char *nmiUnknown(struct NmiCore *core, uint8_t reason, struct Inter
         return nullptr;
     }
     core->unknown++;
-    writeLimited(core, &core->uhhuh, __func__, LOG_EMERG, "Uhhuh. NMI received for unknown reason %02x on CPU %u.",
-                 reason, core->cpu);
+    logWriteLimitedTo(lines(core), &core->uhhuh, now(core), __func__, LOG_EMERG,
+                      "Uhhuh. NMI received for unknown reason %02x on CPU %u.", reason, core->cpu);
     if (unknownNmiPanic != 0 || panicOnUnrecoveredNmi != 0) {
         return "NMI: Not continuing";
     }
-    writeLimited(core, &core->dazed, __func__, LOG_EMERG, "Dazed and confused, but trying to continue");
+    logWriteLimitedTo(lines(core), &core->dazed, now(core), __func__, LOG_EMERG,
+                      "Dazed and confused, but trying to continue");
     return nullptr;
 }
 

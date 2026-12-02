@@ -88,8 +88,12 @@ static int setSize(const struct Setting *setting, const char *value, size_t leng
     return 0;
 }
 
-// The setting from the word's value; an error leaves it as it was. Only a boolean or a preset takes no value.
+// The setting from the word's value; an error leaves it as it was. Only a boolean, a preset or a handler takes no
+// value.
 static int set(const struct Setting *setting, const struct CommandLineWord *word) {
+    if (setting->type == SETTING_HANDLER) {
+        return setting->handler(setting->variable, word->value, word->valueLength);
+    }
     if (setting->type == SETTING_PRESET) {
         *(int *)setting->variable = setting->preset;
         return 0;

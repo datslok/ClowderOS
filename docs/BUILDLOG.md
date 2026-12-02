@@ -110,3 +110,14 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 - Two more found while building: the NMI's gate moves to its own entry in one 8-byte store, so an NMI never takes half a gate; and the xAPIC's self-IPI no longer writes the ICR's destination, as Linux's, so an NMI's raise leaves an interrupted sender's alone.
 - QEMU's port 0x61 reads 0x10 or 0x30 (timer bits), so the boot test matches around the reason. QEMU's monitor `nmi` reaches the kernel through LINT1; the runner sends it once the boot says it waits (`--monitor-when`).
 - Thirty tests (twelve NMI, four deferred log, three irq work, three rate limit, the clock's latch, the gate's move, the xAPIC shorthand, two runner, three boot), seen failing: thirteen planted bugs each failed one, two after fixing the plant, which left a name unused, so `-Werror` stopped the build.
+
+### `mca-poll` (Dec 2, 2026)
+
+- The machine-check banks set up on each core in Linux's order, read again from Linux's master before the code: the vendor's set-up (SMCA's McaX) comes before the leftovers are logged, which the research had the other way round. CR4.MCE is now set: a machine check panics through the exception table instead of shutting the core down.
+- Three corrections to the research: the bank 0 quirk in Linux's `core.c` is AMD's K7, 32-bit, so never ours; the bootlog is off on AMD before family 0x11 and Intel before the Core Yonah, so QEMU's `qemu64` (AMD family 15) has none; `round_jiffies` rounds down only under a quarter second past, not to the nearest.
+- Intel's pre-Nehalem bank 0 (CTL reserved, SDM 18.3.2.1) is kept from the SDM and FreeBSD, as Linux's `intel.c` was not read: a Core 2 is a 64-bit CPU the kernel could meet.
+- A new folder, `src/mce/`, at layer 8 beside `sched/`: the poll needs the kernel's timer, so it sits above `time/`; nothing else moved.
+- `mce=` needed a new setting type, a handler for each word, as Linux's `__setup`: its words add up (`mce=dont_log_ce mce=nobootlog`), which "the last wins" cannot say. `mce.check_interval=` is ours, as Linux's is a sysfs file; the boot test polls each second with it.
+- The poll writes the log directly, from the timer's interrupt, as the TSC refine does; the #MC's lines will go through the deferred log. The rate-limited write moved from `nmi.c` into the log (`logWriteLimitedTo`) for both.
+- QEMU's monitor `mce 0 1 0x9000000000000000 0 0 0` puts a corrected error in bank 1; the poll at 2.000 s logged Linux's four lines, the signature (`60fb1`) and microcode (`1000065`) as the unit tests had them.
+- Twenty-two tests (twenty machine-check, a settings handler, a boot test); forty-two planted bugs each failed one: four plants first left a name unused and stopped the build, one (a PADDRV bank taking poison as usable) passed until a test case was added. The boot test hung and timed out with the poll never armed, or with one bank only.

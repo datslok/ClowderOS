@@ -48,12 +48,13 @@ KERNEL_SOURCES := $(call findFiles,src,*.c) $(GENERATED_SOURCES)
 # Assembly, preprocessed by Clang (.S), for what C cannot say: the interrupt entry stubs.
 KERNEL_ASSEMBLY := $(call findFiles,src,*.S)
 KERNEL_OBJECTS := $(KERNEL_SOURCES:%.c=$(BUILD)/kernel/%.o) $(KERNEL_ASSEMBLY:%.S=$(BUILD)/kernel/%.o)
-# The tests build the kernel's lib/, arch/, boot/, settings/, log/, mm/, irq/, acpi/ and time/ too: their C needs no hardware, or
-# reaches it through the fake ports (tests/fake), so it is tested on Windows. arch/'s assembly too, never run: the
+# The tests build the kernel's lib/, arch/, boot/, settings/, log/, mm/, irq/, acpi/, time/ and mce/ too: their C needs
+# no hardware, or reaches it through the fake ports (tests/fake), so it is tested on Windows. arch/'s assembly too, never run: the
 # tests read the stubs' bytes. Not boot/limine.c: it holds the requests a real Limine answers.
 TEST_SOURCES := $(call findFiles,tests,*.c) $(call findFiles,src/lib,*.c) $(call findFiles,src/arch,*.c) \
     $(call findFiles,src/settings,*.c) $(call findFiles,src/log,*.c) $(call findFiles,src/mm,*.c) \
-    $(call findFiles,src/irq,*.c) $(call findFiles,src/acpi,*.c) $(call findFiles,src/time,*.c) $(GENERATED_SOURCES) \
+    $(call findFiles,src/irq,*.c) $(call findFiles,src/acpi,*.c) $(call findFiles,src/time,*.c) \
+    $(call findFiles,src/mce,*.c) $(GENERATED_SOURCES) \
     $(filter-out src/boot/limine.c,$(call findFiles,src/boot,*.c))
 TEST_ASSEMBLY := $(call findFiles,src/arch,*.S)
 TEST_OBJECTS := $(TEST_SOURCES:%.c=$(BUILD)/tests/%.o) $(TEST_ASSEMBLY:%.S=$(BUILD)/tests/%.o)
@@ -70,7 +71,8 @@ BOOT_TESTS := boot-test boot-panic-test boot-nested-panic-test boot-panic-screen
     boot-no-random-test boot-corrupt-link-test boot-bad-vfree-test boot-stress-test boot-invalid-opcode-test \
     boot-null-read-test boot-stack-overflow-test boot-idt-write-test boot-write-kern-test boot-write-ro-test \
     boot-exec-rodata-test boot-exec-stack-test boot-exec-kmalloc-test boot-exec-vmalloc-test boot-smp-test \
-    boot-xapic-test boot-untrusted-tsc-test boot-nmi-test boot-nmi-panic-test boot-nested-nmi-test
+    boot-xapic-test boot-untrusted-tsc-test boot-nmi-test boot-nmi-panic-test boot-nested-nmi-test \
+    boot-mce-poll-test
 boot-test_COMMAND_LINE := test-exit test-idle
 boot-test_RUN := --expect "[    0.000000] ClowderOS, kernel Whisker $(VERSION) (clang " --expect "] Hello!" \
     --expect "[    0.000000] boot: serial console on COM1 at 115200 baud" \
@@ -89,6 +91,7 @@ boot-test_RUN := --expect "[    0.000000] ClowderOS, kernel Whisker $(VERSION) (
     --expect "] boot: ioUnmap: a second mapping of the screen's page taken back, checked" \
     --expect "] boot: IST: \#DF, NMI, \#DB, \#MC each on its own 8 KiB stack, a guard page below it" \
     --expect "] boot: NMI: Linux's nested-NMI entry; an NMI let in by an IRET in the handler runs after it" \
+    --expect "] mce: CPU 0: 10 banks, polled every 300 s" --reject "Machine Check" \
     --expect "] boot: read-only after init: 4 KiB write-protected" \
     --expect "] ACPI: RSDP 0x" --expect " (v02 BOCHS )" --expect "] ACPI: XSDT 0x" --expect "] ACPI: FACP 0x" \
     --expect "] ACPI: DSDT 0x" --expect "] ACPI: FACS 0x" --expect "] ACPI: APIC 0x" \
@@ -191,6 +194,15 @@ boot-nmi-panic-test_RUN := $(NMI_RUN) --want panicked --expect "] Kernel panic -
 boot-nested-nmi-test_COMMAND_LINE := test-exit test-nested-nmi
 boot-nested-nmi-test_RUN := --reject "Uhhuh" \
     --expect "] boot: test-nested-nmi: a second NMI came inside the first and ran after it, never inside"
+# A corrected error QEMU's monitor writes into bank 1 (VAL and EN) once the boot waits: no interrupt, so the poll,
+# every second here, finds it and prints Linux's lines (qemu64 is AMD: no mcelog hint).
+boot-mce-poll-test_COMMAND_LINE := test-exit test-mce-wait mce.check_interval=1
+boot-mce-poll-test_RUN := --monitor-when "] boot: test-mce-wait: waiting for a machine check" \
+    "mce 0 1 0x9000000000000000 0 0 0" --expect "] mce: CPU 0: 10 banks, polled every 1 s" \
+    --expect "] mce: [Hardware Error]: Machine check events logged" \
+    --expect "] mce: [Hardware Error]: CPU 0: Machine Check: 0 Bank 1: 9000000000000000" \
+    --expect "] mce: [Hardware Error]: TSC 0 " --expect "] mce: [Hardware Error]: PROCESSOR 2:" \
+    --reject "mcelog" --expect "] boot: test-mce-wait: the banks' error logged, the boot goes on"
 # Endless recursion into the boot stack's guard page: the CPU cannot push the #PF's frame and raises a #DF, which
 # runs on its IST stack and names the stack that overflowed, Linux's words. Without the IST, the machine resets.
 boot-stack-overflow-test_COMMAND_LINE := test-exit test-stack-overflow

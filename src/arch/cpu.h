@@ -45,6 +45,11 @@ static constexpr struct CpuFeature CPU_ARCH_CAPABILITIES = {.leaf = 7, .reg = CP
 // Set by hypervisors, never by a real CPU (Linux's X86_FEATURE_HYPERVISOR): QEMU marks its hotplug CPUs in the MADT.
 static constexpr struct CpuFeature CPU_HYPERVISOR = {.leaf = 1, .reg = CPUID_ECX, .bit = 31};
 
+// The machine-check exception and its banks (mce/mce.h); AMD's scalable MCA, Zen's banks at 0xc0002000.
+static constexpr struct CpuFeature CPU_MCE = {.leaf = 1, .reg = CPUID_EDX, .bit = 7};
+static constexpr struct CpuFeature CPU_MCA = {.leaf = 1, .reg = CPUID_EDX, .bit = 14};
+static constexpr struct CpuFeature CPU_SMCA = {.leaf = 0x80000007, .reg = CPUID_EBX, .bit = 3};
+
 // The TSC ticks at one rate whatever the core's speed or sleep state (docs/research/TIME.md).
 static constexpr struct CpuFeature CPU_INVARIANT_TSC = {.leaf = 0x80000007, .reg = CPUID_EDX, .bit = 8};
 // The APIC timer's TSC-deadline mode: Intel since Sandy Bridge; not Zen 4 nor QEMU's software CPU.
@@ -68,6 +73,8 @@ static constexpr uint64_t CR0_NOT_WRITE_THROUGH = 1ull << 29;
 static constexpr uint64_t CR0_CACHE_DISABLE = 1ull << 30;
 // CR4: global pages, user-mode instruction prevention, the kernel never running or reading user pages (SMEP, SMAP).
 static constexpr uint64_t CR4_GLOBAL_PAGES = 1ull << 7;
+// CR4: a machine check raises #MC; clear, it shuts the core down.
+static constexpr uint64_t CR4_MCE = 1ull << 6;
 static constexpr uint64_t CR4_UMIP = 1ull << 11;
 static constexpr uint64_t CR4_SMEP = 1ull << 20;
 static constexpr uint64_t CR4_SMAP = 1ull << 21;
@@ -253,6 +260,11 @@ static inline uint32_t cpuIntelMicrocode(void) {
     cpuWriteMsr(MSR_BIOS_SIGN_ID, 0);
     (void)cpuid(1, 0);
     return (uint32_t)(cpuReadMsr(MSR_BIOS_SIGN_ID) >> 32);
+}
+
+// AMD's microcode revision: the same MSR, its low half, read alone (Linux's MSR_AMD64_PATCH_LEVEL).
+static inline uint32_t cpuAmdMicrocode(void) {
+    return (uint32_t)cpuReadMsr(MSR_BIOS_SIGN_ID);
 }
 
 // The physical address bits (CPUID 0x80000008 EAX bits 0-7); 36 where the leaf is missing, as Linux's default.
