@@ -1,5 +1,8 @@
 // The kernel's entry, called by the boot loader: it brings each system up in order (docs/architecture/build.md), then
 // halts until there is more to run.
+// The boot's prefix before any header, as several bring in log/log.h, which sets the default.
+#define LOG_PREFIX "boot: "
+
 #include <stdint.h>
 
 #include "acpi/acpi.h"
@@ -16,10 +19,11 @@
 #include "irq/apic.h"
 #include "irq/exceptions.h"
 #include "irq/lines.h"
+#include "irq/nmi.h"
 #include "irq/pic8259.h"
 #include "irq/vectors.h"
+#include "irq/work.h"
 #include "lib/memory.h"
-#define LOG_PREFIX "boot: "
 #include "log/console.h"
 #include "log/log.h"
 #include "log/panic.h"
@@ -56,6 +60,12 @@ static bool testBadVfree;
 static bool testScreen;
 static bool testStress;
 
+// test-nmi-wait: once the timers run, the boot waits for an NMI (the runner's QEMU sends one when it sees the waiting
+// line) and goes on. test-nested-nmi: an NMI sent to this core sends a second and runs an IRET, which lets the second
+// in at once, nested; Linux's entry makes it run after the first, never inside it.
+static bool testNmiWait;
+static bool testNestedNmi;
+
 // test-idle: the boot ends idle, halted with interrupts on, and exits once a timer event 1.5 s on wakes it: past the
 // clock's refinement at 1 s, so the boot test sees it and the core woken from halt by the timer.
 static bool testIdle;
@@ -91,6 +101,8 @@ static const struct Setting TEST_SETTINGS[] = {
     {.name = "test-null-read", .type = SETTING_BOOL, .variable = &testNullRead},
     {.name = "test-stack-overflow", .type = SETTING_BOOL, .variable = &testStackOverflow},
     {.name = "test-idt-write", .type = SETTING_BOOL, .variable = &testIdtWrite},
+    {.name = "test-nmi-wait", .type = SETTING_BOOL, .variable = &testNmiWait},
+    {.name = "test-nested-nmi", .type = SETTING_BOOL, .variable = &testNestedNmi},
     {.name = "test-fault",
      .type = SETTING_CHOICE,
      .variable = &testFault,
@@ -150,13 +162,8 @@ static int applySettings(const struct BootInfo *info) {
     if (info->commandLineCut) {
         logWarning("command line cut at %zu bytes, Linux's limit", COMMAND_LINE_SIZE - 1);
     }
-    const struct SettingsTable tables[] = {logSettings,
-                                           fontSettings,
-                                           buddySettings,
-                                           acpiSettings,
-                                           apicSettings,
-                                           clockSettings,
-                                           SETTINGS_TABLE(TEST_SETTINGS)};
+    const struct SettingsTable tables[] = {logSettings,  fontSettings,  buddySettings, acpiSettings,
+                                           apicSettings, clockSettings, nmiSettings,   SETTINGS_TABLE(TEST_SETTINGS)};
     size_t tableCount = sizeof(tables) / sizeof(tables[0]);
     if (settingsCheckTables(tables, tableCount) != 0) {
         panic("a setting's name is declared twice");
@@ -470,6 +477,7 @@ static void startInterrupts(void) {
     }
     const struct ApicStartup startup = {.madt = madt, .optOut = acpiX2apicOptOut(), .mapPage = mapApicPage};
     apicStart(&startup);
+    irqWorkStart();
     const struct IrqLinesStartup lines = {.madt = madt, .sci = sciInterrupt(), .map = mapIoApic, .unmap = memoryUnmap};
     irqLinesStart(&lines);
     irqLinesCheckSerial(&com1);
@@ -492,6 +500,70 @@ static void startClock(void) {
 static void startTimers(void) {
     timerStart();
     clockStartRefinement();
+}
+
+// Interrupts on for a moment, so work an NMI queued (its lines) runs.
+static void takeQueuedInterrupts(void) {
+    cpuInterruptsOn();
+    for (unsigned i = 0; i < IRQ_WAIT_POLLS; i++) {
+        cpuRelax();
+    }
+    cpuInterruptsOff();
+}
+
+static void runNmiWaitTest(void) {
+    if (!testNmiWait) {
+        return;
+    }
+    logInfo("test-nmi-wait: waiting for an NMI");
+    while (nmiCount() == 0) {
+        cpuWaitForInterrupt();
+    }
+    takeQueuedInterrupts();
+    logInfo("test-nmi-wait: an NMI taken, the boot goes on");
+}
+
+// The iret frame lies just above the frame C is given (interrupt_stubs.S): once a nested NMI has come, it returns to
+// the entry's repeat, no longer to the interrupted code.
+static volatile unsigned nestedRuns;
+static volatile unsigned nestedDepth;
+static volatile unsigned nestedDeepest;
+static volatile bool nestedSeen;
+
+static int nestedNmiHandler(enum NmiType, struct InterruptFrame *frame) {
+    if (nestedRuns >= 2) {
+        return NMI_DONE;
+    }
+    nestedDepth++;
+    nestedDeepest = nestedDepth > nestedDeepest ? nestedDepth : nestedDeepest;
+    if (++nestedRuns == 1) {
+        apicSendNmi(apicCoreId());
+        cpuReturnToSelf();
+        for (unsigned i = 0; i < IRQ_WAIT_POLLS && !nestedSeen; i++) {
+            nestedSeen = *(const uint64_t *)(frame + 1) != frame->rip;
+            cpuRelax();
+        }
+    }
+    nestedDepth--;
+    return NMI_HANDLED;
+}
+
+static void runNestedNmiTest(void) {
+    if (!testNestedNmi) {
+        return;
+    }
+    static struct NmiAction action = {.handler = nestedNmiHandler, .name = "nestedNmiHandler"};
+    nmiRegister(&nmiHandlers, NMI_LOCAL, &action, true);
+    apicSendNmi(apicCoreId());
+    for (unsigned i = 0; i < IRQ_WAIT_POLLS && nestedRuns < 2; i++) {
+        cpuRelax();
+    }
+    takeQueuedInterrupts();
+    if (nestedRuns != 2 || nestedDeepest != 1 || !nestedSeen) {
+        panic("test-nested-nmi: %u runs, %u deep at most, nested %s", nestedRuns, nestedDeepest,
+              nestedSeen ? "yes" : "no");
+    }
+    logInfo("test-nested-nmi: a second NMI came inside the first and ran after it, never inside");
 }
 
 static volatile bool idleTestWoke;
@@ -523,12 +595,14 @@ static void idleTestExpire(struct TimerEvent *, uint64_t) {
 
 // Once vmalloc is up: until then a #DF runs on the stack that broke, so a boot stack overflow resets the machine.
 static void startExceptionStacks(void) {
+    nmiStart();
     int error = exceptionsStartStacks(&bootCpuTables);
     if (error != 0) {
         panic("no IST stacks (error %d)", error);
     }
     logInfo("IST: #DF, NMI, #DB, #MC each on its own %zu KiB stack, a guard page below it",
-            EXCEPTION_STACK_SIZE / 1024);
+            (size_t)EXCEPTION_STACK_SIZE / 1024);
+    logInfo("NMI: Linux's nested-NMI entry; an NMI let in by an IRET in the handler runs after it");
 }
 
 // The panic's settings, kept for the second half of the boot; and whether each console started.
@@ -560,6 +634,8 @@ static bool screenStarted;
     startClock();
     startInterrupts();
     startTimers();
+    runNmiWaitTest();
+    runNestedNmiTest();
     runPanicTests();
     runFaultTest();
     runStressTest();

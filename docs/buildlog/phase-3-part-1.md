@@ -1,0 +1,105 @@
+# Build log: phase 3, part 1
+
+Part of [the build log](../BUILDLOG.md): phase 3 to the faults on purpose: the USB stick, the first real boot, the GDT and TSS, the interrupt table, the fault report, the IST stacks. Numbers are as measured then.
+
+---
+
+## Phase 3: Interrupts, time, cores, to the faults on purpose
+
+### `test-after-merge-rule` (Dec 1, 2026)
+
+- The suite on `main` after a merge now runs only when `main` moved while the branch was open (the user's go, after asking whether it ever helps). With `main` unmoved, the merge holds the branch's files exactly: close-phase-2's branch and merge had the same tree, `e8baba2`, so the run repeated the branch's.
+- The rule's old reason, a hook test passing only on feature branches (phase 0), went when that test got a fake `git`; no test reads the real branch now.
+- The merge steps, spread over CLAUDE.md rule 12, two lines of the working rule and habit, became the `merge-branch` skill (the user's go: a procedure is a skill), with the two snags of Dec 1: `git branch -d` refusing when GitHub's copy is behind, and a branch never pushed having nothing to delete there.
+
+### `usb-stick-rule` (Dec 1, 2026)
+
+- The user's rule, before the first stick is made: Claude writes to no disk; only the user's own command writes, and only to the USB stick named by its serial. In CLAUDE.md rule 3; the plan enforcing it (no administrator rights for Claude, a hook refusing disk commands, the script's checks) waits for the user's go. The user turned the test laptop's Secure Boot off the same day.
+- Rule 2 shortened to make room: slow runs and the window's wait are said in the working rule and the `drive-qemu` skill.
+
+### `disk-write-hook` (Dec 1, 2026)
+
+- Rule 3's guard, the USB stick step's first stage: the commands hook blocks every way Claude could write a disk, a partition or a boot setting, so the rule is checked, not remembered. Blocking too much is the safe failure; a harmless command blocked is told to the user and the list changed.
+- Whole programs are blocked, `fsutil` and `chkdsk` too, though they have read-only uses: guessing which flags write is where a miss would hide. Claude reads disks with `Get-Disk`, `Get-Partition`, `Get-Volume`.
+- Writers hide inside quotes (`powershell -Command "Clear-Disk 2"`), so a launcher's text is split into words, quotes included; raw drive paths are matched anywhere in the line, heredoc bodies too, and Git Bash's `/dev/sda` included, since MSYS2 maps it to a real disk.
+- It caught its first command at once: this entry, appended by a heredoc naming `/dev/sda`. Kept strict; docs naming raw drives are written with Edit.
+- Not a sandbox: a script Claude writes could call a writer. The second layer is Windows itself: Claude has no administrator rights, and every disk writer needs them.
+- Tests: 27 writers, 12 hidden ones, 14 readers and mentions that pass, an end-to-end block. Four planted bugs (diskpart dropped, no launcher scan, no raw paths, no cmdlets) each failed 1-3 tests.
+
+### `usb-stick-checks` (Dec 1, 2026)
+
+- The stick script's checks, before it writes anything: the serial from a git-ignored file names exactly one disk, on USB, not Windows' boot or system disk, 2 GiB to 256 GB, no BitLocker. The stick is a 32 GB one (28.6 GiB), a Windows install stick before; the user chose to wipe it and start clean.
+- In Python, not PowerShell: the checks are a plain function tested in `make test` like the other tools; Pester as shipped with Windows dates from 2016 and would be a second framework. PowerShell only reads the disks, as JSON.
+- On the dev PC (read by hand, BitLocker's part left out as it needs administrator rights): the Windows NVMe refused on three counts, the other NVMe on two, the sound card's 0 GB USB "disk" on its size; the stick passes.
+- Eight planted bugs, one a check, each failed 1-2 tests. A missed one first: accepting the placeholder still refused, as no disk matched, but with a wrong message; the test now checks the message names the file to fill in.
+
+### `usb-stick-write` (Dec 1, 2026)
+
+- The writing: after the word `yes`, one PowerShell script re-checks the disk by serial (Windows may renumber disks meanwhile), clears it, makes it GPT with one 1 GiB FAT32 partition; the boot folder is copied, flushed and read back by SHA-256.
+- The partition type: the EFI system partition's is set last, as Windows gives no letter to one. Whether the UEFI specification needs it on a stick is unchecked: its site answered 403, and the guides found say only that firmware looks for `\EFI\BOOT\BOOTX64.EFI` on a FAT file system. A refusal leaves basic data, said aloud.
+- The user's first run stopped after the erase: `Clear-Disk` left the MBR stick initialized as MBR, not raw as assumed, and `Initialize-Disk` refused. Each style is now made GPT its own way (raw initialized, MBR converted by `Set-Disk`, GPT kept), so the run repeats from where it stopped.
+- The second run wrote the stick: GPT, one 1024 MiB FAT32 partition labelled `CLOWDEROS`; Windows accepted the EFI type and even kept the letter. Read back by Claude afterwards: the three boot files identical to `build/boot`, beside Windows' own `System Volume Information`.
+- Not run by Claude: the hook blocks it, and only its parts are tested. Both PowerShell scripts read by PowerShell's parser without running; thirteen planted bugs across the checks and the writing each failed a test.
+- The step's last stage, by the user (Dec 1 2026): the test laptop's disk holds nothing that matters, BitLocker is off, Secure Boot off. The stick and the laptop are ready for the first real boot.
+
+### `first-real-boot` (Dec 1, 2026)
+
+- Whisker's first boot on real hardware, the test laptop (Intel Kaby Lake, 2 cores, 4 threads, 8 GB) from the stick, at the first try: every boot line to `ioUnmap`'s check, then the halt; no panic, no reset. Read from the user's photos of the screen; no code changed.
+- No serial port: the loopback check found none, warned `no serial console on COM1 (error -19)` (`ENODEV`) in yellow, and the screen carried the log alone.
+- The screen: 1920x1080 at 32 bits a pixel, 240x67 cells of 8x16, as Linux's rule picks for 1920x1080 (`docs/architecture/console.md`).
+- The firmware's memory map: 47 regions (QEMU's: a handful), 7901 MiB usable; the direct map 7973 MiB in pages up to 1 GiB; the page array 127680 KiB; 68712 KiB of loader memory reclaimed; the buddy 7843 MiB free, 2016 MiB of it below 4 GiB; `Memory: 8031528K/8164504K available`.
+- The CPU: SMEP and SMAP on, no UMIP (Kaby Lake has none), each checked by CPUID before use; ChaCha20 seeded from RDSEED and RDRAND.
+- Every time stamp `0.000000`: no clock yet, this phase's work (the invariant TSC, the APIC timer).
+
+### `gdt-tss` (Dec 1, 2026)
+
+- Research first, for the whole step: `docs/research/INTERRUPTS.md`, from Linux's source, FreeBSD, OpenBSD, Managarm, Asterinas, Haiku, the Intel SDM (Sept 2026: interrupts are its chapter 7 now) and AMD's APM. All six kernels use interrupt gates and assembly stubs; four of six give #DF its own IST stack, Asterinas none.
+- Our own GDT, as Limine's lies in reclaimable memory and has no TSS, so no IST. Linux's layout to the entry, not FreeBSD's or Managarm's: user programs see the selectors (`0x33`, `0x2b`, `0x23`).
+- The descriptors built from Linux's flags by one function; the tests check Linux's values, which Asterinas writes out too, so two sources agree.
+- Loaded first in `kernelMain`, CS reloaded by `lretq`; `boot-test` checks the line, `boot-cpu-max-test` boots with it too.
+- Six tests; four planted bugs (the flag bits shifted, the TSS base's high half off by a bit, the I/O map's base one short, the accessed bit dropped) each failed one.
+
+### `idt-stubs` (Dec 1, 2026)
+
+- The kernel's first assembly, `arch/interrupt_stubs.S`: 256 stubs from one `.rept`, each 16 bytes, a common path to one C function. A `.S` rule for both builds; the assembly builds into the Windows tests too, which read the stubs' machine code, so the error-code choice is tested on the bytes the CPU runs.
+- The error-code list is the manuals' (8, 10-14, 17, 21, 29, 30), not Linux's mask, which leaves out 21 and 30.
+- The frame: Linux's `pt_regs` order with the vector beside the error code, 176 bytes, a multiple of 16, so no stack alignment flag is needed.
+- `irq/` started (layer 6): the exception names, the table, and for now a panic on every exception. In QEMU `ud2` panics `invalid opcode, vector 6`; the call stack starts inside the handler and skips the faulting function, fixed by the next stage's report.
+- The table-register struct for `lgdt` and `lidt` merged into one in `arch/gdt.h`.
+- Eleven tests; five planted bugs (vector 21 dropped from the mask, into's privilege moved to vector 5, every stub pushing a fake error code, the gate's middle offset shifted by 15, two frame fields swapped) each failed one. With the mask wrong, the stub test still passed, as stubs and C read the same mask: the test against the manuals' list caught it.
+
+### `exception-report` (Dec 1, 2026)
+
+- A kernel fault prints Linux's oops lines to the letter, read from Linux's fault.c, dumpstack.c and process_64.c: the page fault's three lines, `Oops: <name>: <code> [#1]`, RIP named, the 64 code bytes around it, the registers, then `Kernel panic - not syncing: Fatal exception`.
+- The call stack starts at the faulting function's frame (`panicFrom`): before, it started inside the handler and skipped the faulting function. In QEMU the null read names `runPanicTests+0x36` with `<48> 8b 00` (`mov (%rax),%rax`) at RIP.
+- Code bytes are read only when all 64 lie in the kernel's code, so the report cannot fault again; NX told from SMEP by the address's half, where Linux reads the page's entry.
+- A test found a real bug before any plant: `%#llx` writes a zero offset as `0`, Linux's `%pS` as `0x0`.
+- The walk plant (the stack from the handler's own frame) first passed the boot test, as its expected lines matched either stack. The runner gained `--reject`, and the entry's common path an ELF symbol, so such a walk names `interruptCommon` and fails.
+- Eleven report tests, two boot tests (`ud2`, a null read), one runner test; nine planted bugs (the reason's order, NX and SMEP swapped, RIP's bracket moved, RIP looked up less 1, the null bound, the error code's mask, two registers swapped, the walk's frame, the runner's reject inverted) each failed a test.
+
+### `ist-stacks` (Dec 1, 2026)
+
+- #DF, NMI, #DB and #MC each on its own 8 KiB stack from vmalloc, Linux's sizes and IST order; vmalloc's guard pages, one after every range, leave an unmapped page below each stack too. The four are had before any gate moves.
+- A gate is moved onto its stack only after the stack's top is in the TSS: one naming an empty slot loads RSP with 0. Until vmalloc is up the gates run on the interrupted stack, as Linux's early IDT.
+- A #DF or #PF whose CR2 lies in a watched stack's guard page says which stack overflowed, Linux's `handle_stack_overflow` to the word, and panics `TASK stack guard hit`.
+- `boot-stack-overflow-test` recurses into the boot stack's guard page and reaches the panic screen; with the gate left off its IST stack, or the stack's top set to its bottom, QEMU resets and closes, the failure the IST prevents. The next roadmap item's guard-page test is this one.
+- Again `%#llx` would have printed Linux's `error_code: 0x0` as `0`; written `0x%llx`.
+- Five new tests; five planted bugs (the gate's IST dropped, the guard's lowest byte missed, the overflow's error code kept, the stack's top at its bottom, the #DF not checked for a guard hit) each failed a test, three of them a boot test.
+
+### `idt-readonly` (Dec 2, 2026)
+
+- The interrupt table is read-only once the boot is done, as Linux's: written while the kernel starts (filled, loaded, the IST's gates moved), then write-protected, so a stray or hostile write cannot point an exception elsewhere.
+- Not by splitting a huge page: the kernel's data is mapped in pages up to 2 MiB, and the IDT's page may sit inside one. Linux's own mechanism instead, `__ro_after_init`: a linker section, `.data..ro_after_init`, first in the data and mapped apart, then `memoryProtectAfterInit`, Linux's `mark_rodata_ro`. Any later data set once at boot can go there too.
+- `pageTableChange`, Linux's `change_page_attr_set_clr`, shares unmapping's walk (each leaf keeps some bits, gains others), so it is checked whole first; it refuses a range cutting a huge page, which Linux would split and nothing asks yet.
+- `boot-idt-write-test` writes to the table where `sidt` says it is: `error_code(0x0003) - permissions violation`. Hiding the table's address, Linux's other half, waits for KASLR.
+- `memory.md` had reached its 20 KB budget with this; its page-table sections moved whole to `paging.md` in a commit of their own before this one.
+- Six tests; five planted bugs (clear ignored, holes skipped, any bit allowed, the section not mapped apart, the IDT out of the section) each failed one, two of them a boot test.
+
+### `boot-fault-wx` (Dec 2, 2026)
+
+- Six boot tests fault on purpose, Linux's lkdtm cases by its names (`drivers/misc/lkdtm/perms.c`, read through GitHub's API): `WRITE_KERN`, `WRITE_RO`, `EXEC_RODATA`, `EXEC_STACK`, `EXEC_KMALLOC`, `EXEC_VMALLOC`. Each kind of mapping the kernel makes (its image's code, read-only data and data, the direct map, vmalloc) is now seen to refuse the access it must, on the CPU, not only in the tables' read-back.
+- One choice setting, `test-fault=`, not six switches: the cases are a table, as lkdtm's, and its `lkdtm.cpoint_type=` takes the same names.
+- An exec case writes a `ret` and calls it, where lkdtm copies its `do_nothing()` (for function descriptors on other CPUs); a write case puts back the byte it read. A missing protection then returns and logs `FAIL`, and the boot goes on, which the test refuses.
+- Left out: `EXEC_DATA` (the boot stack lies in the image's data, the same mapping as `EXEC_STACK`), `WRITE_RO_AFTER_INIT` (`boot-idt-write-test`), the user-space cases (no user mode yet).
+- The expected lines are written once for the write cases and once for the exec cases; the tests are listed in `BOOT_TESTS` by name, as the docs check reads only plain words there. Listing them through variables hid every boot test from it, which it caught.
+- Six planted bugs (code writable, read-only data writable or executable, the boot stack's data, the direct map and vmalloc executable, each with the boot's read-back of it loosened) each failed its test with `test-fault: FAIL`. All six faulted as wanted on the first run; each boot takes about 3 s.

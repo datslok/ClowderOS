@@ -136,10 +136,13 @@ void logWriteListTo(struct Log *log, int level, const char *format, va_list argu
     if (length > 0 && text[length - 1] == '\n') {
         length--;
     }
+    logWriteRecord(log, level, log->clock_ns != nullptr ? log->clock_ns() : 0, text, length);
+}
+
+void logWriteRecord(struct Log *log, int level, uint64_t time_ns, const char *text, size_t length) {
     if (level < LOG_EMERG || level > LOG_DEBUG) {
         level = LOG_WARNING;
     }
-    uint64_t time_ns = log->clock_ns != nullptr ? log->clock_ns() : 0;
     logBufferAppend(&log->buffer, (uint8_t)level, time_ns, text, length);
     flush(log);
 }

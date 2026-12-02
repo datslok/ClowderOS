@@ -36,7 +36,8 @@ How each core's interrupt controller is brought up, how vectors 32-255 reach the
 `struct ApicOps`: read, write, send an IPI, the core's APIC ID, and the routing's name. The bring-up is written once against it.
 
 - **x2APIC** (`apicX2apicOps`): MSR 0x800 + offset / 16 (`arch/apic.h`'s `x2apicRead`, `x2apicWrite`); the ICR one 64-bit write, the destination in its high half, after `mfence; lfence`, as that write is not serializing (Linux's `weak_wrmsr_fence`, which Linux drops on AMD; kept everywhere until measured). The EOI needs no fence.
-- **xAPIC** (`apicXapicOps`): the page at the MSR's base, masked to the CPU's physical bits, mapped uncached and writable by `memoryMapRegisters` (`init/memory.h`), never moved. An IPI waits for the last one's delivery, then writes the destination's high word, then the low word, which sends.
+- **xAPIC** (`apicXapicOps`): the page at the MSR's base, masked to the CPU's physical bits, mapped uncached and writable by `memoryMapRegisters` (`init/memory.h`), never moved. An IPI waits for the last one's delivery, then writes the destination's high word (not with a shorthand, which names it, as Linux's `__default_send_IPI_shortcut`), then the low word, which sends.
+- **The two sends an NMI may make** (`apicSelfIpi`, a fixed vector by the self shorthand; `apicSendNmi`, an NMI to an APIC ID, as the self shorthand is invalid with NMI delivery): in xAPIC mode they also wait after sending until the IPI has left, as Linux's irq_work raise, so a sender they interrupted finds the ICR idle again (`docs/architecture/nmi.md`).
 - **Fakes:** the tests give a fake register file (`tests/apic_test.c`) that records every write in order, ends the highest in-service vector at each EOI, and latches the ESR at each write; the xAPIC's ops run on a page in RAM.
 
 ## A core's bring-up

@@ -5,13 +5,20 @@
 
 #include <stdint.h>
 
-// The base and multiplier behind a sequence counter, odd while a new rate is written, so a reader on another core or
-// in an interrupt never mixes an old base with a new multiplier (Linux's cyc2ns latch, one copy).
+// Where the time counts from, and how fast.
+struct ClockBase {
+    uint64_t cycles;
+    uint64_t ns;
+    uint64_t mult;
+};
+
+// Linux's cyc2ns latch: two copies of the base behind a sequence counter. A new rate goes into the first copy while
+// the sequence is odd, then into the second while it is even, and a reader takes the copy the sequence's low bit
+// names. So a reader never mixes an old base with a new multiplier, and never waits for the writer: an NMI or a
+// machine check on the writer's own core reads the copy not being written, where a seqlock would spin forever.
 struct Clock {
     uint32_t sequence;
-    uint64_t baseCycles;
-    uint64_t baseNs;
-    uint64_t mult;
+    struct ClockBase copies[2];
     uint64_t hz;
 };
 

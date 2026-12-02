@@ -157,6 +157,12 @@ static void writeRegisters(struct Log *log, const struct ExceptionState *state) 
                (unsigned long long)state->cr3, (unsigned long long)state->cr4);
 }
 
+static void writeContext(struct Log *log, const struct ExceptionState *state, const struct SymbolTable *symbols) {
+    writeIp(log, state->frame, symbols);
+    writeCode(log, state);
+    writeRegisters(log, state);
+}
+
 const struct GuardedStack *exceptionGuardHit(const struct GuardedStack *stacks, size_t count, uint64_t address) {
     for (size_t index = 0; index < count; index++) {
         if (address < stacks[index].bottom && address >= stacks[index].bottom - PAGE_SIZE) {
@@ -191,9 +197,7 @@ void exceptionReport(struct Log *log, const struct ExceptionState *state, const 
     uint64_t errorCode = state->guardHit != nullptr ? 0 : frame->errorCode;
     // Linux's __die_header; [#1], as the first oops panics.
     logWriteTo(log, LOG_WARNING, "Oops: %s: %04llx [#1]", cause, (unsigned long long)(errorCode & 0xffff));
-    writeIp(log, frame, symbols);
-    writeCode(log, state);
-    writeRegisters(log, state);
+    writeContext(log, state, symbols);
 }
 
 // One table for every core, a page of its own, read-only once the boot has given the IST's gates their stacks, as
@@ -230,7 +234,8 @@ static constexpr size_t IST_STACK_COUNT = sizeof(IST_STACKS) / sizeof(IST_STACKS
 int exceptionsStartStacks(struct CpuTables *tables) {
     void *stacks[IST_STACK_COUNT] = {};
     for (size_t index = 0; index < IST_STACK_COUNT; index++) {
-        stacks[index] = vmalloc(EXCEPTION_STACK_SIZE);
+        // Zeroed: the NMI's entry keeps a flag on its stack that must start clear.
+        stacks[index] = vzalloc(EXCEPTION_STACK_SIZE);
         if (stacks[index] == nullptr) {
             for (size_t freed = 0; freed < index; freed++) {
                 vfree(stacks[freed]);
@@ -241,7 +246,11 @@ int exceptionsStartStacks(struct CpuTables *tables) {
     for (size_t index = 0; index < IST_STACK_COUNT; index++) {
         uintptr_t bottom = (uintptr_t)stacks[index];
         tables->tss.ist[IST_STACKS[index].ist - 1] = bottom + EXCEPTION_STACK_SIZE;
-        idtSetStack(idt, IST_STACKS[index].vector, IST_STACKS[index].ist);
+        if (IST_STACKS[index].vector == VECTOR_NMI) {
+            idtSetGate(idt, VECTOR_NMI, (uintptr_t)nmiEntry, IST_NMI);
+        } else {
+            idtSetStack(idt, IST_STACKS[index].vector, IST_STACKS[index].ist);
+        }
         exceptionsWatchStack(IST_STACKS[index].name, bottom, bottom + EXCEPTION_STACK_SIZE);
     }
     return 0;
@@ -255,16 +264,9 @@ static const unsigned char *codeAround(uint64_t rip, const struct PanicSetup *se
     return (const unsigned char *)(rip - EXCEPTION_CODE_BEFORE);
 }
 
-// CR2 first, before anything could fault and change it; every line prints from here on, then the panic, its call
-// stack walked from the faulting function's frame.
-void interruptDispatch(struct InterruptFrame *frame) {
-    uint64_t cr2 = cpuReadCr2();
-    if (frame->vector >= EXCEPTION_VECTORS && irqDispatch(frame)) {
-        return;
-    }
-    logPanicMode(&kernelLog);
-    const struct PanicSetup *setup = panicCurrentSetup();
-    struct ExceptionState state = {
+// What the CPU holds now, around frame.
+static struct ExceptionState stateOf(const struct InterruptFrame *frame, uint64_t cr2, const struct PanicSetup *setup) {
+    return (struct ExceptionState){
         .frame = frame,
         .cr0 = cpuReadCr0(),
         .cr2 = cr2,
@@ -279,6 +281,25 @@ void interruptDispatch(struct InterruptFrame *frame) {
         .gs = cpuReadGs(),
         .code = codeAround(frame->rip, setup),
     };
+}
+
+void exceptionShowRegisters(struct Log *log, const struct InterruptFrame *frame) {
+    const struct PanicSetup *setup = panicCurrentSetup();
+    struct ExceptionState state = stateOf(frame, cpuReadCr2(), setup);
+    writeContext(log, &state, setup->symbols);
+}
+
+// CR2 first, before anything could fault and change it; every line prints from here on, then the panic, its call
+// stack walked from the faulting function's frame. An NMI reaches here only before its own entry has its stack
+// (exceptionsStartStacks): ignored then, as Linux ignores NMIs before its IDT is whole (early_fixup_exception).
+void interruptDispatch(struct InterruptFrame *frame) {
+    uint64_t cr2 = cpuReadCr2();
+    if (frame->vector == VECTOR_NMI || (frame->vector >= EXCEPTION_VECTORS && irqDispatch(frame))) {
+        return;
+    }
+    logPanicMode(&kernelLog);
+    const struct PanicSetup *setup = panicCurrentSetup();
+    struct ExceptionState state = stateOf(frame, cr2, setup);
     if (frame->vector == VECTOR_DOUBLE_FAULT || frame->vector == VECTOR_PAGE_FAULT) {
         state.guardHit = exceptionGuardHit(watched, watchedCount, cr2);
     }

@@ -72,6 +72,9 @@ void logRemoveConsole(struct Log *log, struct LogConsole *console);
 [[gnu::format(printf, 3, 4)]] void logWriteTo(struct Log *log, int level, const char *format, ...);
 [[gnu::format(printf, 2, 3)]] void logWrite(int level, const char *format, ...);
 
+// Keeps and prints a line already formatted, with the time it was written at: a deferred line's (log/deferred.h).
+void logWriteRecord(struct Log *log, int level, uint64_t time_ns, const char *text, size_t length);
+
 // Text straight to every console: not formatted, not kept. For when the log itself may be what broke.
 void logWriteRaw(struct Log *log, const char *text, size_t length);
 

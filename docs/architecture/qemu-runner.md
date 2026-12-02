@@ -18,6 +18,7 @@ One script boots the kernel in QEMU the way CLAUDE.md rule 2 asks: hidden, named
 | `... --expect <text>` | A pass needs the text in the serial log too; repeatable, each missing one printed |
 | `... --reject <text>` | A pass needs the text absent from the serial log (a call stack through the wrong frame); repeatable, each found one printed |
 | `... --screen-when <text>` | Once the serial log holds the text, the screen in `build/<name>.ppm` and QEMU closed: `screen taken`, the ending wanted then, for a kernel that waits so its screen can be checked |
+| `... --monitor-when <text> <command>` | Once the serial log holds the text, the command goes to QEMU's monitor (QMP's `human-monitor-command`): `nmi`, later `mce`, for a kernel waiting for it; repeatable, sent in order, one whose text never comes holding back the rest |
 | `... --expect-screen <text>` | A pass needs the screen to show the text too, read back by `tools/screen_check.py`; `#rrggbb <text>` wants its every cell in that colour; repeatable, each missing one printed |
 | `... --progress <n>/<total>` | The boot's place in a list (`make boot-tests` gives each its own): once it ends, a line in the progress bar's look goes to the window's screen, `[#####----]  19%  5/26  boot-xapic-test  passed in 3.1 s` (`docs/architecture/tests.md`) |
 | `python -I tools/test_qemu_run.py` | Its tests, also run by `make test`; no real QEMU starts |
@@ -60,7 +61,7 @@ A name is lowercase letters, digits and dashes, since it goes into QEMU's argume
 
 ## QMP
 
-QEMU's control channel: JSON, one object a line. The runner reads QEMU's greeting, sends `qmp_capabilities`, and skips events (`"event"`) that arrive between replies. `quit` may close the connection before its reply, which QMP's spec allows, so that is not an error. Connecting retries every `CONNECT_TRY_S` (0.1 s) until QEMU listens: Windows answers a port nobody listens on only after retrying for the whole timeout, so one long try would cost seconds.
+QEMU's control channel: JSON, one object a line. While a `--screen-when` or `--monitor-when` text waits, the runner reads the serial log every `POLL_S` (50 ms). The runner reads QEMU's greeting, sends `qmp_capabilities`, and skips events (`"event"`) that arrive between replies. `quit` may close the connection before its reply, which QMP's spec allows, so that is not an error. Connecting retries every `CONNECT_TRY_S` (0.1 s) until QEMU listens: Windows answers a port nobody listens on only after retrying for the whole timeout, so one long try would cost seconds.
 
 ## Reading the screen back
 

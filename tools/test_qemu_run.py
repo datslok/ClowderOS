@@ -3,6 +3,7 @@
 Run from the repo root: python -I tools/test_qemu_run.py (docs/architecture/qemu-runner.md)
 """
 
+import json
 import os
 import socket
 import sys
@@ -36,6 +37,8 @@ send({"QMP": {"version": {}, "capabilities": []}})
 for line in stream:
     command = json.loads(line)
     name = command["execute"]
+    with open("commands.txt", "a", encoding="utf-8") as commands:
+        commands.write(json.dumps(command) + "\n")
     if name != "qmp_capabilities":
         # An event before the reply, as QEMU may send one: the runner must skip it.
         send({"event": "RESUME", "data": {}, "timestamp": {"seconds": 0, "microseconds": 0}})
@@ -201,12 +204,30 @@ class Running(unittest.TestCase):
         self.stand_in.write_text(STAND_IN, encoding="utf-8")
         self.addCleanup(os.environ.pop, "FAKE_QEMU", None)
 
-    def run_stand_in(self, mode, timeout_s=1.0, screendump=None, screen_when=None):
+    def run_stand_in(self, mode, timeout_s=1.0, screendump=None, screen_when=None, monitor_when=()):
         os.environ["FAKE_QEMU"] = mode
         start = time.monotonic()
         outcome = qemu_run.run([sys.executable, "-I", str(self.stand_in)], "test", self.folder, self.folder / "log",
-                               Path("fw.fd"), timeout_s, screendump, screen_when=screen_when)
+                               Path("fw.fd"), timeout_s, screendump, folder=self.folder, screen_when=screen_when,
+                               monitor_when=monitor_when)
         return outcome, time.monotonic() - start
+
+    # The monitor commands the stand-in was sent, in order.
+    def monitor_commands(self):
+        path = self.folder / "commands.txt"
+        lines = path.read_text(encoding="utf-8").splitlines() if path.exists() else []
+        return [json.loads(line)["arguments"]["command-line"] for line in lines
+                if json.loads(line)["execute"] == "human-monitor-command"]
+
+    # Each command goes to QEMU's monitor once the serial log holds its text, once, in order; one whose text never
+    # comes is never sent, nor any after it.
+    def test_monitor_commands_follow_the_log(self):
+        (self.folder / "log").write_bytes(b"BdsDxe\r\n[    1.000000] boot: test-nmi-wait: waiting for an NMI\r\n")
+        when = [("waiting for an NMI", "nmi"), ("waiting", "info registers"), ("never written", "mce 0 1 0 0 0 0"),
+                ("waiting", "after the missing one")]
+        outcome, _ = self.run_stand_in("serve", timeout_s=1.0, monitor_when=when)
+        self.assertEqual(outcome, qemu_run.Outcome("timed out"))
+        self.assertEqual(self.monitor_commands(), ["nmi", "info registers"])
 
     # Once the serial log holds the text, the screen is saved (in the format its name gives) and QEMU closed, well
     # before the time limit.
@@ -326,6 +347,13 @@ class Options(unittest.TestCase):
         self.assertEqual(run.call_args.kwargs["screen"], qemu_run.SCREEN)
         with unittest.mock.patch("sys.stderr"), self.assertRaises(SystemExit):
             self.main("big", "--screen", "huge")
+
+    # --monitor-when TEXT COMMAND, repeatable, reaches the run as pairs in order.
+    def test_the_monitor_option(self):
+        code, run = self.main("nmi", "--monitor-when", "waiting", "nmi", "--monitor-when", "later", "mce 0 1 0 0 0 0")
+        self.assertEqual(run.call_args.kwargs["monitor_when"], [("waiting", "nmi"), ("later", "mce 0 1 0 0 0 0")])
+        code, run = self.main("plain")
+        self.assertEqual(run.call_args.kwargs["monitor_when"], [])
 
     def test_the_screen_options(self):
         code, run = self.screen_main([], "look", "--screen-when", "drawn", "--expect-screen", "#e0b846 warn")

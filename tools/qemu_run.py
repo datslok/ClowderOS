@@ -2,10 +2,11 @@
 
     python -I tools/qemu_run.py <name> [--boot <folder>] [--timeout <seconds>] [--screendump] [--visible]
         [--screen <width>x<height>] [--expect <text>] [--reject <text>] [--want panicked] [--screen-when <text>]
-        [--expect-screen <text>]
+        [--expect-screen <text>] [--monitor-when <text> <command>]
 Boots build/boot/ (make boot first), or the folder --boot names, as QEMU named claude-<name>, the serial log in
 build/<name>.log; with --screendump, the screen in build/<name>.png at the time limit; with --screen-when, in
-build/<name>.ppm once the serial log holds the text, read back by --expect-screen. Exit code: 0 the kernel passed,
+build/<name>.ppm once the serial log holds the text, read back by --expect-screen; with --monitor-when, the command
+goes to QEMU's monitor once the serial log holds the text (an NMI, a machine check). Exit code: 0 the kernel passed,
 2 the time limit, 1 anything else. QEMU is closed before it returns, whatever happens.
 """
 
@@ -191,27 +192,40 @@ def log_holds(log, text):
         return False
 
 
+# Sends the first waiting monitor command once the serial log holds its text, then the next, in order: the kernel
+# waits for each (an NMI, a machine check), so none is sent before it is ready. Returns those still waiting.
+def send_monitor_commands(qmp, log_path, waiting):
+    while waiting and log_holds(log_path, waiting[0][0]):
+        qmp.execute("human-monitor-command", {"command-line": waiting[0][1]})
+        waiting = waiting[1:]
+    return waiting
+
+
 # Runs QEMU until the kernel exits or the time limit: then the screen is saved when asked, and QMP's quit closes it,
 # else a kill. With screen_when, the serial log is watched: once it holds that text, the screen is saved and QEMU
-# closed at once ("screen taken"), for a kernel that waits so its screen can be checked. Whatever happens, QEMU is
+# closed at once ("screen taken"), for a kernel that waits so its screen can be checked. monitor_when, pairs of a
+# text and a command, sends each command to QEMU's monitor once the log holds its text. Whatever happens, QEMU is
 # closed before this returns. program: QEMU's command, as a list; folder: where it runs, which relative paths start
 # from.
 def run(program, name, boot, log, firmware, timeout_s=TIMEOUT_S, screendump=None, folder=None, screen_when=None,
-        visible=False, screen=SCREEN, cpu=None, smp=None):
+        visible=False, screen=SCREEN, cpu=None, smp=None, monitor_when=()):
     port = free_port()
     arguments = qemu_arguments(name, boot, log, port, firmware, visible, screen, cpu, smp)
     process = subprocess.Popen(program + arguments, cwd=folder, stdin=subprocess.DEVNULL)
     qmp = None
     log_path = Path(folder or ".") / log
+    waiting = list(monitor_when)
     try:
         deadline = time.monotonic() + timeout_s
         qmp = Qmp.connect(port, deadline, lambda: process.poll() is None)
         while (left := deadline - time.monotonic()) > 0:
             try:
-                process.wait(timeout=min(left, POLL_S) if screen_when else left)
+                process.wait(timeout=min(left, POLL_S) if screen_when or waiting else left)
                 return outcome_of(process.returncode)
             except subprocess.TimeoutExpired:
                 pass
+            if qmp is not None:
+                waiting = send_monitor_commands(qmp, log_path, waiting)
             if screen_when and qmp is not None and log_holds(log_path, screen_when):
                 screen_and_quit(qmp, process, screendump)
                 return Outcome("screen taken")
@@ -304,6 +318,8 @@ def main(arguments):
     parser.add_argument("--smp", metavar="COUNT", help="QEMU's CPUs (-smp, as 4,maxcpus=8), else one")
     parser.add_argument("--screen-when", metavar="TEXT",
                         help="once the serial log holds TEXT, save the screen as build/<name>.ppm and close QEMU")
+    parser.add_argument("--monitor-when", action="append", default=[], nargs=2, metavar=("TEXT", "COMMAND"),
+                        help="once the serial log holds TEXT, QEMU's monitor runs COMMAND (repeatable, in order)")
     parser.add_argument("--expect-screen", action="append", default=[], metavar="TEXT",
                         help="a text the screen must show, '#rrggbb text' in that colour (repeatable)")
     parser.add_argument("--progress", type=place, metavar="N/TOTAL",
@@ -328,7 +344,8 @@ def main(arguments):
     timeout_s = options.timeout or (VISIBLE_TIMEOUT_S if options.visible else TIMEOUT_S)
     outcome = judged(run([qemu], options.name, boot, log, firmware, timeout_s, screendump, REPO_ROOT,
                          screen_when=options.screen_when, visible=options.visible, screen=options.screen,
-                         cpu=options.cpu, smp=options.smp), log,
+                         cpu=options.cpu, smp=options.smp,
+                         monitor_when=[tuple(pair) for pair in options.monitor_when]), log,
                      options.expect, want, options.reject)
     if options.visible and outcome.kind == "QEMU closed":
         outcome = Outcome("window closed")

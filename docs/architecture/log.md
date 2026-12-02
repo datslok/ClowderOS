@@ -68,12 +68,22 @@ A `struct LogConsole` is a write function and its context (`.write = serialConso
 
 Tests: `tests/log_test.c`, `tests/log_buffer_test.c`, and `tests/serial_test.c` against the fake 16550 (`docs/architecture/tests.md`).
 
+## Deferred lines
+
+An NMI or a machine check may come in the middle of a write to the log, so it may not write it: it writes to a `struct DeferredLog` (`src/log/deferred.h`) instead, Linux's old `printk_nmi` buffers and its machine-check pool.
+
+- **Two rings,** each a `struct Log` with no console, halves of the storage given; lines go to the active one (`deferredLogTarget`), stamped by the kernel log's clock.
+- **The copy** (`deferredLogFlush`) switches the active ring first, one store, then copies the other into the kernel's log with each line's own time and level (`logWriteRecord`), after `** N log lines dropped **` when the ring filled, and empties it. An NMI in the middle of a copy writes only the new ring, so its line is neither lost nor torn; it comes with the next copy.
+- **So each deferred log has one writing context, on the core that copies it.** The copy runs from irq work once the NMI has returned (`docs/architecture/nmi.md`).
+- **A panic copies every deferred log first** (`deferredLogFlushAll`), so an NMI's last lines are not lost with it.
+- **Cost:** a line's bytes twice; nothing while none is written.
+
 ## The panic
 
 `panic(format, ...)` (`src/log/panic.h`) stops the kernel, saying why and how it got there, in the order of Linux's `vpanic()`:
 
 1. Interrupts off.
-2. The log in panic mode (`logPanicMode`), as Linux's `console_verbose` and `console_flush_on_panic`: every line prints from here, unless the console level is 0, and even if a console was cut off mid-line.
+2. The log in panic mode (`logPanicMode`), as Linux's `console_verbose` and `console_flush_on_panic`: every line prints from here, unless the console level is 0, and even if a console was cut off mid-line. Then every deferred log copied in.
 3. Every line an emergency, kept in the ring too, so the screen console replays it:
 
 ```

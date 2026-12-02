@@ -21,12 +21,13 @@ How the kernel catches the CPU's exceptions: the GDT and TSS each core loads, th
 
 - **256 stubs** from one `.rept` in `arch/interrupt_stubs.S`, the kernel's first assembly, 16 bytes apart (`INTERRUPT_STUB_SIZE`), as Haiku's, so a vector's stub is found by arithmetic. Each pushes a 0 where the CPU pushes no error code, then its vector, and jumps to the common path.
 - **The error-code vectors** (`EXCEPTION_ERROR_CODES`, `arch/idt.h`, read by the assembly and C alike): 8, 10-14, 17, 21, 29, 30, the SDM's and APM's list. Linux's mask leaves out 21 and 30, right only while CET and SEV are off.
+- **The NMI's own entry,** `nmiEntry`, in the same file: Linux's nested-NMI entry (`docs/architecture/nmi.md`), sharing the register pushes and pops with the common path (`PUSH_REGISTERS`, `POP_REGISTERS`).
 - **The common path:** `cld`, then the 15 registers pushed in the reverse of `struct InterruptFrame`'s order, `interruptDispatch(frame)` called, the registers popped, the vector and error code dropped, `iretq`. The frame is Linux's `pt_regs` order with the vector beside the error code: 22 words, 176 bytes, so the stack stays 16-aligned for C without Linux's 8-byte alignment flag (the CPU aligns it before its push). From user mode the path will add `swapgs` and clear the registers against speculation, as Linux's.
 - **Assembled into the Windows tests too,** never run: the tests read each stub's bytes, a `push $0` (`6a 00`) exactly where the CPU pushes no error code, then its vector's push. So the assembly holds no ELF-only directive.
 
 ## What an exception does
 
-For now every exception is fatal: `interruptDispatch` reads CR2 first, before anything could fault and change it, puts the log in panic mode (every line prints), writes Linux's oops lines (`exceptionReport`), then panics `Fatal exception`, Linux's `oops_end`. NMI and machine checks get real handlers later (the roadmap).
+For now every exception but the NMI is fatal: `interruptDispatch` reads CR2 first, before anything could fault and change it, puts the log in panic mode (every line prints), writes Linux's oops lines (`exceptionReport`), then panics `Fatal exception`, Linux's `oops_end`. The NMI has its own entry and handling (`docs/architecture/nmi.md`); one reaching `interruptDispatch` came before that entry had its stack, and is ignored, as Linux ignores NMIs before its IDT is whole. Machine checks get a real handler later (the roadmap). `exceptionShowRegisters` writes the RIP line, the code and the registers for a context that goes on (an NMI's IOCHK), Linux's `show_regs`.
 
 ```
 BUG: kernel NULL pointer dereference, address: 0000000000000000
@@ -54,7 +55,8 @@ Kernel panic - not syncing: Fatal exception
 
 - **Four stacks a core,** Linux's: #DF, NMI, #DB and #MC each on its own 8 KiB (`EXCEPTION_STACK_SIZE`, Linux's `EXCEPTION_STKSZ`), in Linux's IST order 1-4 (`IST_DOUBLE_FAULT` and the rest, `arch/idt.h`). They come when the stack in use may be the broken thing: a #DF from an overflow, an NMI or machine check at any moment.
 - **From vmalloc,** by `exceptionsStartStacks` right after memory is up (`init/main.c`): vmalloc leaves an unmapped guard page after every range, so below any range lies another's guard page or free space, and an IST stack's overflow faults too. All four are had before anything changes; failing that, they are freed, `-ENOMEM`, and the boot panics. The same code serves every core once SMP comes.
-- **The order matters:** each stack's top goes into the TSS first, then its gate is moved onto it (`idtSetStack`). A gate naming an empty slot would load RSP with 0. Until then, from `exceptionsStart` to here, every gate runs on the stack it came in on, as Linux's early IDT; a boot stack overflow that early still resets the machine.
+- **Zeroed** (`vzalloc`): the NMI's entry keeps a flag on its stack that must start clear.
+- **The order matters:** each stack's top goes into the TSS first, then its gate is moved onto it (`idtSetStack`). A gate naming an empty slot would load RSP with 0. The NMI's gate moves to its own entry, `nmiEntry`, at the same time (`idtSetGate`): one 8-byte store of the gate's low half, target and stack together, so an NMI never takes half a gate; the top half, the address's top 32 bits, is the same for all the kernel's code. Until then, from `exceptionsStart` to here, every gate runs on the stack it came in on, as Linux's early IDT; a boot stack overflow that early still resets the machine.
 - **At boot:** `boot: IST: #DF, NMI, #DB, #MC each on its own 8 KiB stack, a guard page below it`, checked by `boot-test`.
 
 ## Stack overflows

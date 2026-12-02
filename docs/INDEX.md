@@ -13,6 +13,7 @@ Every doc, one line each.
 | `docs/buildlog/phase-1-part-2.md` | The build log's third part: phase 1 from the console on, the settings, the symbols, the banner, the review |
 | `docs/buildlog/phase-2-part-1.md` | The build log's fourth part: phase 2 to the buddy's caches, the research, the mem functions, the page tables, the per-page array, the buddy |
 | `docs/buildlog/phase-2-part-2.md` | The build log's fifth part: phase 2 from the slab on, random numbers, vmalloc, the stats, the stress tests, the review |
+| `docs/buildlog/phase-3-part-1.md` | The build log's sixth part: phase 3 to the faults on purpose, the USB stick, the first real boot, the GDT and TSS, the interrupt table, the fault report, the IST stacks |
 | `docs/architecture/boot.md` | The boot hand-over behind `src/boot/`, Limine's requests and checks, the command line, the boot tests |
 | `docs/architecture/build.md` | The toolchain and its versions, the makefile's two rules, the kernel's flags and why, the banner, the linker script |
 | `docs/architecture/docs-check.md` | The docs check: budgets, paths, index, coverage, layers, vendored headers, repeats; the report |
@@ -35,7 +36,8 @@ Every doc, one line each.
 | `docs/architecture/acpi.md` | ACPI's tables in `src/acpi/`: the RSDP checked, the XSDT or RSDT, each table's header, Linux's log lines, checksums on first use, `acpi=` |
 | `docs/architecture/random.md` | Random numbers: ChaCha20 in `src/lib/`, the generator with fast key erasure and `randomBelow`, seeding at boot from RDSEED and RDRAND in `src/random/`, the panic without them |
 | `docs/architecture/text-format.md` | The kernel's own printf in `src/lib/`: conversions, flags, widths, lengths, bounds |
-| `docs/architecture/log.md` | The log in `src/log/`: writing a line, Linux's levels, the ring, consoles, the serial port, the panic and its call stack |
+| `docs/architecture/log.md` | The log in `src/log/`: writing a line, Linux's levels, the ring, consoles, the serial port, deferred lines (an NMI's), the panic and its call stack |
+| `docs/architecture/nmi.md` | The NMI: Linux's nested-NMI entry, the latch, the handlers, port 0x61's reasons, the unknown NMI and its settings; irq work and the rate limit |
 | `docs/architecture/console.md` | The screen console in `src/log/`: fonts drawn as text, the script turning them into C, the glyph lookup, both fonts and Linux's rule picking one, the cell grid, the panic screen |
 | `docs/architecture/settings.md` | The command line read as Linux reads it: words, quotes, `=`, `--`, names; booleans, numbers and sizes by Linux's rules; the settings tables in `src/settings/` |
 | `docs/architecture/symbols.md` | Naming addresses: the kernel ELF's symbol table read as untrusted input, the sorted table and its search, names in the panic's call stack |
@@ -54,6 +56,7 @@ Every doc, one line each.
 | `docs/research/ACPI.md` | ACPI's tables (RSDP, XSDT, MADT, FADT): finding, checking, mapping, what Linux prints, from the spec, Linux, FreeBSD, Managarm, Asterinas, SerenityOS and QEMU; when uACPI runs; the plan |
 | `docs/research/APIC.md` | The local APIC and x2APIC, the IOAPIC and the old PICs: who turns x2APIC on, bring-up order, vectors, routing, level EOI, the machines, from Linux, FreeBSD, Managarm, Haiku, Asterinas, SerenityOS and QEMU; the plan |
 | `docs/research/TIME.md` | The clock and timers: the invariant TSC, its frequency and calibration, cycles to ns, the TSC deadline and APIC timer, which machine gets which, no ticks at idle; the plan |
+| `docs/research/NMI_MCE.md` | NMI and machine checks: NMI blocking and the IST, Linux's nested-NMI entry, port 0x61, the MCA banks and SMCA, Linux's grades and polling, QEMU's injection, from Linux, the BSDs, Managarm, Asterinas, Haiku and the manuals; the plan |
 | `docs/research/APPS.md` | Apps in Caracal, the user's language: why it fits, Wayland spoken directly, calling C for the GPU |
 | `docs/research/STEAM.md` | What Steam, Proton and Overwatch's anti-cheat need from the kernel |
 | `.claude/rules/docs.md` | The docs rules: a home for each kind of fact, the writing style, size budgets |

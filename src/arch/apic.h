@@ -76,7 +76,9 @@ static constexpr uint32_t APIC_DELIVERY_PENDING = 1u << 12;
 static constexpr uint32_t APIC_ACTIVE_LOW = 1u << 13;
 static constexpr uint32_t APIC_LEVEL_TRIGGERED = 1u << 15;
 static constexpr uint32_t APIC_LVT_MASKED = 1u << 16;
-// The ICR's destination shorthand: the sending core itself.
+// The ICR's destination shorthand, bits 19:18 (none, self, all, all but self); self is invalid with NMI delivery
+// (SDM tables 13-3, 13-4), so a core sends itself an NMI by its own APIC ID.
+static constexpr uint32_t APIC_ICR_SHORTHAND = 3u << 18;
 static constexpr uint32_t APIC_ICR_SELF = 1u << 18;
 
 // The TPR's priority class (vector / 16) below which nothing is taken: 1, so vectors 16-31, which would look like

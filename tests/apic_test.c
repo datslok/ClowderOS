@@ -433,10 +433,21 @@ TEST(apicXapicOpsUseThePage) {
     apicXapicOps.write(page, APIC_TPR, 0x10);
     CHECK_EQUAL(page[APIC_TPR / 4], 0x10u);
     CHECK_EQUAL(apicXapicOps.id(page), 5u);
-    apicXapicOps.sendIpi(page, 3, APIC_ICR_SELF | 0xf6);
+    apicXapicOps.sendIpi(page, 3, APIC_DELIVERY_NMI);
     CHECK_EQUAL(page[APIC_ICR_HIGH / 4], 3u << 24);
-    CHECK_EQUAL(page[APIC_ICR_LOW / 4], APIC_ICR_SELF | 0xf6u);
+    CHECK_EQUAL(page[APIC_ICR_LOW / 4], APIC_DELIVERY_NMI);
     CHECK_EQUAL(apicXapicOps.routing, "physical flat");
+}
+
+// With a shorthand the destination is not written, as Linux's __default_send_IPI_shortcut: a self-IPI from an NMI
+// then leaves alone the destination an interrupted sender wrote and has yet to send to.
+TEST(apicXapicShorthandLeavesTheDestination) {
+    static uint32_t page[1024];
+    memset(page, 0, sizeof(page));
+    page[APIC_ICR_HIGH / 4] = 7u << 24;
+    apicXapicOps.sendIpi(page, 3, APIC_ICR_SELF | 0xf6);
+    CHECK_EQUAL(page[APIC_ICR_HIGH / 4], 7u << 24);
+    CHECK_EQUAL(page[APIC_ICR_LOW / 4], APIC_ICR_SELF | 0xf6u);
     CHECK_EQUAL(apicX2apicOps.routing, "physical x2apic");
 }
 
