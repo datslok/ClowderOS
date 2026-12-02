@@ -89,7 +89,10 @@ Linux lets NMI handlers fault (perf reads a user call stack, kprobes, breakpoint
 
 ### Linux [read, `mce/core.c`, `severity.c`]
 
-- **Each core at boot:** banks counted, MCG_CTL set; leftover errors from before the last reset logged ("bootlog", on by default except very old CPUs); each bank's CTL written, STATUS cleared, CTL read back (0: unused); CR4.MCE last.
+- **Each core at boot** (`mcheck_cpu_init`, master Dec 2026): banks counted, MCG_CTL set; the vendor's set-up (SMCA's McaX among it); leftover errors from before the last reset logged with uncorrected ones ("bootlog"); each bank's CTL written, STATUS cleared, CTL read back (0: unused); CR4.MCE last.
+- **Quirks:** bootlog off on AMD before family 0x11 and Intel before the Core Yonah (family 6 model 0xe); AMD family 0xf: bank 4's bit 10 (GART); AMD family 6 (K7, 32-bit): bank 0 off. Intel's pre-Nehalem bank 0 is no longer in `core.c`'s quirks (`intel.c` not read); FreeBSD keeps it.
+- **The poll's rules** (`should_log_poll_error`): corrected; uncorrected only at boot, or with SER when not enabled or UCNA (no PCC, no S); on SMCA anything valid, else a deferred error in DESTAT (read with DEADDR; DESTAT cleared, STATUS left). ADDR's bits below MISC's low bit cleared with SER; SMCA's low bit from STATUS or ADDR's top. `dont_log_ce` drops errors without a usable address. "Machine check events logged" at most twice a minute.
+- **The timer** (`mce_timer_fn`): `round_jiffies` on each deadline: to a whole second, down under a quarter past, each core 3 jiffies apart.
 - **`do_machine_check`:** MCG_STATUS read; every bank graded; worst at PANIC: `mce_panic`. Intel broadcasts #MC to every core (unless LMCE_S): a rendezvous, the first core in the "Monarch", 1 s timeout (`monarch_timeout`; 0 on AMD, whose #MC is always local). Handled banks cleared; MCG_STATUS written 0, clearing MCIP.
 - **Grades:** NO, DEFERRED, KEEP, SOME, AO, UC, AR, PANIC. **PANIC** for PCC, for neither RIPV nor EIPV, and for any uncorrected error in kernel code unless RIP is a copy from user memory or an exception-table entry marked safe (`copy_mc`); in user mode an AR error kills the process (`memory_failure`). AMD's table is shorter: PCC panic, deferred, corrected keep, kernel panic, else AR.
 - **Polling:** each core every 5 min (`check_interval`), halved when it finds something (down to 10 ms), doubled back when not; 1 s during a storm. Logs corrected and UCNA errors, clears the banks.
@@ -123,7 +126,7 @@ Linux lets NMI handlers fault (perf reads a user call stack, kprobes, breakpoint
 
 ### Machine checks
 
-- **Init per core:** Linux's order, SMCA's addresses and McaX on AMD, the two old-CPU quirks, leftovers logged.
+- **Init per core:** Linux's order, SMCA's addresses and McaX on AMD, the old-CPU quirks (the SDM's pre-Nehalem bank 0, AMD's GART bit), leftovers logged. Built in `mca-poll`: `docs/architecture/mce.md`.
 - **#MC:** banks read and graded by Linux's tables (Intel's and AMD's) with no user mode yet, so an uncorrected error in the kernel panics; corrected and deferred ones logged; banks and MCIP cleared; Linux's "[Hardware Error]" lines. The Monarch rendezvous comes with the SMP step.
 - **Polling:** every 5 minutes, adaptive as Linux's, on the kernel's timer. **Cost:** one wake a core every 5 minutes, a few dozen MSR reads (microseconds): idle is not quite free. CMCI and AMD's interrupts remove it where present; they can be tested only on the real machines, so they go on the roadmap for then, polling staying as the fallback (QEMU).
 - **Settings:** `mce=off`, `nomce`, `mce=nobootlog`, `mce=dont_log_ce`, `mce=ignore_ce`, `mce=print_all`.

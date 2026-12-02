@@ -25,9 +25,24 @@ static const struct Setting FIRST[] = {
     {.name = "some_text", .type = SETTING_STRING, .variable = text, .size = sizeof(text)},
 };
 
+// What the handler saw, each value after a space, "-" for none.
+static char words[64];
+
+static int takeWord(void *variable, const char *value, size_t length) {
+    char *seen = variable;
+    if (value != nullptr && length == 3 && strncmp(value, "bad", 3) == 0) {
+        return -EINVAL;
+    }
+    size_t at = strlen(seen);
+    formatText(seen + at, sizeof(words) - at, " %.*s", value != nullptr ? (int)length : 1,
+               value != nullptr ? value : "-");
+    return 0;
+}
+
 static const struct Setting SECOND[] = {
     {.name = "quiet", .type = SETTING_PRESET, .variable = &level, .preset = 4},
     {.name = "debug", .type = SETTING_PRESET, .variable = &level, .preset = 10},
+    {.name = "words", .type = SETTING_HANDLER, .variable = words, .handler = takeWord},
 };
 
 static const struct SettingsTable TABLES[] = {SETTINGS_TABLE(FIRST), SETTINGS_TABLE(SECOND)};
@@ -66,6 +81,7 @@ static int apply(const char *line) {
     colour = 0;
     strcpy(text, "none");
     level = 7;
+    words[0] = '\0';
     lineCount = 0;
     return settingsApply(line, TABLES, sizeof(TABLES) / sizeof(TABLES[0]), &REPORT, &unknown);
 }
@@ -123,6 +139,15 @@ TEST(theLastValueWins) {
     CHECK_EQUAL(level, 10);
     apply("some-text=dash");
     CHECK_EQUAL(text, "dash");
+}
+
+// A handler sees every word of its name, in order, without a value too, as Linux's __setup functions (mce=): nothing
+// is overwritten unless it does so; a value it refuses is reported as any refused value.
+TEST(aHandlerSeesEachWord) {
+    CHECK_EQUAL(apply("words=a words words=b words=bad words="), 0);
+    CHECK_EQUAL(words, " a - b ");
+    REQUIRE_EQUAL(lineCount, 1u);
+    CHECK_EQUAL(lines[0], invalid("bad", "words"));
 }
 
 // A string up to its room less the end byte; quotes keep its spaces.

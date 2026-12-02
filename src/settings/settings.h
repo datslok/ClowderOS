@@ -16,6 +16,7 @@ enum SettingType : uint8_t {
     SETTING_CHOICE,  // int, the index of the value among choices
     SETTING_STRING,  // char[size], copied
     SETTING_PRESET,  // int, set to preset whatever the value, as Linux's quiet and debug
+    SETTING_HANDLER, // handler's, called for each word of the name, as Linux's __setup functions (mce=)
 };
 
 struct Setting {
@@ -28,6 +29,8 @@ struct Setting {
     const char *const *choices;
     size_t choiceCount;
     size_t size;
+    // A handler's word: value nullptr when it has none; 0, or a negative error code to report it refused.
+    int (*handler)(void *variable, const char *value, size_t length);
 };
 
 struct SettingsTable {

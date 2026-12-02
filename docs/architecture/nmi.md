@@ -32,7 +32,7 @@ After an NMI the CPU holds back the next one until an IRET, but any IRET: a faul
 - **Else unknown:** `NMI_UNKNOWN` handlers, then `Uhhuh. NMI received for unknown reason %02x on CPU %d.` and `Dazed and confused, but trying to continue`, each rate-limited, and the kernel goes on, Linux's default: some machines send NMIs "for bizarre random reasons".
 - **Settings,** Linux's, all off: `unknown_nmi_panic` (or `sysctl.kernel.unknown_nmi_panic=`) and `sysctl.kernel.panic_on_unrecovered_nmi=` panic on an unknown NMI or SERR, `sysctl.kernel.panic_on_io_nmi=` on IOCHK, each `NMI: Not continuing` (`NMI IOCK error: Not continuing`), the call stack from the interrupted code.
 - **Handlers** (`nmiRegister`, Linux's `register_nmi_handler`): run in the order added, or first (`NMI_FLAG_FIRST`); return `NMI_DONE`, `NMI_HANDLED` or how many sources they handled. Published by a release store, so an NMI reads the list without a lock; none is removed yet. Each is timed: one running 1 ms or more (`NMI_LONGEST_NS`, Linux's `nmi_longest_ns`) is logged when it is its longest yet, `INFO: NMI handler (<name>) took too long to run: 2.500 msecs`. None is registered yet but the boot test's; the SMP step adds stopping cores and backtraces.
-- **Rate limits** (`src/lib/ratelimit.h`, Linux's `___ratelimit`): ten lines in 5 s, then the first line after says `<function>: N callbacks suppressed`. A core's own, where Linux's are global behind a trylock: an NMI takes no lock.
+- **Rate limits** (`src/lib/ratelimit.h`, Linux's `___ratelimit`; written by `logWriteLimitedTo`, `src/log/log.h`): ten lines in 5 s, then the first line after says `<function>: N callbacks suppressed`. A core's own, where Linux's are global behind a trylock: an NMI takes no lock.
 
 ## Its lines
 

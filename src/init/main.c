@@ -29,6 +29,8 @@
 #include "log/panic.h"
 #include "log/picture.h"
 #include "log/serial.h"
+#include "mce/kernel_mce.h"
+#include "mce/mce.h"
 #include "mm/memory_stress.h"
 #include "random/kernel_random.h"
 #include "settings/settings.h"
@@ -65,6 +67,10 @@ static bool testStress;
 // in at once, nested; Linux's entry makes it run after the first, never inside it.
 static bool testNmiWait;
 static bool testNestedNmi;
+
+// test-mce-wait: once the poll runs, the boot waits for an error the machine-check banks log (the runner's QEMU
+// injects one when it sees the waiting line) and goes on.
+static bool testMceWait;
 
 // test-idle: the boot ends idle, halted with interrupts on, and exits once a timer event 1.5 s on wakes it: past the
 // clock's refinement at 1 s, so the boot test sees it and the core woken from halt by the timer.
@@ -103,6 +109,7 @@ static const struct Setting TEST_SETTINGS[] = {
     {.name = "test-idt-write", .type = SETTING_BOOL, .variable = &testIdtWrite},
     {.name = "test-nmi-wait", .type = SETTING_BOOL, .variable = &testNmiWait},
     {.name = "test-nested-nmi", .type = SETTING_BOOL, .variable = &testNestedNmi},
+    {.name = "test-mce-wait", .type = SETTING_BOOL, .variable = &testMceWait},
     {.name = "test-fault",
      .type = SETTING_CHOICE,
      .variable = &testFault,
@@ -162,8 +169,9 @@ static int applySettings(const struct BootInfo *info) {
     if (info->commandLineCut) {
         logWarning("command line cut at %zu bytes, Linux's limit", COMMAND_LINE_SIZE - 1);
     }
-    const struct SettingsTable tables[] = {logSettings,  fontSettings,  buddySettings, acpiSettings,
-                                           apicSettings, clockSettings, nmiSettings,   SETTINGS_TABLE(TEST_SETTINGS)};
+    const struct SettingsTable tables[] = {logSettings,  fontSettings, buddySettings,
+                                           acpiSettings, apicSettings, clockSettings,
+                                           nmiSettings,  mceSettings,  SETTINGS_TABLE(TEST_SETTINGS)};
     size_t tableCount = sizeof(tables) / sizeof(tables[0]);
     if (settingsCheckTables(tables, tableCount) != 0) {
         panic("a setting's name is declared twice");
@@ -523,6 +531,17 @@ static void runNmiWaitTest(void) {
     logInfo("test-nmi-wait: an NMI taken, the boot goes on");
 }
 
+static void runMceWaitTest(void) {
+    if (!testMceWait) {
+        return;
+    }
+    logInfo("test-mce-wait: waiting for a machine check");
+    while (mceLogged() == 0) {
+        cpuWaitForInterrupt();
+    }
+    logInfo("test-mce-wait: the banks' error logged, the boot goes on");
+}
+
 // The iret frame lies just above the frame C is given (interrupt_stubs.S): once a nested NMI has come, it returns to
 // the entry's repeat, no longer to the interrupted code.
 static volatile unsigned nestedRuns;
@@ -629,12 +648,15 @@ static bool screenStarted;
     // Here, as memory's stats are its last lines to show: whatever starts later would push the banner off the screen.
     runScreenTest();
     startExceptionStacks();
+    mceStart();
     memoryProtectAfterInit(&bootInfo, &kernelMemory);
     startAcpi();
     startClock();
     startInterrupts();
     startTimers();
+    mceStartPolling();
     runNmiWaitTest();
+    runMceWaitTest();
     runNestedNmiTest();
     runPanicTests();
     runFaultTest();
