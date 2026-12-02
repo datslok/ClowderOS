@@ -128,10 +128,10 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
   - [x] 4. IST stacks for #DF, NMI, #MC, #DB from vmalloc; a #DF in a guard page says the stack guard was hit (`ist-stacks`)
   - [x] 5. Page rights changed after mapping; the IDT's page read-only once filled (`idt-readonly`)
 - [x] Faulting on purpose, as Linux's lkdtm: writing code or read-only data; running rodata, stack, kmalloc, vmalloc (`boot-fault-wx`)
-- [ ] ACPI's tables by our own code in `src/acpi/`, as Linux reads and prints them ([plan](docs/research/ACPI.md))
+- [x] ACPI's tables by our own code in `src/acpi/`, as Linux reads and prints them ([plan](docs/research/ACPI.md))
   - [x] 1. The RSDP from Limine, checked; the XSDT (RSDT without one); each table mapped read-only and logged (`acpi-tables`)
   - [x] 2. The MADT: CPUs, IOAPICs, overrides, NMIs, Linux's rules and lines; the runner's `--smp` (`acpi-madt`)
-  - [ ] 3. The FADT: SCI, boot-architecture bits, PM timer, reset register; short FADTs, 32/64-bit fields (`acpi-fadt`)
+  - [x] 3. The FADT: SCI, boot-architecture bits, PM timer, reset register; short FADTs, 32/64-bit fields (`acpi-fadt`)
 - [ ] x2APIC, IOAPIC; the invariant TSC as the clock, the deadline timer or the APIC timer
 - [ ] NMI and #MC handled, not panics: Linux's nested-NMI entry, the machine-check banks read and logged
 - [ ] All cores started, per-core data, locks; no timer ticks on idle cores; the slab's sizes from the core count

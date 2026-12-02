@@ -49,8 +49,16 @@ static struct Signature signatureOf(const struct AcpiHeader *header) {
     return signature;
 }
 
-// acpi_tb_print_table_header's line for a table with a header.
+static bool isFacs(const struct AcpiHeader *header) {
+    return memcmp(header->signature, "FACS", 4) == 0;
+}
+
+// acpi_tb_print_table_header's line for a table: the FACS has only a signature and a length.
 static void logHeader(uint64_t physical, const struct AcpiHeader *header) {
+    if (isFacs(header)) {
+        logInfo("%-4.4s 0x%016llX %06X", signatureOf(header).text, (unsigned long long)physical, header->length);
+        return;
+    }
     char oemId[7];
     char oemTableId[9];
     char creatorId[5];
@@ -66,8 +74,8 @@ static void logHeader(uint64_t physical, const struct AcpiHeader *header) {
 static void checkChecksum(const struct AcpiHeader *header, const uint8_t *bytes) {
     uint8_t sum = sumOf(bytes, header->length);
     if (sum != 0) {
-        logWarning("ACPI BIOS Warning (bug): Incorrect checksum in table [%s] - 0x%02X, should be 0x%02X",
-                   signatureOf(header).text, (unsigned)header->checksum, (unsigned)(uint8_t)(header->checksum - sum));
+        logBiosWarning("Incorrect checksum in table [%s] - 0x%02X, should be 0x%02X", signatureOf(header).text,
+                       (unsigned)header->checksum, (unsigned)(uint8_t)(header->checksum - sum));
     }
 }
 
@@ -167,29 +175,56 @@ static const char *mapRoot(const struct AcpiMemory *memory, uint64_t physical, c
     return nullptr;
 }
 
-// The entry's table: its header checked and kept, logged; or dropped with a warning.
-static void addTable(struct AcpiTables *tables, uint64_t physical) {
+// The table at physical: its header checked, kept and logged, and its place in the list; or nullptr, dropped with a
+// warning.
+static struct AcpiTable *addTable(struct AcpiTables *tables, uint64_t physical) {
     struct AcpiHeader header;
     int error = readHeader(&tables->memory, physical, &header);
     if (error != 0) {
         logWarning("table at %#llx dropped: not mapped (error %d)", (unsigned long long)physical, error);
-        return;
+        return nullptr;
     }
     char reason[64];
     const char *problem = lengthProblem(&header, ACPI_HEADER_SIZE, reason, sizeof reason);
     if (problem != nullptr) {
         logWarning("[%s] at %#llx dropped: %s", signatureOf(&header).text, (unsigned long long)physical, problem);
-        return;
+        return nullptr;
     }
     logHeader(physical, &header);
-    tables->list[tables->count++] = (struct AcpiTable){.physical = physical, .header = header};
+    struct AcpiTable *table = &tables->list[tables->count++];
+    *table = (struct AcpiTable){.physical = physical, .header = header};
+    return table;
+}
+
+// The tables the FADT names, listed after it: the DSDT and both FACS addresses.
+static constexpr size_t FADT_TABLES = 3;
+
+// ACPICA's acpi_tb_parse_fadt for the first FADT: read, then the DSDT and each FACS address listed after it. Linux
+// lists both FACS addresses when both are set, even when equal, as its check for duplicates is off at boot
+// (acpi_verify_table_checksum). A later FADT is listed but not read, as no machine has two [inf].
+static void readFadt(struct AcpiTables *tables, struct AcpiTable *table) {
+    const uint8_t *bytes = nullptr;
+    int error = acpiTableMap(tables, table, (const void **)&bytes);
+    if (error != 0) {
+        logWarning("FADT not mapped (error %d)", error);
+        return;
+    }
+    fadtRead(&tables->fadt, bytes, table->header.length);
+    acpiTableUnmap(tables, bytes);
+    tables->haveFadt = true;
+    const uint64_t named[FADT_TABLES] = {tables->fadt.dsdt, tables->fadt.facs32, tables->fadt.xFacs};
+    for (size_t index = 0; index < FADT_TABLES; index++) {
+        if (named[index] != 0) {
+            addTable(tables, named[index]);
+        }
+    }
 }
 
 // The root table's entries, each table's header read; root mapped whole by mapRoot.
 static int readEntries(struct AcpiTables *tables, const struct AcpiHeader *root, const uint8_t *bytes,
                        size_t entrySize) {
     size_t entries = (root->length - ACPI_HEADER_SIZE) / entrySize;
-    tables->list = tables->memory.allocate(tables->memory.context, entries * sizeof(struct AcpiTable));
+    tables->list = tables->memory.allocate(tables->memory.context, (entries + FADT_TABLES) * sizeof(struct AcpiTable));
     if (tables->list == nullptr) {
         return -ENOMEM;
     }
@@ -197,8 +232,12 @@ static int readEntries(struct AcpiTables *tables, const struct AcpiHeader *root,
         // XSDT entries are only 4-aligned: copied, never read in place.
         uint64_t physical = 0;
         memcpy(&physical, bytes + ACPI_HEADER_SIZE + index * entrySize, entrySize);
-        if (physical != 0) {
-            addTable(tables, physical);
+        if (physical == 0) {
+            continue;
+        }
+        struct AcpiTable *added = addTable(tables, physical);
+        if (added != nullptr && !tables->haveFadt && memcmp(added->header.signature, "FACP", 4) == 0) {
+            readFadt(tables, added);
         }
     }
     return 0;
@@ -271,7 +310,7 @@ int acpiTableMap(const struct AcpiTables *tables, struct AcpiTable *table, const
     if (error != 0) {
         return error;
     }
-    if (!table->checked) {
+    if (!table->checked && !isFacs(&table->header)) {
         checkChecksum(&table->header, *bytes);
         table->checked = true;
     }

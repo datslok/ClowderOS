@@ -4,6 +4,7 @@
 
 #include "acpi/madt.h"
 
+#include "lib/bytes.h"
 #include "lib/errno.h"
 #include "lib/format.h"
 #include "lib/memory.h"
@@ -54,24 +55,6 @@ static size_t structureSize(uint8_t type) {
     default:
         return 0;
     }
-}
-
-static uint16_t read16(const uint8_t *bytes) {
-    uint16_t value;
-    memcpy(&value, bytes, sizeof value);
-    return value;
-}
-
-static uint32_t read32(const uint8_t *bytes) {
-    uint32_t value;
-    memcpy(&value, bytes, sizeof value);
-    return value;
-}
-
-static uint64_t read64(const uint8_t *bytes) {
-    uint64_t value;
-    memcpy(&value, bytes, sizeof value);
-    return value;
 }
 
 // Linux's mps_inti_flags_polarity and mps_inti_flags_trigger.
@@ -138,7 +121,7 @@ static bool usable(uint32_t flags, const struct MadtRules *rules) {
 static bool hasLocalApicCpus(const uint8_t *bytes, size_t length, const struct MadtRules *rules) {
     size_t offset = MADT_HEADER_SIZE;
     for (const uint8_t *entry; (entry = nextOf(bytes, length, &offset, TYPE_LOCAL_APIC, TYPE_LOCAL_APIC)) != nullptr;) {
-        if (entry[3] != LOCAL_APIC_ID_INVALID && usable(read32(entry + 4), rules)) {
+        if (entry[3] != LOCAL_APIC_ID_INVALID && usable(load32(entry + 4), rules)) {
             return true;
         }
     }
@@ -166,7 +149,7 @@ static void readCpus(struct Madt *madt, const uint8_t *bytes, size_t length, con
     size_t offset = MADT_HEADER_SIZE;
     for (const uint8_t *entry; (entry = nextOf(bytes, length, &offset, TYPE_LOCAL_APIC, TYPE_X2APIC)) != nullptr;) {
         if (entry[0] == TYPE_LOCAL_APIC) {
-            uint32_t flags = read32(entry + 4);
+            uint32_t flags = load32(entry + 4);
             logDebug("LAPIC (acpi_id[0x%02x] lapic_id[0x%02x] %s)", entry[2], entry[3],
                      (flags & CPU_ENABLED) != 0 ? "enabled" : "disabled");
             if (entry[3] != LOCAL_APIC_ID_INVALID && usable(flags, rules)) {
@@ -174,9 +157,9 @@ static void readCpus(struct Madt *madt, const uint8_t *bytes, size_t length, con
             }
             continue;
         }
-        uint32_t apicId = read32(entry + 4);
-        uint32_t flags = read32(entry + 8);
-        uint32_t uid = read32(entry + 12);
+        uint32_t apicId = load32(entry + 4);
+        uint32_t flags = load32(entry + 8);
+        uint32_t uid = load32(entry + 12);
         logDebug("X2APIC (apic_id[0x%02x] uid[0x%02x] %s)", apicId, uid,
                  (flags & CPU_ENABLED) != 0 ? "enabled" : "disabled");
         // The spec: with valid local APIC entries, x2APIC entries hold only IDs from 0xff on.
@@ -197,15 +180,15 @@ static void addLocalNmi(struct Madt *madt, uint32_t acpiId, uint16_t flags, uint
 static void readLocalNmis(struct Madt *madt, const uint8_t *bytes, size_t length) {
     size_t offset = MADT_HEADER_SIZE;
     for (const uint8_t *entry; (entry = nextOf(bytes, length, &offset, TYPE_X2APIC_NMI, TYPE_X2APIC_NMI)) != nullptr;) {
-        uint16_t flags = read16(entry + 2);
-        uint32_t uid = read32(entry + 4);
+        uint16_t flags = load16(entry + 2);
+        uint32_t uid = load32(entry + 4);
         logInfo("X2APIC_NMI (uid[0x%02x] %s %s lint[0x%x])", uid, polarity(flags), trigger(flags), entry[8]);
         addLocalNmi(madt, uid, flags, entry[8]);
     }
     offset = MADT_HEADER_SIZE;
     for (const uint8_t *entry;
          (entry = nextOf(bytes, length, &offset, TYPE_LOCAL_APIC_NMI, TYPE_LOCAL_APIC_NMI)) != nullptr;) {
-        uint16_t flags = read16(entry + 3);
+        uint16_t flags = load16(entry + 3);
         logInfo("LAPIC_NMI (acpi_id[0x%02x] %s %s lint[0x%x])", entry[2], polarity(flags), trigger(flags), entry[5]);
         addLocalNmi(madt, entry[2] == LOCAL_APIC_NMI_ALL_CPUS ? MADT_ALL_CPUS : entry[2], flags, entry[5]);
     }
@@ -214,7 +197,7 @@ static void readLocalNmis(struct Madt *madt, const uint8_t *bytes, size_t length
 static void readIoApics(struct Madt *madt, const uint8_t *bytes, size_t length) {
     size_t offset = MADT_HEADER_SIZE;
     for (const uint8_t *entry; (entry = nextOf(bytes, length, &offset, TYPE_IO_APIC, TYPE_IO_APIC)) != nullptr;) {
-        struct MadtIoApic ioApic = {.id = entry[2], .address = read32(entry + 4), .gsiBase = read32(entry + 8)};
+        struct MadtIoApic ioApic = {.id = entry[2], .address = load32(entry + 4), .gsiBase = load32(entry + 8)};
         logDebug("IOAPIC (id[0x%02x] address[0x%08x] gsi_base[%u])", ioApic.id, ioApic.address, ioApic.gsiBase);
         madt->ioApics[madt->ioApicCount++] = ioApic;
     }
@@ -224,7 +207,7 @@ static void readOverrides(struct Madt *madt, const uint8_t *bytes, size_t length
     size_t offset = MADT_HEADER_SIZE;
     for (const uint8_t *entry; (entry = nextOf(bytes, length, &offset, TYPE_OVERRIDE, TYPE_OVERRIDE)) != nullptr;) {
         struct MadtOverride override = {
-            .bus = entry[2], .sourceIrq = entry[3], .gsi = read32(entry + 4), .flags = read16(entry + 8)};
+            .bus = entry[2], .sourceIrq = entry[3], .gsi = load32(entry + 4), .flags = load16(entry + 8)};
         logInfo("INT_SRC_OVR (bus %u bus_irq %u global_irq %u %s %s)", override.bus, override.sourceIrq, override.gsi,
                 polarity(override.flags), trigger(override.flags));
         uint16_t reserved = override.flags & ~(MADT_POLARITY_MASK | MADT_TRIGGER_MASK);
@@ -238,7 +221,7 @@ static void readOverrides(struct Madt *madt, const uint8_t *bytes, size_t length
 static void readNmiSources(struct Madt *madt, const uint8_t *bytes, size_t length) {
     size_t offset = MADT_HEADER_SIZE;
     for (const uint8_t *entry; (entry = nextOf(bytes, length, &offset, TYPE_NMI_SOURCE, TYPE_NMI_SOURCE)) != nullptr;) {
-        struct MadtNmiSource source = {.flags = read16(entry + 2), .gsi = read32(entry + 4)};
+        struct MadtNmiSource source = {.flags = load16(entry + 2), .gsi = load32(entry + 4)};
         logInfo("NMI_SRC (%s %s global_irq %u)", polarity(source.flags), trigger(source.flags), source.gsi);
         madt->nmiSources[madt->nmiSourceCount++] = source;
     }
@@ -286,14 +269,14 @@ int madtRead(struct Madt *madt, const uint8_t *bytes, size_t length, const struc
     if (error != 0) {
         return error;
     }
-    uint32_t address = read32(bytes + MADT_LOCAL_APIC_ADDRESS);
+    uint32_t address = load32(bytes + MADT_LOCAL_APIC_ADDRESS);
     madt->localApicAddress = address;
-    madt->pcatCompat = (read32(bytes + MADT_FLAGS) & MADT_PCAT_COMPAT) != 0;
+    madt->pcatCompat = (load32(bytes + MADT_FLAGS) & MADT_PCAT_COMPAT) != 0;
     logDebug("Local APIC address 0x%08x", address);
     size_t offset = MADT_HEADER_SIZE;
     for (const uint8_t *entry;
          (entry = nextOf(bytes, length, &offset, TYPE_ADDRESS_OVERRIDE, TYPE_ADDRESS_OVERRIDE)) != nullptr;) {
-        madt->localApicAddress = read64(entry + 4);
+        madt->localApicAddress = load64(entry + 4);
         logInfo("LAPIC_ADDR_OVR (address[0x%llx])", (unsigned long long)madt->localApicAddress);
     }
     readCpus(madt, bytes, length, rules);

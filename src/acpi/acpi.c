@@ -22,21 +22,10 @@ static struct AcpiTables kernelTables;
 static struct Madt kernelMadt;
 static bool haveMadt;
 
-// The FADT's minor version (offset 131, from revision 5's layout on); 0 in a FADT too short to hold it.
-static constexpr size_t FADT_MINOR_VERSION = 131;
-
 // Linux's acpi_support_online_capable: the MADT's Online Capable bit holds from ACPI 6.3, read from the FADT's version,
 // as 6.2b firmware wrote MADT revision 45.
 static bool onlineCapableHolds(void) {
-    struct AcpiTable *fadt = acpiTableFind(&kernelTables, "FACP", 0);
-    const uint8_t *bytes = nullptr;
-    if (fadt == nullptr || acpiTableMap(&kernelTables, fadt, (const void **)&bytes) != 0) {
-        return false;
-    }
-    uint8_t major = fadt->header.revision;
-    uint8_t minor = fadt->header.length > FADT_MINOR_VERSION ? bytes[FADT_MINOR_VERSION] : 0;
-    acpiTableUnmap(&kernelTables, bytes);
-    return major > 6 || (major == 6 && minor >= 3);
+    return kernelTables.haveFadt && fadtAtLeast(&kernelTables.fadt, 6, 3);
 }
 
 // The CPUs and interrupt controllers; without a MADT the kernel runs on one core, as Linux.
@@ -69,6 +58,10 @@ int acpiStart(uint64_t rsdpPhysical, const struct AcpiMemory *memory) {
     } else if (error != 0) {
         logWarning("no ACPI tables (error %d)", error);
     } else {
+        // Linux's order: acpi_boot_init parses the FADT before the MADT.
+        if (kernelTables.haveFadt) {
+            fadtLog(&kernelTables.fadt);
+        }
         readMadt();
     }
     return error;
@@ -80,4 +73,8 @@ struct AcpiTables *acpiKernelTables(void) {
 
 const struct Madt *acpiKernelMadt(void) {
     return haveMadt ? &kernelMadt : nullptr;
+}
+
+const struct Fadt *acpiKernelFadt(void) {
+    return kernelTables.haveFadt ? &kernelTables.fadt : nullptr;
 }

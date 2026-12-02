@@ -89,12 +89,14 @@ boot-test_RUN := --expect "[    0.000000] ClowderOS, kernel Whisker $(VERSION) (
     --expect "] boot: IST: \#DF, NMI, \#DB, \#MC each on its own 8 KiB stack, a guard page below it" \
     --expect "] boot: read-only after init: 4 KiB write-protected" \
     --expect "] ACPI: RSDP 0x" --expect " (v02 BOCHS )" --expect "] ACPI: XSDT 0x" --expect "] ACPI: FACP 0x" \
-    --expect "] ACPI: APIC 0x" --reject "ACPI BIOS Warning" --reject "] ACPI: no " \
+    --expect "] ACPI: DSDT 0x" --expect "] ACPI: FACS 0x" --expect "] ACPI: APIC 0x" \
+    --expect "] ACPI: PM-Timer IO Port: 0x608" --reject "ACPI BIOS Warning" --reject "] ACPI: no " \
     --expect "] ACPI: Using ACPI (MADT) for SMP configuration information" \
     --expect "] CPU topo: Allowing 1 present CPUs plus 0 hotplug CPUs" --reject "MADT refused"
 # QEMU's MADT with 4 CPUs and 4 hotplug slots, which QEMU lists disabled; debug shows Linux's debug lines too.
 boot-smp-test_COMMAND_LINE := test-exit debug
-boot-smp-test_RUN := --smp 4,maxcpus=8 --expect "] ACPI: LAPIC (acpi_id[0x03] lapic_id[0x03] enabled)" \
+boot-smp-test_RUN := --smp 4,maxcpus=8 --expect "] ACPI: no legacy devices present" \
+    --expect "] ACPI: LAPIC (acpi_id[0x03] lapic_id[0x03] enabled)" \
     --expect "] ACPI: LAPIC (acpi_id[0x07] lapic_id[0x07] disabled)" \
     --expect "] ACPI: LAPIC_NMI (acpi_id[0xff] dfl dfl lint[0x1])" \
     --expect "] ACPI: IOAPIC (id[0x00] address[0xfec00000] gsi_base[0])" \

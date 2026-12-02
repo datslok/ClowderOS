@@ -137,3 +137,13 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 - The runner's `--smp`: a count and `key=count` pairs only reach QEMU.
 - Sixteen tests (fourteen MADT, two runner); twenty planted bugs each failed one. "x2APIC entries below 0xff kept" passed at first, as the test's x2APIC IDs repeated the local ones and the repeat check hid the rule; an x2APIC entry with an ID of its own now catches it.
 - The MADT's lines pushed `boot-screen-test` past its 50 rows: 50 lines from the banner to `test-screen: drawn`, the banner scrolled off. The screen test now runs right after memory starts, its last lines memory's stats, so every system started later stays off its screen.
+
+### `acpi-fadt` (Dec 2, 2026)
+
+- The FADT read into our own struct (DSDT and FACS addresses, SCI, boot flags, fixed flags, the PM timer's port, the reset register) by ACPICA's rules, from Linux's `tbfadt.c`, `tbdata.c`, `utcksum.c` and x86's `acpi_parse_fadt`, read fresh for this stage.
+- Read where the root's list reaches it, as `acpi_tb_parse_fadt`, so the DSDT and FACS lines follow FACP in QEMU's log as in Linux's, and `PM-Timer IO Port: 0x608` comes before the MADT's lines. The list gets room for the three tables a FADT can name.
+- Only the length is trusted: a zeroed 276-byte copy, so a short FADT reads as zeros; boot flags cleared up to ACPI 2.0's length. x86 Linux's revision cut-off is 3 (`FADT2_REVISION_ID`), not 2 as the name suggests.
+- Linux lists both FACS addresses even when equal, as its duplicate check is off at boot; the FACS used is the 32-bit one, ACPICA's default since resume failed from the 64-bit one on some machines. The FACS has no checksum and none is checked; its line has no brackets.
+- The PM timer's block alone is converted (32-bit into 64-bit, the mismatch, length and default-width warnings): the PM1 and GPE blocks are uACPI's in phase 6. `acpi_force_32bit_fadt_addr` is left out until a machine needs it.
+- `lib/bytes.h` holds the little-endian loads the MADT had to itself; `logBiosWarning` prefixes ACPICA's `ACPI BIOS Warning (bug): `. `onlineCapableHolds` reads the parsed version instead of peeking at byte 131.
+- Sixteen tests (eleven FADT, five list); twenty-three planted bugs each failed one, three after fixing the plant: two left a name unused, so `-Werror` stopped the build, and one swapped a list entry with itself.
