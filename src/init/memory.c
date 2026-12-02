@@ -2,6 +2,7 @@
 
 #include "arch/cpu.h"
 #include "arch/paging.h"
+#include "arch/per_core.h"
 #include "arch/sections.h"
 #include "lib/errno.h"
 #define LOG_PREFIX "boot: "
@@ -235,7 +236,7 @@ static struct BuddyCache pageCaches[1];
 
 static unsigned runningCore(void *context) {
     (void)context;
-    return 0;
+    return thisCoreNumber();
 }
 
 // What the early allocator left goes to the buddy; the early allocator then hands out nothing more.

@@ -50,8 +50,9 @@ KERNEL_ASSEMBLY := $(call findFiles,src,*.S)
 KERNEL_OBJECTS := $(KERNEL_SOURCES:%.c=$(BUILD)/kernel/%.o) $(KERNEL_ASSEMBLY:%.S=$(BUILD)/kernel/%.o)
 # The tests build the kernel's lib/, arch/, boot/, settings/, log/, mm/, irq/, acpi/, time/ and mce/ too: their C needs
 # no hardware, or reaches it through the fake ports (tests/fake), so it is tested on Windows. arch/'s assembly too, never run: the
-# tests read the stubs' bytes. Not boot/limine.c: it holds the requests a real Limine answers.
-TEST_SOURCES := $(call findFiles,tests,*.c) $(call findFiles,src/lib,*.c) $(call findFiles,src/arch,*.c) \
+# tests read the stubs' bytes. Not boot/limine.c: it holds the requests a real Limine answers; nor arch/per_core.c: it
+# reads the linker script's per-core section and writes GS, which Windows keeps its thread data in (tests/fake).
+TEST_SOURCES := $(call findFiles,tests,*.c) $(call findFiles,src/lib,*.c)     $(filter-out src/arch/per_core.c,$(call findFiles,src/arch,*.c)) \
     $(call findFiles,src/settings,*.c) $(call findFiles,src/log,*.c) $(call findFiles,src/mm,*.c) \
     $(call findFiles,src/irq,*.c) $(call findFiles,src/acpi,*.c) $(call findFiles,src/time,*.c) \
     $(call findFiles,src/mce,*.c) $(GENERATED_SOURCES) \
@@ -63,21 +64,21 @@ KERNEL := $(BUILD)/whisker.elf
 # The boot folder: what a UEFI disk holds, Limine at the path firmware looks for (docs/architecture/external.md).
 BOOT_FOLDER := $(BUILD)/boot
 BOOT_FILES := $(BOOT_FOLDER)/EFI/BOOT/BOOTX64.EFI $(BOOT_FOLDER)/limine.conf $(BOOT_FOLDER)/whisker.elf
-# The boot tests, each booting the kernel in a hidden QEMU for seconds (docs/architecture/boot.md). Each has its own
+# The boot tests, each booting the kernel in a hidden QEMU for seconds (docs/architecture/boot-tests.md). Each has its own
 # folder, build/<name>/: the boot folder with switches added to the kernel's command line, and passes when the kernel
 # ends as wanted and these lines are in its serial log, so the log and the panic are checked on QEMU's own hardware.
 BOOT_TESTS := boot-test boot-panic-test boot-nested-panic-test boot-panic-screen-test boot-screen-test \
     boot-screen-large-test boot-settings-test boot-cpu-max-test boot-double-free-test boot-double-kfree-test \
     boot-no-random-test boot-corrupt-link-test boot-bad-vfree-test boot-stress-test boot-invalid-opcode-test \
     boot-null-read-test boot-stack-overflow-test boot-idt-write-test boot-write-kern-test boot-write-ro-test \
-    boot-exec-rodata-test boot-exec-stack-test boot-exec-kmalloc-test boot-exec-vmalloc-test boot-smp-test \
+    boot-exec-rodata-test boot-exec-stack-test boot-exec-kmalloc-test boot-exec-vmalloc-test     boot-write-per-core-test boot-smp-test \
     boot-xapic-test boot-untrusted-tsc-test boot-nmi-test boot-nmi-panic-test boot-nested-nmi-test \
     boot-mce-poll-test boot-mce-panic-test boot-mce-twice-test boot-mce-intel-test
 boot-test_COMMAND_LINE := test-exit test-idle
 boot-test_RUN := --expect "[    0.000000] ClowderOS, kernel Whisker $(VERSION) (clang " --expect "] Hello!" \
     --expect "[    0.000000] boot: serial console on COM1 at 115200 baud" \
     --expect "] boot: GDT: Linux's layout, kernel code 0x10, user code 0x33; TSS loaded" \
-    --expect "] boot: IDT: 256 interrupt gates, each vector its own stub" --expect "] boot: memory map: " \
+    --expect "] boot: IDT: 256 interrupt gates, each vector its own stub"     --expect " B a core; the boot core's copy reached through GS, checked" --expect "] boot: memory map: " \
     --expect "] boot: screen console: 160x50 cells of 8x16" --expect "] boot: early allocator: " \
     --expect "] boot: direct map: " --expect "] boot: kernel image: " --expect "] boot: screen mapped: " \
     --expect "] boot: page tables: " \
@@ -259,6 +260,7 @@ boot-null-read-test_RUN := --want panicked \
 # a page present but not executable. A protection missing, the case logs FAIL and the boot passes.
 boot-write-kern-test_COMMAND_LINE := test-exit test-fault=WRITE_KERN
 boot-write-ro-test_COMMAND_LINE := test-exit test-fault=WRITE_RO
+boot-write-per-core-test_COMMAND_LINE := test-exit test-fault=WRITE_PER_CORE
 boot-exec-rodata-test_COMMAND_LINE := test-exit test-fault=EXEC_RODATA
 boot-exec-stack-test_COMMAND_LINE := test-exit test-fault=EXEC_STACK
 boot-exec-kmalloc-test_COMMAND_LINE := test-exit test-fault=EXEC_KMALLOC
@@ -275,6 +277,7 @@ EXEC_FAULT_RUN := --want panicked --expect "] boot: test-fault: attempting bad e
     --expect "] Kernel panic - not syncing: Fatal exception" --reject "test-fault: FAIL"
 boot-write-kern-test_RUN := $(WRITE_FAULT_RUN)
 boot-write-ro-test_RUN := $(WRITE_FAULT_RUN)
+boot-write-per-core-test_RUN := $(WRITE_FAULT_RUN)
 # Where a symbol names the place, RIP says the fetch failed there.
 boot-exec-rodata-test_RUN := $(EXEC_FAULT_RUN) --expect "] RIP: 0010:RETURN_CODE+0x0/0x1"
 boot-exec-stack-test_RUN := $(EXEC_FAULT_RUN) --expect "] RIP: 0010:bootStack+0x"

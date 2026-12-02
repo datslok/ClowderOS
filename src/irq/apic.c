@@ -2,6 +2,7 @@
 
 #include "arch/cpu.h"
 #include "arch/interrupt_flag.h"
+#include "arch/per_core.h"
 #include "irq/vectors.h"
 #include "lib/format.h"
 #include "log/log.h"
@@ -324,31 +325,32 @@ static const struct Setting APIC_SETTINGS[] = {
 
 const struct SettingsTable apicSettings = SETTINGS_TABLE(APIC_SETTINGS);
 
-// The boot core's APIC; every core's once the others start, each its own registers behind the same ops.
-static struct Apic kernelApic;
-static unsigned kernelMaxLvt;
+// Each core's APIC (arch/per_core.h): its own registers behind the same ops.
+PER_CORE static struct Apic kernelApic;
+PER_CORE static unsigned kernelMaxLvt;
 
-// The core's number in Linux's lines; 0 until the other cores start (ROADMAP: all cores started, per-core data).
-static unsigned coreNumber(void) {
-    return 0;
+static struct Apic *mine(void) {
+    return THIS_CORE_POINTER(kernelApic);
 }
 
 const struct Apic *apicThisCore(void) {
-    return &kernelApic;
+    return mine();
 }
 
 void apicEoi(void) {
-    apicWrite(&kernelApic, APIC_EOI, 0);
+    apicWrite(mine(), APIC_EOI, 0);
 }
 
 uint32_t apicCoreId(void) {
-    return kernelApic.ops->id(kernelApic.context);
+    const struct Apic *apic = mine();
+    return apic->ops->id(apic->context);
 }
 
 static void sendAndWait(uint32_t destination, uint32_t command) {
-    kernelApic.ops->sendIpi(kernelApic.context, destination, command);
-    if (kernelApic.ops == &apicXapicOps) {
-        xapicWaitIdle(kernelApic.context);
+    const struct Apic *apic = mine();
+    apic->ops->sendIpi(apic->context, destination, command);
+    if (apic->ops == &apicXapicOps) {
+        xapicWaitIdle(apic->context);
     }
 }
 
@@ -361,29 +363,29 @@ void apicSendNmi(uint32_t apicId) {
 }
 
 bool apicTakenAsLevel(unsigned vector) {
-    return (apicRead(&kernelApic, APIC_TMR + vector / 32 * 16) >> (vector % 32) & 1) != 0;
+    return (apicRead(mine(), APIC_TMR + vector / 32 * 16) >> (vector % 32) & 1) != 0;
 }
 
 static void spuriousInterrupt(struct InterruptFrame *) {
-    logInfo("Spurious APIC interrupt (vector 0xFF) on CPU#%u, should never happen.", coreNumber());
+    logInfo("Spurious APIC interrupt (vector 0xFF) on CPU#%u, should never happen.", thisCoreNumber());
 }
 
 static void unexpectedInterrupt(struct InterruptFrame *frame) {
-    bool acked = apicAckUnexpected(&kernelApic, (unsigned)frame->vector);
-    logInfo("Spurious interrupt (vector 0x%02x) on CPU#%u. %s", (unsigned)frame->vector, coreNumber(),
+    bool acked = apicAckUnexpected(mine(), (unsigned)frame->vector);
+    logInfo("Spurious interrupt (vector 0x%02x) on CPU#%u. %s", (unsigned)frame->vector, thisCoreNumber(),
             acked ? "Acked" : "Not pending!");
 }
 
 // Linux's error_interrupt; at warning level, where Linux's is debug, as nothing else would show the error.
 static void errorInterrupt(struct InterruptFrame *) {
-    if (kernelMaxLvt > 3) {
-        apicWrite(&kernelApic, APIC_ESR, 0);
+    if (THIS_CORE(kernelMaxLvt) > 3) {
+        apicWrite(mine(), APIC_ESR, 0);
     }
-    uint32_t esr = apicRead(&kernelApic, APIC_ESR);
+    uint32_t esr = apicRead(mine(), APIC_ESR);
     apicEoi();
     char names[256];
     apicErrorText(esr, names, sizeof(names));
-    logWarning("APIC error on CPU%u: %02x%s", coreNumber(), esr, names);
+    logWarning("APIC error on CPU%u: %02x%s", thisCoreNumber(), esr, names);
 }
 
 // Linux's x2apic_hw_locked: MSR 0xbd exists only where IA32_ARCH_CAPABILITIES says so.
@@ -420,7 +422,7 @@ static void useXapic(const struct ApicStartup *startup, uint64_t base) {
     if (error != 0) {
         panic("APIC: the xAPIC's page at %#llx not mapped (error %d)", (unsigned long long)physical, error);
     }
-    kernelApic = (struct Apic){.ops = &apicXapicOps, .context = page};
+    *mine() = (struct Apic){.ops = &apicXapicOps, .context = page};
 }
 
 // The boot core's ACPI ID, its MADT entry found by APIC ID; without one only entries for every CPU name it.
@@ -454,7 +456,7 @@ static void selfIpiInterrupt(struct InterruptFrame *) {
 
 static void checkSelfIpi(void) {
     irqSetHandler(VECTOR_IRQ_WORK, selfIpiInterrupt);
-    kernelApic.ops->sendIpi(kernelApic.context, 0, APIC_ICR_SELF | APIC_DELIVERY_FIXED | VECTOR_IRQ_WORK);
+    apicSelfIpi(VECTOR_IRQ_WORK);
     cpuInterruptsOn();
     for (unsigned i = 0; i < IRQ_WAIT_POLLS && !selfIpiTaken; i++) {
         cpuRelax();
@@ -464,7 +466,7 @@ static void checkSelfIpi(void) {
     if (!selfIpiTaken) {
         panic("APIC: a self-IPI on vector %#x never came", (unsigned)VECTOR_IRQ_WORK);
     }
-    uint32_t inService = apicRead(&kernelApic, APIC_ISR + VECTOR_IRQ_WORK / 32 * 16);
+    uint32_t inService = apicRead(mine(), APIC_ISR + VECTOR_IRQ_WORK / 32 * 16);
     if ((inService >> (VECTOR_IRQ_WORK % 32) & 1) != 0) {
         panic("APIC: the self-IPI on vector %#x was taken but never ended", (unsigned)VECTOR_IRQ_WORK);
     }
@@ -479,18 +481,18 @@ void apicStart(const struct ApicStartup *startup) {
     }
     apicChoiceLog(&kernelLog, &choice, &facts);
     if (choice.x2apic) {
-        kernelApic = (struct Apic){.ops = &apicX2apicOps};
+        *mine() = (struct Apic){.ops = &apicX2apicOps};
     } else {
         useXapic(startup, facts.base);
     }
     const struct Madt *madt = startup->madt;
-    uint32_t acpiId = bootAcpiId(madt, kernelApic.ops->id(kernelApic.context));
+    uint32_t acpiId = bootAcpiId(madt, apicCoreId());
     struct ApicLint lint =
         apicLint(madt != nullptr ? madt->localNmis : nullptr, madt != nullptr ? madt->localNmiCount : 0, acpiId, true);
     struct ApicCoreReport report;
-    apicSetUpCore(&kernelApic, lint, &report);
+    apicSetUpCore(mine(), lint, &report);
     logStale(&report);
-    kernelMaxLvt = apicMaxLvt(apicRead(&kernelApic, APIC_VERSION));
+    THIS_CORE(kernelMaxLvt) = apicMaxLvt(apicRead(mine(), APIC_VERSION));
     irqSetHandler(VECTOR_SPURIOUS, spuriousInterrupt);
     irqSetHandler(VECTOR_ERROR, errorInterrupt);
     irqSetUnexpected(unexpectedInterrupt);

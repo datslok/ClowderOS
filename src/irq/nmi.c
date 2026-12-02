@@ -4,6 +4,7 @@
 
 #include "arch/cpu.h"
 #include "arch/io.h"
+#include "arch/per_core.h"
 #include "arch/spinlock.h"
 #include "irq/exceptions.h"
 #include "log/panic.h"
@@ -199,9 +200,12 @@ const char *nmiHandle(struct NmiCore *core, struct InterruptFrame *frame) {
 
 struct NmiHandlers nmiHandlers;
 
-// The boot core's, until per-core data comes (the SMP step). Two rings of 4 KiB: an IOCHK's report is ~2 KiB.
-static struct NmiCore bootCore;
-static char bootLog[8192];
+// Each core's state and its lines' rings: two of 4 KiB, as an IOCHK's report is ~2 KiB.
+struct NmiThisCore {
+    struct NmiCore core;
+    char log[8192];
+};
+PER_CORE static struct NmiThisCore thisCore;
 
 static void flushLines(struct IrqWork *work) {
     struct NmiCore *core = work->context;
@@ -209,26 +213,27 @@ static void flushLines(struct IrqWork *work) {
 }
 
 void nmiStart(void) {
-    bootCore = (struct NmiCore){
-        .cpu = 0,
+    struct NmiThisCore *mine = THIS_CORE_POINTER(thisCore);
+    mine->core = (struct NmiCore){
+        .cpu = thisCoreNumber(),
         .handlers = &nmiHandlers,
-        .flush = {.run = flushLines, .context = &bootCore},
+        .flush = {.run = flushLines, .context = &mine->core},
         .uhhuh = RATE_LIMIT_DEFAULT,
         .dazed = RATE_LIMIT_DEFAULT,
         .tooLong = RATE_LIMIT_DEFAULT,
         .showRegisters = exceptionShowRegisters,
     };
-    deferredLogInit(&bootCore.log, bootLog, sizeof(bootLog), &kernelLog);
+    deferredLogInit(&mine->core.log, mine->log, sizeof(mine->log), &kernelLog);
 }
 
 uint64_t nmiCount(void) {
-    return __atomic_load_n(&bootCore.count, __ATOMIC_RELAXED);
+    return __atomic_load_n(&THIS_CORE_POINTER(thisCore)->core.count, __ATOMIC_RELAXED);
 }
 
 // Linux's exc_nmi: CR2 kept, as the NMI may have come before a page fault's handler read it; the lines copied once it
 // has returned; a panic's call stack walked from the interrupted code.
 void nmiDispatch(struct InterruptFrame *frame) {
-    struct NmiCore *core = &bootCore;
+    struct NmiCore *core = &THIS_CORE_POINTER(thisCore)->core;
     if (!nmiEnter(core)) {
         return;
     }

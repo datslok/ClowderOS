@@ -2,7 +2,7 @@
 
 Covers: `src/acpi/tables.c`, `src/acpi/tables.h`, `src/acpi/madt.c`, `src/acpi/madt.h`, `src/acpi/fadt.c`, `src/acpi/fadt.h`, `src/acpi/acpi.c`, `src/acpi/acpi.h`, `src/lib/bytes.h`
 
-How the kernel finds and reads the firmware's description of the machine: the RSDP the loader hands over, the root table, and each table's header, read by our own code and logged as Linux logs them. Why this design, and how Linux, FreeBSD, Managarm, Asterinas and SerenityOS do it: `docs/research/ACPI.md`. uACPI, which runs the tables' bytecode, comes in phase 6. Tests: `tests/acpi_tables_test.c`, `tests/acpi_madt_test.c`, `tests/acpi_fadt_test.c`; the boot tests in `docs/architecture/boot.md`.
+How the kernel finds and reads the firmware's description of the machine: the RSDP the loader hands over, the root table, and each table's header, read by our own code and logged as Linux logs them. Why this design, and how Linux, FreeBSD, Managarm, Asterinas and SerenityOS do it: `docs/research/ACPI.md`. uACPI, which runs the tables' bytecode, comes in phase 6. Tests: `tests/acpi_tables_test.c`, `tests/acpi_madt_test.c`, `tests/acpi_fadt_test.c`; the boot tests in `docs/architecture/boot-tests.md`.
 
 ## Reading the tables
 

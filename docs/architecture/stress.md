@@ -21,6 +21,6 @@ In QEMU's 256 MiB: 55 blocks of order 10 up to 61,636 of order 0, `61633 pages f
 
 `memoryStressHeap` then takes 20,000 random steps of `kmalloc` (mostly up to 8 KiB, one in 32 up to 64 KiB, past the slab) and `vmalloc` (one in 8; mostly up to 64 pages, one in 16 up to 5 MiB, so 2 MiB pages are used), at most 512 blocks live in a static table, each patterned whole and checked when freed, all freed at the end.
 
-A problem panics: `test-stress: changed while held: the block at <address>, order <n>, byte <offset>`, or `test-stress: a kmalloc block changed while held: <address>, <size> bytes, byte <offset>`. The boot test: `docs/architecture/boot.md`.
+A problem panics: `test-stress: changed while held: the block at <address>, order <n>, byte <offset>`, or `test-stress: a kmalloc block changed while held: <address>, <size> bytes, byte <offset>`. The boot test: `docs/architecture/boot-tests.md`.
 
 **Cost:** each round touches every free page once; the heap round's 20,000 steps. 5.5 s in QEMU with `init_on_alloc=0`, against 2.5 s for a plain boot; nothing in a normal boot.

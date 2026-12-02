@@ -4,13 +4,10 @@
 #include "arch/spinlock.h"
 
 #include "arch/cpu.h"
-
-static unsigned bootCore(void) {
-    return 0;
-}
+#include "arch/per_core.h"
 
 static struct SpinNodes bootNodes;
-static struct SpinCores cores = {.nodes = &bootNodes, .count = 1, .thisCore = bootCore};
+static struct SpinCores cores = {.nodes = &bootNodes, .count = 1, .thisCore = thisCoreNumber};
 
 void spinLockUseCores(const struct SpinCores *use) {
     if (use->count == 0 || use->count > SPIN_MOST_CORES) {
