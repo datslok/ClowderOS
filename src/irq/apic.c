@@ -46,12 +46,19 @@ static void xapicWriteOp(void *page, enum ApicRegister reg, uint32_t value) {
     *xapicRegister(page, reg) = value;
 }
 
-// Linux's __default_send_IPI_shortcut: the last IPI sent first, then the destination, as writing the low word sends.
-static void xapicSendIpi(void *page, uint32_t destination, uint32_t command) {
+static void xapicWaitIdle(void *page) {
     while ((*xapicRegister(page, APIC_ICR_LOW) & APIC_DELIVERY_PENDING) != 0) {
         cpuRelax();
     }
-    *xapicRegister(page, APIC_ICR_HIGH) = destination << 24;
+}
+
+// Linux's __default_send_IPI_dest_field and _shortcut: the last IPI sent first, then the destination unless a
+// shorthand names it, as writing the low word sends.
+static void xapicSendIpi(void *page, uint32_t destination, uint32_t command) {
+    xapicWaitIdle(page);
+    if ((command & APIC_ICR_SHORTHAND) == 0) {
+        *xapicRegister(page, APIC_ICR_HIGH) = destination << 24;
+    }
     *xapicRegister(page, APIC_ICR_LOW) = command;
 }
 
@@ -335,6 +342,21 @@ void apicEoi(void) {
 
 uint32_t apicCoreId(void) {
     return kernelApic.ops->id(kernelApic.context);
+}
+
+static void sendAndWait(uint32_t destination, uint32_t command) {
+    kernelApic.ops->sendIpi(kernelApic.context, destination, command);
+    if (kernelApic.ops == &apicXapicOps) {
+        xapicWaitIdle(kernelApic.context);
+    }
+}
+
+void apicSelfIpi(unsigned vector) {
+    sendAndWait(0, APIC_ICR_SELF | APIC_DELIVERY_FIXED | vector);
+}
+
+void apicSendNmi(uint32_t apicId) {
+    sendAndWait(apicId, APIC_DELIVERY_NMI);
 }
 
 bool apicTakenAsLevel(unsigned vector) {

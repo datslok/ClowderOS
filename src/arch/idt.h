@@ -11,6 +11,9 @@
 // Each entry stub's room: the stubs are an array at this stride, as Haiku's, so a vector's is found by arithmetic.
 #define INTERRUPT_STUB_SIZE 16
 
+// The IST's stacks, Linux's EXCEPTION_STKSZ (8 KiB) each; the NMI's entry tells its own stack by this size.
+#define EXCEPTION_STACK_SIZE 8192
+
 #ifndef __ASSEMBLER__
 
 #include <stdint.h>
@@ -64,6 +67,12 @@ extern const char interruptStubs[];
 // The C entry every stub calls, on the stack the interrupt came in on; defined by irq/, the layer that handles them.
 void interruptDispatch(struct InterruptFrame *frame);
 
+// The NMI's own entry (interrupt_stubs.S), Linux's nested-NMI entry; its gate needs the NMI's IST stack.
+extern const char nmiEntry[];
+
+// What nmiEntry calls, once per NMI and once more for each nested one, never nested itself; defined by irq/.
+void nmiDispatch(struct InterruptFrame *frame);
+
 static inline bool exceptionHasErrorCode(unsigned vector) {
     return vector < 32 && (EXCEPTION_ERROR_CODES >> vector & 1) != 0;
 }
@@ -87,6 +96,10 @@ void idtFill(struct IdtGate idt[IDT_VECTORS], uintptr_t stubs);
 // Moves vector's gate to the IST's stack ist, once that stack's top is in the TSS: a gate naming an empty slot
 // would load RSP with 0.
 void idtSetStack(struct IdtGate idt[IDT_VECTORS], unsigned vector, unsigned ist);
+
+// Points vector's gate at handler, on the IST's stack ist, at privilege 0, in one 8-byte store, so an NMI never
+// takes half a gate: the handler's top 32 bits must be the old one's, as the kernel's code lies in the top 2 GiB.
+void idtSetGate(struct IdtGate idt[IDT_VECTORS], unsigned vector, uintptr_t handler, unsigned ist);
 
 void idtLoad(const struct IdtGate idt[IDT_VECTORS]);
 

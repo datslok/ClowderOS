@@ -50,6 +50,18 @@ TEST(everyVectorGoesToItsStub) {
     }
 }
 
+// A gate moved to another handler and stack, as the NMI's is once its stack exists: the same gate as idtGate builds,
+// the rest of the table untouched.
+TEST(aGateMovesToAnotherHandlerAndStack) {
+    uintptr_t stubs = 0xffffffff80100000;
+    idtFill(idt, stubs);
+    idtSetGate(idt, 2, 0xffffffff80234567, 2);
+    struct IdtGate expected = idtGate(0xffffffff80234567, 2, 0);
+    CHECK_EQUAL(memcmp(&idt[2], &expected, sizeof(expected)), 0);
+    CHECK_EQUAL(gateTarget(&idt[1]), stubs + 1 * INTERRUPT_STUB_SIZE);
+    CHECK_EQUAL(gateTarget(&idt[3]), stubs + 3 * INTERRUPT_STUB_SIZE);
+}
+
 // The SDM's and APM's list: 8, 10-14, 17, 21, 29, 30; not Linux's mask, which leaves out 21 and 30.
 TEST(theErrorCodeVectorsAreTheManuals) {
     const unsigned withCode[] = {8, 10, 11, 12, 13, 14, 17, 21, 29, 30};

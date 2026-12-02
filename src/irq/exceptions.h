@@ -59,6 +59,10 @@ struct ExceptionState {
 // from symbols, the code around it, the registers and control registers.
 void exceptionReport(struct Log *log, const struct ExceptionState *state, const struct SymbolTable *symbols);
 
+// Linux's show_regs for an interrupted context that goes on (an NMI's IOCHK): the RIP line, the code and the
+// registers, as the oops shows them, read now on this core.
+void exceptionShowRegisters(struct Log *log, const struct InterruptFrame *frame);
+
 // The one interrupt table, filled and loaded on this core, every gate on the stack the exception came in on.
 void exceptionsStart(void);
 
@@ -68,12 +72,10 @@ static constexpr size_t EXCEPTION_STACKS_WATCHED = 8;
 // Adds a stack whose guard page a #DF or #PF is checked against; past EXCEPTION_STACKS_WATCHED it is not watched.
 void exceptionsWatchStack(const char *name, uintptr_t bottom, uintptr_t top);
 
-// The IST's stacks, Linux's EXCEPTION_STKSZ (8 KiB) each.
-static constexpr size_t EXCEPTION_STACK_SIZE = 8192;
-
 struct CpuTables;
 
 // On vmalloc: a stack for #DF, NMI, #DB and #MC each, a guard page below it (vmalloc leaves one after every range,
-// and below a range lies another's guard or free space), its top in tables' TSS, then its gate moved onto it, and
-// the stack watched. 0, or -ENOMEM with the gates left as they were.
+// and below a range lies another's guard or free space), its top in tables' TSS, then its gate moved onto it (the
+// NMI's to its own entry, nmiEntry, which needs that stack; nmiStart first), and the stack watched. 0, or -ENOMEM
+// with the gates left as they were.
 int exceptionsStartStacks(struct CpuTables *tables);

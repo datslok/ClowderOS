@@ -189,6 +189,18 @@ static inline void cpuWaitForInterrupt(void) {
     __asm__ volatile("sti; hlt; cli" : : : "memory");
 }
 
+// An IRET to the next instruction, on the same stack: it ends the CPU's NMI blocking, as any IRET does (SDM 7.7.2),
+// the way FreeBSD's hwpmc leaves NMI mode. In 64-bit mode CS and SS cannot be pushed directly, so through a register.
+static inline void cpuReturnToSelf(void) {
+    uint64_t stack;
+    uint64_t scratch;
+    __asm__ volatile(
+        "movq %%rsp, %0\n\t" "movl %%ss, %k1\n\t" "pushq %1\n\t" "pushq %0\n\t" "pushfq\n\t" "movl %%cs, %k1\n\t" "push" "q " "%1\n" "\t" "leaq 1f(%%rip), %1\n\t" "pushq %1\n\t" "iretq\n" "1:"
+        : "=&r"(stack), "=&r"(scratch)
+        :
+        : "memory", "cc");
+}
+
 // The spin-wait hint: lets a sibling thread run and saves power while a loop polls.
 static inline void cpuRelax(void) {
     __asm__ volatile("pause" : : : "memory");

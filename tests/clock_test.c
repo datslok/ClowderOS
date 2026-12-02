@@ -82,3 +82,19 @@ TEST(cyclesBeforeTheBaseReadAsTheBase) {
     clockSetRate(&clock, 5000, 2 * ONE_GHZ);
     CHECK_EQUAL(clockRead(&clock, 4000), 5000);
 }
+
+// An NMI may come while its own core is changing the rate: Linux's latch keeps two copies, so a read in the middle of
+// a change takes the copy not being written and never waits for the writer, which cannot go on until it returns.
+TEST(aReadInTheMiddleOfAChangeTakesTheWholeCopy) {
+    struct Clock clock = {};
+    clockSetRate(&clock, 0, ONE_GHZ);
+    // The writer stopped after the sequence's first step: the first copy half written, the second the old one.
+    clock.sequence++;
+    clock.copies[0] = (struct ClockBase){.cycles = 77, .ns = 999, .mult = 3};
+    CHECK_EQUAL(clockRead(&clock, 5000), 5000);
+    // Stopped after the second step: the first copy holds the new rate, whole; the second is being written.
+    clock.sequence++;
+    clock.copies[0] = (struct ClockBase){.cycles = 0, .ns = 0, .mult = 2ull << CLOCK_SHIFT};
+    clock.copies[1] = (struct ClockBase){.cycles = 77, .ns = 999, .mult = 3};
+    CHECK_EQUAL(clockRead(&clock, 5000), 10000);
+}

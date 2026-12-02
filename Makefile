@@ -70,7 +70,7 @@ BOOT_TESTS := boot-test boot-panic-test boot-nested-panic-test boot-panic-screen
     boot-no-random-test boot-corrupt-link-test boot-bad-vfree-test boot-stress-test boot-invalid-opcode-test \
     boot-null-read-test boot-stack-overflow-test boot-idt-write-test boot-write-kern-test boot-write-ro-test \
     boot-exec-rodata-test boot-exec-stack-test boot-exec-kmalloc-test boot-exec-vmalloc-test boot-smp-test \
-    boot-xapic-test boot-untrusted-tsc-test
+    boot-xapic-test boot-untrusted-tsc-test boot-nmi-test boot-nmi-panic-test boot-nested-nmi-test
 boot-test_COMMAND_LINE := test-exit test-idle
 boot-test_RUN := --expect "[    0.000000] ClowderOS, kernel Whisker $(VERSION) (clang " --expect "] Hello!" \
     --expect "[    0.000000] boot: serial console on COM1 at 115200 baud" \
@@ -88,6 +88,7 @@ boot-test_RUN := --expect "[    0.000000] ClowderOS, kernel Whisker $(VERSION) (
     --expect "] boot: vmalloc: 2 MiB pages where they fit, 4 KiB the rest; vzalloc and vfree checked" \
     --expect "] boot: ioUnmap: a second mapping of the screen's page taken back, checked" \
     --expect "] boot: IST: \#DF, NMI, \#DB, \#MC each on its own 8 KiB stack, a guard page below it" \
+    --expect "] boot: NMI: Linux's nested-NMI entry; an NMI let in by an IRET in the handler runs after it" \
     --expect "] boot: read-only after init: 4 KiB write-protected" \
     --expect "] ACPI: RSDP 0x" --expect " (v02 BOCHS )" --expect "] ACPI: XSDT 0x" --expect "] ACPI: FACP 0x" \
     --expect "] ACPI: DSDT 0x" --expect "] ACPI: FACS 0x" --expect "] ACPI: APIC 0x" \
@@ -176,6 +177,20 @@ boot-invalid-opcode-test_RUN := --want panicked --expect "] Oops: invalid opcode
     --expect "] CS:  0010 DS: 0000 ES: 0000 CR0: " --expect "] Kernel panic - not syncing: Fatal exception" \
     --expect "]  \#0 ffffffff8" --expect " kernelMainOnOwnStack+0x" --reject " interruptCommon+" \
     --reject " interruptDispatch+"
+# An NMI from QEMU's monitor (through LINT1) once the boot waits for it: nothing claims it, port 0x61 names no reason
+# (its other bits vary), so Linux's two lines, copied to the log once the NMI returned; the boot goes on. With
+# unknown_nmi_panic, Linux's panic. A nested NMI: the handler's IRET lets a second in, which runs after it.
+boot-nmi-test_COMMAND_LINE := test-exit test-nmi-wait
+NMI_RUN := --monitor-when "] boot: test-nmi-wait: waiting for an NMI" nmi \
+    --expect "] Uhhuh. NMI received for unknown reason " --expect " on CPU 0."
+boot-nmi-test_RUN := $(NMI_RUN) --expect "] Dazed and confused, but trying to continue" \
+    --expect "] boot: test-nmi-wait: an NMI taken, the boot goes on"
+boot-nmi-panic-test_COMMAND_LINE := test-exit test-nmi-wait unknown_nmi_panic
+boot-nmi-panic-test_RUN := $(NMI_RUN) --want panicked --expect "] Kernel panic - not syncing: NMI: Not continuing" \
+    --reject "Dazed and confused"
+boot-nested-nmi-test_COMMAND_LINE := test-exit test-nested-nmi
+boot-nested-nmi-test_RUN := --reject "Uhhuh" \
+    --expect "] boot: test-nested-nmi: a second NMI came inside the first and ran after it, never inside"
 # Endless recursion into the boot stack's guard page: the CPU cannot push the #PF's frame and raises a #DF, which
 # runs on its IST stack and names the stack that overflowed, Linux's words. Without the IST, the machine resets.
 boot-stack-overflow-test_COMMAND_LINE := test-exit test-stack-overflow

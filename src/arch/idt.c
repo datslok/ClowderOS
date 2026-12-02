@@ -2,6 +2,8 @@
 
 #include "arch/gdt.h"
 
+#include <stddef.h>
+
 static constexpr uint8_t GATE_INTERRUPT = 0x0e;
 static constexpr uint8_t GATE_PRESENT = 0x80;
 static constexpr unsigned GATE_PRIVILEGE_SHIFT = 5;
@@ -31,6 +33,14 @@ void idtFill(struct IdtGate idt[IDT_VECTORS], uintptr_t stubs) {
 
 void idtSetStack(struct IdtGate idt[IDT_VECTORS], unsigned vector, unsigned ist) {
     idt[vector].ist = (uint8_t)ist;
+}
+
+void idtSetGate(struct IdtGate idt[IDT_VECTORS], unsigned vector, uintptr_t handler, unsigned ist) {
+    struct IdtGate gate = idtGate(handler, ist, 0);
+    uint64_t low;
+    static_assert(offsetof(struct IdtGate, offsetHigh) == sizeof(low));
+    __builtin_memcpy(&low, &gate, sizeof(low));
+    __atomic_store_n((uint64_t *)&idt[vector], low, __ATOMIC_RELEASE);
 }
 
 void idtLoad(const struct IdtGate idt[IDT_VECTORS]) {

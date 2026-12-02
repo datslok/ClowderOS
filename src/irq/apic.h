@@ -164,5 +164,11 @@ void apicEoi(void);
 // This core's APIC ID, where IOAPIC lines and IPIs are sent.
 uint32_t apicCoreId(void);
 
+// The two sends that may come from an NMI or a machine check: they wait, in xAPIC mode, until the IPI has left, as
+// Linux's irq_work raise, so a sender they interrupted finds the ICR idle again. A fixed vector to this core, by the
+// self shorthand; an NMI to the core apicId (no shorthand: self is invalid with NMI delivery).
+void apicSelfIpi(unsigned vector);
+void apicSendNmi(uint32_t apicId);
+
 // Whether this core took vector's interrupt as level-triggered (its TMR bit); read before the EOI, which clears it.
 bool apicTakenAsLevel(unsigned vector);

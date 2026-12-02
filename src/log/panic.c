@@ -4,6 +4,7 @@
 #include "arch/frames.h"
 #include "arch/qemu.h"
 #include "lib/format.h"
+#include "log/deferred.h"
 
 // The user's idea: a cat pushing the kernel off the edge of a table. Plain ASCII, for any serial terminal.
 static const char *const CAT[] = {
@@ -104,6 +105,8 @@ const struct PanicSetup *panicCurrentSetup(void) {
         panicAgain(format);
     }
     formatTextList(message, sizeof(message), format, arguments);
+    logPanicMode(&kernelLog);
+    deferredLogFlushAll(&kernelLog);
     struct FrameBounds bounds = {
         .low = framePointer,
         .high = settings.stackTop,

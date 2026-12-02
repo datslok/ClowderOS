@@ -138,8 +138,14 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
   - [x] 2. The IOAPICs: Linux's checks, cleared, the ISA table from overrides, a GSI routed; COM1's interrupt (`apic-ioapic`)
   - [x] 3. The clock interface, real and fake; the TSC's rate (CPUID, else the PM timer), ns by one multiply (`tsc-clock`)
   - [x] 4. One timer a core: TSC deadline, else the APIC timer one-shot; idle halts; the rate refined at 1 s (`timer-oneshot`)
-- [ ] NMI and #MC handled, not panics: Linux's nested-NMI entry, the machine-check banks read and logged
+- [ ] NMI and #MC handled, not panics: Linux's nested-NMI entry, the machine-check banks read and logged ([plan](docs/research/NMI_MCE.md))
+  - [x] 1. An NMI-safe log queue a core; Linux's nested-NMI entry, latch, port 0x61, its messages and settings (`nmi-entry`)
+  - [ ] 2. The banks set up a core (SMCA's McaX on AMD), leftovers from before the reset logged, a 5-min poll (`mca-poll`)
+  - [ ] 3. The #MC handler: Linux's grades, the banks logged and cleared, MCIP cleared, a panic when it must (`mce-handler`)
+- [ ] Corrected errors by interrupt where the CPU has one (Intel's CMCI, AMD's threshold and deferred), on real machines
+- [ ] FRED's entry where the CPU has it: NMI unblocked only by its own return, no nested-NMI frames
 - [ ] All cores started, per-core data, locks (IOAPIC's too), vector maps a core; no idle ticks; slab sizes from core count
+- [ ] NMIs across cores (stop on panic, backtraces of all), the #MC rendezvous of Intel's broadcast ([plan](docs/research/NMI_MCE.md))
 - [ ] Each core drains its own page caches and magazines when memory runs out, as FreeBSD's `sched_bind` to each
 - [ ] TLB shootdowns across cores, AMD's `invlpgb` when present; freed pages reused only after every flush
 - [ ] KASLR from RDSEED: the kernel and the direct map, vmalloc and page array at random places

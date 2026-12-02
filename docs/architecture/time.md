@@ -11,7 +11,7 @@ The kernel's clock: the invariant TSC, its rate found at boot and refined a seco
 - **A new rate** (`clockSetRate`) starts from the time the old one reached at that cycle, so time neither jumps nor goes back. The first rate sets time 0 at its cycle.
 - **The inverse, `clockCycles`:** the first cycle count at which the clock reads a given time, `base + ⌈(ns − baseNs) × 2^32 / mult⌉`, one division. Rounded up, so a deadline set from it never fires before its time and at most one cycle after; checked at four rates whose multipliers round both ways.
 - **Cycles before the base** (another core's TSC a little behind) read as the base, never 584 years on.
-- **The sequence counter:** base and multiplier are written between two increments, odd while writing; a reader retries until it sees the same even value on both sides, Boehm's seqlock with relaxed atomics. One writer at a time.
+- **The latch:** Linux's cyc2ns latch, two copies of the base and multiplier behind a sequence counter. A new rate is written to the first copy while the sequence is odd, then to the second while it is even; a reader takes the copy the sequence's low bit names and retries only if the sequence moved meanwhile, relaxed atomics as Boehm's seqlock. So a reader never waits for the writer: an NMI on the writer's own core reads the copy not being written, where a seqlock would spin forever. One writer at a time. `aReadInTheMiddleOfAChangeTakesTheWholeCopy` stops the writer after each step.
 - **128-bit division** goes through `wideDivide` (`src/lib/wide.h`, one `divq`): Clang would call compiler-rt's `__udivti3`, which the kernel does not link. A quotient past 64 bits saturates instead of faulting.
 
 ## The rate
