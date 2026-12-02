@@ -8,8 +8,8 @@
 // Linux's acpi=: force (the default here, as there is no list of machines to keep it from), off, rsdt.
 extern const struct SettingsTable acpiSettings;
 
-// Reads the tables from the RSDP at rsdpPhysical through memory, unless acpi=off, then the MADT (acpi/madt.h),
-// logging what it found or why not.
+// Reads the tables from the RSDP at rsdpPhysical through memory, unless acpi=off, the FADT among them (acpi/fadt.h),
+// then the MADT (acpi/madt.h), logging what it found or why not.
 // The kernel runs on without them, as Linux runs on one core with the 8259 when ACPI is missing: 0, or
 // acpiTablesRead's error (-ENODEV when told acpi=off).
 int acpiStart(uint64_t rsdpPhysical, const struct AcpiMemory *memory);
@@ -19,3 +19,6 @@ struct AcpiTables *acpiKernelTables(void);
 
 // The MADT's CPUs and interrupt controllers, or nullptr without a MADT the kernel could read: one core then, no IOAPIC.
 const struct Madt *acpiKernelMadt(void);
+
+// The FADT's fixed hardware (the SCI, the legacy devices, the PM timer, the reset register), or nullptr without one.
+const struct Fadt *acpiKernelFadt(void);

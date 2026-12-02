@@ -60,6 +60,8 @@ static constexpr uint64_t XSDT = RAM_BASE + 0x204;
 static constexpr uint64_t FACP = RAM_BASE + 0x1000;
 static constexpr uint64_t APIC = RAM_BASE + 0x2000;
 static constexpr uint64_t HPET = RAM_BASE + 0x3000;
+static constexpr uint64_t DSDT = RAM_BASE + 0x4000;
+static constexpr uint64_t FACS = RAM_BASE + 0x5000;
 
 static uint8_t *at(uint64_t physical) {
     return ram + (physical - RAM_BASE);
@@ -131,6 +133,19 @@ static void fakeFirmware(void) {
     putRoot(RSDT, "RSDT", 4, TABLES, 3);
     putRoot(XSDT, "XSDT", 8, TABLES, 3);
     putRsdp(2, (uint32_t)RSDT, XSDT);
+}
+
+// The FADT naming a DSDT and the FACS, as QEMU's does through its 32-bit fields; the FACS's bytes sum to anything, as
+// it has no checksum.
+static void fadtNames(uint32_t facs32, uint64_t xFacs) {
+    put32(FACP + 36, facs32);
+    put32(FACP + 40, (uint32_t)DSDT);
+    put64(FACP + 132, xFacs);
+    fixChecksum(FACP, 244, 9);
+    putHeader(DSDT, "DSDT", 0x100, 1);
+    memset(at(FACS), 0x5a, 64);
+    memcpy(at(FACS), "FACS", 4);
+    put32(FACS + 4, 64);
 }
 
 static struct Collected logged;
@@ -370,5 +385,75 @@ TEST(aMappedTableIsWholeAndItsChecksumWarnsOnce) {
     acpiTableUnmap(&tables, bytes);
     logRemoveConsole(&kernelLog, &console);
     CHECK_EQUAL(logged.length, 0u);
+    finish();
+}
+
+// ACPICA's acpi_tb_parse_fadt runs as the list reaches the FADT, so the DSDT and FACS come right after it, in the list
+// and in the log, the FACS's line without the brackets it has no fields for.
+TEST(theTablesTheFadtNamesFollowIt) {
+    fakeFirmware();
+    fadtNames((uint32_t)FACS, 0);
+    REQUIRE_EQUAL(readTables(false), 0);
+    CHECK(tables.haveFadt);
+    CHECK_EQUAL(tables.fadt.dsdt, DSDT);
+    REQUIRE_EQUAL(tables.count, 5u);
+    CHECK_EQUAL(tables.list[0].physical, FACP);
+    CHECK_EQUAL(tables.list[1].physical, DSDT);
+    CHECK_EQUAL(tables.list[2].physical, FACS);
+    CHECK_EQUAL(tables.list[3].physical, APIC);
+    CHECK(hasLine("ACPI: DSDT 0x000000007FFE4000 000100 (v01 BOCHS  BXPCDSDT 00000001 BXPC 00000001)\n"));
+    CHECK(hasLine("ACPI: FACS 0x000000007FFE5000 000040\n"));
+    CHECK(strstr(logged.text, "FACP") < strstr(logged.text, "DSDT"));
+    CHECK(strstr(logged.text, "DSDT") < strstr(logged.text, "FACS"));
+    CHECK(strstr(logged.text, "FACS") < strstr(logged.text, "APIC"));
+    CHECK(!hasLine("Warning"));
+    finish();
+}
+
+// Linux lists both FACS addresses when both are set, even when equal: its check for duplicates is off at boot.
+TEST(bothFacsAddressesAreListedAsLinux) {
+    fakeFirmware();
+    fadtNames((uint32_t)FACS, FACS);
+    REQUIRE_EQUAL(readTables(false), 0);
+    REQUIRE_EQUAL(tables.count, 6u);
+    CHECK_EQUAL(tables.list[2].physical, FACS);
+    CHECK_EQUAL(tables.list[3].physical, FACS);
+    finish();
+}
+
+// ACPICA's acpi_ut_verify_checksum skips the FACS: it has no checksum.
+TEST(theFacsChecksumIsNotChecked) {
+    fakeFirmware();
+    fadtNames((uint32_t)FACS, 0);
+    REQUIRE_EQUAL(readTables(false), 0);
+    collectFromNow(&kernelLog, &console, &logged);
+    const uint8_t *bytes = nullptr;
+    REQUIRE_EQUAL(acpiTableMap(&tables, acpiTableFind(&tables, "FACS", 0), (const void **)&bytes), 0);
+    acpiTableUnmap(&tables, bytes);
+    logRemoveConsole(&kernelLog, &console);
+    CHECK(!hasLine("checksum"));
+    finish();
+}
+
+// Only the first FADT is read; one the firmware cannot reach leaves the kernel without one, and the rest listed.
+TEST(onlyTheFirstFadtIsRead) {
+    fakeFirmware();
+    fadtNames((uint32_t)FACS, 0);
+    putHeader(RAM_BASE + 0x9000, "FACP", 244, 3);
+    const uint64_t entries[] = {FACP, RAM_BASE + 0x9000, APIC};
+    putRoot(XSDT, "XSDT", 8, entries, 3);
+    REQUIRE_EQUAL(readTables(false), 0);
+    CHECK_EQUAL(tables.count, 5u);
+    CHECK_EQUAL(tables.fadt.dsdt, DSDT);
+    finish();
+}
+
+TEST(withoutAFadtTheKernelHasNone) {
+    fakeFirmware();
+    const uint64_t entries[] = {APIC, HPET};
+    putRoot(XSDT, "XSDT", 8, entries, 2);
+    REQUIRE_EQUAL(readTables(false), 0);
+    CHECK(!tables.haveFadt);
+    CHECK_EQUAL(tables.count, 2u);
     finish();
 }

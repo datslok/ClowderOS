@@ -5,8 +5,14 @@
 // the cost grows with the tables read, not with those the firmware lists.
 #pragma once
 
+#include "acpi/fadt.h"
+
 #include <stddef.h>
 #include <stdint.h>
+
+// ACPICA's ACPI_BIOS_WARNING: a firmware bug the kernel works around, in ACPICA's words. For files that include
+// log/log.h, after their LOG_PREFIX.
+#define logBiosWarning(format, ...) logWarning("ACPI BIOS Warning (bug): " format __VA_OPT__(, ) __VA_ARGS__)
 
 // ACPI 6.5's sizes: every table's header (5.2.6); the RSDP of ACPI 1.0 and from revision 2 on (5.2.5.3).
 static constexpr size_t ACPI_HEADER_SIZE = 36;
@@ -56,13 +62,18 @@ struct AcpiTables {
     // The tables the root table names, in its order, those refused left out.
     struct AcpiTable *list;
     size_t count;
+    // The first FADT's fields (acpi/fadt.h), read as the list reaches it.
+    struct Fadt fadt;
+    bool haveFadt;
 };
 
 // Reads the RSDP at rsdpPhysical, the root table it names (the XSDT; the RSDT for an RSDP before revision 2, without an
 // XSDT, when useRsdt asks, as Linux's acpi=rsdt, or when the XSDT is refused) and each listed table's header, logging
-// each as Linux. A null entry is skipped; a table that cannot be mapped or whose length is shorter than its header or
-// past the roof is dropped with a warning. 0; -ENODEV for no RSDP; -EINVAL for an RSDP or root table refused, logged;
-// -ENOMEM. tables is set whatever the outcome, so acpiTablesFree can always follow.
+// each as Linux. The first FADT is read where the list reaches it, and the DSDT and FACS it names are listed right
+// after it, as ACPICA's acpi_tb_parse_fadt installs them. A null entry is skipped; a table that cannot be mapped or
+// whose length is shorter than its header or past the roof is dropped with a warning. 0; -ENODEV for no RSDP; -EINVAL
+// for an RSDP or root table refused, logged; -ENOMEM. tables is set whatever the outcome, so acpiTablesFree can always
+// follow.
 int acpiTablesRead(struct AcpiTables *tables, const struct AcpiMemory *memory, uint64_t rsdpPhysical, bool useRsdt);
 
 void acpiTablesFree(struct AcpiTables *tables);
@@ -71,6 +82,7 @@ void acpiTablesFree(struct AcpiTables *tables);
 struct AcpiTable *acpiTableFind(const struct AcpiTables *tables, const char *signature, unsigned instance);
 
 // Maps the whole table for reading, checking its checksum at the first map: a bad one warns, as Linux, FreeBSD and
-// uACPI warn, and the table is used. 0 and its bytes, or the map's error.
+// uACPI warn, and the table is used. The FACS has no checksum, so none is checked (ACPICA's acpi_ut_verify_checksum). 0
+// and its bytes, or the map's error.
 int acpiTableMap(const struct AcpiTables *tables, struct AcpiTable *table, const void **bytes);
 void acpiTableUnmap(const struct AcpiTables *tables, const void *bytes);
