@@ -19,18 +19,46 @@ static uint64_t scale(uint64_t cycles, uint64_t baseCycles, uint64_t baseNs, uin
     return baseNs + (uint64_t)((unsigned __int128)(cycles - baseCycles) * mult >> CLOCK_SHIFT);
 }
 
-uint64_t clockRead(const struct Clock *clock, uint64_t cycles) {
+// The base and multiplier as one consistent set, retried while a new rate is being written.
+struct ClockBase {
+    uint64_t cycles;
+    uint64_t ns;
+    uint64_t mult;
+};
+
+static struct ClockBase readBase(const struct Clock *clock) {
     for (;;) {
         uint32_t before = __atomic_load_n(&clock->sequence, __ATOMIC_ACQUIRE);
-        uint64_t baseCycles = load(&clock->baseCycles);
-        uint64_t baseNs = load(&clock->baseNs);
-        uint64_t mult = load(&clock->mult);
+        struct ClockBase base = {
+            .cycles = load(&clock->baseCycles),
+            .ns = load(&clock->baseNs),
+            .mult = load(&clock->mult),
+        };
         __atomic_thread_fence(__ATOMIC_ACQUIRE);
         if ((before & 1) == 0 && __atomic_load_n(&clock->sequence, __ATOMIC_RELAXED) == before) {
-            return scale(cycles, baseCycles, baseNs, mult);
+            return base;
         }
         __builtin_ia32_pause();
     }
+}
+
+uint64_t clockRead(const struct Clock *clock, uint64_t cycles) {
+    struct ClockBase base = readBase(clock);
+    return scale(cycles, base.cycles, base.ns, base.mult);
+}
+
+// The smallest offset whose product reaches (ns - base) << 32: a division rounded up, so clockRead gives ns or later.
+uint64_t clockCycles(const struct Clock *clock, uint64_t ns) {
+    struct ClockBase base = readBase(clock);
+    if (base.mult == 0) {
+        return UINT64_MAX;
+    }
+    if (ns <= base.ns) {
+        return base.cycles;
+    }
+    unsigned __int128 scaled = (unsigned __int128)(ns - base.ns) << CLOCK_SHIFT;
+    uint64_t offset = wideDivide(scaled + base.mult - 1, base.mult);
+    return offset > UINT64_MAX - base.cycles ? UINT64_MAX : base.cycles + offset;
 }
 
 void clockSetRate(struct Clock *clock, uint64_t cycles, uint64_t hz) {

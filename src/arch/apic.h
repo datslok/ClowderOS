@@ -41,7 +41,19 @@ enum ApicRegister : uint32_t {
     APIC_LVT_LINT0 = 0x350,
     APIC_LVT_LINT1 = 0x360,
     APIC_LVT_ERROR = 0x370,
+    // The timer's initial count (a write starts it, 0 stops it), its current count, its divider (Linux's TMICT,
+    // TMCCT, TDCR).
+    APIC_TIMER_INITIAL = 0x380,
+    APIC_TIMER_CURRENT = 0x390,
+    APIC_TIMER_DIVIDE = 0x3e0,
 };
+
+// The LVT timer's mode, bits 17-18: one-shot is 0, the TSC deadline 2 (Linux's APIC_LVT_TIMER_TSCDEADLINE).
+static constexpr uint32_t APIC_LVT_TIMER_TSC_DEADLINE = 2u << 17;
+// The divider's encoding for 1 (Linux's APIC_TDR_DIV_1): the timer counts at the APIC's own clock.
+static constexpr uint32_t APIC_TIMER_DIVIDE_1 = 0xb;
+// IA32_TSC_DEADLINE: the timer fires once the TSC reaches it, then clears it; 0 disarms (Intel SDM vol. 3A).
+static constexpr uint32_t MSR_TSC_DEADLINE = 0x6e0;
 
 // The eight words of ISR, TMR and IRR.
 static constexpr unsigned APIC_VECTOR_WORDS = 8;

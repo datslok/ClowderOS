@@ -2,13 +2,14 @@
 
 Covers: `src/time/`, `src/lib/wide.h`
 
-The kernel's clock: the invariant TSC, its rate found once at boot, read as nanoseconds since the kernel started. The kernel reads time only through it (CLAUDE.md rule 8). The research, sources and numbers: `docs/research/TIME.md`. Tests: `tests/clock_test.c`, `tests/tsc_test.c`, `tests/wide_test.c`, `boot-test`'s lines and `boot-untrusted-tsc-test`.
+The kernel's clock: the invariant TSC, its rate found at boot and refined a second later, read as nanoseconds since the kernel started. The kernel reads time only through it (CLAUDE.md rule 8). Its timers: one queue of events a core, on the TSC deadline or the APIC timer one-shot, with no tick. The research, sources and numbers: `docs/research/TIME.md`. Tests: `tests/clock_test.c`, `tests/tsc_test.c`, `tests/timer_test.c`, `tests/wide_test.c`, the APIC timer's in `tests/apic_test.c`, `boot-test`'s lines and `boot-untrusted-tsc-test`.
 
 ## The arithmetic
 
 - **`clockRead`** (`src/time/clock.c`): `ns = baseNs + ((cycles - baseCycles) × mult) >> 32`, the product 128 bits wide, `mult = 2^32 × 10^9 / hz` rounded. No overflow for 2^64 ns (584 years), so nothing rebases it and no tick keeps it.
 - **Precision:** the rounded multiplier is off by at most half a part in `mult` (about 10^9 at 4 GHz): 2.4 GHz reads 1000 s 186 ns long.
 - **A new rate** (`clockSetRate`) starts from the time the old one reached at that cycle, so time neither jumps nor goes back. The first rate sets time 0 at its cycle.
+- **The inverse, `clockCycles`:** the first cycle count at which the clock reads a given time, `base + ⌈(ns − baseNs) × 2^32 / mult⌉`, one division. Rounded up, so a deadline set from it never fires before its time and at most one cycle after; checked at four rates whose multipliers round both ways.
 - **Cycles before the base** (another core's TSC a little behind) read as the base, never 584 years on.
 - **The sequence counter:** base and multiplier are written between two increments, odd while writing; a reader retries until it sees the same even value on both sides, Boehm's seqlock with relaxed atomics. One writer at a time.
 - **128-bit division** goes through `wideDivide` (`src/lib/wide.h`, one `divq`): Clang would call compiler-rt's `__udivti3`, which the kernel does not link. A quotient past 64 bits saturates instead of faulting.
@@ -34,7 +35,32 @@ The kernel's clock: the invariant TSC, its rate found once at boot, read as nano
 - **`clockNow`** is `lfence; rdtsc` (`cpuReadTsc`, Linux's `rdtsc_ordered`), a multiply and a few loads; 0 before `clockStart`.
 - **Cost:** reading only; idle costs nothing. Boot: three windows, 30 ms on hardware, 150 ms in QEMU.
 
+## The refinement
+
+Linux's `tsc_refine_calibration_work`, when the rate came from the PM timer (`clockStartRefinement`): a timer event takes a reference (the PM timer between two TSC reads, the boot's bracket rule), comes back a second later for another, and measures the rate between them (`tscRateBetween`, wraps masked). Within 1 part in 100 of the boot's rate it is taken, from the end reference's cycle on, so time stays continuous: `tsc: Refined TSC clocksource calibration: <MHz>`. Further off, the boot's rate is kept and, unlike Linux, a warning says so. A stalled end reference starts over; a PM timer that did not move gives no rate. One PM tick in a second is about 0.3 ppm.
+
+## The timers
+
+- **A queue a core** (`src/time/timer.c`), Linux's timerqueue: events in a red-black tree by deadline, the earliest kept. The hardware holds the earliest deadline and is written only when it changes; nothing queued, nothing armed. Equal deadlines run in the order queued. Cost: O(log n) to add or remove; an interrupt only when something is due.
+- **The interrupt** (`VECTOR_LOCAL_TIMER`, 0xec): the EOI first, as Linux; then each event due by now runs, taken off the queue first so it may queue itself again; then the hardware is set for the next. An interrupt with nothing due (a clamped wait that ran out, a stray one) only sets it again.
+- **`timerArm`, `timerDisarm`** (`src/time/kernel_timer.h`) work from any context, interrupts off around the queue; one queue, the boot core's, until the other cores start.
+
+## Which hardware
+
+`timerChoose` (`src/time/timer_device.c`), Linux's `apic_validate_deadline_timer`, logged once:
+
+- **The TSC deadline** when CPUID 1 ECX bit 24 is set: under a hypervisor trusted; on the Intel family 6 models of Linux's `deadline_match` (Haswell to Kaby Lake, 19 entries by stepping) only from the microcode revision it names, read from IA32_BIOS_SIGN_ID; else Linux's `[Firmware Bug]: TSC_DEADLINE disabled due to Errata; please update microcode to version: 0x52 (or later)` and the APIC timer. `TSC deadline timer available`. The deadline goes to MSR 0x6e0 in cycles from `clockCycles`; 0 disarms.
+- **Not required, unlike the research's plan:** an invariant TSC or an exact rate. The clock already requires invariance (or `tsc=reliable`), and Linux uses the deadline with a measured rate; requiring an exact one would take it from Kaby Lake, whose crystal CPUID leaves 0.
+- **Else the APIC timer one-shot,** divide by 1 (Haiku's; Linux divides by 16): one count is the finest wait, and 2^31 counts are still 2 s at 1 GHz. Its rate is kept as counts per TSC cycle (32.32 fixed point), so a refined TSC rate carries over with nothing to redo. From CPUID's hypervisor leaf 0x40000010 EBX, else CPUID 0x15's crystal (which drives it on Intel), else measured: masked, counting down from 2^32 − 1 over 30 ms of the TSC, each end a count between two TSC reads under 50,000 cycles apart, placed at their middle. A count is the wait times the rate, rounded up, clamped to Linux's 0xf to 0x7fffffff; a longer wait fires early and is set again. `APIC: timer: one-shot, divide by 1, <MHz>, <source>`. Disarmed by an initial count of 0.
+- **Not masked to disarm:** Linux also masks the LVT (AMD erratum 411, some Intel CPUs firing anyway); a stray interrupt here finds nothing due, so the mask's extra writes are saved.
+- **The boot's check:** an event 1 ms ahead, waited for with interrupts on, given 100 ms more; `timer: lapic on vector 0xec; an event 1 ms ahead fired <µs> after its time`, else a panic, `timer: <name>: an event 1 ms ahead never fired`, as nothing could wake an idle core.
+- **In QEMU (TCG):** no TSC deadline; the APIC timer measures within 50 ppm of QEMU's 1 GHz; the 1 ms event fires 0.6 to 1.7 ms late, emulation's cost.
+
+## Idle
+
+With nothing to run, the boot core halts with interrupts on (`cpuWaitForInterrupt`: `sti; hlt; cli`, as `sti` holds interrupts off one more instruction, so none is lost between the check and the halt). No tick: only a due event or a device wakes it. `test-idle` (`boot-test`) arms an event 1.5 s on and exits when it wakes the core.
+
 ## Not yet
 
-- **Refinement** after ~1 s against the PM timer, accepted within 1%, comes with the timer (stage 4 on `ROADMAP.md`).
-- **Across cores:** TSC_ADJUST and the warp test come when the other cores start.
+- **Across cores:** TSC_ADJUST and the warp test, and a timer queue a core, come when the other cores start.
+- **Deep sleep:** only `hlt` (C1) is used; deeper C-states on CPUs without ARAT would need a broadcast timer.

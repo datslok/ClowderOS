@@ -14,8 +14,9 @@ static constexpr uint32_t PM_TIMER_MASK_24 = 0xffffff;
 struct TscCpuid {
     // 0x80000007 EDX bit 8: one rate whatever the core's speed or sleep state.
     bool invariant;
-    // 0x40000010 EAX, the TSC's kHz by VMware's convention, which QEMU and KVM follow.
+    // 0x40000010 EAX, the TSC's kHz by VMware's convention, which QEMU and KVM follow; EBX the APIC timer's.
     uint32_t hypervisorKhz;
+    uint32_t hypervisorApicKhz;
     // 0x15: the TSC is the crystal (ECX, Hz) times EBX over EAX; Skylake and Kaby Lake leave the crystal 0.
     uint32_t ratioDenominator;
     uint32_t ratioNumerator;
@@ -63,3 +64,20 @@ struct TscCalibration {
 // The TSC's rate over each window of the PM timer's ticks, the lowest kept, as Linux's pit_hpet_ptimer_calibrate_cpu
 // keeps its tsc_ref_min; 0 when no window could be measured.
 uint64_t tscCalibrate(const struct TscCalibration *calibration);
+
+// The PM timer's count with the TSC just after it.
+struct TscReference {
+    uint32_t ticks;
+    uint64_t tsc;
+};
+
+// One reference read as Linux's tsc_read_refs: false when every try was stalled.
+bool tscReadReference(const struct TscCalibration *calibration, struct TscReference *reference);
+
+// The TSC's rate between two references; 0 when the PM timer did not move (Linux's "hpet or pmtimer available ?").
+uint64_t tscRateBetween(const struct TscReference *start, const struct TscReference *end, uint32_t pmTimerMask);
+
+// Linux's tsc_refine_calibration_work, ~1 s after the boot's measure: the new rate is taken only within 1 part in 100
+// of the old, as a bigger change means the measure went wrong, not the boot's.
+static constexpr uint64_t TSC_REFINE_TOLERANCE = 100;
+bool tscRefinementAccepted(uint64_t oldHz, uint64_t newHz);

@@ -21,6 +21,10 @@ static constexpr uint64_t NS_PER_SECOND = 1'000'000'000;
 // The time at cycles; 0 before a rate is set, and the base for cycles before it.
 uint64_t clockRead(const struct Clock *clock, uint64_t cycles);
 
+// The first cycle count at which the clock reads ns or later: clockRead's inverse rounded up, so a timer set for it
+// never fires before ns. One 128-bit division. The base for ns before it; UINT64_MAX before a rate or past 2^64.
+uint64_t clockCycles(const struct Clock *clock, uint64_t ns);
+
 // From cycles on, the clock counts at hz, carrying on from the time it read there: the first rate sets the time 0 at
 // cycles. One writer at a time.
 void clockSetRate(struct Clock *clock, uint64_t cycles, uint64_t hz);

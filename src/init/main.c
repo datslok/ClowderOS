@@ -29,6 +29,7 @@
 #include "random/kernel_random.h"
 #include "settings/settings.h"
 #include "time/kernel_clock.h"
+#include "time/kernel_timer.h"
 
 // The boot tests' switches (the Makefile's BOOT_TESTS), as settings. test-exit ends QEMU with a code the runner reads
 // (arch/qemu.h); only then, as on a real PC the port may be another device's. test-panic panics on purpose;
@@ -55,6 +56,11 @@ static bool testBadVfree;
 static bool testScreen;
 static bool testStress;
 
+// test-idle: the boot ends idle, halted with interrupts on, and exits once a timer event 1.5 s on wakes it: past the
+// clock's refinement at 1 s, so the boot test sees it and the core woken from halt by the timer.
+static bool testIdle;
+static constexpr uint64_t TEST_IDLE_NS = 1'500'000'000;
+
 // Linux's lkdtm cases (drivers/misc/lkdtm/perms.c) by its names, as its lkdtm.cpoint_type= takes them; "none" first.
 // Each must end in a page fault. The boot stack lies in the image's data, so EXEC_STACK covers lkdtm's EXEC_DATA; the
 // data read-only after init is boot-idt-write-test's.
@@ -79,6 +85,7 @@ static const struct Setting TEST_SETTINGS[] = {
     {.name = "test-corrupt-link", .type = SETTING_BOOL, .variable = &testCorruptLink},
     {.name = "test-bad-vfree", .type = SETTING_BOOL, .variable = &testBadVfree},
     {.name = "test-screen", .type = SETTING_BOOL, .variable = &testScreen},
+    {.name = "test-idle", .type = SETTING_BOOL, .variable = &testIdle},
     {.name = "test-stress", .type = SETTING_BOOL, .variable = &testStress},
     {.name = "test-invalid-opcode", .type = SETTING_BOOL, .variable = &testInvalidOpcode},
     {.name = "test-null-read", .type = SETTING_BOOL, .variable = &testNullRead},
@@ -481,6 +488,39 @@ static void startClock(void) {
     clockStart(&startup);
 }
 
+// Once the clock and the APIC run; then the clock's refinement, which needs a timer.
+static void startTimers(void) {
+    timerStart();
+    clockStartRefinement();
+}
+
+static volatile bool idleTestWoke;
+
+static void idleTestExpire(struct TimerEvent *, uint64_t) {
+    idleTestWoke = true;
+}
+
+// Nothing to run until the scheduler: the core halts, interrupts on, and only a due event or a device wakes it; no
+// tick. With test-idle, an event 1.5 s on ends the boot test.
+[[noreturn]] static void idleForever(bool exitAfterTest) {
+    static struct TimerEvent idleTest = {.expire = idleTestExpire};
+    uint64_t start = clockNow();
+    if (testIdle) {
+        timerArm(&idleTest, start + TEST_IDLE_NS);
+    }
+    for (;;) {
+        if (idleTestWoke) {
+            logInfo("test-idle: woken from halt by the timer after %llu ms",
+                    (unsigned long long)((clockNow() - start) / 1'000'000));
+            if (exitAfterTest) {
+                qemuExit(QEMU_EXIT_PASSED);
+            }
+            idleTestWoke = false;
+        }
+        cpuWaitForInterrupt();
+    }
+}
+
 // Once vmalloc is up: until then a #DF runs on the stack that broke, so a boot stack overflow resets the machine.
 static void startExceptionStacks(void) {
     int error = exceptionsStartStacks(&bootCpuTables);
@@ -519,13 +559,15 @@ static bool screenStarted;
     startAcpi();
     startClock();
     startInterrupts();
+    startTimers();
     runPanicTests();
     runFaultTest();
     runStressTest();
-    if (serialStarted && screenStarted && panicSettings.exitsQemu) {
+    bool passed = serialStarted && screenStarted && panicSettings.exitsQemu;
+    if (passed && !testIdle) {
         qemuExit(QEMU_EXIT_PASSED);
     }
-    cpuHaltForever();
+    idleForever(passed);
 }
 
 // The boot's first half, on the loader's stack: the log, the hand-over, the settings, the consoles and the kernel's
