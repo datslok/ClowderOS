@@ -16,13 +16,20 @@ struct SmpCoreStart {
     uintptr_t perCoreOffset;
     struct CpuTables *tables;
     unsigned number;
-    // Written by the core, release ordering: 1 once off the loader's memory; then the number its GS gives.
-    uint32_t arrived;
+    uint32_t apicId;
+    // Written by the core, release ordering: how far it got (SMP_STEP_*); first the number its GS gives.
+    uint32_t step;
     uint32_t seenNumber;
     // Written by the boot core, release ordering: start your systems.
     uint32_t go;
 };
 
-// Waits until every start's core has arrived or timeout_ns has passed on now: how many never arrived.
-size_t smpWaitForArrivals(struct SmpCoreStart *const starts[], size_t count, uint64_t (*now)(void),
-                          uint64_t timeout_ns);
+// A core's steps, in order. The entry's assembly writes SMP_STEP_ARRIVED for a parked core.
+enum : uint32_t {
+    SMP_STEP_ARRIVED = 1,
+    SMP_STEP_ONLINE = 2,
+};
+
+// Waits until every start's core has reached step or timeout_ns has passed on now: how many never did.
+size_t smpWaitForStep(struct SmpCoreStart *const starts[], size_t count, uint32_t step, uint64_t (*now)(void),
+                      uint64_t timeout_ns);

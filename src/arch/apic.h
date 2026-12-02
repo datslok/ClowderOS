@@ -71,7 +71,10 @@ static constexpr uint32_t APIC_SVR_SUPPRESS_EOI_BROADCAST = 1u << 12;
 static constexpr uint32_t APIC_VECTOR_MASK = 0xff;
 static constexpr uint32_t APIC_DELIVERY_FIXED = 0x000;
 static constexpr uint32_t APIC_DELIVERY_NMI = 0x400;
+static constexpr uint32_t APIC_DELIVERY_INIT = 0x500;
 static constexpr uint32_t APIC_DELIVERY_EXTINT = 0x700;
+// The ICR's level bit: set to assert INIT, clear to deassert it (Linux's APIC_INT_ASSERT).
+static constexpr uint32_t APIC_ICR_ASSERT = 1u << 14;
 static constexpr uint32_t APIC_DELIVERY_PENDING = 1u << 12;
 static constexpr uint32_t APIC_ACTIVE_LOW = 1u << 13;
 static constexpr uint32_t APIC_LEVEL_TRIGGERED = 1u << 15;

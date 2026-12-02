@@ -528,6 +528,7 @@ static void releaseCores(void) {
         .pageTable = kernelMemory.pageTable,
         .cr4 = memoryProtections(&kernelMemory),
         .now = clockNow,
+        .madt = acpiKernelMadt(),
     };
     size_t missing = smpReleaseCores(&bootInfo, &setup);
     if (missing != 0) {
@@ -535,6 +536,19 @@ static void releaseCores(void) {
         return;
     }
     memoryReclaimLoader(&bootInfo, &kernelMemory);
+}
+
+// Another core's systems once the boot core says go, in the boot core's order, as Linux's start_secondary: its NMI
+// state, its generator from its own RDSEED and RDRAND, its banks, its APIC in the boot core's mode, its irq work, its
+// timer; then its banks' poll.
+static void startCoreSystems(void) {
+    nmiStart();
+    kernelRandomStart();
+    mceStartThisCore();
+    apicStartCore();
+    irqWorkStart();
+    timerStartCore();
+    mceStartPolling();
 }
 
 static void startTimers(void) {
@@ -703,6 +717,7 @@ static bool screenStarted;
     startInterrupts();
     startTimers();
     mceStartPolling();
+    smpStartCores(startCoreSystems, clockNow);
     runNmiWaitTest();
     runMceWaitTest();
     runMceTwiceTest();

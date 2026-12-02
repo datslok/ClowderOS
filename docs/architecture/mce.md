@@ -7,7 +7,7 @@ The CPU's own error reports, its machine-check banks: set up on each core, the e
 ## Two halves
 
 - **`src/mce/mce.h`, pure:** the set-up, the poll, the grades (`severity.c`), the #MC's decisions, the records and their lines, the settings, the poll's interval. It reaches the hardware only through `struct MceOps` (an MSR read, an MSR write, CR4.MCE set), so the tests run it on a table of fake MSRs.
-- **`src/mce/kernel_mce.h`, the kernel's:** each core's `struct MceCore` in its per-core data (`docs/architecture/per-core.md`) on the real MSRs, its CPU read from CPUID, its poll on the kernel's timer, the #MC's entry. `mceStart` runs once the #MC's IST stack exists, `mceStartPolling` once the timer runs.
+- **`src/mce/kernel_mce.h`, the kernel's:** each core's `struct MceCore` in its per-core data (`docs/architecture/per-core.md`) on the real MSRs, its CPU read from CPUID, its poll on the kernel's timer, the #MC's entry. `mceStart` runs once the #MC's IST stack exists and sets the #MC's handler, sealed read-only after init; each other core runs `mceStartThisCore` for its own banks (`docs/architecture/smp.md`); `mceStartPolling` runs on each core once its timer runs.
 - **Layer 8,** above `time/`, as the poll needs the timer (`docs/LAYOUT.md`).
 
 ## Setting up a core

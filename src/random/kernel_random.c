@@ -49,7 +49,9 @@ void kernelRandomStart(void) {
         erased[index] = 0;
     }
     const char *sources = fromRdseed && fromRdrand ? "RDSEED and RDRAND" : fromRdseed ? "RDSEED" : "RDRAND";
-    logInfo("ChaCha20 generator seeded from %s", sources);
+    if (thisCoreNumber() == 0) {
+        logInfo("ChaCha20 generator seeded from %s", sources);
+    }
 }
 
 struct Random *kernelRandom(void) {

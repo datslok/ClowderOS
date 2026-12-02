@@ -107,6 +107,15 @@ static const char *const APIC_TIMER_SOURCES[] = {
     [APIC_TIMER_MEASURED] = "measured against the TSC",
 };
 
+// The boot core's choice, which every other core takes.
+static bool useDeadline;
+
+static void startDeadline(void) {
+    apicTimerSetUp(apicThisCore(), APIC_TIMER_TSC_DEADLINE, false);
+    timerQueueInit(THIS_CORE_POINTER(thisCoreQueue),
+                   (struct TimerDevice){.program = programDeadline, .stop = stopDeadline});
+}
+
 static void startOneShot(void) {
     struct ApicTimerRate rate = apicTimerExactRate(clockCpuid(), clockHz());
     if (rate.source == APIC_TIMER_NONE) {
@@ -159,14 +168,23 @@ void timerStart(void) {
             (unsigned)choice.microcodeNeeded);
     }
     irqSetHandler(VECTOR_LOCAL_TIMER, timerInterrupt);
-    if (choice.tscDeadline) {
+    useDeadline = choice.tscDeadline;
+    if (useDeadline) {
         logInfo("TSC deadline timer available");
-        apicTimerSetUp(apicThisCore(), APIC_TIMER_TSC_DEADLINE, false);
-        timerQueueInit(THIS_CORE_POINTER(thisCoreQueue),
-                       (struct TimerDevice){.program = programDeadline, .stop = stopDeadline});
+        startDeadline();
         checkTimer("lapic-deadline");
         return;
     }
     startOneShot();
     checkTimer("lapic");
+}
+
+void timerStartCore(void) {
+    if (useDeadline) {
+        startDeadline();
+        return;
+    }
+    apicTimerSetUp(apicThisCore(), APIC_TIMER_ONE_SHOT, false);
+    timerQueueInit(THIS_CORE_POINTER(thisCoreQueue),
+                   (struct TimerDevice){.program = programOneShot, .stop = stopOneShot});
 }

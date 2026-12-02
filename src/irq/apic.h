@@ -170,5 +170,14 @@ uint32_t apicCoreId(void);
 void apicSelfIpi(unsigned vector);
 void apicSendNmi(uint32_t apicId);
 
+// Linux's send_init_sequence through apic: INIT asserted, then deasserted, to the core apicId, which then waits for a
+// STARTUP IPI, as a core never started does. Linux's delay between them is 0 on every CPU since the Pentium Pro.
+void apicSendInit(const struct Apic *apic, uint32_t apicId);
+
+// Another core's APIC, once the boot core's is up: the boot core's mode, its page if xAPIC, Linux's bring-up with
+// both pins masked (only the boot core takes the external NMI and ExtINT). No line logged but stale vectors; panics
+// when this core cannot take the boot core's mode.
+void apicStartCore(void);
+
 // Whether this core took vector's interrupt as level-triggered (its TMR bit); read before the EOI, which clears it.
 bool apicTakenAsLevel(unsigned vector);

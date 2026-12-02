@@ -6,6 +6,7 @@
 #include "settings/settings.h"
 
 #include <stddef.h>
+#include <stdint.h>
 
 // Linux's NR_CPUS at its x86-64 most (CONFIG_MAXSMP): past it further cores are ignored. Room grows with the cores
 // found, not with this.
@@ -33,6 +34,14 @@ struct SmpCounts smpCount(size_t loaderCores, const struct SmpConfig *settings);
 // Linux's lines for counts: "CPU topo: CPU limit of %d reached. Ignoring further CPUs" when limited, and
 // setup_percpu's NR_CPUS line.
 void smpCountLog(struct Log *log, const struct SmpCounts *counts);
+
+// Linux's lines once the cores are up: x86's announce_cpu for each core in online (count of them, the boot core not
+// among them), its columns as wide as possible's digits, then smp_init's "Brought up 1 node, N CPUs".
+void smpLogBroughtUp(struct Log *log, unsigned possible, const unsigned online[], size_t count);
+
+// The MADT's enabled cores against those the loader started, by APIC ID: both arrays sorted in place, then walked
+// together, each ID on one only logged. Returns how many differ.
+size_t smpCompareCores(struct Log *log, uint32_t madtIds[], size_t madtCount, uint32_t loaderIds[], size_t loaderCount);
 
 // The kernel's settings (nosmp, maxcpus, nr_cpus) and the counts smpCountCores set from them, read-only after init.
 extern struct SmpConfig smpConfig;

@@ -478,3 +478,32 @@ TEST(apicTimerCanBeSetUpMasked) {
     apicTimerSetUp(&FAKE_APIC, APIC_TIMER_ONE_SHOT, true);
     CHECK_EQUAL(fake.registers[APIC_LVT_TIMER / 16], 0x10000u | VECTOR_LOCAL_TIMER);
 }
+
+// Every IPI sent, in order: an INIT is two.
+static struct {
+    uint32_t destination[4];
+    uint32_t command[4];
+    unsigned count;
+} sent;
+
+static void recordIpi(void *, uint32_t destination, uint32_t command) {
+    if (sent.count < 4) {
+        sent.destination[sent.count] = destination;
+        sent.command[sent.count] = command;
+    }
+    sent.count++;
+}
+
+// Linux's send_init_sequence: INIT asserted, level-triggered, then deasserted, to the core's APIC ID; the core is
+// then in wait-for-SIPI, as one never started.
+TEST(apicSendsInitAssertedThenDeasserted) {
+    sent = (typeof(sent)){};
+    const struct ApicOps ops = {.sendIpi = recordIpi, .routing = "recording"};
+    const struct Apic apic = {.ops = &ops};
+    apicSendInit(&apic, 3);
+    REQUIRE_EQUAL(sent.count, 2u);
+    CHECK_EQUAL(sent.destination[0], 3u);
+    CHECK_EQUAL(sent.command[0], APIC_LEVEL_TRIGGERED | APIC_ICR_ASSERT | APIC_DELIVERY_INIT);
+    CHECK_EQUAL(sent.destination[1], 3u);
+    CHECK_EQUAL(sent.command[1], APIC_LEVEL_TRIGGERED | APIC_DELIVERY_INIT);
+}

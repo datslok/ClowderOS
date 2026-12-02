@@ -111,7 +111,7 @@ boot-test_RUN := --expect "[    0.000000] ClowderOS, kernel Whisker $(VERSION) (
     --reject "never came" --expect "] APIC: timer: one-shot, divide by 1, " --expect " MHz, measured against the TSC" \
     --expect "] timer: lapic on vector 0xec; an event 1 ms ahead fired " --reject "TSC deadline timer available" \
     --expect "] tsc: Refined TSC clocksource calibration: " --reject "kept the boot's" \
-    --expect "] boot: test-idle: woken from halt by the timer after 15"
+    --expect "] smp: Brought up 1 node, 1 CPU" --expect "] boot: test-idle: woken from halt by the timer after 15"
 # The xAPIC's page instead of x2APIC's MSRs, as on a Ryzen 1000 or 2000 or a DMAR opt-out, by Linux's nox2apic.
 boot-xapic-test_COMMAND_LINE := test-exit nox2apic
 boot-xapic-test_RUN := --expect "] APIC: Switched APIC routing to: physical flat" \
@@ -129,18 +129,24 @@ boot-smp-test_RUN := --smp 4,maxcpus=8 --expect "] ACPI: no legacy devices prese
     --expect "] CPU topo: Allowing 4 present CPUs plus 4 hotplug CPUs" \
     --expect "] setup_percpu: NR_CPUS:8192 nr_cpumask_bits:4 nr_cpu_ids:4 nr_node_ids:1" \
     --expect "] smp: 3 cores moved off the loader's memory: 3 to start, each through its own GS; 0 parked" \
-    --expect "] boot: loader memory: " --reject "never left" --reject "kept"
-# nr_cpus=2 on 4 cores: room for 2, the others ignored, as Linux, and parked off the loader's memory.
+    --expect "] boot: loader memory: " --expect "] smp: Bringing up secondary CPUs ..." \
+    --expect "] mce: CPU 1: 10 banks" --expect "] mce: CPU 2: 10 banks" --expect "] mce: CPU 3: 10 banks" \
+    --expect "] smpboot: x86: Booting SMP configuration:" --expect "] .... node  \#0, CPUs:      \#1 \#2 \#3" \
+    --expect "] smp: Brought up 1 node, 4 CPUs" --reject "never left" --reject "kept" --reject "never came" \
+    --reject "in the MADT" --reject "APIC: Stale" --reject "Spurious" --reject "APIC error"
+# nr_cpus=2 on 4 cores: room for 2, the others ignored, as Linux, parked off the loader's memory and sent INIT.
 boot-nr-cpus-test_COMMAND_LINE := test-exit nr_cpus=2
 boot-nr-cpus-test_RUN := --smp 4 --expect "] CPU topo: CPU limit of 2 reached. Ignoring further CPUs" \
     --expect "] setup_percpu: NR_CPUS:8192 nr_cpumask_bits:2 nr_cpu_ids:2 nr_node_ids:1" \
     --expect "] smp: 3 cores moved off the loader's memory: 1 to start, each through its own GS; 2 parked" \
-    --expect "] boot: loader memory: " --reject "never left"
-# nosmp on 2 cores: room for both, as Linux's nr_cpu_ids, the other parked.
+    --expect "] boot: loader memory: " --expect "] .... node  \#0, CPUs:      \#1" \
+    --expect "] smp: Brought up 1 node, 2 CPUs" --reject "never left" --reject "never came" --reject "in the MADT"
+# nosmp on 2 cores: room for both, as Linux's nr_cpu_ids, the other parked and sent INIT.
 boot-nosmp-test_COMMAND_LINE := test-exit nosmp
 boot-nosmp-test_RUN := --smp 2 --expect "] setup_percpu: NR_CPUS:8192 nr_cpumask_bits:2 nr_cpu_ids:2 nr_node_ids:1" \
     --expect "] smp: 1 core moved off the loader's memory: 0 to start, each through its own GS; 1 parked" \
-    --expect "] boot: loader memory: " --reject "never left"
+    --expect "] boot: loader memory: " --expect "] smp: Brought up 1 node, 1 CPU" --reject "Booting SMP" \
+    --reject "never left"
 # QEMU's fullest CPU, with what its default lacks: 1 GiB pages, SMEP, SMAP, UMIP, so the kernel's paths for them run.
 boot-cpu-max-test_COMMAND_LINE := test-exit
 boot-cpu-max-test_RUN := --cpu max --expect ", pages up to 1 GiB" \

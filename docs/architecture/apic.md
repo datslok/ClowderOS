@@ -9,7 +9,7 @@ How each core's interrupt controller is brought up, how vectors 32-255 reach the
 `startInterrupts` (`src/init/main.c`) runs once ACPI's tables are read, interrupts still off:
 
 - **The 8259s** (`pic8259Silence`): when the MADT says they exist (PCAT_COMPAT) they are not probed, as Linux's `probe_8259A`; otherwise a mask written must read back, or `Using NULL legacy PIC`. Then Linux's `init_8259A`: moved to vectors 0x30-0x3f, the slave on line 2, 8086 mode, and every line masked after the initialization words, which clear the masks. Two microseconds after each word and a hundred at the end, as Linux's `outb_pic` and `udelay(100)`, by writes to port 0x80 (Linux's `io_delay`), as there is no clock yet. `boot: 8259: moved to vectors 0x30-0x3f, every line masked`.
-- **The APIC** (`apicStart`): the mode chosen and logged, the registers reached through it, the core brought up, the handlers set, then a self-IPI checked.
+- **The APIC** (`apicStart`): the mode chosen and logged, the registers reached through it, the core brought up, the handlers set, then a self-IPI checked. Another core's (`apicStartCore`): the boot core's mode through the same MSR steps (a mode it cannot take panics), the boot core's ops and xAPIC page, the same bring-up with both pins masked; nothing logged but stale vectors.
 - **The IOAPICs** (`irqLinesStart`): each chip the MADT lists registered and cleared, the ISA table built; then COM1's line checked (`irqLinesCheckSerial`).
 
 ## The mode
@@ -38,6 +38,7 @@ How each core's interrupt controller is brought up, how vectors 32-255 reach the
 - **x2APIC** (`apicX2apicOps`): MSR 0x800 + offset / 16 (`arch/apic.h`'s `x2apicRead`, `x2apicWrite`); the ICR one 64-bit write, the destination in its high half, after `mfence; lfence`, as that write is not serializing (Linux's `weak_wrmsr_fence`, which Linux drops on AMD; kept everywhere until measured). The EOI needs no fence.
 - **xAPIC** (`apicXapicOps`): the page at the MSR's base, masked to the CPU's physical bits, mapped uncached and writable by `memoryMapRegisters` (`init/memory.h`), never moved. An IPI waits for the last one's delivery, then writes the destination's high word (not with a shorthand, which names it, as Linux's `__default_send_IPI_shortcut`), then the low word, which sends.
 - **The two sends an NMI may make** (`apicSelfIpi`, a fixed vector by the self shorthand; `apicSendNmi`, an NMI to an APIC ID, as the self shorthand is invalid with NMI delivery): in xAPIC mode they also wait after sending until the IPI has left, as Linux's irq_work raise, so a sender they interrupted finds the ICR idle again (`docs/architecture/nmi.md`).
+- **INIT** (`apicSendInit`), Linux's `send_init_sequence`: asserted then deasserted, both level-triggered, to an APIC ID, with no delay between, as Linux's `init_udelay` is 0 since the Pentium Pro. A core sent it waits for a STARTUP IPI, as one never woken (`docs/architecture/smp.md`).
 - **Fakes:** the tests give a fake register file (`tests/apic_test.c`) that records every write in order, ends the highest in-service vector at each EOI, and latches the ESR at each write; the xAPIC's ops run on a page in RAM.
 
 ## A core's bring-up
@@ -60,7 +61,7 @@ How each core's interrupt controller is brought up, how vectors 32-255 reach the
 - **0xff, spurious:** no EOI, `Spurious APIC interrupt (vector 0xFF) on CPU#0, should never happen.`
 - **0xfe, errors:** the ESR written then read, the EOI, `APIC error on CPU0: 40 : Received illegal vector` (`apicErrorText`, Linux's names); at warning level, where Linux's is debug, as nothing else shows it.
 - **Any other vector without a handler:** an EOI only when the ISR shows it in service (`apicAckUnexpected`), `Spurious interrupt (vector 0x41) on CPU#0. Acked` or `Not pending!`, as Linux's `spurious_interrupt`.
-- **The core's number** is 0 in these lines until the other cores start.
+- **The core's number** in these lines is the one its GS gives (`docs/architecture/per-core.md`).
 - **Device vectors** (`vectorTake`, `vectorGive`): a 32-byte map a core (`struct VectorMap`, Linux's `irq_matrix`), the lowest vector from 0x20 below 0xeb (Linux's `FIRST_SYSTEM_VECTOR`), never 0x80, which 32-bit programs' `int 0x80` needs (Steam's 32-bit parts). Taken in the maps passed: an edge line's core, a level line's every core, as a level EOI reaches the IOAPICs by vector alone (Managarm's point). Every map is under one lock, Linux's `vector_lock`; the handler table needs none, each entry one pointer stored with release and read with acquire, so an interrupt never waits (`tests/vectors_cores_test.c`). One map exists until the other cores start.
 
 ## The IOAPICs
