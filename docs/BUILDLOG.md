@@ -160,3 +160,12 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 - The Windows tests cannot use GS (Windows' thread data), so a fake header makes per-core variables plain ones there, and `arch/per_core.c` stays out of the test build.
 - Two boot checks, both seen failing: `boot-test`'s per-core line (GS never written: the check's write faulted on the template) and `boot-write-per-core-test` (the template moved into `.data`: the write survived). The first plant also showed a check placed before the settings hangs instead of exiting QEMU, so it moved after them.
 - `docs/architecture/boot.md` was at its 20 KB budget, so its boot tests moved to `docs/architecture/boot-tests.md`, with QEMU's exit device; the hand-over stays.
+
+### `smp-release`, stage 3: the cores counted (Dec 2, 2026)
+
+- Limine's MP request with x2APIC: without it Limine skips any core with an APIC ID past 0xfe. Limine now turns x2APIC on itself, so `boot-test` expects Linux's `x2apic: enabled by BIOS, switching to x2apic ops`; our own enabling stays covered by the APIC's unit tests.
+- The list stays in Limine's memory (no roof on its size but the machine's); the hand-over keeps the count and where the boot core is, so our numbers (the boot core 0) map to Limine's in one step. A list without the boot core, or empty, leaves the boot core alone.
+- `nosmp`, `maxcpus=`, `nr_cpus=` read from Linux's `kernel/smp.c` through `gh` (the raw host refused the fetch): `nosmp` is `maxcpus=0`, `nr_cpus` taken only below the cores found. Linux's x86 `nosmp` also turns the IOAPIC off; ours keeps it.
+- Room for every core counted: the lock nodes, page caches and magazines as arrays from the early allocator (768 bytes a core), each core's on its own cache lines; the slab sized by the count.
+- The loader's memory is kept while cores are parked in it, until stage 4 moves them out first: reclaiming it under spinning cores would hand their code, stack and page tables to the buddy.
+- Seven unit tests, five planted bugs each caught (one only once the test filter named the right test); `boot-nr-cpus-test` new.

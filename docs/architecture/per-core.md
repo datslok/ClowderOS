@@ -36,7 +36,7 @@ Data each core keeps for itself, as Linux's per-CPU section: each core has a cop
 | `random/kernel_random.c` | The ChaCha20 generator |
 | `arch/spinlock.c`, `init/memory.c` | The core's number, for the queue's nodes, the page caches and the slab's magazines |
 
-Still one copy, for later stages of the roadmap's step: the vector map (`irq/lines.c`; lines choose a core by free vectors), the queue nodes, page caches and magazines (arrays one per core, reached by other cores, sized by the core count), the GDT, TSS and IST stacks (each core's when it starts).
+Not per-core data: the queue nodes, page caches and magazines, arrays one per core counted, as other cores reach them (`docs/architecture/smp.md`). Still one copy, for later stages of the roadmap's step: the vector map (`irq/lines.c`; lines choose a core by free vectors), the GDT, TSS and IST stacks (each core's when it starts).
 
 ## Tests
 

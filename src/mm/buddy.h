@@ -64,8 +64,9 @@ static constexpr unsigned BUDDY_CACHE_HIGH = 4 * BUDDY_CACHE_BATCH;
 // One core's cache: for each pool and order a list, linked through the blocks' first records (PAGE_CACHED), newest
 // first, so the oldest go back. Its lock, as Linux's per_cpu_pages since 5.19, is uncontended but when another core
 // drains it as memory runs out, so the line stays in its own core's cache; 140 bytes.
+// Cache-line aligned, so neighbouring cores' caches in one array share no line (Linux's are per-CPU data).
 struct BuddyCache {
-    struct SpinLock lock;
+    alignas(64) struct SpinLock lock;
     struct Page *newest[BUDDY_POOLS][BUDDY_CACHE_ORDERS];
     struct Page *oldest[BUDDY_POOLS][BUDDY_CACHE_ORDERS];
     uint32_t pages[BUDDY_POOLS];

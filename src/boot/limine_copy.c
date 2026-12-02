@@ -124,6 +124,54 @@ static uint64_t rsdpPhysical(const struct limine_rsdp_response *rsdp, uint64_t d
     return address >= directMapOffset ? address - directMapOffset : 0;
 }
 
+// The other cores, parked by Limine in its own memory: only the count and where the boot core is are kept; a list
+// that is empty or lacks the boot core leaves the boot core alone.
+static void copyCores(const struct limine_mp_response *mp, struct BootInfo *info) {
+    info->coreCount = 1;
+    info->coresX2apic = false;
+    info->loaderCores = nullptr;
+    info->loaderBootIndex = 0;
+    if (mp == nullptr) {
+        info->coresRefusal = "Limine gave no MP answer";
+        return;
+    }
+    if (mp->cpus == nullptr || mp->cpu_count == 0) {
+        info->coresRefusal = "Limine's list of cores is empty";
+        return;
+    }
+    size_t bootIndex = 0;
+    while (bootIndex < mp->cpu_count && mp->cpus[bootIndex]->lapic_id != mp->bsp_lapic_id) {
+        bootIndex++;
+    }
+    if (bootIndex == mp->cpu_count) {
+        info->coresRefusal = "the boot core is not on Limine's list of cores";
+        return;
+    }
+    info->coresRefusal = nullptr;
+    info->coreCount = mp->cpu_count;
+    info->coresX2apic = (mp->flags & LIMINE_MP_RESPONSE_X86_64_X2APIC) != 0;
+    info->loaderCores = mp->cpus;
+    info->loaderBootIndex = bootIndex;
+}
+
+// Our number index to Limine's: the boot core taken out of its place and put first.
+static const struct limine_mp_info *loaderCore(const struct BootInfo *info, size_t index) {
+    struct limine_mp_info *const *cores = info->loaderCores;
+    if (index == 0) {
+        return cores[info->loaderBootIndex];
+    }
+    return cores[index <= info->loaderBootIndex ? index - 1 : index];
+}
+
+bool bootCoreAt(const struct BootInfo *info, size_t index, struct BootCore *core) {
+    if (info->loaderCores == nullptr || index >= info->coreCount) {
+        return false;
+    }
+    const struct limine_mp_info *loader = loaderCore(info, index);
+    *core = (struct BootCore){.apicId = loader->lapic_id, .acpiId = loader->processor_id};
+    return true;
+}
+
 int limineCopy(const struct LimineAnswers *answers, struct BootInfo *info) {
     info->refusal = nullptr;
     info->screenRefusal = nullptr;
@@ -150,6 +198,7 @@ int limineCopy(const struct LimineAnswers *answers, struct BootInfo *info) {
     info->rsdpPhysical = rsdpPhysical(answers->rsdp, info->directMapOffset);
     copyFramebuffer(answers->framebuffers, info);
     copySymbols(answers->executableFile, info);
+    copyCores(answers->mp, info);
     // Checked here, so no caller gets an unchecked hand-over.
     return bootCheck(info);
 }

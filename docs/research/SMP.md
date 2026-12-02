@@ -91,7 +91,7 @@ Nothing takes a lock today. Once cores run together, every shared structure need
 
 ## Sizes from the core count [read]
 
-- **SLUB:** at least `4 × (fls(cores) + 1)` objects a slab (`calculate_order`, cores = `num_present_cpus()`): 16 objects for 4 cores, 24 for 16. Ours already has this formula (`orderFor`), fed 1 today.
+- **SLUB:** at least `4 × (fls(cores) + 1)` objects a slab (`calculate_order`, cores = `num_present_cpus()`): 16 objects for 4 cores, 24 for 16. Ours has this formula (`orderFor`), fed the cores counted.
 - **Page allocator:** each core's page list holds up to `managed_pages / 8 / cores` pages (`zone_highsize`), at least four batches; a batch is 63 pages on big zones.
 - **[inf] The count must be known before the slab starts,** which is before ACPI's tables are read. Limine's `cpu_count` is in the hand-over, so it can be: the MADT later confirms it.
 
@@ -113,6 +113,9 @@ smpboot: Total of 4 processors activated (19200.00 BogoMIPS)
 - **Limine wakes the cores; we release them.** The kernel asks for Limine's MP feature with x2APIC, copies the list into our boot information (`src/boot/` stays the only Limine-aware folder), and checks it against the MADT, logging any core the MADT has and Limine did not start. The kernel's own trampoline (INIT-SIPI-SIPI, as Linux's) is still needed for cores taken offline and brought back, for resume from sleep and for our own loader: it goes on the roadmap for then.
 - **All cores start in parallel,** as Linux's parallel bring-up: each released core finds its number in `extra_argument`, so no search and no shared stack.
 - **Released before the loader's memory is reclaimed:** each core's first instructions load the kernel's page tables and its own kernel stack; the boot core gives the loader's memory to the buddy only once every core has left it.
+- **Early, into a waiting room, then started** (the user's choice, Dec 2, 2026, over keeping the loader's memory to the boot's end): right after memory starts, each core moves onto the kernel's tables, its stack, GDT, TSS, IDT and GS, and spins on a flag in kernel memory; once the boot core's APIC and timers run, it says go and each core starts its own systems. Linux's two steps, arrive then wait in a `cpu_relax` loop for go (`cpuhp_ap_sync_alive`); the same waiting step serves our own trampoline later.
+- **Cores not started** (`maxcpus=`, `nr_cpus=`, `nosmp`) leave the loader's memory too, then are sent INIT: the wait-for-SIPI state Linux leaves a core it never wakes, so the trampoline can bring them up later [inf].
+- **Counts, Linux's** (`kernel/smp.c`, read Dec 2): `nosmp` sets `setup_max_cpus` to 0, as `maxcpus=0`; `nr_cpus=` is taken only when `0 < n < nr_cpu_ids`; `bringup_nonboot_cpus` stops at `setup_max_cpus` online. x86's `arch_disable_smp_support` turns the IOAPIC off; ours does not. Room (the lock nodes, page caches, magazines) is made for `nr_cpu_ids` cores, from the early allocator before the buddy.
 - **Per-core data as Linux's section:** a `.data..percore` section in the linker script, a `PER_CORE` variable in each system's own `.c` file, read through `%gs:`; copies made once the core count is known, the boot core moved to its own. The unit-tested code keeps taking an explicit core pointer (as `mce.c`, `buddy.c` and `slab.c` do now), so the tests on Windows stay as they are; only the `kernel_*.c` glue reads `%gs:`.
 - **Locks: Linux's qspinlock,** with interrupt-saving forms, unit-tested on Windows with real threads; then each shared structure in the list above under one.
 - **Vectors:** a map a core; an edge line goes to the core with the most free vectors, a level line takes a vector free on all.

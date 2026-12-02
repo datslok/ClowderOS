@@ -36,6 +36,7 @@
 #include "mm/memory_stress.h"
 #include "random/kernel_random.h"
 #include "settings/settings.h"
+#include "smp/cores.h"
 #include "time/kernel_clock.h"
 #include "time/kernel_timer.h"
 
@@ -177,9 +178,9 @@ static int applySettings(const struct BootInfo *info) {
     if (info->commandLineCut) {
         logWarning("command line cut at %zu bytes, Linux's limit", COMMAND_LINE_SIZE - 1);
     }
-    const struct SettingsTable tables[] = {logSettings,  fontSettings, buddySettings,
-                                           acpiSettings, apicSettings, clockSettings,
-                                           nmiSettings,  mceSettings,  SETTINGS_TABLE(TEST_SETTINGS)};
+    const struct SettingsTable tables[] = {
+        logSettings,   fontSettings, buddySettings, acpiSettings, apicSettings,
+        clockSettings, nmiSettings,  mceSettings,   smpSettings,  SETTINGS_TABLE(TEST_SETTINGS)};
     size_t tableCount = sizeof(tables) / sizeof(tables[0]);
     if (settingsCheckTables(tables, tableCount) != 0) {
         panic("a setting's name is declared twice");
@@ -740,6 +741,7 @@ static bool screenStarted;
         panic("per-core: the boot core's copy not reached through GS");
     }
     logInfo("per-core: %zu B a core; the boot core's copy reached through GS, checked", perCoreSize());
+    smpCountCores(bootInfo.coreCount, bootInfo.coresRefusal);
     memoryStart(&bootInfo, &kernelMemory);
     cpuSwitchStack(kernelMemory.bootStackTop, kernelMainOnOwnStack);
 }

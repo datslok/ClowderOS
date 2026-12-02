@@ -67,6 +67,12 @@ struct BootFramebuffer {
     enum BootRotation rotation;
 };
 
+// A core the loader started: its local APIC's ID and its ACPI processor UID, both as the MADT names it.
+struct BootCore {
+    uint32_t apicId;
+    uint32_t acpiId;
+};
+
 // The hand-over, copied out of the loader's memory, which the kernel reuses later.
 struct BootInfo {
     size_t memoryRegionCount;
@@ -92,8 +98,21 @@ struct BootInfo {
     const char *refusal;
     const char *screenRefusal;
     const char *symbolsRefusal;
+    // The cores the loader started, the boot core included: 1 without a usable list, when coresRefusal says why.
+    // The list itself stays in the loader's memory, read through bootCoreAt until that memory is reclaimed: its size
+    // has no roof but the machine's, so it is not copied. coresX2apic: the loader turned x2APIC on in every core.
+    size_t coreCount;
+    bool coresX2apic;
+    const char *coresRefusal;
+    const void *loaderCores;
+    // Where the boot core is in the loader's list, so our numbers (the boot core 0) map to its in one step.
+    size_t loaderBootIndex;
 };
 
 // Copies the hand-over into info: 0, or a negative Linux error code when the kernel cannot run on it, with
 // info->refusal saying why.
 int bootReadHandOver(struct BootInfo *info);
+
+// Core number index (0 the boot core, the others in the loader's order): false past coreCount or without a list.
+// Only until the loader's memory is reclaimed.
+bool bootCoreAt(const struct BootInfo *info, size_t index, struct BootCore *core);

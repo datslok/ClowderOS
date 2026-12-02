@@ -73,8 +73,9 @@ struct SlabSheaf {
 // FreeBSD's and Haiku's; slabDrain's reach into other cores' is the exception (slabDrain). With the slots this core
 // handed out less those it took back, by class (negative when it frees more than it hands out): a count on every core
 // would bounce one cache line between them on every request. 312 bytes.
+// Cache-line aligned, as the buddy's caches, so neighbouring cores share no line.
 struct SlabMagazines {
-    struct SlabSheaf *main[SLAB_CLASSES];
+    alignas(64) struct SlabSheaf *main[SLAB_CLASSES];
     struct SlabSheaf *spare[SLAB_CLASSES];
     int64_t slotsUsed[SLAB_CLASSES];
 };
