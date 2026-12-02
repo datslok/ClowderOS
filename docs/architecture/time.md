@@ -43,7 +43,7 @@ Linux's `tsc_refine_calibration_work`, when the rate came from the PM timer (`cl
 
 - **A queue a core** (`src/time/timer.c`), Linux's timerqueue: events in a red-black tree by deadline, the earliest kept. The hardware holds the earliest deadline and is written only when it changes; nothing queued, nothing armed. Equal deadlines run in the order queued. Cost: O(log n) to add or remove; an interrupt only when something is due.
 - **The interrupt** (`VECTOR_LOCAL_TIMER`, 0xec): the EOI first, as Linux; then each event due by now runs, taken off the queue first so it may queue itself again; then the hardware is set for the next. An interrupt with nothing due (a clamped wait that ran out, a stray one) only sets it again.
-- **`timerArm`, `timerDisarm`** (`src/time/kernel_timer.h`) work from any context, interrupts off around the queue; one queue, the boot core's, until the other cores start.
+- **`timerArm`, `timerDisarm`** (`src/time/kernel_timer.h`) work from any context, interrupts off around the queue; a queue a core, in its per-core data (`docs/architecture/per-core.md`).
 
 ## Which hardware
 

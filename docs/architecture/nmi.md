@@ -43,7 +43,7 @@ An NMI may have interrupted a write to the log, so its lines go to the core's de
 
 ## Per core
 
-One core runs yet: the boot core's `struct NmiCore` (its latch, back-to-back state, counts, rate limits, deferred log of 8 KiB, two 4 KiB rings) and irq work list are static. Per-core data comes with the SMP step.
+Each core's `struct NmiCore` (its latch, back-to-back state, counts, rate limits, deferred log of 8 KiB, two 4 KiB rings) and irq work list are its per-core data (`docs/architecture/per-core.md`); only the boot core runs yet.
 
 ## Cost
 
