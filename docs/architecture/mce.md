@@ -2,12 +2,12 @@
 
 Covers: `src/mce/`
 
-The CPU's own error reports, its machine-check banks: set up on each core, the errors left from before the reset logged, and polled for corrected errors, as Linux's machine-check code (its arch/x86/kernel/cpu/mce folder). The #MC handler is the roadmap's next stage. Why it is built so, with Linux's functions and the manuals' sections: `docs/research/NMI_MCE.md`; its tests are `tests/mce_test.c` and `boot-mce-poll-test`.
+The CPU's own error reports, its machine-check banks: set up on each core, the errors left from before the reset logged, polled for corrected errors, and the machine-check exception (#MC) handled, as Linux's machine-check code (its arch/x86/kernel/cpu/mce folder). Why it is built so, with Linux's functions and the manuals' sections: `docs/research/NMI_MCE.md`; its tests are `tests/mce_test.c` and the `boot-mce-*-test`s.
 
 ## Two halves
 
-- **`src/mce/mce.h`, pure:** the set-up, the poll, the records and their lines, the settings, the poll's interval. It reaches the hardware only through `struct MceOps` (an MSR read, an MSR write, CR4.MCE set), so the tests run it on a table of fake MSRs.
-- **`src/mce/kernel_mce.h`, the kernel's:** the boot core's `struct MceCore` on the real MSRs, its CPU read from CPUID, its poll on the kernel's timer. `mceStart` runs once the #MC's IST stack exists, `mceStartPolling` once the timer runs.
+- **`src/mce/mce.h`, pure:** the set-up, the poll, the grades (`severity.c`), the #MC's decisions, the records and their lines, the settings, the poll's interval. It reaches the hardware only through `struct MceOps` (an MSR read, an MSR write, CR4.MCE set), so the tests run it on a table of fake MSRs.
+- **`src/mce/kernel_mce.h`, the kernel's:** the boot core's `struct MceCore` on the real MSRs, its CPU read from CPUID, its poll on the kernel's timer, the #MC's entry. `mceStart` runs once the #MC's IST stack exists, `mceStartPolling` once the timer runs.
 - **Layer 8,** above `time/`, as the poll needs the timer (`docs/LAYOUT.md`).
 
 ## Setting up a core
@@ -19,7 +19,7 @@ The CPU's own error reports, its machine-check banks: set up on each core, the e
 - **The vendor's:** Intel's family 6 before Nehalem (model 0x1a) never has bank 0's CTL written, reserved there (SDM 18.3.2.1); AMD family 15 (K8) has bank 4's bit 10 left off, a GART erratum; on SMCA (Zen) each bank's MCA_CONFIG gets McaX (bit 32), without which uncorrected errors bring the system down, and the bank notes whether its address's low bit is in STATUS and whether PADDRV counts.
 - **The bootlog:** every bank's error left from before the reset logged, uncorrected ones too, and cleared. On by default but on AMD before family 0x11 and Intel before the Core Yonah (family 6 model 0xe), whose banks may hold junk; `mce=bootlog` and `mce=nobootlog` decide instead. QEMU's `qemu64` is AMD family 15: off.
 - **Each bank** written CTL, STATUS cleared, CTL read back: 0 is a bank that is not there.
-- **CR4.MCE last:** from then a machine check is an #MC, which panics through the exception table until the next stage, instead of shutting the core down.
+- **The #MC's handler first** (`exceptionsSetMachineCheck`, read-only once the boot seals its data), **CR4.MCE last:** from then a machine check is an #MC, handled below, instead of shutting the core down.
 - **One line,** ours: `mce: CPU 0: 10 banks, polled every 300 s` (`(SMCA)` after the count on Zen; `not polled` with `mce=ignore_ce`).
 
 ## The poll
@@ -53,7 +53,36 @@ Run the above through 'mcelog --ascii'
 - **`PROCESSOR`** is Linux's vendor number (0 Intel, 2 AMD) and CPUID 1's EAX. `TIME` is 0 until a real-time clock is read and `SOCKET` 0 until the topology is (the SMP step); no PPIN.
 - **The mcelog hint** only off AMD, rate-limited, as Linux's.
 - **Every record is printed:** Linux prints those no consumer (EDAC, its error collector) claimed, all with `mce=print_all`; there are no consumers yet.
-- **Straight into the log:** the poll runs from the timer's interrupt, which may write it. The #MC cannot, so its lines will go to the deferred log (`docs/architecture/log.md`).
+- **`RIP`,** Linux's, after the first line of an #MC's record when MCG_STATUS says RIP means something: ` !INEXACT!` without EIPV, the symbol in braces as `%pS` in the kernel's code, `RIP !INEXACT! 10:<ffffffff80003992> {kernelMainOnOwnStack+0x3a2/0x76e}`.
+- **Straight into the log:** the poll runs from the timer's interrupt, which may write it. The #MC cannot, as it may have come in the middle of a write: it keeps its records (below).
+
+## The #MC
+
+`mceHandle`, Linux's `do_machine_check`, on the #MC's own stack:
+
+- **Gather:** MCG_STATUS, RIP and CS from the frame when RIPV or EIPV says they mean something, the TSC.
+- **First look** (`mce_no_way_out`): each valid bank graded until one is a panic; the valid banks marked, so banks past a fatal one are not scanned, as Linux's.
+- **Local or broadcast:** AMD's #MC is always the core's own; Intel's too when MCG_STATUS has LMCE_S. A fatal local one panics at once: `Fatal local machine check`.
+- **The scan** (`__mc_scan_banks`): each valid bank's signalled error (S with SER, else UC) graded; corrected, deferred and UCNA ones left for the poll unless the core must panic; "not enabled" cleared but ignored; the others queued and their banks cleared.
+- **Intel's broadcast** is decided as Linux's Monarch decides it with one core (`mce_reign`): the worst error a panic is `Fatal machine check`; nothing found at all is `Fatal machine check from unknown source`. The rendezvous of every core, its 1 s timeout and "Some CPUs didn't answer" come with the SMP step.
+- **Then** a local error found fatal only by the scan is `Local fatal machine check!`; MCG_STATUS is written 0, clearing MCIP, so the next #MC does not shut the core down.
+- **On a panic** the banks are left as found, for the firmware and the next boot's bootlog. The log goes to panic mode, `mcePanicReport` prints Linux's `mce_panic` lines (the queued records, corrected first, then uncorrected but the final, then the final, then `Machine check: <grade's message>`), and the panic's call stack starts at the interrupted code.
+- **Where we differ, until processes (phase 4):** an action-required error from user mode, which Linux answers with a SIGBUS or by taking the page off (`kill_me_maybe`), panics `Machine check in user mode before processes`; there is no user mode yet to come from. Kernel code that recovers (Linux's `copy_mc` and MCE-safe exception-table entries) does not exist yet either, so `MceRegisters.recoverable` is always false.
+
+## The grades
+
+`mceSeverity`, Linux's `severity.c`, worst last: none, deferred (UCNA too), keep, some, action optional, uncorrected, action required, panic.
+
+- **Where the error hit** (`mceErrorContext`, `error_context`): user mode by CS's ring; the kernel when RIP cannot be trusted (not both RIPV and EIPV); else the kernel's recoverable code when RIP is in it.
+- **AMD's** (`mce_severity_amd`): PCC a panic; deferred; corrected kept; an overflow without CPUID's overflow recovery, or any uncorrected error without SUCCOR, a panic; in the kernel a panic; else action required.
+- **Intel's,** a table of Linux's 28 rules, the first matching wins: a rule names STATUS and MCG_STATUS bits, whether SER is needed, where the error hit, inside an #MC or not, and for Skylake-X's patrol scrub the model, stepping and banks. Linux's memory-failure rules are in, so taking pages off later changes no grade. Where we differ: its two rules for SEAM non-root mode (inside a TDX guest) are left out, as this kernel is no TDX host.
+
+## The records pool
+
+Linux's `mce_gen_pool`, a core's: the #MC queues its records in a ring of 64 (`MCE_BANKS_MOST`, as one #MC queues at most one a bank), and irq work prints them (`mceDrain`) once it has returned, in Linux's lines.
+
+- **No lock:** only the #MC moves the ring's tail and only the drain its head; an #MC cannot come twice at once, as a second shuts the core down.
+- **Full:** a record is lost, and the drain first says `MCE records pool full!`, rate-limited, Linux's words.
 
 ## The interval
 
@@ -79,4 +108,4 @@ Linux's `mce_timer_fn`, on the kernel's timer (`docs/architecture/time.md`):
 
 ## Cost
 
-One timer wake a core each interval, 5 minutes while nothing is found, and one MSR read an empty bank (two on SMCA: STATUS, then DESTAT): microseconds. A bank holding an error adds up to six more. Nothing with `mce=off` or `mce=ignore_ce`. Intel's CMCI and AMD's threshold interrupts will report corrected errors without waiting, on the real machines (the roadmap's step); the poll stays for QEMU and for banks they do not cover.
+One timer wake a core each interval, 5 minutes while nothing is found, and one MSR read an empty bank (two on SMCA: STATUS, then DESTAT): microseconds. A bank holding an error adds up to six more. Nothing with `mce=off` or `mce=ignore_ce`. Intel's CMCI and AMD's threshold interrupts will report corrected errors without waiting, on the real machines (the roadmap's step); the poll stays for QEMU and for banks they do not cover. The #MC costs nothing until one comes; the pool is 64 records of about 100 bytes a core.

@@ -138,10 +138,10 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
   - [x] 2. The IOAPICs: Linux's checks, cleared, the ISA table from overrides, a GSI routed; COM1's interrupt (`apic-ioapic`)
   - [x] 3. The clock interface, real and fake; the TSC's rate (CPUID, else the PM timer), ns by one multiply (`tsc-clock`)
   - [x] 4. One timer a core: TSC deadline, else the APIC timer one-shot; idle halts; the rate refined at 1 s (`timer-oneshot`)
-- [ ] NMI and #MC handled, not panics: Linux's nested-NMI entry, the machine-check banks read and logged ([plan](docs/research/NMI_MCE.md))
+- [x] NMI and #MC handled, not panics: Linux's nested-NMI entry, the machine-check banks read and logged ([plan](docs/research/NMI_MCE.md))
   - [x] 1. An NMI-safe log queue a core; Linux's nested-NMI entry, latch, port 0x61, its messages and settings (`nmi-entry`)
   - [x] 2. The banks set up a core (SMCA's McaX on AMD), leftovers from before the reset logged, a 5-min poll (`mca-poll`)
-  - [ ] 3. The #MC handler: Linux's grades, the banks logged and cleared, MCIP cleared, a panic when it must (`mce-handler`)
+  - [x] 3. The #MC handler: Linux's grades, the banks logged and cleared, MCIP cleared, a panic when it must (`mce-handler`)
 - [ ] Corrected errors by interrupt where the CPU has one (Intel's CMCI, AMD's threshold and deferred), on real machines
 - [ ] FRED's entry where the CPU has it: NMI unblocked only by its own return, no nested-NMI frames
 - [ ] All cores started, per-core data, locks (IOAPIC's too), vector maps a core; no idle ticks; slab sizes from core count
@@ -160,6 +160,7 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
 - [ ] ELF loading, the initial stack Linux builds (arguments, environment, auxiliary vector)
 - [ ] `write`, `exit_group`, `brk`, `mmap` (anonymous), `arch_prctl`
 - [ ] PCID per address space; separate slab caches for sizes user space picks ([plan](docs/research/MEMORY.md))
+- [ ] Machine checks in user code and in copies from it: Linux's SIGBUS, the page taken off (`kill_me_maybe`, `copy_mc`)
 - [ ] CR4's SMEP, SMAP and UMIP pinned, as Linux's `cr4_pinned_bits`, once user code could reach a write to CR4
 - [ ] The `add-syscall` skill: Linux's number, its man page's behaviour, an LTP test, the expected-failures list
 

@@ -10,6 +10,7 @@
 #include <stdint.h>
 
 #include "lib/ratelimit.h"
+#include "lib/symbols.h"
 #include "log/log.h"
 #include "settings/settings.h"
 
@@ -43,6 +44,8 @@ static constexpr uint64_t MCG_CAP_SER = 1ull << 24;
 static constexpr uint64_t MCG_STATUS_RIPV = 1ull << 0;
 static constexpr uint64_t MCG_STATUS_EIPV = 1ull << 1;
 static constexpr uint64_t MCG_STATUS_MCIP = 1ull << 2;
+// Intel's: this machine check came to this core only (LMCE), not broadcast to all.
+static constexpr uint64_t MCG_STATUS_LMCES = 1ull << 3;
 
 // A bank's STATUS, Linux's MCI_STATUS_* (asm/mce.h); bits 55-53 and 44-43 mean AMD's things on AMD.
 static constexpr uint64_t MCI_STATUS_VAL = 1ull << 63;
@@ -58,6 +61,15 @@ static constexpr uint64_t MCI_STATUS_PADDRV = 1ull << 54;
 static constexpr uint64_t MCI_STATUS_SYNDV = 1ull << 53;
 static constexpr uint64_t MCI_STATUS_DEFERRED = 1ull << 44;
 static constexpr uint64_t MCI_STATUS_POISON = 1ull << 43;
+
+// The MCA error code, STATUS bits 15:0 but for bit 12 (corrected errors' filtering), and the SDM's codes Linux's
+// grades name (asm/mce.h; SDM vol. 3 chapter 18).
+static constexpr uint64_t MCACOD = 0xefff;
+static constexpr uint64_t MCACOD_SCRUB = 0x00c0;
+static constexpr uint64_t MCACOD_SCRUBMSK = 0xeff0;
+static constexpr uint64_t MCACOD_L3WB = 0x017a;
+static constexpr uint64_t MCACOD_DATA = 0x0134;
+static constexpr uint64_t MCACOD_INSTR = 0x0150;
 
 // SMCA's MCA_CONFIG: McaX (bit 32), which the OS must set or uncorrected errors bring the system down (Linux's
 // smca_configure); the address's low bit given in STATUS (8), MCI_STATUS_PADDRV meaningful (11).
@@ -84,6 +96,11 @@ struct MceCpu {
     enum MceVendor vendor;
     unsigned family;
     unsigned model;
+    unsigned stepping;
+    // AMD's CPUID 0x80000007 EBX bits 0 and 1, Linux's mce_flags.overflow_recov and succor: an overflowed uncorrected
+    // error survivable; uncorrected errors contained, so one outside the kernel survivable.
+    bool overflowRecovery;
+    bool succor;
     // CPUID 1 EAX, the PROCESSOR line's.
     uint32_t signature;
     unsigned cpu;
@@ -154,9 +171,33 @@ struct MceRecord {
     uint64_t synd2;
     uint64_t ipid;
     uint64_t tsc;
+    // Where the #MC came, when MCG_STATUS says RIP means something (RIPV or EIPV); 0 from the poll.
+    uint64_t ip;
+    uint16_t cs;
     unsigned bank;
     // Linux's MCE_CHECK_DFR_REGS: an SMCA deferred error, read from DESTAT and DEADDR.
     bool deferredRegisters;
+};
+
+// Linux's severity_level (mce/internal.h): how bad an error is, worst last. UCNA, uncorrected but needing no action,
+// is DEFERRED's grade.
+enum MceSeverity : uint8_t {
+    MCE_NO_SEVERITY,
+    MCE_DEFERRED_SEVERITY,
+    MCE_UCNA_SEVERITY = MCE_DEFERRED_SEVERITY,
+    MCE_KEEP_SEVERITY,
+    MCE_SOME_SEVERITY,
+    MCE_AO_SEVERITY,
+    MCE_UC_SEVERITY,
+    MCE_AR_SEVERITY,
+    MCE_PANIC_SEVERITY,
+};
+
+// Where the error hit, Linux's error_context: user code, the kernel, or kernel code that can recover from it.
+enum MceContext : uint8_t {
+    MCE_IN_KERNEL = 1,
+    MCE_IN_USER = 2,
+    MCE_IN_KERNEL_RECOV = 3,
 };
 
 // A core's banks: Linux's per-cpu mce_banks_array, mce_num_banks and mce_next_interval.
@@ -176,7 +217,20 @@ struct MceCore {
     // Linux's "Machine check events logged" at most twice a minute, and its "mcelog --ascii" hint rate-limited.
     struct RateLimit eventsLogged;
     struct RateLimit mcelogHint;
+    // Linux's "MCE records pool full!", rate-limited.
+    struct RateLimit poolFull;
     uint64_t logged;
+    // RIP named in the records' lines; nullptr for none.
+    const struct SymbolTable *symbols;
+    // Linux's MCE_EXCEPTION count: every #MC taken.
+    uint64_t exceptions;
+    // Linux's records pool: what an #MC logged, printed once it has returned (mceDrain), as the #MC may not write the
+    // log. One #MC queues at most one record a bank. Indices count up for ever; the #MC alone moves tail, the drain
+    // alone head, so neither needs a lock (the #MC cannot come twice at once: a second shuts the core down).
+    struct MceRecord pending[MCE_BANKS_MOST];
+    unsigned pendingHead;
+    unsigned pendingTail;
+    unsigned lost;
 };
 
 // Linux's mce_poll flags (MCP_*): uncorrected errors logged too, as at boot.
@@ -196,6 +250,52 @@ unsigned mcePoll(struct MceCore *core, unsigned flags);
 // The poll's next interval, Linux's mce_timer_fn: halved down to 10 ms after it logged something, else doubled up to
 // mce.check_interval.
 uint64_t mceNextInterval(uint64_t interval_ns, bool logged, uint64_t longest_ns);
+
+// Linux's error_context: user mode by CS's ring; the kernel when RIP cannot be trusted (not both RIPV and EIPV); else
+// the kernel's recoverable code when recoverable says RIP is in it (Linux's copies from user memory and MCE-safe
+// exception-table entries: none until processes, phase 4).
+enum MceContext mceErrorContext(const struct MceRecord *record, bool recoverable);
+
+// Linux's mce_severity: AMD's checks (its PPRs' "Machine Check Error Handling"), else Intel's table (severity.c),
+// first matching rule wins. exception: graded inside an #MC. *message, when message is not nullptr, says why: always
+// on Intel, only for a panic on AMD, as Linux's.
+enum MceSeverity mceSeverity(const struct MceCore *core, const struct MceRecord *record, enum MceContext context,
+                             bool exception, const char **message);
+
+// What the #MC interrupted: RIP and CS from its frame, whether RIP is in code that recovers from a machine check
+// (none until phase 4), and the TSC on entry.
+struct MceRegisters {
+    uint64_t ip;
+    uint16_t cs;
+    bool recoverable;
+    uint64_t tsc;
+};
+
+// Why an #MC must panic: Linux's mce_panic(msg, final, exp). final is the error that decided it, absent for an
+// unknown source; reason is its grade's message.
+struct McePanic {
+    const char *message;
+    const char *reason;
+    struct MceRecord final;
+    bool hasFinal;
+};
+
+// Linux's do_machine_check on core, one core: banks graded; with a fatal one, false and *verdict filled, the banks
+// left as found for the firmware and the next boot's bootlog. Else the signalled errors queued for mceDrain, their
+// banks cleared, MCG_STATUS written 0 (clearing MCIP, so the next #MC does not shut the core down), and true.
+// Intel's broadcast #MC is decided as Linux's Monarch decides it with one core; the rendezvous of all cores comes with
+// the SMP step.
+bool mceHandle(struct MceCore *core, const struct MceRegisters *registers, struct McePanic *verdict);
+
+// Whether records wait for mceDrain.
+bool mcePending(const struct MceCore *core);
+
+// The records the #MC queued, printed in Linux's lines (its mce_gen_pool_process), from outside the #MC.
+void mceDrain(struct MceCore *core);
+
+// Linux's mce_panic before its panic(), on log: the records not yet printed, corrected ones first, then uncorrected
+// ones but the final, then the final, then "Machine check: <reason>".
+void mcePanicReport(struct MceCore *core, const struct McePanic *verdict, struct Log *log);
 
 // Linux's round_jiffies for a poll due at deadline_ns: to a whole second, down when less than a quarter past it, else
 // up, so a core's wakes bunch together; each core skewed by 3 ms (3 jiffies at HZ 1000) so cores do not all wake at

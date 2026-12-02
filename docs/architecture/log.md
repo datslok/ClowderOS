@@ -71,7 +71,7 @@ Tests: `tests/log_test.c`, `tests/log_buffer_test.c`, and `tests/serial_test.c` 
 
 ## Deferred lines
 
-An NMI or a machine check may come in the middle of a write to the log, so it may not write it: it writes to a `struct DeferredLog` (`src/log/deferred.h`) instead, Linux's old `printk_nmi` buffers and its machine-check pool.
+An NMI or a machine check may come in the middle of a write to the log, so it may not write it: an NMI writes to a `struct DeferredLog` (`src/log/deferred.h`) instead, Linux's old `printk_nmi` buffers. A machine check keeps whole records instead, printed once it has returned (`docs/architecture/mce.md`).
 
 - **Two rings,** each a `struct Log` with no console, halves of the storage given; lines go to the active one (`deferredLogTarget`), stamped by the kernel log's clock.
 - **The copy** (`deferredLogFlush`) switches the active ring first, one store, then copies the other into the kernel's log with each line's own time and level (`logWriteRecord`), after `** N log lines dropped **` when the ring filled, and empties it. An NMI in the middle of a copy writes only the new ring, so its line is neither lost nor torn; it comes with the next copy.

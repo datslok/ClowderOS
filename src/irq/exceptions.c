@@ -289,12 +289,23 @@ void exceptionShowRegisters(struct Log *log, const struct InterruptFrame *frame)
     writeContext(log, &state, setup->symbols);
 }
 
+// Read-only once the boot has set it, as the IDT: a stray write cannot send an #MC elsewhere.
+RO_AFTER_INIT static void (*machineCheck)(struct InterruptFrame *frame);
+
+void exceptionsSetMachineCheck(void (*handler)(struct InterruptFrame *frame)) {
+    machineCheck = handler;
+}
+
 // CR2 first, before anything could fault and change it; every line prints from here on, then the panic, its call
 // stack walked from the faulting function's frame. An NMI reaches here only before its own entry has its stack
 // (exceptionsStartStacks): ignored then, as Linux ignores NMIs before its IDT is whole (early_fixup_exception).
 void interruptDispatch(struct InterruptFrame *frame) {
     uint64_t cr2 = cpuReadCr2();
     if (frame->vector == VECTOR_NMI || (frame->vector >= EXCEPTION_VECTORS && irqDispatch(frame))) {
+        return;
+    }
+    if (frame->vector == VECTOR_MACHINE_CHECK && machineCheck != nullptr) {
+        machineCheck(frame);
         return;
     }
     logPanicMode(&kernelLog);

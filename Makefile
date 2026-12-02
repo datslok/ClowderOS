@@ -72,7 +72,7 @@ BOOT_TESTS := boot-test boot-panic-test boot-nested-panic-test boot-panic-screen
     boot-null-read-test boot-stack-overflow-test boot-idt-write-test boot-write-kern-test boot-write-ro-test \
     boot-exec-rodata-test boot-exec-stack-test boot-exec-kmalloc-test boot-exec-vmalloc-test boot-smp-test \
     boot-xapic-test boot-untrusted-tsc-test boot-nmi-test boot-nmi-panic-test boot-nested-nmi-test \
-    boot-mce-poll-test
+    boot-mce-poll-test boot-mce-panic-test boot-mce-twice-test boot-mce-intel-test
 boot-test_COMMAND_LINE := test-exit test-idle
 boot-test_RUN := --expect "[    0.000000] ClowderOS, kernel Whisker $(VERSION) (clang " --expect "] Hello!" \
     --expect "[    0.000000] boot: serial console on COM1 at 115200 baud" \
@@ -92,7 +92,7 @@ boot-test_RUN := --expect "[    0.000000] ClowderOS, kernel Whisker $(VERSION) (
     --expect "] boot: IST: \#DF, NMI, \#DB, \#MC each on its own 8 KiB stack, a guard page below it" \
     --expect "] boot: NMI: Linux's nested-NMI entry; an NMI let in by an IRET in the handler runs after it" \
     --expect "] mce: CPU 0: 10 banks, polled every 300 s" --reject "Machine Check" \
-    --expect "] boot: read-only after init: 4 KiB write-protected" \
+    --expect "] boot: read-only after init: 8 KiB write-protected" \
     --expect "] ACPI: RSDP 0x" --expect " (v02 BOCHS )" --expect "] ACPI: XSDT 0x" --expect "] ACPI: FACP 0x" \
     --expect "] ACPI: DSDT 0x" --expect "] ACPI: FACS 0x" --expect "] ACPI: APIC 0x" \
     --expect "] ACPI: PM-Timer IO Port: 0x608" --reject "ACPI BIOS Warning" --reject "] ACPI: no " \
@@ -203,6 +203,35 @@ boot-mce-poll-test_RUN := --monitor-when "] boot: test-mce-wait: waiting for a m
     --expect "] mce: [Hardware Error]: CPU 0: Machine Check: 0 Bank 1: 9000000000000000" \
     --expect "] mce: [Hardware Error]: TSC 0 " --expect "] mce: [Hardware Error]: PROCESSOR 2:" \
     --reject "mcelog" --expect "] boot: test-mce-wait: the banks' error logged, the boot goes on"
+# An uncorrected error with PCC in bank 3, RIPV and MCIP in MCG_STATUS, raising an #MC: AMD's #MC is the core's own,
+# so Linux's "Fatal local machine check", the record and why printed before the panic; RIP named, !INEXACT! without
+# EIPV.
+boot-mce-panic-test_COMMAND_LINE := test-exit test-mce-wait
+boot-mce-panic-test_RUN := --monitor-when "] boot: test-mce-wait: waiting for a machine check" \
+    "mce 0 3 0xb200000000000000 5 0 0" --want panicked \
+    --expect "] mce: [Hardware Error]: CPU 0: Machine Check Exception: 5 Bank 3: b200000000000000" \
+    --expect "] mce: [Hardware Error]: RIP !INEXACT! 10:<" \
+    --expect "] mce: [Hardware Error]: Machine check: Processor Context Corrupt" \
+    --expect "] Kernel panic - not syncing: Fatal local machine check"
+# Two deferred errors (VAL, UC, EN, S and AMD's DEFERRED), each raising an #MC: graded deferred, left for the poll;
+# QEMU shuts the core down on an #MC while MCIP is set, so the second surviving shows the first cleared it.
+MCE_DEFERRED := 0xb100100000000000 7 0 0
+boot-mce-twice-test_COMMAND_LINE := test-exit test-mce-twice
+boot-mce-twice-test_RUN := \
+    --monitor-when "] boot: test-mce-twice: waiting for a machine check" "mce 0 1 $(MCE_DEFERRED)" \
+    --monitor-when "] boot: test-mce-twice: one survived" "mce 0 2 $(MCE_DEFERRED)" \
+    --expect "] boot: test-mce-twice: a second survived: MCIP was cleared" --reject "Machine Check"
+# On an Intel CPU, an action-optional error (VAL, UC, EN, S, an unknown code): Intel's #MC is broadcast, decided as
+# Linux's Monarch decides it with one core; the record printed by irq work once the #MC has returned, the poll off.
+# Skylake without the features QEMU's software CPU lacks, which it would warn about.
+boot-mce-intel-test_COMMAND_LINE := test-exit test-mce-wait mce.check_interval=0
+boot-mce-intel-test_RUN := --cpu Skylake-Client,+x2apic,-pcid,-tsc-deadline,-hle,-invpcid,-rtm,-xsavec \
+    --monitor-when "] boot: test-mce-wait: waiting for a machine check" "mce 0 1 0xb100000000000000 7 0 0" \
+    --expect "] mce: CPU 0: 10 banks, not polled" \
+    --expect "] mce: [Hardware Error]: CPU 0: Machine Check Exception: 7 Bank 1: b100000000000000" \
+    --expect "] mce: [Hardware Error]: RIP 10:<" --expect "] mce: [Hardware Error]: PROCESSOR 0:" \
+    --expect "] mce: [Hardware Error]: Run the above through 'mcelog --ascii'" \
+    --expect "] boot: test-mce-wait: the banks' error logged, the boot goes on"
 # Endless recursion into the boot stack's guard page: the CPU cannot push the #PF's frame and raises a #DF, which
 # runs on its IST stack and names the stack that overflowed, Linux's words. Without the IST, the machine resets.
 boot-stack-overflow-test_COMMAND_LINE := test-exit test-stack-overflow

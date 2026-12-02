@@ -63,6 +63,10 @@ void exceptionReport(struct Log *log, const struct ExceptionState *state, const 
 // registers, as the oops shows them, read now on this core.
 void exceptionShowRegisters(struct Log *log, const struct InterruptFrame *frame);
 
+// What an #MC runs from now on (mce/kernel_mce.h, a layer above): set before CR4.MCE and before the data read-only
+// after init is sealed. Until then an #MC is reported and fatal as any exception.
+void exceptionsSetMachineCheck(void (*handler)(struct InterruptFrame *frame));
+
 // The one interrupt table, filled and loaded on this core, every gate on the stack the exception came in on.
 void exceptionsStart(void);
 

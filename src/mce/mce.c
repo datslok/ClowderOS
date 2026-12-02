@@ -3,6 +3,7 @@
 
 #include <limits.h>
 
+#include "arch/gdt.h"
 #include "lib/errno.h"
 #include "lib/format.h"
 #include "lib/value.h"
@@ -174,6 +175,7 @@ bool mceStartCore(struct MceCore *core) {
     core->bootlog = bootlogWanted(core);
     core->eventsLogged = (struct RateLimit){.interval_ns = 60'000'000'000, .burst = 2};
     core->mcelogHint = (struct RateLimit)RATE_LIMIT_DEFAULT;
+    core->poolFull = (struct RateLimit)RATE_LIMIT_DEFAULT;
     core->interval_ns = (uint64_t)core->config->checkInterval_s * 1'000'000'000;
     startVendor(core);
     if (core->bootlog) {
@@ -296,14 +298,33 @@ static void clearBank(struct MceCore *core, const struct MceRecord *record) {
     writeMsr(core, bankRegister(core, record->bank, MCE_STATUS), 0);
 }
 
+// Linux's RIP line: " !INEXACT!" when RIP is not the culprit (no EIPV); the symbol, as %pS, in the kernel's code.
+static void printIp(const struct MceCore *core, struct Log *log, const struct MceRecord *record) {
+    const char *inexact = (record->mcgStatus & MCG_STATUS_EIPV) == 0 ? " !INEXACT!" : "";
+    const struct Symbol *symbol = nullptr;
+    if (record->cs == SELECTOR_KERNEL_CODE && core->symbols != nullptr) {
+        symbol = symbolsFind(core->symbols, record->ip);
+    }
+    if (symbol == nullptr) {
+        logWriteTo(log, LOG_EMERG, LOG_PREFIX HW_ERR "RIP%s %02x:<%016llx> ", inexact, (unsigned)record->cs,
+                   (unsigned long long)record->ip);
+        return;
+    }
+    logWriteTo(log, LOG_EMERG, LOG_PREFIX HW_ERR "RIP%s %02x:<%016llx> {%s+0x%llx/0x%llx}", inexact,
+               (unsigned)record->cs, (unsigned long long)record->ip, symbolsName(core->symbols, symbol),
+               (unsigned long long)(record->ip - symbol->address), (unsigned long long)symbol->size);
+}
+
 // Linux's __print_mce and print_mce: the lines tools parse. Every record, as nothing yet claims one (Linux's
 // mce_default_notifier prints those no consumer handled, all of them with mce=print_all).
-static void printRecord(struct MceCore *core, const struct MceRecord *record) {
-    struct Log *log = core->log;
+static void printRecord(struct MceCore *core, struct Log *log, const struct MceRecord *record) {
     const struct MceCpu *cpu = &core->cpu;
     const char *exception = (record->mcgStatus & MCG_STATUS_MCIP) != 0 ? " Exception" : "";
     logWriteTo(log, LOG_EMERG, LOG_PREFIX HW_ERR "CPU %u: Machine Check%s: %llx Bank %u: %016llx", cpu->cpu, exception,
                (unsigned long long)record->mcgStatus, record->bank, (unsigned long long)record->status);
+    if (record->ip != 0) {
+        printIp(core, log, record);
+    }
     char line[LOG_LINE_MAX];
     size_t length = formatText(line, sizeof(line), "TSC %llx ", (unsigned long long)record->tsc);
     const struct {
@@ -336,7 +357,7 @@ static void logRecord(struct MceCore *core, const struct MceRecord *record) {
     core->logged++;
     logWriteLimitedTo(core->log, &core->eventsLogged, now(core), "mce_notify_irq", LOG_INFO,
                       LOG_PREFIX HW_ERR "Machine check events logged");
-    printRecord(core, record);
+    printRecord(core, core->log, record);
 }
 
 unsigned mcePoll(struct MceCore *core, unsigned flags) {
@@ -362,6 +383,202 @@ unsigned mcePoll(struct MceCore *core, unsigned flags) {
         clearBank(core, &record);
     }
     return count;
+}
+
+// Linux's mce_gather_info: MCG_STATUS, and RIP and CS when it says they mean something; the TSC.
+static struct MceRecord gatherInfo(const struct MceCore *core, const struct MceRegisters *registers) {
+    struct MceRecord record = {.mcgStatus = readMsr(core, MSR_MCG_STATUS), .tsc = registers->tsc};
+    if ((record.mcgStatus & (MCG_STATUS_RIPV | MCG_STATUS_EIPV)) != 0) {
+        record.ip = registers->ip;
+        record.cs = registers->cs;
+    }
+    return record;
+}
+
+// Linux's mce_no_way_out: the first valid bank graded a panic decides it, its registers read; the valid banks marked.
+static bool noWayOut(struct MceCore *core, struct MceRecord *record, const struct MceRegisters *registers,
+                     uint64_t *valid, const char **message) {
+    for (unsigned bank = 0; bank < core->bankCount; bank++) {
+        record->status = readMsr(core, bankRegister(core, bank, MCE_STATUS));
+        if ((record->status & MCI_STATUS_VAL) == 0) {
+            continue;
+        }
+        *valid |= 1ull << bank;
+        record->bank = bank;
+        enum MceContext context = mceErrorContext(record, registers->recoverable);
+        if (mceSeverity(core, record, context, true, message) >= MCE_PANIC_SEVERITY) {
+            readAux(core, record);
+            return true;
+        }
+    }
+    return false;
+}
+
+// Linux's mce_gen_pool_add: false when the pool is full, the record lost.
+static bool queueRecord(struct MceCore *core, const struct MceRecord *record) {
+    unsigned head = __atomic_load_n(&core->pendingHead, __ATOMIC_ACQUIRE);
+    if (core->pendingTail - head == MCE_BANKS_MOST) {
+        core->lost++;
+        return false;
+    }
+    core->pending[core->pendingTail % MCE_BANKS_MOST] = *record;
+    __atomic_store_n(&core->pendingTail, core->pendingTail + 1, __ATOMIC_RELEASE);
+    return true;
+}
+
+// What a scan of the banks found: the worst grade, the error with it, the banks to clear.
+struct Scan {
+    enum MceSeverity worst;
+    struct MceRecord final;
+    uint64_t toClear;
+};
+
+// Linux's __mc_scan_banks: each valid bank's signalled error graded; corrected, deferred and UCNA ones left for the
+// poll unless the core must panic; the others queued, their banks marked for clearing; the worst kept.
+static void scanBanks(struct MceCore *core, const struct MceRecord *gathered, const struct MceRegisters *registers,
+                      uint64_t valid, bool panicking, struct Scan *scan) {
+    for (unsigned bank = 0; bank < core->bankCount; bank++) {
+        if ((valid >> bank & 1) == 0 || core->banks[bank].ctl == 0) {
+            continue;
+        }
+        struct MceRecord record = *gathered;
+        record.bank = bank;
+        record.status = readMsr(core, bankRegister(core, bank, MCE_STATUS));
+        if ((record.status & MCI_STATUS_VAL) == 0) {
+            continue;
+        }
+        uint64_t signalled = core->ser ? MCI_STATUS_S : MCI_STATUS_UC;
+        if ((record.status & signalled) == 0 && !panicking) {
+            continue;
+        }
+        enum MceSeverity severity =
+            mceSeverity(core, &record, mceErrorContext(&record, registers->recoverable), true, nullptr);
+        if ((severity == MCE_KEEP_SEVERITY || severity == MCE_UCNA_SEVERITY) && !panicking) {
+            continue;
+        }
+        scan->toClear |= 1ull << bank;
+        // Not enabled: cleared, but ignored.
+        if (severity == MCE_NO_SEVERITY) {
+            continue;
+        }
+        readAux(core, &record);
+        queueRecord(core, &record);
+        if (severity > scan->worst) {
+            scan->final = record;
+            scan->worst = severity;
+        }
+    }
+}
+
+static bool fatal(struct McePanic *verdict, const char *message, const struct MceRecord *final, const char *reason) {
+    *verdict = (struct McePanic){.message = message, .reason = reason, .hasFinal = final != nullptr};
+    if (final != nullptr) {
+        verdict->final = *final;
+    }
+    return false;
+}
+
+// Linux's mce_reign with one core: the worst error panics; none at all on a broadcast #MC is from an unknown source.
+static bool reign(const struct MceCore *core, const struct Scan *scan, const struct MceRegisters *registers,
+                  struct McePanic *verdict) {
+    if (scan->worst >= MCE_PANIC_SEVERITY) {
+        const char *reason = nullptr;
+        mceSeverity(core, &scan->final, mceErrorContext(&scan->final, registers->recoverable), true, &reason);
+        return fatal(verdict, "Fatal machine check", &scan->final, reason);
+    }
+    if (scan->worst <= MCE_KEEP_SEVERITY) {
+        return fatal(verdict, "Fatal machine check from unknown source", nullptr, nullptr);
+    }
+    return true;
+}
+
+bool mceHandle(struct MceCore *core, const struct MceRegisters *registers, struct McePanic *verdict) {
+    core->exceptions++;
+    struct MceRecord record = gatherInfo(core, registers);
+    const char *reason = nullptr;
+    uint64_t valid = 0;
+    bool panicking = noWayOut(core, &record, registers, &valid, &reason);
+    // AMD's #MC is always this core's alone; Intel's unless LMCE_S says so.
+    bool local = core->cpu.vendor != MCE_VENDOR_INTEL || (record.mcgStatus & MCG_STATUS_LMCES) != 0;
+    if (local && panicking) {
+        return fatal(verdict, "Fatal local machine check", &record, reason);
+    }
+    struct Scan scan = {.final = record};
+    scanBanks(core, &record, registers, valid, panicking, &scan);
+    if (!panicking) {
+        for (unsigned bank = 0; bank < core->bankCount; bank++) {
+            if ((scan.toClear >> bank & 1) != 0) {
+                writeMsr(core, bankRegister(core, bank, MCE_STATUS), 0);
+            }
+        }
+    }
+    if (!local && !reign(core, &scan, registers, verdict)) {
+        return false;
+    }
+    if (local && scan.worst >= MCE_PANIC_SEVERITY) {
+        mceSeverity(core, &scan.final, mceErrorContext(&scan.final, registers->recoverable), true, &reason);
+        return fatal(verdict, "Local fatal machine check!", &scan.final, reason);
+    }
+    bool killCurrentTask = (record.mcgStatus & MCG_STATUS_RIPV) == 0;
+    if (scan.worst == MCE_AR_SEVERITY || killCurrentTask) {
+        // Where we differ, until processes (phase 4): Linux sends the task a SIGBUS or takes the page off
+        // (kill_me_maybe); there is no user mode yet to come from. In the kernel, Linux's fixup_exception jumps to
+        // recoverable code's exit, of which there is none yet either.
+        if ((scan.final.cs & 3) == 3) {
+            return fatal(verdict, "Machine check in user mode before processes", &scan.final, nullptr);
+        }
+        if (mceErrorContext(&scan.final, registers->recoverable) == MCE_IN_KERNEL_RECOV) {
+            return fatal(verdict, "Failed kernel mode recovery", &scan.final, nullptr);
+        }
+    }
+    writeMsr(core, MSR_MCG_STATUS, 0);
+    return true;
+}
+
+bool mcePending(const struct MceCore *core) {
+    return __atomic_load_n(&core->pendingTail, __ATOMIC_ACQUIRE) != core->pendingHead;
+}
+
+void mceDrain(struct MceCore *core) {
+    // Linux's pr_warn_ratelimited in mce_gen_pool_add, said here, before the records that filled the pool, as the #MC
+    // may not write the log.
+    if (__atomic_exchange_n(&core->lost, 0, __ATOMIC_RELAXED) != 0) {
+        logWriteLimitedTo(core->log, &core->poolFull, now(core), "mce_gen_pool_add", LOG_WARNING,
+                          "MCE records pool full!");
+    }
+    unsigned tail = __atomic_load_n(&core->pendingTail, __ATOMIC_ACQUIRE);
+    while (core->pendingHead != tail) {
+        logRecord(core, &core->pending[core->pendingHead % MCE_BANKS_MOST]);
+        __atomic_store_n(&core->pendingHead, core->pendingHead + 1, __ATOMIC_RELEASE);
+    }
+}
+
+// Linux's mce_cmp: the same error, for not printing the final one twice.
+static bool sameError(const struct MceRecord *one, const struct MceRecord *other) {
+    return one->bank == other->bank && one->status == other->status && one->addr == other->addr &&
+           one->misc == other->misc;
+}
+
+void mcePanicReport(struct MceCore *core, const struct McePanic *verdict, struct Log *log) {
+    unsigned tail = core->pendingTail;
+    for (unsigned pass = 0; pass < 2; pass++) {
+        for (unsigned index = core->pendingHead; index != tail; index++) {
+            const struct MceRecord *record = &core->pending[index % MCE_BANKS_MOST];
+            bool uncorrected = (record->status & MCI_STATUS_UC) != 0;
+            if (uncorrected != (pass == 1) ||
+                (uncorrected && verdict->hasFinal && sameError(record, &verdict->final))) {
+                continue;
+            }
+            printRecord(core, log, record);
+        }
+    }
+    core->pendingHead = tail;
+    if (verdict->hasFinal) {
+        printRecord(core, log, &verdict->final);
+    }
+    if (verdict->reason != nullptr) {
+        logWriteTo(log, LOG_EMERG, LOG_PREFIX HW_ERR "Machine check: %s", verdict->reason);
+    }
 }
 
 uint64_t mceNextInterval(uint64_t interval_ns, bool logged, uint64_t longest_ns) {
