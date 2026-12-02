@@ -69,7 +69,7 @@ BOOT_TESTS := boot-test boot-panic-test boot-nested-panic-test boot-panic-screen
     boot-screen-large-test boot-settings-test boot-cpu-max-test boot-double-free-test boot-double-kfree-test \
     boot-no-random-test boot-corrupt-link-test boot-bad-vfree-test boot-stress-test boot-invalid-opcode-test \
     boot-null-read-test boot-stack-overflow-test boot-idt-write-test boot-write-kern-test boot-write-ro-test \
-    boot-exec-rodata-test boot-exec-stack-test boot-exec-kmalloc-test boot-exec-vmalloc-test
+    boot-exec-rodata-test boot-exec-stack-test boot-exec-kmalloc-test boot-exec-vmalloc-test boot-smp-test
 boot-test_COMMAND_LINE := test-exit
 boot-test_RUN := --expect "[    0.000000] ClowderOS, kernel Whisker $(VERSION) (clang " --expect "] Hello!" \
     --expect "[    0.000000] boot: serial console on COM1 at 115200 baud" \
@@ -89,14 +89,26 @@ boot-test_RUN := --expect "[    0.000000] ClowderOS, kernel Whisker $(VERSION) (
     --expect "] boot: IST: \#DF, NMI, \#DB, \#MC each on its own 8 KiB stack, a guard page below it" \
     --expect "] boot: read-only after init: 4 KiB write-protected" \
     --expect "] ACPI: RSDP 0x" --expect " (v02 BOCHS )" --expect "] ACPI: XSDT 0x" --expect "] ACPI: FACP 0x" \
-    --expect "] ACPI: APIC 0x" --reject "ACPI BIOS Warning" --reject "] ACPI: no "
+    --expect "] ACPI: APIC 0x" --reject "ACPI BIOS Warning" --reject "] ACPI: no " \
+    --expect "] ACPI: Using ACPI (MADT) for SMP configuration information" \
+    --expect "] CPU topo: Allowing 1 present CPUs plus 0 hotplug CPUs" --reject "MADT refused"
+# QEMU's MADT with 4 CPUs and 4 hotplug slots, which QEMU lists disabled; debug shows Linux's debug lines too.
+boot-smp-test_COMMAND_LINE := test-exit debug
+boot-smp-test_RUN := --smp 4,maxcpus=8 --expect "] ACPI: LAPIC (acpi_id[0x03] lapic_id[0x03] enabled)" \
+    --expect "] ACPI: LAPIC (acpi_id[0x07] lapic_id[0x07] disabled)" \
+    --expect "] ACPI: LAPIC_NMI (acpi_id[0xff] dfl dfl lint[0x1])" \
+    --expect "] ACPI: IOAPIC (id[0x00] address[0xfec00000] gsi_base[0])" \
+    --expect "] ACPI: INT_SRC_OVR (bus 0 bus_irq 0 global_irq 2 dfl dfl)" \
+    --expect "] ACPI: INT_SRC_OVR (bus 0 bus_irq 9 global_irq 9 high level)" \
+    --expect "] CPU topo: Allowing 4 present CPUs plus 4 hotplug CPUs"
 # QEMU's fullest CPU, with what its default lacks: 1 GiB pages, SMEP, SMAP, UMIP, so the kernel's paths for them run.
 boot-cpu-max-test_COMMAND_LINE := test-exit
 boot-cpu-max-test_RUN := --cpu max --expect ", pages up to 1 GiB" \
     --expect "] boot: page tables: switched; no-execute, write protection, global pages, SMEP, SMAP, UMIP on"
 # The screen read back from QEMU's picture: lines at three levels, each in its colour; yellow's red and blue differ,
 # so swapped channels fail too. The kernel waits, so the runner takes the picture and closes QEMU. Memory's stats,
-# phase 2's milestone, are on it: the boot line's start and end, and the low pool's line.
+# phase 2's milestone, are on it: the boot line's start and end, and the low pool's line. The test runs right after
+# memory starts, so later systems' lines never push the banner off its 50 rows.
 boot-screen-test_COMMAND_LINE := test-screen
 boot-screen-test_RUN := --screen-when "] boot: test-screen: drawn" \
     --expect-screen "[    0.000000] ClowderOS, kernel Whisker $(VERSION) (clang " \
