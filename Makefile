@@ -48,12 +48,12 @@ KERNEL_SOURCES := $(call findFiles,src,*.c) $(GENERATED_SOURCES)
 # Assembly, preprocessed by Clang (.S), for what C cannot say: the interrupt entry stubs.
 KERNEL_ASSEMBLY := $(call findFiles,src,*.S)
 KERNEL_OBJECTS := $(KERNEL_SOURCES:%.c=$(BUILD)/kernel/%.o) $(KERNEL_ASSEMBLY:%.S=$(BUILD)/kernel/%.o)
-# The tests build the kernel's lib/, arch/, boot/, settings/, log/, mm/ and irq/ too: their C needs no hardware, or
+# The tests build the kernel's lib/, arch/, boot/, settings/, log/, mm/, irq/, acpi/ and time/ too: their C needs no hardware, or
 # reaches it through the fake ports (tests/fake), so it is tested on Windows. arch/'s assembly too, never run: the
 # tests read the stubs' bytes. Not boot/limine.c: it holds the requests a real Limine answers.
 TEST_SOURCES := $(call findFiles,tests,*.c) $(call findFiles,src/lib,*.c) $(call findFiles,src/arch,*.c) \
     $(call findFiles,src/settings,*.c) $(call findFiles,src/log,*.c) $(call findFiles,src/mm,*.c) \
-    $(call findFiles,src/irq,*.c) $(call findFiles,src/acpi,*.c) $(GENERATED_SOURCES) \
+    $(call findFiles,src/irq,*.c) $(call findFiles,src/acpi,*.c) $(call findFiles,src/time,*.c) $(GENERATED_SOURCES) \
     $(filter-out src/boot/limine.c,$(call findFiles,src/boot,*.c))
 TEST_ASSEMBLY := $(call findFiles,src/arch,*.S)
 TEST_OBJECTS := $(TEST_SOURCES:%.c=$(BUILD)/tests/%.o) $(TEST_ASSEMBLY:%.S=$(BUILD)/tests/%.o)
@@ -70,7 +70,7 @@ BOOT_TESTS := boot-test boot-panic-test boot-nested-panic-test boot-panic-screen
     boot-no-random-test boot-corrupt-link-test boot-bad-vfree-test boot-stress-test boot-invalid-opcode-test \
     boot-null-read-test boot-stack-overflow-test boot-idt-write-test boot-write-kern-test boot-write-ro-test \
     boot-exec-rodata-test boot-exec-stack-test boot-exec-kmalloc-test boot-exec-vmalloc-test boot-smp-test \
-    boot-xapic-test
+    boot-xapic-test boot-untrusted-tsc-test
 boot-test_COMMAND_LINE := test-exit
 boot-test_RUN := --expect "[    0.000000] ClowderOS, kernel Whisker $(VERSION) (clang " --expect "] Hello!" \
     --expect "[    0.000000] boot: serial console on COM1 at 115200 baud" \
@@ -92,6 +92,9 @@ boot-test_RUN := --expect "[    0.000000] ClowderOS, kernel Whisker $(VERSION) (
     --expect "] ACPI: RSDP 0x" --expect " (v02 BOCHS )" --expect "] ACPI: XSDT 0x" --expect "] ACPI: FACP 0x" \
     --expect "] ACPI: DSDT 0x" --expect "] ACPI: FACS 0x" --expect "] ACPI: APIC 0x" \
     --expect "] ACPI: PM-Timer IO Port: 0x608" --reject "ACPI BIOS Warning" --reject "] ACPI: no " \
+    --expect "] tsc: not invariant; trusted, as tsc=reliable says" \
+    --expect "] tsc: Detected " --expect " MHz TSC, from the PM timer" \
+    --expect "] tsc: calibrated over the lowest of 3 windows of 50 ms" --reject "] tsc: CPUID 0x16 names" \
     --expect "] ACPI: Using ACPI (MADT) for SMP configuration information" \
     --expect "] CPU topo: Allowing 1 present CPUs plus 0 hotplug CPUs" --reject "MADT refused" \
     --expect "] boot: 8259: moved to vectors 0x30-0x3f, every line masked" --expect "] x2apic enabled" \
@@ -160,7 +163,7 @@ boot-panic-screen-test_COMMAND_LINE := test-panic
 boot-panic-screen-test_RUN := --screen-when "] ---[ end Kernel panic" \
     --expect-screen "\#ff6e6e KERNEL PANIC!" \
     --expect-screen "\#ffffff test-panic on the command line" \
-    --expect-screen "\#ff6e6e [    0.000000] Call trace:"
+    --expect-screen "\#ff6e6e ] Call trace:"
 # ud2 on purpose: the interrupt table catches the invalid opcode; Linux's oops lines, RIP in the faulting function,
 # the code around it with ud2's bytes (0f 0b) at RIP, then the panic, its call stack from the faulting function's
 # caller: never through the entry's common path or the handler, as a walk from the handler's own frame would be.
@@ -244,6 +247,11 @@ boot-stress-test_COMMAND_LINE := test-exit test-stress init_on_alloc=0
 boot-stress-test_RUN := --expect "] boot: test-stress: order 10: " --expect "] boot: test-stress: order  0: " \
     --expect " pages free before, " --expect " vmalloc blocks patterned, checked, freed" \
     --expect "] boot: test-stress: passed"
+# Without tsc=reliable, QEMU's TSC, never invariant, is refused as the clock.
+BOOT_TESTS_UNTRUSTED_TSC := boot-untrusted-tsc-test
+boot-untrusted-tsc-test_COMMAND_LINE := test-exit
+boot-untrusted-tsc-test_RUN := --want panicked \
+    --expect "] Kernel panic - not syncing: the TSC is not invariant, so it cannot be the clock (tsc=reliable trusts it)"
 # QEMU's plain CPU, with neither RDSEED nor RDRAND: the kernel refuses a guessable seed and panics.
 boot-no-random-test_COMMAND_LINE := test-exit
 boot-no-random-test_RUN := --cpu qemu64 --want panicked \
@@ -274,14 +282,15 @@ boot-tests: $(ALL_BOOT_TEST_FILES)
 bootTestRun = python -I tools/qemu_run.py $(1) --boot $(BUILD)/$(1) $($(1)_RUN)
 
 # Each boot test's folder and its target. The entry is limine.conf's last block, so a line added at the end belongs
-# to it; the Makefile is a prerequisite, as the command line lives here.
+# to it; the Makefile is a prerequisite, as the command line lives here. QEMU's software CPU never says its TSC is
+# invariant, so each test trusts it with tsc=reliable, but those checking the kernel refuses it.
 define bootTest
 $(BUILD)/$(1)/EFI/BOOT/BOOTX64.EFI $(BUILD)/$(1)/whisker.elf: $(BUILD)/$(1)/%: $(BOOT_FOLDER)/%
 	$$(copyFile)
 
 $(BUILD)/$(1)/limine.conf: src/boot/limine.conf Makefile
 	@mkdir -p $$(dir $$@)
-	{ cat $$<; echo '    cmdline: $$($(1)_COMMAND_LINE)'; } > $$@
+	{ cat $$<; echo '    cmdline: $(if $(filter $(1),$(BOOT_TESTS_UNTRUSTED_TSC)),,tsc=reliable )$$($(1)_COMMAND_LINE)'; } > $$@
 
 $(1): $(call bootTestFiles,$(1))
 	$$(call bootTestRun,$(1))

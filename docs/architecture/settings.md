@@ -71,6 +71,7 @@ settingsApply(line, tables, tableCount, &report, &unknown);
 | | `pcp_batch=`, `pcp_high=` | The per-core caches' batch (63 pages, 1 to 1024) and high mark (252, 0 to 65536); Linux's names inside, not on its command line |
 | `acpiSettings` (`src/acpi/acpi.c`) | `acpi=` | Linux's `force` (the default: there is no list of machines to keep from), `off` (no tables read), `rsdt` (the RSDT, not the XSDT) (`docs/architecture/acpi.md`) |
 | `apicSettings` (`src/irq/apic.c`) | `nox2apic` | The xAPIC's page, not x2APIC's MSRs, unless firmware locked x2APIC on (`docs/architecture/apic.md`) |
+| `clockSettings` (`src/time/kernel_clock.c`) | `tsc=` | `auto` (the default: the TSC must say it is invariant) or Linux's `reliable` (trusted without it, as QEMU's software CPU needs) (`docs/architecture/time.md`) |
 | `TEST_SETTINGS` (`src/init/main.c`) | `test-exit`, `test-panic`, `test-panic-in-panic`, `test-double-free`, `test-double-kfree`, `test-screen` | The boot tests' switches (`docs/architecture/boot.md`) |
 
 ## Tests

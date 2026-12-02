@@ -28,6 +28,7 @@
 #include "mm/memory_stress.h"
 #include "random/kernel_random.h"
 #include "settings/settings.h"
+#include "time/kernel_clock.h"
 
 // The boot tests' switches (the Makefile's BOOT_TESTS), as settings. test-exit ends QEMU with a code the runner reads
 // (arch/qemu.h); only then, as on a real PC the port may be another device's. test-panic panics on purpose;
@@ -142,8 +143,13 @@ static int applySettings(const struct BootInfo *info) {
     if (info->commandLineCut) {
         logWarning("command line cut at %zu bytes, Linux's limit", COMMAND_LINE_SIZE - 1);
     }
-    const struct SettingsTable tables[] = {logSettings,  fontSettings, buddySettings,
-                                           acpiSettings, apicSettings, SETTINGS_TABLE(TEST_SETTINGS)};
+    const struct SettingsTable tables[] = {logSettings,
+                                           fontSettings,
+                                           buddySettings,
+                                           acpiSettings,
+                                           apicSettings,
+                                           clockSettings,
+                                           SETTINGS_TABLE(TEST_SETTINGS)};
     size_t tableCount = sizeof(tables) / sizeof(tables[0]);
     if (settingsCheckTables(tables, tableCount) != 0) {
         panic("a setting's name is declared twice");
@@ -462,6 +468,19 @@ static void startInterrupts(void) {
     irqLinesCheckSerial(&com1);
 }
 
+// Once ACPI's tables are read, for the PM timer's port: from here on the log's lines carry the time since boot.
+static void startClock(void) {
+    const struct Fadt *fadt = acpiKernelFadt();
+    struct ClockStartup startup = {};
+    if (fadt != nullptr) {
+        startup = (struct ClockStartup){
+            .pmTimerPort = fadt->pmTimerPort,
+            .pmTimer32 = (fadt->flags & FADT_32BIT_TIMER) != 0,
+        };
+    }
+    clockStart(&startup);
+}
+
 // Once vmalloc is up: until then a #DF runs on the stack that broke, so a boot stack overflow resets the machine.
 static void startExceptionStacks(void) {
     int error = exceptionsStartStacks(&bootCpuTables);
@@ -498,6 +517,7 @@ static bool screenStarted;
     startExceptionStacks();
     memoryProtectAfterInit(&bootInfo, &kernelMemory);
     startAcpi();
+    startClock();
     startInterrupts();
     runPanicTests();
     runFaultTest();
@@ -511,6 +531,7 @@ static bool screenStarted;
 // The boot's first half, on the loader's stack: the log, the hand-over, the settings, the consoles and the kernel's
 // page tables, built; then the move to the kernel's own stack, as the loader's lies in memory the switch unmaps.
 [[noreturn]] void kernelMain(void) {
+    clockMarkBoot();
     cpuTablesInit(&bootCpuTables);
     cpuTablesLoad(&bootCpuTables);
     exceptionsStart();

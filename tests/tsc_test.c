@@ -1,0 +1,145 @@
+// The TSC's rate (time/tsc.h): CPUID's exact sources first, else measured against a simulated PM timer, with Linux's
+// rules against stalls (arch/x86/kernel/tsc.c, tsc_read_refs and pit_hpet_ptimer_calibrate_cpu).
+#include "test.h"
+#include "time/tsc.h"
+
+static constexpr uint64_t MHZ = 1'000'000;
+
+// An exact rate from the hypervisor's leaf wins over the crystal's.
+TEST(theHypervisorsRateComesFirst) {
+    struct TscCpuid cpuid = {
+        .hypervisorKhz = 2'400'000, .ratioDenominator = 2, .ratioNumerator = 100, .crystalHz = 38'400'000};
+    struct TscRate rate = tscExactRate(&cpuid);
+    CHECK_EQUAL(rate.hz, 2400 * MHZ);
+    CHECK_EQUAL(rate.source, TSC_RATE_HYPERVISOR);
+}
+
+// CPUID 0x15: TSC = crystal × EBX / EAX, here 38.4 MHz × 125 / 2.
+TEST(theCrystalTimesTheRatioIsExact) {
+    struct TscCpuid cpuid = {.ratioDenominator = 2, .ratioNumerator = 125, .crystalHz = 38'400'000};
+    struct TscRate rate = tscExactRate(&cpuid);
+    CHECK_EQUAL(rate.hz, 2400 * MHZ);
+    CHECK_EQUAL(rate.source, TSC_RATE_CRYSTAL);
+}
+
+// Kaby Lake's values from an InstLatx64 dump (docs/research/TIME.md): the ratio without the crystal is no rate.
+TEST(aRatioWithoutTheCrystalIsNotExact) {
+    struct TscCpuid cpuid = {.ratioDenominator = 2, .ratioNumerator = 226, .baseMhz = 2700};
+    CHECK_EQUAL(tscExactRate(&cpuid).source, TSC_RATE_NONE);
+    struct TscCpuid noDenominator = {.ratioNumerator = 226, .crystalHz = 24 * MHZ};
+    CHECK_EQUAL(tscExactRate(&noDenominator).source, TSC_RATE_NONE);
+}
+
+TEST(theBaseClockIsTheLastResort) {
+    struct TscCpuid cpuid = {.baseMhz = 2700};
+    struct TscRate rate = tscBaseClockRate(&cpuid);
+    CHECK_EQUAL(rate.hz, 2700 * MHZ);
+    CHECK_EQUAL(rate.source, TSC_RATE_BASE_CLOCK);
+    struct TscCpuid none = {};
+    CHECK_EQUAL(tscBaseClockRate(&none).source, TSC_RATE_NONE);
+}
+
+// A simulated machine: a TSC at hz, each read costing cycles, and a PM timer counting the same time from start. An SMI
+// may land after the PM timer's read numbered stallAt (or every read), before the TSC is read again.
+struct FakeMachine {
+    uint64_t hz;
+    uint64_t tsc;
+    uint32_t start;
+    uint32_t mask;
+    unsigned reads;
+    unsigned stallAt;
+    uint64_t stallCycles;
+    bool stallEvery;
+    bool stuck;
+};
+
+static constexpr uint64_t TSC_READ_CYCLES = 30;
+static constexpr uint64_t PM_READ_CYCLES = 1000;
+static constexpr uint64_t SMI_CYCLES = 1'000'000;
+static constexpr unsigned NO_STALL = ~0u;
+
+static uint64_t fakeReadTsc(void *context) {
+    struct FakeMachine *machine = context;
+    machine->tsc += TSC_READ_CYCLES;
+    return machine->tsc;
+}
+
+static uint32_t fakeReadPmTimer(void *context) {
+    struct FakeMachine *machine = context;
+    machine->tsc += PM_READ_CYCLES;
+    uint32_t ticks = (uint32_t)((unsigned __int128)machine->tsc * PM_TIMER_HZ / machine->hz);
+    uint32_t value = machine->stuck ? 0xffffffff : (machine->start + ticks) & machine->mask;
+    if (machine->stallEvery || machine->reads == machine->stallAt) {
+        machine->tsc += machine->stallCycles != 0 ? machine->stallCycles : SMI_CYCLES;
+    }
+    machine->reads++;
+    return value;
+}
+
+static uint64_t calibrateWindows(struct FakeMachine *machine, unsigned windows) {
+    const struct TscCalibration calibration = {
+        .readTsc = fakeReadTsc,
+        .readPmTimer = fakeReadPmTimer,
+        .context = machine,
+        .pmTimerMask = machine->mask,
+        .windowTicks = PM_TIMER_HZ / 100,
+        .windows = windows,
+    };
+    return tscCalibrate(&calibration);
+}
+
+// Linux's boot windows: three of 10 ms.
+static uint64_t calibrate(struct FakeMachine *machine) {
+    return calibrateWindows(machine, 3);
+}
+
+// Within 200 ppm: a PM tick (279 ns) and a read's cost over 10 ms are ~70 ppm.
+static bool near(uint64_t measured, uint64_t hz) {
+    uint64_t error = measured > hz ? measured - hz : hz - measured;
+    return error <= hz / 5000;
+}
+
+TEST(theRateIsMeasuredAgainstThePmTimer) {
+    struct FakeMachine machine = {.hz = 2400 * MHZ, .mask = PM_TIMER_MASK_24, .stallAt = NO_STALL};
+    CHECK(near(calibrate(&machine), 2400 * MHZ));
+}
+
+// The 24-bit timer wraps every 4.69 s; started just below the wrap, every window crosses it.
+TEST(aWrapOfTheTwentyFourBitTimerIsCounted) {
+    struct FakeMachine machine = {
+        .hz = 3 * 1000 * MHZ, .start = 0xffff00, .mask = PM_TIMER_MASK_24, .stallAt = NO_STALL};
+    CHECK(near(calibrate(&machine), 3 * 1000 * MHZ));
+}
+
+TEST(aWrapOfTheThirtyTwoBitTimerIsCounted) {
+    struct FakeMachine machine = {.hz = 1800 * MHZ, .start = 0xffffff00, .mask = 0xffffffff, .stallAt = NO_STALL};
+    CHECK(near(calibrate(&machine), 1800 * MHZ));
+}
+
+// An SMI between the PM timer's read and the TSC's makes the reference late by a millisecond: thrown away and read
+// again, it costs nothing. Kept, the first window would measure 4% slow, and the lowest window is the one kept.
+TEST(aStalledReferenceIsReadAgain) {
+    struct FakeMachine machine = {.hz = 2400 * MHZ, .mask = PM_TIMER_MASK_24, .stallAt = 0};
+    CHECK(near(calibrate(&machine), 2400 * MHZ));
+}
+
+// A stall too short for the bracket to see (40,000 cycles) in the first window's last reference makes that window
+// 0.17% fast; the others are right, and the lowest is kept.
+TEST(theLowestWindowIsKept) {
+    struct FakeMachine clean = {.hz = 2400 * MHZ, .mask = PM_TIMER_MASK_24, .stallAt = NO_STALL};
+    calibrateWindows(&clean, 1);
+    struct FakeMachine machine = {
+        .hz = 2400 * MHZ, .mask = PM_TIMER_MASK_24, .stallAt = clean.reads - 1, .stallCycles = 40'000};
+    CHECK(near(calibrate(&machine), 2400 * MHZ));
+}
+
+TEST(everyReferenceStalledGivesNoRate) {
+    struct FakeMachine machine = {.hz = 2400 * MHZ, .mask = PM_TIMER_MASK_24, .stallEvery = true};
+    CHECK_EQUAL(calibrate(&machine), 0);
+}
+
+// No PM timer at the port (reads all ones): the wait gives up after the window at 10 GHz, so the boot goes on.
+TEST(aStuckPmTimerGivesNoRate) {
+    struct FakeMachine machine = {.hz = 2400 * MHZ, .mask = PM_TIMER_MASK_24, .stallAt = NO_STALL, .stuck = true};
+    CHECK_EQUAL(calibrate(&machine), 0);
+}

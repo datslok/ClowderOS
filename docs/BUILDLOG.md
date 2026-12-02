@@ -176,3 +176,14 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 - The same way out for the rest: `tools/window.py` writes a line to `CONOUT$`, nothing without a window or off Windows (where `CONOUT$` would be a new file). The checks announce themselves; each boot ends with a line in the bar's look, its place given by make (`countTo`, numbers in make alone, no shell).
 - Copying all of make's output to the window was the other way; it would have buried the bar under hundreds of compile lines.
 - Six tools' tests (three each), seen failing: eight planted bugs each failed one, one after fixing the test: with the boot mocked the real time is about 0.0 s, so a planted 0 passed; the test now fixes the clock.
+
+### `tsc-clock` (Dec 2, 2026)
+
+- The clock: the TSC read as nanoseconds since the kernel's entry, by one 128-bit multiply and a shift of 32, so no tick or rebase is ever needed (2^64 ns is 584 years). The base and multiplier sit behind a sequence counter, so stage 4 can refine the rate with time carrying on, neither jumping nor going back.
+- The rate's maths is pure, so the tests run Linux's calibration on a simulated machine: a TSC, a PM timer counting the same time, a read's cost, SMIs where wanted. Measured within 200 ppm at 1.8, 2.4 and 3 GHz, across both widths' wraps.
+- 128-bit division by `divq` (`src/lib/wide.h`): Clang turns it into a call to compiler-rt's `__udivti3`, which the freestanding kernel does not link; seen before any build failed.
+- CPUID 0x16's base clock is the last resort, not only the plausibility check the research planned: with no PM timer (hardware-reduced ACPI) and no crystal, a nominal rate the timer can refine beats a panic. Linux does the same on Skylake.
+- AMD's two checks from Linux came along: `lfence` made dispatch-serializing (DE_CFG), so `lfence; rdtsc` is ordered, and HWCR's TscFreqSel warned about.
+- In QEMU (TCG): the rate from the PM timer over three 50 ms windows (QEMU's hypervisor bit gives Linux's longer windows) came within about 100 ppm of the host's nominal rate; the boot reaches the interrupts at 0.21 s.
+- The clock's own lines are logged after it goes to the log, so they carry the time too; the panic screen's test now reads `] Call trace:`, as the panic's lines are no longer at 0.
+- Twenty-one tests (six clock, eleven rate, two division, the settings tables, `boot-untrusted-tsc-test`), seen failing: fourteen planted bugs each failed one, four after fixing the plant: two left a name unused, so `-Werror` stopped the build; two tests passed with their bug, so the rounding test now reads 1000 s at 2.4 GHz, and a new one stalls one window's last reference to check the lowest window is kept.

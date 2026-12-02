@@ -48,7 +48,7 @@ struct LogConsole {
 struct Log {
     struct LogBuffer buffer;
     struct LogConsole *consoles;
-    // The time since boot; none until the clock exists (phase 3), so lines show 0, as Linux's first lines do.
+    // The time since boot; none until the clock starts (time/kernel_clock.h), so lines show 0, as Linux's first do.
     uint64_t (*clock_ns)(void);
     int consoleLevel;
     // Linux's ignore_loglevel: every line prints, whatever the console level.
