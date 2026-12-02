@@ -1,0 +1,25 @@
+// The test build's port reads and writes (tests/fake/arch/io.h), routed to the fake device claiming the port. Reads of
+// a port no device answers give 0xFF, as on a PC's bus; writes to one are lost.
+#include "arch/io.h"
+#include "fake_pic.h"
+#include "fake_uart.h"
+
+static constexpr uint8_t NOTHING_ANSWERS = 0xFF;
+
+uint8_t portReadByte(uint16_t port) {
+    if (fakeUartClaims(port)) {
+        return fakeUartRead(port);
+    }
+    if (fakePicClaims(port)) {
+        return fakePicRead(port);
+    }
+    return NOTHING_ANSWERS;
+}
+
+void portWriteByte(uint16_t port, uint8_t value) {
+    if (fakeUartClaims(port)) {
+        fakeUartWrite(port, value);
+    } else if (fakePicClaims(port)) {
+        fakePicWrite(port, value);
+    }
+}

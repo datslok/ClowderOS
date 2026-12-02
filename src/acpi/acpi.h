@@ -9,7 +9,7 @@
 extern const struct SettingsTable acpiSettings;
 
 // Reads the tables from the RSDP at rsdpPhysical through memory, unless acpi=off, the FADT among them (acpi/fadt.h),
-// then the MADT (acpi/madt.h), logging what it found or why not.
+// then the MADT (acpi/madt.h) and the DMAR (acpi/dmar.h), logging what it found or why not.
 // The kernel runs on without them, as Linux runs on one core with the 8259 when ACPI is missing: 0, or
 // acpiTablesRead's error (-ENODEV when told acpi=off).
 int acpiStart(uint64_t rsdpPhysical, const struct AcpiMemory *memory);
@@ -22,3 +22,6 @@ const struct Madt *acpiKernelMadt(void);
 
 // The FADT's fixed hardware (the SCI, the legacy devices, the PM timer, the reset register), or nullptr without one.
 const struct Fadt *acpiKernelFadt(void);
+
+// Whether a DMAR (Intel's VT-d table, acpi/dmar.h) asks the kernel not to turn x2APIC on; false without one.
+bool acpiX2apicOptOut(void);

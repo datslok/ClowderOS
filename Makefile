@@ -69,7 +69,8 @@ BOOT_TESTS := boot-test boot-panic-test boot-nested-panic-test boot-panic-screen
     boot-screen-large-test boot-settings-test boot-cpu-max-test boot-double-free-test boot-double-kfree-test \
     boot-no-random-test boot-corrupt-link-test boot-bad-vfree-test boot-stress-test boot-invalid-opcode-test \
     boot-null-read-test boot-stack-overflow-test boot-idt-write-test boot-write-kern-test boot-write-ro-test \
-    boot-exec-rodata-test boot-exec-stack-test boot-exec-kmalloc-test boot-exec-vmalloc-test boot-smp-test
+    boot-exec-rodata-test boot-exec-stack-test boot-exec-kmalloc-test boot-exec-vmalloc-test boot-smp-test \
+    boot-xapic-test
 boot-test_COMMAND_LINE := test-exit
 boot-test_RUN := --expect "[    0.000000] ClowderOS, kernel Whisker $(VERSION) (clang " --expect "] Hello!" \
     --expect "[    0.000000] boot: serial console on COM1 at 115200 baud" \
@@ -92,7 +93,15 @@ boot-test_RUN := --expect "[    0.000000] ClowderOS, kernel Whisker $(VERSION) (
     --expect "] ACPI: DSDT 0x" --expect "] ACPI: FACS 0x" --expect "] ACPI: APIC 0x" \
     --expect "] ACPI: PM-Timer IO Port: 0x608" --reject "ACPI BIOS Warning" --reject "] ACPI: no " \
     --expect "] ACPI: Using ACPI (MADT) for SMP configuration information" \
-    --expect "] CPU topo: Allowing 1 present CPUs plus 0 hotplug CPUs" --reject "MADT refused"
+    --expect "] CPU topo: Allowing 1 present CPUs plus 0 hotplug CPUs" --reject "MADT refused" \
+    --expect "] boot: 8259: moved to vectors 0x30-0x3f, every line masked" --expect "] x2apic enabled" \
+    --expect "] APIC: Switched APIC routing to: physical x2apic" \
+    --expect "] APIC: self-IPI on vector 0xf6 taken and ended" --reject "Spurious" --reject "APIC: Stale" \
+    --reject "APIC error"
+# The xAPIC's page instead of x2APIC's MSRs, as on a Ryzen 1000 or 2000 or a DMAR opt-out, by Linux's nox2apic.
+boot-xapic-test_COMMAND_LINE := test-exit nox2apic
+boot-xapic-test_RUN := --expect "] APIC: Switched APIC routing to: physical flat" \
+    --expect "] APIC: self-IPI on vector 0xf6 taken and ended" --reject "x2apic enabled" --reject "Spurious"
 # QEMU's MADT with 4 CPUs and 4 hotplug slots, which QEMU lists disabled; debug shows Linux's debug lines too.
 boot-smp-test_COMMAND_LINE := test-exit debug
 boot-smp-test_RUN := --smp 4,maxcpus=8 --expect "] ACPI: no legacy devices present" \

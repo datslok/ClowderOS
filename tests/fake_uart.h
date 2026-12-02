@@ -1,4 +1,4 @@
-// A fake 16550 serial port for the tests, behind the fake port reads and writes (tests/fake/arch/io.h). It models
+// A fake 16550 serial port for the tests, behind the fake port reads and writes (tests/fake_ports.c). It models
 // what the driver relies on: the registers, the divisor latch, loopback, and a transmitter busy for a while after
 // each byte. Reads of a port no device answers give 0xFF, as on a PC's bus.
 #pragma once
@@ -29,3 +29,8 @@ extern struct FakeUart fakeUart;
 
 // A present, working port at base, every register 0; the test then changes what it needs.
 void fakeUartReset(uint16_t base);
+
+// Whether the port is the UART's; its reads and writes, as tests/fake_ports.c routes them.
+bool fakeUartClaims(uint16_t port);
+uint8_t fakeUartRead(uint16_t port);
+void fakeUartWrite(uint16_t port, uint8_t value);

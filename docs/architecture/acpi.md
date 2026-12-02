@@ -69,7 +69,7 @@ The FADT describes the fixed hardware: where the DSDT and FACS are, the SCI's in
 ## In the kernel
 
 - **Mapping:** `memoryMapFirmware` (`src/init/memory.c`) maps through the kernel's `ioMap` write-back, as Linux maps the tables, and read-only, as the kernel never writes them (`docs/architecture/paging.md`). Our direct map holds RAM only, so ACPI's tables always get mappings of their own.
-- **When:** `acpiStart` (`acpi/acpi.h`) runs once `kmalloc` is up, after the data read-only after init is protected. The kernel's one list stays in `acpi.c` (`acpiKernelTables`); the MADT is read from it at once and kept for the IOAPIC and the other cores (`acpiKernelMadt`, nullptr without a MADT the kernel could read); the FADT's fields are `acpiKernelFadt`'s.
+- **When:** `acpiStart` (`acpi/acpi.h`) runs once `kmalloc` is up, after the data read-only after init is protected. The kernel's one list stays in `acpi.c` (`acpiKernelTables`); the MADT is read from it at once and kept for the IOAPIC and the other cores (`acpiKernelMadt`, nullptr without a MADT the kernel could read); the FADT's fields are `acpiKernelFadt`'s. After the MADT, Intel's DMAR is read for its flags alone, its x2APIC opt-out answered by `acpiX2apicOptOut` (`docs/architecture/apic.md`); a machine without one says nothing.
 - **`acpi=`:** Linux's `force` (the default), `off` and `rsdt` (`docs/architecture/settings.md`). Without an RSDP (`ACPI: no RSDP from the boot loader: no ACPI tables`), refused tables, or `acpi=off`, the kernel runs on, as Linux runs on one core with the 8259 when ACPI is missing.
 
 ## Cost

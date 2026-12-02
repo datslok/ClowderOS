@@ -1,6 +1,7 @@
 // The CPU's exceptions caught (docs/architecture/interrupts.md): the interrupt table filled with the entry stubs and
 // loaded, and what the kernel does with each exception: for now every one is fatal, Linux's oops lines on the log,
-// then a panic whose call stack starts at the faulting function.
+// then a panic whose call stack starts at the faulting function. Vectors 32-255 go to their handlers (irq/vectors.h);
+// one nothing answers is fatal the same way.
 #pragma once
 
 #include <stddef.h>
@@ -13,7 +14,7 @@ struct Log;
 struct SymbolTable;
 
 // Linux's name for an exception (arch/x86/kernel/traps.c), the SDM's where Linux has none; "reserved exception" for
-// the vectors the CPU keeps, "unexpected interrupt" for 32-255 until the APIC gives them work.
+// the vectors the CPU keeps, "unexpected interrupt" for 32-255, reported only before the APIC answers them.
 const char *exceptionName(unsigned vector);
 
 // The bytes around RIP the report shows, Linux's PROLOGUE_SIZE and EPILOGUE_SIZE.

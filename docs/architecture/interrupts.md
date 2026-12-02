@@ -14,7 +14,7 @@ How the kernel catches the CPU's exceptions: the GDT and TSS each core loads, th
 
 ## The interrupt table
 
-- **One table for every core,** a page of its own (`irq/exceptions.c`), read-only once the boot is done (below), loaded by `exceptionsStart` right after the GDT, so a fault from then on is caught. All 256 vectors are present interrupt gates (type 0xE), so interrupts are off when a handler starts, as in Linux and the BSDs; vectors 32-255 are "unexpected interrupt" until the APIC gives them work. Only 3 and 4 (int3, into) are at privilege 3, Linux's `SYSG` gates, so user code may raise them; any other `int n` from user code faults.
+- **One table for every core,** a page of its own (`irq/exceptions.c`), read-only once the boot is done (below), loaded by `exceptionsStart` right after the GDT, so a fault from then on is caught. All 256 vectors are present interrupt gates (type 0xE), so interrupts are off when a handler starts, as in Linux and the BSDs; vectors 32-255 go to their handlers once the APIC is up (`docs/architecture/apic.md`), "unexpected interrupt" before. Only 3 and 4 (int3, into) are at privilege 3, Linux's `SYSG` gates, so user code may raise them; any other `int n` from user code faults.
 - **The gate** (`struct IdtGate`, `idtGate`): the SDM's 16 bytes, the handler's address split in three, the kernel's code selector, the IST's stack (none yet).
 
 ## The entry stubs

@@ -57,6 +57,10 @@ void memoryLogSwitch(const struct KernelMemory *memory);
 int memoryMapFirmware(uint64_t physical, uint64_t size, const void **address);
 void memoryUnmapFirmware(const void *address);
 
+// A device's registers (the xAPIC's page, the IOAPIC's) through the kernel's ioMap: uncached, as Linux's ioremap,
+// so every read and write reaches the device in order, and writable. 0 or ioMap's error.
+int memoryMapRegisters(uint64_t physical, uint64_t size, void **address);
+
 // On the kernel's tables: maps the per-page array (mm/page_array.h) from the early allocator and fills it, every RAM
 // page reserved; then hands what the early allocator left to the buddy (mm/buddy.h), zeroing as init_on_alloc says and
 // panicking on a bad free, closes the early allocator and adds the loader's reclaimable memory. Reads back a record
