@@ -26,3 +26,17 @@ void clockStart(const struct ClockStartup *startup);
 
 // Nanoseconds since clockMarkBoot; 0 before clockStart.
 uint64_t clockNow(void);
+
+// The first TSC count at which clockNow reads ns: a timer's deadline in the hardware's terms.
+uint64_t clockTscAt(uint64_t ns);
+
+// The TSC's rate, Hz, as the clock counts it now.
+uint64_t clockHz(void);
+
+// What CPUID said of the TSC at clockStart, for the APIC timer's exact rate.
+struct TscCpuid;
+const struct TscCpuid *clockCpuid(void);
+
+// Once the timers run, when the rate was measured against the PM timer: Linux's refinement, the rate measured again
+// over a second from the timer's interrupt, taken when within 1% of the boot's (time/tsc.h).
+void clockStartRefinement(void);

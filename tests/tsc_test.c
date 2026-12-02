@@ -143,3 +143,27 @@ TEST(aStuckPmTimerGivesNoRate) {
     struct FakeMachine machine = {.hz = 2400 * MHZ, .mask = PM_TIMER_MASK_24, .stallAt = NO_STALL, .stuck = true};
     CHECK_EQUAL(calibrate(&machine), 0);
 }
+
+// The refinement's second (time/tsc.h): 3,579,545 ticks over exactly 2.4 × 10^9 cycles is 2.4 GHz, across the 24-bit
+// timer's wrap.
+TEST(theRateBetweenTwoReferencesCrossesTheWrap) {
+    struct TscReference start = {.ticks = 0xfff000, .tsc = 1000};
+    struct TscReference end = {.ticks = (0xfff000 + PM_TIMER_HZ) & PM_TIMER_MASK_24, .tsc = 1000 + 2400 * MHZ};
+    CHECK_EQUAL(tscRateBetween(&start, &end, PM_TIMER_MASK_24), 2400 * MHZ);
+}
+
+// Linux's "hpet or pmtimer available ?": a PM timer that did not move gives no rate, not a division by zero.
+TEST(aStillPmTimerGivesNoRateBetween) {
+    struct TscReference start = {.ticks = 5, .tsc = 1000};
+    struct TscReference end = {.ticks = 5, .tsc = 2000};
+    CHECK_EQUAL(tscRateBetween(&start, &end, PM_TIMER_MASK_24), 0);
+}
+
+// Within 1 part in 100 of the boot's rate, either way, the refined rate is taken; further, or none at all, it is not.
+TEST(aRefinedRateIsTakenWithinOnePercent) {
+    CHECK(tscRefinementAccepted(2400 * MHZ, 2400 * MHZ + 24 * MHZ));
+    CHECK(tscRefinementAccepted(2400 * MHZ, 2400 * MHZ - 24 * MHZ));
+    CHECK(!tscRefinementAccepted(2400 * MHZ, 2400 * MHZ + 24 * MHZ + 1));
+    CHECK(!tscRefinementAccepted(2400 * MHZ, 2400 * MHZ - 24 * MHZ - 1));
+    CHECK(!tscRefinementAccepted(2400 * MHZ, 0));
+}

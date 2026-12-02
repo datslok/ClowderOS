@@ -49,6 +49,7 @@ How each core's interrupt controller is brought up, how vectors 32-255 reach the
 - **Stale vectors:** an EOI for each bit in service, as a higher vector may have preempted a lower; what stays is `APIC: Stale ISR: <bitmap>`, and what waits `APIC: Stale IRR: <bitmap>`, the eight words as Linux's `%256pb` prints them (`apicBitmapText`).
 - **SVR = enabled, spurious vector 0xff,** EOI broadcast suppression off (Linux never uses it).
 - **LINT pins** (`apicLint`): an MADT NMI entry naming the core (its ACPI ID, or every CPU) puts NMI on that pin, unmasked, with its polarity (conforming is active high); NMI is always edge. Only the boot core takes the external NMI, Linux's default (`apic_extnmi=bsp`), so one core reports it. With no NMI entries at all, Linux's fixed wiring, LINT1 NMI. Otherwise LINT0 ExtINT and LINT1 NMI, both masked.
+- **The timer** (`apicTimerSetUp`): its LVT on 0xec, one-shot with the divider at 1 written first, or TSC-deadline mode followed by `mfence`; masked while its rate is measured. Which mode and why: `docs/architecture/time.md`.
 - **Errors:** the ESR written 0 (Pentium erratum 3AP), the error LVT on vector 0xfe, the ESR written 0 again, as the SDM asks (Linux's `lapic_setup_esr`); no ESR below four LVTs.
 
 ## Vectors 32-255

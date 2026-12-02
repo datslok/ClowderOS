@@ -47,6 +47,8 @@ static constexpr struct CpuFeature CPU_HYPERVISOR = {.leaf = 1, .reg = CPUID_ECX
 
 // The TSC ticks at one rate whatever the core's speed or sleep state (docs/research/TIME.md).
 static constexpr struct CpuFeature CPU_INVARIANT_TSC = {.leaf = 0x80000007, .reg = CPUID_EDX, .bit = 8};
+// The APIC timer's TSC-deadline mode: Intel since Sandy Bridge; not Zen 4 nor QEMU's software CPU.
+static constexpr struct CpuFeature CPU_TSC_DEADLINE = {.leaf = 1, .reg = CPUID_ECX, .bit = 24};
 
 // Whether the CPU has the feature; a leaf past the highest the CPU answers (leaf 0's, or 0x80000000's for the
 // extended leaves) means no.
@@ -165,6 +167,28 @@ static inline void cpuInterruptsOn(void) {
     __asm__ volatile("sti" : : : "memory");
 }
 
+// RFLAGS' interrupt flag.
+static constexpr uint64_t CPU_FLAGS_INTERRUPTS = 1u << 9;
+
+// Interrupts off; the flags before, for cpuInterruptsRestore.
+static inline uint64_t cpuInterruptsSave(void) {
+    uint64_t flags;
+    __asm__ volatile("pushfq; pop %0; cli" : "=r"(flags) : : "memory");
+    return flags;
+}
+
+static inline void cpuInterruptsRestore(uint64_t flags) {
+    if ((flags & CPU_FLAGS_INTERRUPTS) != 0) {
+        cpuInterruptsOn();
+    }
+}
+
+// Idle until an interrupt: sti holds interrupts off for one more instruction, so none comes between a check made with
+// them off and the hlt, and none is missed. Interrupts are off again on return.
+static inline void cpuWaitForInterrupt(void) {
+    __asm__ volatile("sti; hlt; cli" : : : "memory");
+}
+
 // The spin-wait hint: lets a sibling thread run and saves power while a loop polls.
 static inline void cpuRelax(void) {
     __asm__ volatile("pause" : : : "memory");
@@ -190,6 +214,33 @@ static inline unsigned cpuFamily(void) {
     uint32_t signature = cpuid(1, 0).eax;
     unsigned family = signature >> 8 & 0xf;
     return family == 0xf ? family + (signature >> 20 & 0xff) : family;
+}
+
+// The model from CPUID 1 EAX, the extended model above it for families 6 and 0xf, as both vendors define it.
+static inline unsigned cpuModel(void) {
+    uint32_t signature = cpuid(1, 0).eax;
+    unsigned model = signature >> 4 & 0xf;
+    unsigned family = signature >> 8 & 0xf;
+    return family == 6 || family == 0xf ? model | (signature >> 16 & 0xf) << 4 : model;
+}
+
+static inline unsigned cpuStepping(void) {
+    return cpuid(1, 0).eax & 0xf;
+}
+
+// CPUID 0's vendor string "GenuineIntel", in EBX, EDX, ECX.
+static inline bool cpuIsIntel(void) {
+    struct CpuidResult vendor = cpuid(0, 0);
+    return vendor.ebx == 0x756e6547 && vendor.edx == 0x49656e69 && vendor.ecx == 0x6c65746e;
+}
+
+// The microcode's revision, as Linux's intel_get_microcode_revision: IA32_BIOS_SIGN_ID cleared, CPUID 1 run so the
+// CPU fills it, its high half read.
+static constexpr uint32_t MSR_BIOS_SIGN_ID = 0x8b;
+static inline uint32_t cpuIntelMicrocode(void) {
+    cpuWriteMsr(MSR_BIOS_SIGN_ID, 0);
+    (void)cpuid(1, 0);
+    return (uint32_t)(cpuReadMsr(MSR_BIOS_SIGN_ID) >> 32);
 }
 
 // The physical address bits (CPUID 0x80000008 EAX bits 0-7); 36 where the leaf is missing, as Linux's default.

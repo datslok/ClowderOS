@@ -30,6 +30,9 @@ struct Apic {
     void *context;
 };
 
+uint32_t apicRead(const struct Apic *apic, enum ApicRegister reg);
+void apicWrite(const struct Apic *apic, enum ApicRegister reg, uint32_t value);
+
 // The x2APIC's ops, over MSRs; their context is unused.
 extern const struct ApicOps apicX2apicOps;
 // The xAPIC's ops; their context is the page, mapped uncached.
@@ -113,6 +116,16 @@ struct ApicCoreReport {
 // pins as lint says, errors on VECTOR_ERROR with the ESR cleared around it (lapic_setup_esr).
 void apicSetUpCore(const struct Apic *apic, struct ApicLint lint, struct ApicCoreReport *report);
 
+enum ApicTimerMode : uint8_t {
+    // Counts down from the initial count at the APIC's clock, divided by 1, then fires once.
+    APIC_TIMER_ONE_SHOT,
+    // Fires once the TSC reaches IA32_TSC_DEADLINE.
+    APIC_TIMER_TSC_DEADLINE,
+};
+
+// The timer's LVT entry on VECTOR_LOCAL_TIMER in mode, masked or not; nothing armed.
+void apicTimerSetUp(const struct Apic *apic, enum ApicTimerMode mode, bool masked);
+
 // A vector no handler owns, as Linux's spurious_interrupt: given an EOI only when the ISR shows it in service (an
 // interrupt that came), true; false when it is not (nothing to end). Never called for VECTOR_SPURIOUS, which takes
 // none.
@@ -141,6 +154,9 @@ struct ApicStartup {
 // errors handled, then a self-IPI on VECTOR_IRQ_WORK taken with interrupts on for a moment: the APIC, the gate and the
 // EOI proven together. Panics when the self-IPI never comes or the page cannot be mapped: no interrupt would work.
 void apicStart(const struct ApicStartup *startup);
+
+// This core's APIC, once apicStart has run.
+const struct Apic *apicThisCore(void);
 
 // Ends the interrupt in service on this core.
 void apicEoi(void);

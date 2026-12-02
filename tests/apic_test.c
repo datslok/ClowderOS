@@ -439,3 +439,31 @@ TEST(apicXapicOpsUseThePage) {
     CHECK_EQUAL(apicXapicOps.routing, "physical flat");
     CHECK_EQUAL(apicX2apicOps.routing, "physical x2apic");
 }
+
+// One-shot: the divider at 1 before the LVT entry, which is on VECTOR_LOCAL_TIMER, unmasked, in mode 0; nothing armed.
+TEST(apicTimerOneShotDividesByOne) {
+    fakeReset(0x00060015);
+    apicTimerSetUp(&FAKE_APIC, APIC_TIMER_ONE_SHOT, false);
+    REQUIRE_EQUAL(fake.writeCount, 2u);
+    CHECK_EQUAL(fake.writes[0].reg, APIC_TIMER_DIVIDE);
+    CHECK_EQUAL(fake.writes[0].value, 0xbu);
+    CHECK_EQUAL(fake.writes[1].reg, APIC_LVT_TIMER);
+    CHECK_EQUAL(fake.writes[1].value, (uint32_t)VECTOR_LOCAL_TIMER);
+    CHECK_EQUAL(fake.registers[APIC_TIMER_INITIAL / 16], 0u);
+}
+
+// The TSC deadline: mode 2 in bits 17-18 (Linux's 0x40000 | vector), and no divider, which the mode ignores.
+TEST(apicTimerTscDeadlineSetsItsMode) {
+    fakeReset(0x00060015);
+    apicTimerSetUp(&FAKE_APIC, APIC_TIMER_TSC_DEADLINE, false);
+    REQUIRE_EQUAL(fake.writeCount, 1u);
+    CHECK_EQUAL(fake.writes[0].reg, APIC_LVT_TIMER);
+    CHECK_EQUAL(fake.writes[0].value, 0x40000u | VECTOR_LOCAL_TIMER);
+}
+
+// Masked while its rate is measured: it counts, but raises nothing.
+TEST(apicTimerCanBeSetUpMasked) {
+    fakeReset(0x00060015);
+    apicTimerSetUp(&FAKE_APIC, APIC_TIMER_ONE_SHOT, true);
+    CHECK_EQUAL(fake.registers[APIC_LVT_TIMER / 16], 0x10000u | VECTOR_LOCAL_TIMER);
+}

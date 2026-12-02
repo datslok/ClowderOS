@@ -187,11 +187,11 @@ struct ApicLint apicLint(const struct MadtLocalNmi *nmis, size_t count, uint32_t
     return lint;
 }
 
-static uint32_t apicRead(const struct Apic *apic, enum ApicRegister reg) {
+uint32_t apicRead(const struct Apic *apic, enum ApicRegister reg) {
     return apic->ops->read(apic->context, reg);
 }
 
-static void apicWrite(const struct Apic *apic, enum ApicRegister reg, uint32_t value) {
+void apicWrite(const struct Apic *apic, enum ApicRegister reg, uint32_t value) {
     apic->ops->write(apic->context, reg, value);
 }
 
@@ -208,6 +208,21 @@ static bool anySet(const uint32_t words[APIC_VECTOR_WORDS]) {
         }
     }
     return false;
+}
+
+// Linux's __setup_APIC_LVTT, divide by 1 where Linux divides by 16 (Haiku's choice): a count is one APIC clock, the
+// finest the timer can wait, and 2^31 of them still cover two seconds at 1 GHz. The mfence after the LVT orders it
+// before the deadline MSR's write, which is not serializing (Linux: "According to Intel, MFENCE can do the
+// serialization here").
+void apicTimerSetUp(const struct Apic *apic, enum ApicTimerMode mode, bool masked) {
+    uint32_t lvt = VECTOR_LOCAL_TIMER | (masked ? APIC_LVT_MASKED : 0);
+    if (mode == APIC_TIMER_TSC_DEADLINE) {
+        apicWrite(apic, APIC_LVT_TIMER, lvt | APIC_LVT_TIMER_TSC_DEADLINE);
+        __asm__ volatile("mfence" : : : "memory");
+        return;
+    }
+    apicWrite(apic, APIC_TIMER_DIVIDE, APIC_TIMER_DIVIDE_1);
+    apicWrite(apic, APIC_LVT_TIMER, lvt);
 }
 
 // Linux's apic_clear_isr: an EOI for each vector in service, as a higher one may have preempted a lower; what stays is
@@ -308,6 +323,10 @@ static unsigned kernelMaxLvt;
 // The core's number in Linux's lines; 0 until the other cores start (ROADMAP: all cores started, per-core data).
 static unsigned coreNumber(void) {
     return 0;
+}
+
+const struct Apic *apicThisCore(void) {
+    return &kernelApic;
 }
 
 void apicEoi(void) {

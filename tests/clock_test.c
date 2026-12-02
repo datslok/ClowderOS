@@ -41,6 +41,40 @@ TEST(aNewRateKeepsTheTimeContinuous) {
     CHECK_EQUAL(clockRead(&clock, 3 * ONE_GHZ), 2 * ONE_GHZ);
 }
 
+// A timer's deadline in cycles: the first count reading the time or later, at rates whose multiplier rounds either
+// way, so a deadline timer never fires early and never later than one cycle past.
+TEST(clockCyclesIsTheFirstCountReadingTheTime) {
+    const uint64_t rates[] = {2'400'000'000, 3'999'999'997, 1'000'000'007, 3'579'545};
+    for (size_t r = 0; r < sizeof(rates) / sizeof(rates[0]); r++) {
+        struct Clock clock = {};
+        clockSetRate(&clock, 777, rates[r]);
+        const uint64_t times[] = {1, 999, 1'000'000, 1'000 * ONE_GHZ + 3, 400'000 * ONE_GHZ + 12'345};
+        for (size_t t = 0; t < sizeof(times) / sizeof(times[0]); t++) {
+            uint64_t cycles = clockCycles(&clock, times[t]);
+            CHECK(clockRead(&clock, cycles) >= times[t]);
+            CHECK(clockRead(&clock, cycles - 1) < times[t]);
+        }
+    }
+}
+
+TEST(clockCyclesOfThePastIsTheBase) {
+    struct Clock clock = {};
+    clockSetRate(&clock, 0, ONE_GHZ);
+    clockSetRate(&clock, 5000, 2 * ONE_GHZ);
+    CHECK_EQUAL(clockCycles(&clock, 4000), 5000);
+    CHECK_EQUAL(clockCycles(&clock, 5000), 5000);
+}
+
+// Before a rate, and past 2^64 cycles (2^64 ns at 4 GHz), there is no such count: never.
+TEST(clockCyclesPastTheCounterIsNever) {
+    struct Clock clock = {};
+    CHECK_EQUAL(clockCycles(&clock, 1), UINT64_MAX);
+    clockSetRate(&clock, 0, 4 * ONE_GHZ);
+    CHECK_EQUAL(clockCycles(&clock, UINT64_MAX), UINT64_MAX);
+    clockSetRate(&clock, UINT64_MAX - 10, 4 * ONE_GHZ);
+    CHECK_EQUAL(clockCycles(&clock, clockRead(&clock, UINT64_MAX - 10) + 100), UINT64_MAX);
+}
+
 // A counter read just before the base (another core's, a little behind) reads as the base, not 584 years on.
 TEST(cyclesBeforeTheBaseReadAsTheBase) {
     struct Clock clock = {};
