@@ -432,18 +432,9 @@ static int mapApicPage(uint64_t physical, void **address) {
     return memoryMapRegisters(physical, PAGE_SIZE, address);
 }
 
-// An IOAPIC's window may start inside its page: the page mapped, the window's offset kept.
+// ioMap maps the pages around the window and hands back the window's own address, wherever it starts in its page.
 static int mapIoApic(uint64_t physical, void **window) {
-    void *page;
-    int error = memoryMapRegisters(physical & ~(uint64_t)(PAGE_SIZE - 1), PAGE_SIZE, &page);
-    if (error == 0) {
-        *window = (char *)page + (physical & (PAGE_SIZE - 1));
-    }
-    return error;
-}
-
-static void unmapIoApic(const void *window) {
-    memoryUnmap((const void *)((uintptr_t)window & ~(uintptr_t)(PAGE_SIZE - 1)));
+    return memoryMapRegisters(physical, IOAPIC_WINDOW_SIZE, window);
 }
 
 // The FADT's SCI, unless there is none or the hardware is reduced, which has no SCI to route (Linux's
@@ -466,7 +457,7 @@ static void startInterrupts(void) {
     }
     const struct ApicStartup startup = {.madt = madt, .optOut = acpiX2apicOptOut(), .mapPage = mapApicPage};
     apicStart(&startup);
-    const struct IrqLinesStartup lines = {.madt = madt, .sci = sciInterrupt(), .map = mapIoApic, .unmap = unmapIoApic};
+    const struct IrqLinesStartup lines = {.madt = madt, .sci = sciInterrupt(), .map = mapIoApic, .unmap = memoryUnmap};
     irqLinesStart(&lines);
     irqLinesCheckSerial(&com1);
 }

@@ -40,6 +40,9 @@ struct IoApicOps {
 // The kernel's ops: their context is the register window (select at 0, data at 0x10, EOI at 0x40), mapped uncached.
 extern const struct IoApicOps ioApicWindowOps;
 
+// The window's bytes, to its EOI register's end.
+static constexpr uint64_t IOAPIC_WINDOW_SIZE = 0x44;
+
 struct IoApic {
     const struct IoApicOps *ops;
     void *context;

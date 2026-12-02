@@ -63,7 +63,7 @@ How each core's interrupt controller is brought up, how vectors 32-255 reach the
 
 ## The IOAPICs
 
-`irq/ioapic.h` is pure over `struct IoApicOps` (read, write, EOI): the kernel's ops go through the chip's window (select at 0, data at 0x10, EOI at 0x40, 32-bit accesses, the page mapped uncached, the window's offset in it kept), the tests' through a fake chip that keeps the remote IRR read-only and clears it on an edge write or a matching EOI.
+`irq/ioapic.h` is pure over `struct IoApicOps` (read, write, EOI): the kernel's ops go through the chip's window (select at 0, data at 0x10, EOI at 0x40, 32-bit accesses, its 0x44 bytes mapped uncached by `ioMap`, which keeps their place in the page), the tests' through a fake chip that keeps the remote IRR read-only and clears it on an edge write or a matching EOI.
 
 - **Registering** (`ioApicRegister`, Linux's `mp_register_ioapic`): refused with Linux's warnings for a zero address (`Bogus (zero) I/O APIC address found, skipping!`), an address taken (`address 0x%x conflicts with IOAPIC%d`), a full set, registers all ones (`I/O APIC 0x%x registers return all ones, skipping!`, then unmapped) or a GSI range overlapping another's (`GSI range [%u-%u] for new IOAPIC conflicts with GSI[%u-%u]`). Linux checks only the new range's ends; a range around another is refused here too. The ID: the MADT's when free, else the chip's own, else the first free one written to it (`io_apic_unique_id`); one that does not take is a warning, where Linux has a `BUG_ON`. Then `IOAPIC[0]: apic_id 0, version 32, address 0xfec00000, GSI 0-23`, the version in decimal.
 - **Storage:** `kmalloc`'d for the MADT's count, so the cost grows with the chips there are, not Linux's 128.
