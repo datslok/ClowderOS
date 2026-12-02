@@ -6,4 +6,5 @@
 #include <stdint.h>
 
 uint8_t portReadByte(uint16_t port);
+uint32_t portReadLong(uint16_t port);
 void portWriteByte(uint16_t port, uint8_t value);

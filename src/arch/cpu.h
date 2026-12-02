@@ -45,6 +45,9 @@ static constexpr struct CpuFeature CPU_ARCH_CAPABILITIES = {.leaf = 7, .reg = CP
 // Set by hypervisors, never by a real CPU (Linux's X86_FEATURE_HYPERVISOR): QEMU marks its hotplug CPUs in the MADT.
 static constexpr struct CpuFeature CPU_HYPERVISOR = {.leaf = 1, .reg = CPUID_ECX, .bit = 31};
 
+// The TSC ticks at one rate whatever the core's speed or sleep state (docs/research/TIME.md).
+static constexpr struct CpuFeature CPU_INVARIANT_TSC = {.leaf = 0x80000007, .reg = CPUID_EDX, .bit = 8};
+
 // Whether the CPU has the feature; a leaf past the highest the CPU answers (leaf 0's, or 0x80000000's for the
 // extended leaves) means no.
 static inline bool cpuHas(struct CpuFeature feature) {
@@ -165,6 +168,28 @@ static inline void cpuInterruptsOn(void) {
 // The spin-wait hint: lets a sibling thread run and saves power while a loop polls.
 static inline void cpuRelax(void) {
     __asm__ volatile("pause" : : : "memory");
+}
+
+// The TSC once every earlier instruction has finished, as Linux's rdtsc_ordered: lfence waits for them on Intel, and
+// on AMD once DE_CFG's bit makes it dispatch-serializing.
+static inline uint64_t cpuReadTsc(void) {
+    uint32_t low = 0;
+    uint32_t high = 0;
+    __asm__ volatile("lfence; rdtsc" : "=a"(low), "=d"(high) : : "memory");
+    return (uint64_t)high << 32 | low;
+}
+
+// CPUID 0's vendor string "AuthenticAMD", in EBX, EDX, ECX.
+static inline bool cpuIsAmd(void) {
+    struct CpuidResult vendor = cpuid(0, 0);
+    return vendor.ebx == 0x68747541 && vendor.edx == 0x69746e65 && vendor.ecx == 0x444d4163;
+}
+
+// The family from CPUID 1 EAX, the extended family added to 0xf as both vendors define it.
+static inline unsigned cpuFamily(void) {
+    uint32_t signature = cpuid(1, 0).eax;
+    unsigned family = signature >> 8 & 0xf;
+    return family == 0xf ? family + (signature >> 20 & 0xff) : family;
 }
 
 // The physical address bits (CPUID 0x80000008 EAX bits 0-7); 36 where the leaf is missing, as Linux's default.

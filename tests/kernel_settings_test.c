@@ -4,6 +4,7 @@
 #include "mm/buddy.h"
 #include "settings/settings.h"
 #include "test.h"
+#include "time/kernel_clock.h"
 
 #include <string.h>
 
@@ -87,6 +88,6 @@ TEST(theCachesNumbersCanBeSet) {
 }
 
 TEST(theKernelsTablesNameEachSettingOnce) {
-    const struct SettingsTable tables[] = {logSettings, fontSettings, buddySettings};
-    CHECK_EQUAL(settingsCheckTables(tables, 3), 0);
+    const struct SettingsTable tables[] = {logSettings, fontSettings, buddySettings, clockSettings};
+    CHECK_EQUAL(settingsCheckTables(tables, 4), 0);
 }

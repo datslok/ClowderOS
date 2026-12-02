@@ -16,6 +16,12 @@ uint8_t portReadByte(uint16_t port) {
     return NOTHING_ANSWERS;
 }
 
+// No fake device has 32-bit ports: all ones, as a PC's bus answers.
+uint32_t portReadLong(uint16_t port) {
+    (void)port;
+    return 0xFFFFFFFF;
+}
+
 void portWriteByte(uint16_t port, uint8_t value) {
     if (fakeUartClaims(port)) {
         fakeUartWrite(port, value);
