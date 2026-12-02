@@ -38,6 +38,8 @@ static constexpr struct CpuFeature CPU_RDRAND = {.leaf = 1, .reg = CPUID_ECX, .b
 static constexpr struct CpuFeature CPU_RDSEED = {.leaf = 7, .reg = CPUID_EBX, .bit = 18};
 // On Zen 4 and most CPUs since 2010, not QEMU's default CPU.
 static constexpr struct CpuFeature CPU_1G_PAGES = {.leaf = 0x80000001, .reg = CPUID_EDX, .bit = 26};
+// Set by hypervisors, never by a real CPU (Linux's X86_FEATURE_HYPERVISOR): QEMU marks its hotplug CPUs in the MADT.
+static constexpr struct CpuFeature CPU_HYPERVISOR = {.leaf = 1, .reg = CPUID_ECX, .bit = 31};
 
 // Whether the CPU has the feature; a leaf past the highest the CPU answers (leaf 0's, or 0x80000000's for the
 // extended leaves) means no.

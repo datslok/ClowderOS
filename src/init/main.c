@@ -453,13 +453,14 @@ static bool screenStarted;
     memoryLogSwitch(&kernelMemory);
     kernelRandomStart();
     memoryStartPages(&bootInfo, &kernelMemory);
+    // Here, as memory's stats are its last lines to show: whatever starts later would push the banner off the screen.
+    runScreenTest();
     startExceptionStacks();
     memoryProtectAfterInit(&bootInfo, &kernelMemory);
     startAcpi();
     runPanicTests();
     runFaultTest();
     runStressTest();
-    runScreenTest();
     if (serialStarted && screenStarted && panicSettings.exitsQemu) {
         qemuExit(QEMU_EXIT_PASSED);
     }

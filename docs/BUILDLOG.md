@@ -126,3 +126,14 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 - Where ACPICA keeps a broken XSDT, we fall back to the RSDT the firmware also gave. `acpi=` takes Linux's `force`, `off` and `rsdt`; QEMU under OVMF gives both roots, and `boot-settings-test` boots on the RSDT.
 - QEMU's tables log as Linux logs them under OVMF, the XSDT's empty creator field included (`(v01 BOCHS  BXPC     00000001      01000013)`).
 - Twenty-one tests; fifteen planted bugs each failed one, two only after a fix: a kept null entry was dropped later with a warning, so the count still matched (the test now refuses the warning), and the first revision-0 plant changed nothing, as the XSDT is read only from revision 2. A missing RSDP request failed `boot-test`.
+
+### `acpi-madt` (Dec 2, 2026)
+
+- The MADT read into our own structs (CPUs, IOAPICs, overrides, NMI sources, local NMI pins), its lines matching Linux's line for line in QEMU, read from Linux's `arch/x86/kernel/acpi/boot.c` and `drivers/acpi/tables.c`.
+- Checked whole before any pass: no entry past the end, none shorter than its type's structure, none of length under 2. A zero length loops Managarm's, SerenityOS's and the `acpi` crate's walks forever; its plant here hung the tests, the hang counted as caught.
+- Linux's CPU rules: Online Capable only from ACPI 6.3 (the FADT's version), disabled entries counted only under a hypervisor before that. QEMU sets CPUID's hypervisor bit, so `-smp 4,maxcpus=8` shows `Allowing 4 present CPUs plus 4 hotplug CPUs`; with the rule inverted, `boot-smp-test` fails.
+- Overrides keep the firmware's flags: Linux applies its fixes (IRQ 0's trigger, the SCI's flags) when it routes, so they go to the IOAPIC's step.
+- A new console is first sent every line still in the ring, so a test's 8 KiB collector filled with earlier tests' lines and three ACPI table tests failed only in the full run. `collectFromNow` in `tests/log_helpers.c` empties the collector after the console joins.
+- The runner's `--smp`: a count and `key=count` pairs only reach QEMU.
+- Sixteen tests (fourteen MADT, two runner); twenty planted bugs each failed one. "x2APIC entries below 0xff kept" passed at first, as the test's x2APIC IDs repeated the local ones and the repeat check hid the rule; an x2APIC entry with an ID of its own now catches it.
+- The MADT's lines pushed `boot-screen-test` past its 50 rows: 50 lines from the banner to `test-screen: drawn`, the banner scrolled off. The screen test now runs right after memory starts, its last lines memory's stats, so every system started later stays off its screen.

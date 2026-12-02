@@ -54,6 +54,8 @@ KERNEL_PANICKED = 0x30
 
 # A run's name is part of QEMU's arguments and of file names.
 NAME = re.compile(r"[a-z0-9][a-z0-9-]*")
+# -smp's value: a count of CPUs, then key=count pairs (maxcpus=8 for hotplug slots), nothing else.
+SMP = re.compile(r"[0-9]+(,[a-z]+=[0-9]+)*")
 
 # The fonts the screen console draws in, read by --expect-screen to turn the picture back into text.
 SCREEN_FONTS = Path("src/log/fonts")
@@ -93,11 +95,13 @@ DEFAULT_CPU = "qemu64,+rdrand,+rdseed"
 
 # QEMU's arguments (its program comes first): hidden and named as Claude's (CLAUDE.md rule 2), the boot folder as a read-only virtio disk (q35's
 # IDE disk refuses a read-only backing), the serial port to a file, QMP on this machine only.
-def qemu_arguments(name, boot, log, qmp_port, firmware, visible=False, screen=SCREEN, cpu=None):
+def qemu_arguments(name, boot, log, qmp_port, firmware, visible=False, screen=SCREEN, cpu=None, smp=None):
     if NAME.fullmatch(name) is None:
         raise ValueError(f"a run's name is lowercase letters, digits and dashes: {name!r}")
+    if smp is not None and SMP.fullmatch(smp) is None:
+        raise ValueError(f"-smp is a count and key=count pairs: {smp!r}")
     display = [] if visible else ["-display", "none"]
-    processor = ["-cpu", cpu or DEFAULT_CPU]
+    processor = ["-cpu", cpu or DEFAULT_CPU] + (["-smp", smp] if smp is not None else [])
     return ["-name", f"claude-{name}"] + display + processor + ["-machine", "q35", "-m", MEMORY, "-no-reboot",
             "-drive", f"if=pflash,format=raw,readonly=on,file={firmware.as_posix()}",
             "-drive", f"if=none,id=boot,format=raw,file=fat:{boot.as_posix()},readonly=on",
@@ -188,9 +192,9 @@ def log_holds(log, text):
 # closed before this returns. program: QEMU's command, as a list; folder: where it runs, which relative paths start
 # from.
 def run(program, name, boot, log, firmware, timeout_s=TIMEOUT_S, screendump=None, folder=None, screen_when=None,
-        visible=False, screen=SCREEN, cpu=None):
+        visible=False, screen=SCREEN, cpu=None, smp=None):
     port = free_port()
-    arguments = qemu_arguments(name, boot, log, port, firmware, visible, screen, cpu)
+    arguments = qemu_arguments(name, boot, log, port, firmware, visible, screen, cpu, smp)
     process = subprocess.Popen(program + arguments, cwd=folder, stdin=subprocess.DEVNULL)
     qmp = None
     log_path = Path(folder or ".") / log
@@ -277,6 +281,7 @@ def main(arguments):
     parser.add_argument("--want", default="passed", choices=["passed", "panicked"],
                         help="how the kernel must end for a pass")
     parser.add_argument("--cpu", metavar="MODEL", help="QEMU's CPU model (-cpu), else QEMU's default")
+    parser.add_argument("--smp", metavar="COUNT", help="QEMU's CPUs (-smp, as 4,maxcpus=8), else one")
     parser.add_argument("--screen-when", metavar="TEXT",
                         help="once the serial log holds TEXT, save the screen as build/<name>.ppm and close QEMU")
     parser.add_argument("--expect-screen", action="append", default=[], metavar="TEXT",
@@ -300,7 +305,7 @@ def main(arguments):
     timeout_s = options.timeout or (VISIBLE_TIMEOUT_S if options.visible else TIMEOUT_S)
     outcome = judged(run([qemu], options.name, boot, log, firmware, timeout_s, screendump, REPO_ROOT,
                          screen_when=options.screen_when, visible=options.visible, screen=options.screen,
-                         cpu=options.cpu), log,
+                         cpu=options.cpu, smp=options.smp), log,
                      options.expect, want, options.reject)
     if options.visible and outcome.kind == "QEMU closed":
         outcome = Outcome("window closed")

@@ -79,6 +79,19 @@ class Command(unittest.TestCase):
         line = " ".join(qemu_run.qemu_arguments("max", Path("b"), Path("b.log"), 4444, Path("fw.fd"), cpu="max"))
         self.assertIn("-cpu max", line)
 
+    # One CPU, QEMU's default, unless --smp names more, hotplug slots too (maxcpus), so the MADT lists them.
+    def test_one_cpu_unless_smp_names_more(self):
+        self.assertNotIn("-smp", self.line)
+        line = " ".join(qemu_run.qemu_arguments("smp", Path("b"), Path("b.log"), 4444, Path("fw.fd"),
+                                                smp="4,maxcpus=8"))
+        self.assertIn("-smp 4,maxcpus=8", line)
+
+    # Only counts and key=count pairs reach QEMU's command line.
+    def test_a_bad_smp_is_refused(self):
+        for smp in ["", "four", "4;quit", "4,maxcpus=8,", "4,-x=1"]:
+            with self.assertRaises(ValueError):
+                qemu_run.qemu_arguments("smp", Path("b"), Path("b.log"), 4444, Path("fw.fd"), smp=smp)
+
     # The boot folder as a read-only virtio disk: q35's IDE disk refuses a read-only folder.
     def test_boot_folder_is_a_read_only_virtio_disk(self):
         self.assertIn("file=fat:build/boot,readonly=on", self.line)
@@ -211,13 +224,13 @@ class Running(unittest.TestCase):
         outcome, _ = self.run_stand_in("serve", timeout_s=0.5, screendump=self.folder / "s.ppm", screen_when="drawn")
         self.assertEqual(outcome, qemu_run.Outcome("timed out"))
 
-    # The screen's size, the window and the CPU reach QEMU's arguments.
+    # The screen's size, the window, the CPU and the CPUs' count reach QEMU's arguments.
     def test_the_screen_window_and_cpu_reach_qemu(self):
         os.environ["FAKE_QEMU"] = f"exit:{0x21}"
         with unittest.mock.patch.object(qemu_run, "qemu_arguments", wraps=qemu_run.qemu_arguments) as arguments:
             qemu_run.run([sys.executable, "-I", str(self.stand_in)], "test", self.folder, self.folder / "log",
-                         Path("fw.fd"), 1.0, screen=(2560, 1440), visible=True, cpu="max")
-        self.assertEqual(arguments.call_args.args[5:], (True, (2560, 1440), "max"))
+                         Path("fw.fd"), 1.0, screen=(2560, 1440), visible=True, cpu="max", smp="4")
+        self.assertEqual(arguments.call_args.args[5:], (True, (2560, 1440), "max", "4"))
 
     # The kernel's code, through QEMU's exit status, before the time limit.
     def test_a_kernel_exit_is_decoded(self):

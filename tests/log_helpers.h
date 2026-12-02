@@ -10,3 +10,10 @@ struct Collected {
 
 // A LogConsole's write: appends to the Collected its context points to, always ended in '\0'.
 void collectWrite(void *context, const char *text, size_t length);
+
+struct Log;
+struct LogConsole;
+
+// Adds console to log, collecting into collected only the lines from now on: a new console is first sent every line
+// still in the ring, which earlier tests filled.
+void collectFromNow(struct Log *log, struct LogConsole *console, struct Collected *collected);

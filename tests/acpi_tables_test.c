@@ -134,7 +134,7 @@ static void fakeFirmware(void) {
 }
 
 static struct Collected logged;
-static struct LogConsole console = {.write = collectWrite, .context = &logged};
+static struct LogConsole console;
 static struct AcpiTables tables;
 
 static int readTables(bool useRsdt) {
@@ -142,7 +142,7 @@ static int readTables(bool useRsdt) {
     liveMaps = 0;
     liveBlocks = 0;
     allocationFails = false;
-    logAddConsole(&kernelLog, &console);
+    collectFromNow(&kernelLog, &console, &logged);
     int error = acpiTablesRead(&tables, &MEMORY, RSDP, useRsdt);
     logRemoveConsole(&kernelLog, &console);
     return error;
@@ -358,8 +358,7 @@ TEST(aMappedTableIsWholeAndItsChecksumWarnsOnce) {
     at(APIC)[100] ^= 0x10;
     REQUIRE_EQUAL(readTables(false), 0);
     struct AcpiTable *apic = acpiTableFind(&tables, "APIC", 0);
-    logged = (struct Collected){0};
-    logAddConsole(&kernelLog, &console);
+    collectFromNow(&kernelLog, &console, &logged);
     const uint8_t *bytes = nullptr;
     REQUIRE_EQUAL(acpiTableMap(&tables, apic, (const void **)&bytes), 0);
     CHECK(bytes == at(APIC));

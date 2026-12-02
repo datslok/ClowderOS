@@ -130,7 +130,7 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
 - [x] Faulting on purpose, as Linux's lkdtm: writing code or read-only data; running rodata, stack, kmalloc, vmalloc (`boot-fault-wx`)
 - [ ] ACPI's tables by our own code in `src/acpi/`, as Linux reads and prints them ([plan](docs/research/ACPI.md))
   - [x] 1. The RSDP from Limine, checked; the XSDT (RSDT without one); each table mapped read-only and logged (`acpi-tables`)
-  - [ ] 2. The MADT: CPUs, IOAPICs, overrides, NMIs, Linux's rules and lines; the runner's `--smp` (`acpi-madt`)
+  - [x] 2. The MADT: CPUs, IOAPICs, overrides, NMIs, Linux's rules and lines; the runner's `--smp` (`acpi-madt`)
   - [ ] 3. The FADT: SCI, boot-architecture bits, PM timer, reset register; short FADTs, 32/64-bit fields (`acpi-fadt`)
 - [ ] x2APIC, IOAPIC; the invariant TSC as the clock, the deadline timer or the APIC timer
 - [ ] NMI and #MC handled, not panics: Linux's nested-NMI entry, the machine-check banks read and logged
