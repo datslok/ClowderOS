@@ -1,8 +1,8 @@
-# The local APIC and the old PICs
+# The local APIC, the IOAPICs and the old PICs
 
-Covers: `src/irq/apic.c`, `src/irq/apic.h`, `src/irq/vectors.c`, `src/irq/vectors.h`, `src/irq/pic8259.c`, `src/irq/pic8259.h`, `src/arch/apic.h`, `src/acpi/dmar.c`, `src/acpi/dmar.h`
+Covers: `src/irq/apic.c`, `src/irq/apic.h`, `src/irq/vectors.c`, `src/irq/vectors.h`, `src/irq/ioapic.c`, `src/irq/ioapic.h`, `src/irq/lines.c`, `src/irq/lines.h`, `src/irq/pic8259.c`, `src/irq/pic8259.h`, `src/arch/apic.h`, `src/acpi/dmar.c`, `src/acpi/dmar.h`
 
-How each core's interrupt controller is brought up, how vectors 32-255 reach their handlers, and how the two old 8259 PICs are silenced. Why this design, and how Linux, FreeBSD, Managarm, Haiku and Asterinas do it: `docs/research/APIC.md`. Tests: `tests/apic_test.c`, `tests/vectors_test.c`, `tests/pic8259_test.c`, `tests/acpi_dmar_test.c`; the boot tests in `docs/architecture/boot.md`.
+How each core's interrupt controller is brought up, how vectors 32-255 reach their handlers, how device lines travel through the IOAPICs, and how the two old 8259 PICs are silenced. Why this design, and how Linux, FreeBSD, Managarm, Haiku and Asterinas do it: `docs/research/APIC.md`. Tests: `tests/apic_test.c`, `tests/vectors_test.c`, `tests/ioapic_test.c`, `tests/pic8259_test.c`, `tests/acpi_dmar_test.c`; the boot tests in `docs/architecture/boot.md`.
 
 ## At boot
 
@@ -10,6 +10,7 @@ How each core's interrupt controller is brought up, how vectors 32-255 reach the
 
 - **The 8259s** (`pic8259Silence`): when the MADT says they exist (PCAT_COMPAT) they are not probed, as Linux's `probe_8259A`; otherwise a mask written must read back, or `Using NULL legacy PIC`. Then Linux's `init_8259A`: moved to vectors 0x30-0x3f, the slave on line 2, 8086 mode, and every line masked after the initialization words, which clear the masks. Two microseconds after each word and a hundred at the end, as Linux's `outb_pic` and `udelay(100)`, by writes to port 0x80 (Linux's `io_delay`), as there is no clock yet. `boot: 8259: moved to vectors 0x30-0x3f, every line masked`.
 - **The APIC** (`apicStart`): the mode chosen and logged, the registers reached through it, the core brought up, the handlers set, then a self-IPI checked.
+- **The IOAPICs** (`irqLinesStart`): each chip the MADT lists registered and cleared, the ISA table built; then COM1's line checked (`irqLinesCheckSerial`).
 
 ## The mode
 
@@ -58,6 +59,35 @@ How each core's interrupt controller is brought up, how vectors 32-255 reach the
 - **0xfe, errors:** the ESR written then read, the EOI, `APIC error on CPU0: 40 : Received illegal vector` (`apicErrorText`, Linux's names); at warning level, where Linux's is debug, as nothing else shows it.
 - **Any other vector without a handler:** an EOI only when the ISR shows it in service (`apicAckUnexpected`), `Spurious interrupt (vector 0x41) on CPU#0. Acked` or `Not pending!`, as Linux's `spurious_interrupt`.
 - **The core's number** is 0 in these lines until the other cores start.
+- **Device vectors** (`vectorTake`, `vectorGive`): a 32-byte map a core (`struct VectorMap`, Linux's `irq_matrix`), the lowest vector from 0x20 below 0xeb (Linux's `FIRST_SYSTEM_VECTOR`), never 0x80, which 32-bit programs' `int 0x80` needs (Steam's 32-bit parts). Taken in the maps passed: an edge line's core, a level line's every core, as a level EOI reaches the IOAPICs by vector alone (Managarm's point). One map exists until the other cores start.
+
+## The IOAPICs
+
+`irq/ioapic.h` is pure over `struct IoApicOps` (read, write, EOI): the kernel's ops go through the chip's window (select at 0, data at 0x10, EOI at 0x40, 32-bit accesses, its 0x44 bytes mapped uncached by `ioMap`, which keeps their place in the page), the tests' through a fake chip that keeps the remote IRR read-only and clears it on an edge write or a matching EOI.
+
+- **Registering** (`ioApicRegister`, Linux's `mp_register_ioapic`): refused with Linux's warnings for a zero address (`Bogus (zero) I/O APIC address found, skipping!`), an address taken (`address 0x%x conflicts with IOAPIC%d`), a full set, registers all ones (`I/O APIC 0x%x registers return all ones, skipping!`, then unmapped) or a GSI range overlapping another's (`GSI range [%u-%u] for new IOAPIC conflicts with GSI[%u-%u]`). Linux checks only the new range's ends; a range around another is refused here too. The ID: the MADT's when free, else the chip's own, else the first free one written to it (`io_apic_unique_id`); one that does not take is a warning, where Linux has a `BUG_ON`. Then `IOAPIC[0]: apic_id 0, version 32, address 0xfec00000, GSI 0-23`, the version in decimal.
+- **Storage:** `kmalloc`'d for the MADT's count, so the cost grows with the chips there are, not Linux's 128.
+- **Clearing** (`ioApicClear`, Linux's `clear_IO_APIC`), as firmware may leave pins on: SMI pins left alone; each other masked and read back; a remote IRR left set is ended (the entry made level first, as only a level entry's IRR is cleared by an EOI); then the entry written masked only, low word first. `Unable to reset IRR for apic: %d, pin :%d` when the IRR stays.
+- **Writing an entry:** the high word first, so the low word's mask guards a half-written entry; masking writes the low word alone and reads it back, as the chip may still send until a read orders the write (Managarm).
+- **Ending a level line at the chip** (`ioApicEndLevel`): the EOI register from version 0x20; before it, the trigger flipped to edge and back while masked (Linux's `__eoi_ioapic_pin`).
+- **Routes** (`ioApicSetRoute`): fixed delivery, physical destination in the top byte (8-bit APIC IDs: bigger ones wait for interrupt remapping), trigger and polarity, written masked.
+
+## The ISA table
+
+`ioApicIsaBuild`, Linux's `acpi_parse_int_src_ovr` and `mp_override_legacy_irq`: each ISA line its own GSI, edge, active high; then each MADT override in order.
+
+- **Flags** (the MPS INTI flags): polarity 1 high, 3 low, trigger 1 edge, 3 level, 0 conforming (ISA's edge, active high); the reserved 2 is warned of once here (`IOAPIC: Invalid polarity: 2, defaulting to low`, `IOAPIC: Invalid trigger mode 2 defaulting to level`), where Linux warns at each use.
+- **IRQ 0 is made edge** when an override says level ("HUGE increase of timer interrupts"). An override from IRQ 16 or above is refused (`Invalid bus_irq %u for legacy override`), unless it is the SCI's. A GSI an override takes is no longer its own ISA line's, unless an override already moved that line: so two overrides can swap two lines.
+- **The SCI** (the FADT's, none when hardware-reduced): conforming means level, active low, with or without an override (`acpi_sci_ioapic_setup`); an SCI above 15 is kept beside the table.
+- **QEMU:** IRQ 0 on GSI 2, so ISA line 2 has none; 5, 9, 10, 11 level, active high; the SCI on 9.
+
+## Lines
+
+`irq/lines.h` holds the kernel's chips, ISA table and the boot core's vector map. `irqLineTakeIsa` follows an ISA line to its GSI, its chip and pin, takes a vector, sets the handler and routes the pin to the boot core, masked; `irqLineMask` unmasks it when its driver is ready; `irqLineGive` undoes it all. `irqLineEnd`, from the handler, is Linux's `ioapic_ack_level`: the TMR read, the APIC's EOI, and for a level line the core took as edge (an 82093AA erratum) the chip's own EOI too. No directed EOI yet.
+
+**The COM1 check:** COM1's transmitter-empty interrupt on ISA IRQ 4, unmasked, interrupts on while a flag is polled (as the self-IPI), the port's interrupt turned off in the handler, then all of it given back. `IOAPIC: COM1's IRQ 4 on GSI 4, vector 0x20, taken`, or an error `never came`, not a panic, as the kernel runs on polled. Skipped without a working port (the test laptop) or an IOAPIC.
+
+**Locks:** each register select-then-access pair needs one once a second core runs (Linux's `ioapic_lock`); the step starting the other cores brings it.
 
 ## The self-IPI check
 
@@ -65,4 +95,4 @@ A self-IPI on vector 0xf6 (Linux's irq_work vector, which is a self-IPI), interr
 
 ## Cost
 
-Nothing at idle. An EOI is one register write through one indirect call; the boot spends about 120 port writes on the 8259s and one page of address space on an xAPIC.
+Nothing at idle. An EOI is one register write through one indirect call; a level line adds a TMR read. The boot spends about 120 port writes on the 8259s, one page of address space on an xAPIC and one a IOAPIC, about two hundred register accesses clearing QEMU's 24 pins.

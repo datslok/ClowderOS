@@ -18,8 +18,10 @@ static constexpr uint8_t LINE_EIGHT_BITS_NO_PARITY_ONE_STOP = 0x03;
 // On, both queues cleared, the receive interrupt at 14 bytes: the OSDev wiki's and most drivers' choice.
 static constexpr uint8_t FIFO_ON_CLEARED_14_BYTES = 0xC7;
 // Data terminal ready and request to send, as Linux's earlyprintk; OUT2, which lets the port interrupt on a PC, stays
-// off until the port gets interrupts.
+// off but while an interrupt is wanted.
 static constexpr uint8_t MODEM_READY = 0x03;
+static constexpr uint8_t MODEM_OUT2 = 0x08;
+static constexpr uint8_t INTERRUPT_TRANSMIT_EMPTY = 0x02;
 static constexpr uint8_t MODEM_LOOPBACK = 0x10 | MODEM_READY;
 static constexpr uint8_t STATUS_TRANSMIT_READY = 0x20;
 // Two bytes sent to itself: an empty bus reads 0xFF, and two opposite patterns rule out a line stuck at either value.
@@ -88,6 +90,14 @@ void serialWrite(struct SerialPort *port, const char *text, size_t length) {
         }
         sendByte(port, text[i]);
     }
+}
+
+void serialInterruptWhenEmpty(struct SerialPort *port, bool on) {
+    if (!port->working) {
+        return;
+    }
+    writeRegister(port, REGISTER_MODEM_CONTROL, on ? MODEM_READY | MODEM_OUT2 : MODEM_READY);
+    writeRegister(port, REGISTER_INTERRUPT_ENABLE, on ? INTERRUPT_TRANSMIT_EMPTY : 0);
 }
 
 void serialConsoleWrite(void *port, const char *text, size_t length) {

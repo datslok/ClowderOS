@@ -75,7 +75,7 @@ Tags: **[read]** is stated in a source, **[inf]** is our inference, **[unverifie
 
 ### Linux's way [read]
 
-- **Registering one from the MADT:** refused if the address is 0 ("Bogus (zero) I/O APIC address found, skipping!"), already used, all three registers read all ones ("registers return all ones, skipping!"), or its GSI range overlaps an earlier one. Logged: `IOAPIC[%d]: apic_id %d, version %d, address 0x%x, GSI %d-%d`, the version in decimal (0x20 prints 32). On 64-bit, the register's ID wins over the MADT's.
+- **Registering one from the MADT:** refused if the address is 0 ("Bogus (zero) I/O APIC address found, skipping!"), already used, all three registers read all ones ("registers return all ones, skipping!"), or its GSI range overlaps an earlier one. Logged: `IOAPIC[%d]: apic_id %d, version %d, address 0x%x, GSI %d-%d`, the version in decimal (0x20 prints 32). On 64-bit (`io_apic_unique_id`), the MADT's ID is kept when free, else the register's when free, else the first free one is written to the chip.
 - **At start, `clear_IO_APIC`:** "Do not trust the IO-APIC being empty at bootup". Each pin but those in SMI mode is masked; a stuck remote IRR is cleared (set level, EOI); then a fully masked entry. An unmasked ExtINT pin is remembered for kexec.
 - **ISA lines to GSIs:** an identity table, then each MADT override; an override from 16 or above is refused, IRQ 0 is forced to edge ("HUGE increase of timer interrupts"), and a GSI taken by an override is no longer its own ISA line's.
 - **Defaults:** ISA edge, active high; the SCI level, active low; PCI and every other GSI level, active low ("PCI interrupts are always active low level triggered").

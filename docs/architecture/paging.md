@@ -36,7 +36,7 @@ The page tables the kernel builds for itself and runs on: building and changing 
 
 ## Device memory
 
-`mm/io_map.c` maps device memory into the vmalloc area with its flags, as Linux's `ioremap_prot`: the screen, ACPI's tables and devices' registers. The flags are a memory type and `PAGE_WRITE` where the kernel writes (the screen; registers, uncached through `memoryMapRegisters` in `init/memory.h`, as the xAPIC's page; not firmware's tables, which are read-only and write-back); never executable, global; the whole pages around the range, the address returned pointing at the range itself. Tests: `tests/io_map_test.c`.
+`mm/io_map.c` maps device memory into the vmalloc area with its flags, as Linux's `ioremap_prot`: the screen, ACPI's tables and devices' registers. The flags are a memory type and `PAGE_WRITE` where the kernel writes (the screen; registers, uncached through `memoryMapRegisters` in `init/memory.h`, as the xAPIC's page and the IOAPICs' windows; not firmware's tables, which are read-only and write-back); never executable, global; the whole pages around the range, the address returned pointing at the range itself. Tests: `tests/io_map_test.c`.
 
 - **Memory types:** Linux's PAT layout (`PAT_LAYOUT` in `arch/paging.h`): 0 WB, 1 WC, 2 UC-, 3 UC, 4 WB, 5 WP, 6 UC-, 7 WT. The four the kernel uses are slots 0-3, picked by write-through and cache-disable alone (`PAGE_TYPE_*`), so the same bits work in 4 KiB and huge pages, whose PAT bits sit in different places. The register is loaded with the switch (below).
 - **Placing:** a mapping of 2 MiB or more keeps its physical address's place within 2 MiB, so huge pages fit, as Linux aligns large ioremaps; a smaller one takes the lowest free page. An unmapped guard page follows each.

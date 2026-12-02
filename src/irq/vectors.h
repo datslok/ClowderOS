@@ -4,12 +4,18 @@
 
 #include "arch/idt.h"
 
+#include <stddef.h>
 #include <stdint.h>
 
 enum : uint8_t {
     VECTOR_FIRST_EXTERNAL = 0x20,
     // The 8259s' lines once moved off the exceptions, Linux's ISA_IRQ_VECTOR(0) and (8).
     VECTOR_ISA_FIRST = 0x30,
+    // 32-bit programs' int 0x80, Linux's IA32_SYSCALL_VECTOR: kept out of devices' reach, as Steam's 32-bit parts
+    // call the kernel through it.
+    VECTOR_IA32_SYSCALL = 0x80,
+    // Linux's FIRST_SYSTEM_VECTOR: devices take the vectors below it.
+    VECTOR_FIRST_SYSTEM = 0xeb,
     VECTOR_LOCAL_TIMER = 0xec,
     // A core's interrupt to itself, Linux's IRQ_WORK_VECTOR; the boot's first self-IPI uses it.
     VECTOR_IRQ_WORK = 0xf6,
@@ -19,6 +25,24 @@ enum : uint8_t {
 };
 
 static_assert((VECTOR_SPURIOUS & 0x0f) == 0x0f);
+
+// Polls of a flag an interrupt sets before a boot check gives up: there is no clock yet, and the interrupt comes
+// within a few instructions of interrupts going on; a million pauses are milliseconds.
+static constexpr unsigned IRQ_WAIT_POLLS = 1u << 20;
+
+// The vectors in use on one core, a bit each (Linux's irq_matrix, per CPU): 32 bytes.
+struct VectorMap {
+    uint32_t words[IDT_VECTORS / 32];
+};
+
+// The lowest device vector (VECTOR_FIRST_EXTERNAL up to VECTOR_FIRST_SYSTEM, never VECTOR_IA32_SYSCALL) free in each
+// of count maps, taken in all of them. An edge line passes its core's map; a level line every core's, as its EOI
+// reaches the IOAPICs by vector alone and would end another core's line on the same vector (Managarm's point). The
+// vector, or -ENOSPC.
+int vectorTake(struct VectorMap *maps, size_t count);
+
+// Gives vector back in each of count maps.
+void vectorGive(struct VectorMap *maps, size_t count, unsigned vector);
 
 typedef void InterruptHandler(struct InterruptFrame *frame);
 

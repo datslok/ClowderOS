@@ -55,7 +55,8 @@ void memoryLogSwitch(const struct KernelMemory *memory);
 // Firmware's tables (ACPI's) for reading, through the kernel's ioMap: write-back, as Linux maps them, and read-only,
 // as the kernel never writes them. 0 or ioMap's error.
 int memoryMapFirmware(uint64_t physical, uint64_t size, const void **address);
-void memoryUnmapFirmware(const void *address);
+// Takes back a mapping memoryMapFirmware or memoryMapRegisters made.
+void memoryUnmap(const void *address);
 
 // A device's registers (the xAPIC's page, the IOAPIC's) through the kernel's ioMap: uncached, as Linux's ioremap,
 // so every read and write reaches the device in order, and writable. 0 or ioMap's error.

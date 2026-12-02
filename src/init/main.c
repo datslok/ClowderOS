@@ -3,6 +3,7 @@
 #include <stdint.h>
 
 #include "acpi/acpi.h"
+#include "acpi/fadt.h"
 #include "arch/cpu.h"
 #include "arch/gdt.h"
 #include "arch/idt.h"
@@ -14,6 +15,7 @@
 #include "init/version.h"
 #include "irq/apic.h"
 #include "irq/exceptions.h"
+#include "irq/lines.h"
 #include "irq/pic8259.h"
 #include "irq/vectors.h"
 #include "lib/memory.h"
@@ -404,7 +406,7 @@ static int mapFirmware(void *, uint64_t physical, size_t size, const void **addr
 }
 
 static void unmapFirmware(void *, const void *address) {
-    memoryUnmapFirmware(address);
+    memoryUnmap(address);
 }
 
 static void *allocateForAcpi(void *, size_t size) {
@@ -430,8 +432,23 @@ static int mapApicPage(uint64_t physical, void **address) {
     return memoryMapRegisters(physical, PAGE_SIZE, address);
 }
 
+// ioMap maps the pages around the window and hands back the window's own address, wherever it starts in its page.
+static int mapIoApic(uint64_t physical, void **window) {
+    return memoryMapRegisters(physical, IOAPIC_WINDOW_SIZE, window);
+}
+
+// The FADT's SCI, unless there is none or the hardware is reduced, which has no SCI to route (Linux's
+// acpi_gbl_reduced_hardware).
+static int sciInterrupt(void) {
+    const struct Fadt *fadt = acpiKernelFadt();
+    if (fadt == nullptr || (fadt->flags & FADT_HW_REDUCED) != 0) {
+        return IOAPIC_NO_SCI;
+    }
+    return fadt->sciInterrupt;
+}
+
 // Once ACPI's tables are read: the 8259s silenced, then the boot core's APIC, which takes every interrupt from then
-// on. Interrupts stay off but for the APIC's own check.
+// on, then the IOAPICs, COM1's line checked through them. Interrupts stay off but for the two checks.
 static void startInterrupts(void) {
     const struct Madt *madt = acpiKernelMadt();
     if (pic8259Silence(madt != nullptr && madt->pcatCompat)) {
@@ -440,6 +457,9 @@ static void startInterrupts(void) {
     }
     const struct ApicStartup startup = {.madt = madt, .optOut = acpiX2apicOptOut(), .mapPage = mapApicPage};
     apicStart(&startup);
+    const struct IrqLinesStartup lines = {.madt = madt, .sci = sciInterrupt(), .map = mapIoApic, .unmap = memoryUnmap};
+    irqLinesStart(&lines);
+    irqLinesCheckSerial(&com1);
 }
 
 // Once vmalloc is up: until then a #DF runs on the stack that broke, so a boot stack overflow resets the machine.

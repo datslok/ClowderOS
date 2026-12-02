@@ -148,7 +148,7 @@ int memoryMapFirmware(uint64_t physical, uint64_t size, const void **address) {
     return error;
 }
 
-void memoryUnmapFirmware(const void *address) {
+void memoryUnmap(const void *address) {
     ioUnmap(&ioMapArea, address);
 }
 
