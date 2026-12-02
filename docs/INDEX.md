@@ -30,6 +30,7 @@ Every doc, one line each.
 | `docs/architecture/vmalloc.md` | The vmalloc area in `src/mm/`: its addresses (free and busy trees, lowest fit with alignment and phase, guard pages, the boot's mappings taken over), the TLB flush, `vmalloc` and `vfree` with 2 MiB pages |
 | `docs/architecture/stress.md` | The allocators' stress tests: the pattern in `src/lib/`, the kernel's own on real pages in `src/mm/` (every free page in every order, then the heap) |
 | `docs/architecture/interrupts.md` | Exceptions in `src/arch/`: the GDT in Linux's layout and the TSS, loaded first in the boot; the interrupt table, its stubs and the fault report as they land |
+| `docs/architecture/apic.md` | The local APIC in `src/irq/`: x2APIC or xAPIC chosen as FreeBSD, the bring-up in Linux's order, LINT pins from the MADT, vectors 32-255 and their handlers, the self-IPI check; the 8259s silenced; the DMAR's opt-out |
 | `docs/architecture/acpi.md` | ACPI's tables in `src/acpi/`: the RSDP checked, the XSDT or RSDT, each table's header, Linux's log lines, checksums on first use, `acpi=` |
 | `docs/architecture/random.md` | Random numbers: ChaCha20 in `src/lib/`, the generator with fast key erasure and `randomBelow`, seeding at boot from RDSEED and RDRAND in `src/random/`, the panic without them |
 | `docs/architecture/text-format.md` | The kernel's own printf in `src/lib/`: conversions, flags, widths, lengths, bounds |

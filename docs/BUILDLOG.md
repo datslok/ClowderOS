@@ -147,3 +147,14 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 - The PM timer's block alone is converted (32-bit into 64-bit, the mismatch, length and default-width warnings): the PM1 and GPE blocks are uACPI's in phase 6. `acpi_force_32bit_fadt_addr` is left out until a machine needs it.
 - `lib/bytes.h` holds the little-endian loads the MADT had to itself; `logBiosWarning` prefixes ACPICA's `ACPI BIOS Warning (bug): `. `onlineCapableHolds` reads the parsed version instead of peeking at byte 131.
 - Sixteen tests (eleven FADT, five list); twenty-three planted bugs each failed one, three after fixing the plant: two left a name unused, so `-Werror` stopped the build, and one swapped a list entry with itself.
+
+### `apic-local` (Dec 2, 2026)
+
+- Research first, four parts at once (`docs/research/APIC.md`, `docs/research/TIME.md`), and the step split into four stages. The user's go: the invariant TSC required (unless `tsc=reliable`), and the clock interface moved into this step from a later line.
+- x2APIC whenever the CPU has it, FreeBSD's policy, where Linux on bare metal waits for the IOMMU's interrupt remapping; xAPIC kept behind the same register table for Ryzen 1000 and 2000 and DMAR opt-outs, as Intel is dropping xAPIC and some firmware locks x2APIC on.
+- The choice and the bring-up are pure over `struct ApicOps`, so the tests run Linux's `setup_local_APIC` order on a fake APIC that records every write, ends the highest vector at each EOI and latches the ESR.
+- LINT pins from the MADT's NMI entries (FreeBSD's way), on the boot core only (Linux's default), where Linux hard-codes LINT1.
+- The test build's fake ports moved to `tests/fake_ports.c`, routing to the UART and a new fake pair of 8259s.
+- QEMU's default CPU gained `+x2apic`; `boot-xapic-test` boots with `nox2apic`. Both passed on their first boot, and `boot-cpu-max-test` and `boot-smp-test` too.
+- The self-IPI check first proved only that the interrupt came; with the handler's EOI planted out the boot still passed, so it now reads the in-service bit back and panics if the interrupt was never ended.
+- Forty-six tests (thirty-two APIC, five dispatch, six 8259, three DMAR) and the runner's CPU test changed, seen failing first; seven planted bugs each failed one, one after fixing the plant: removing the fallback left a name unused, so `-Werror` stopped the build.

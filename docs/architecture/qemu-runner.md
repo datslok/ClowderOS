@@ -10,7 +10,7 @@ One script boots the kernel in QEMU the way CLAUDE.md rule 2 asks: hidden, named
 | `... --boot <folder>` | Boots another boot folder: `build/<name>/` for a boot test |
 | `... --timeout <seconds>` | The time limit, 10 s by default (`TIMEOUT_S`), 300 s with `--visible` (`VISIBLE_TIMEOUT_S`) |
 | `... --smp <count>` | QEMU's CPUs (`-smp`), a count and `key=count` pairs only, as `4,maxcpus=8` (4 CPUs, 4 hotplug slots the MADT lists disabled); one without it |
-| `... --cpu <model>` | QEMU's CPU model (`-cpu`); without it QEMU's default with RDRAND and RDSEED (`qemu64,+rdrand,+rdseed`), which the kernel needs to seed its random numbers (`docs/architecture/random.md`); `max` has what the default lacks (1 GiB pages, SMEP, SMAP, UMIP) |
+| `... --cpu <model>` | QEMU's CPU model (`-cpu`); without it QEMU's default with RDRAND and RDSEED (`qemu64,+rdrand,+rdseed,+x2apic`), which the kernel needs to seed its random numbers (`docs/architecture/random.md`), and x2APIC, which every real machine we aim at has (`docs/architecture/apic.md`); `max` has what the default lacks (1 GiB pages, SMEP, SMAP, UMIP) |
 | `... --screen <W>x<H>` | The screen's size, 1280x800 by default (`SCREEN`); past 2048x2048 QEMU's VGA needs more than its 16 MiB of video memory |
 | `... --visible` | Only when the user asks: QEMU in its own window (titled `claude-<name>`), the run waiting until they close it, `window closed`, or the time limit |
 | `... --screendump` | At the time limit, the screen in `build/<name>.png` |

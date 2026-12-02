@@ -6,12 +6,16 @@
 #include "arch/cpu.h"
 #include "arch/gdt.h"
 #include "arch/idt.h"
+#include "arch/page.h"
 #include "arch/qemu.h"
 #include "arch/sections.h"
 #include "boot/boot.h"
 #include "init/memory.h"
 #include "init/version.h"
+#include "irq/apic.h"
 #include "irq/exceptions.h"
+#include "irq/pic8259.h"
+#include "irq/vectors.h"
 #include "lib/memory.h"
 #define LOG_PREFIX "boot: "
 #include "log/console.h"
@@ -136,8 +140,8 @@ static int applySettings(const struct BootInfo *info) {
     if (info->commandLineCut) {
         logWarning("command line cut at %zu bytes, Linux's limit", COMMAND_LINE_SIZE - 1);
     }
-    const struct SettingsTable tables[] = {logSettings, fontSettings, buddySettings, acpiSettings,
-                                           SETTINGS_TABLE(TEST_SETTINGS)};
+    const struct SettingsTable tables[] = {logSettings,  fontSettings, buddySettings,
+                                           acpiSettings, apicSettings, SETTINGS_TABLE(TEST_SETTINGS)};
     size_t tableCount = sizeof(tables) / sizeof(tables[0]);
     if (settingsCheckTables(tables, tableCount) != 0) {
         panic("a setting's name is declared twice");
@@ -422,6 +426,22 @@ static void startAcpi(void) {
     acpiStart(bootInfo.rsdpPhysical, &memory);
 }
 
+static int mapApicPage(uint64_t physical, void **address) {
+    return memoryMapRegisters(physical, PAGE_SIZE, address);
+}
+
+// Once ACPI's tables are read: the 8259s silenced, then the boot core's APIC, which takes every interrupt from then
+// on. Interrupts stay off but for the APIC's own check.
+static void startInterrupts(void) {
+    const struct Madt *madt = acpiKernelMadt();
+    if (pic8259Silence(madt != nullptr && madt->pcatCompat)) {
+        logInfo("8259: moved to vectors %#x-%#x, every line masked", (unsigned)VECTOR_ISA_FIRST,
+                (unsigned)VECTOR_ISA_FIRST + 15);
+    }
+    const struct ApicStartup startup = {.madt = madt, .optOut = acpiX2apicOptOut(), .mapPage = mapApicPage};
+    apicStart(&startup);
+}
+
 // Once vmalloc is up: until then a #DF runs on the stack that broke, so a boot stack overflow resets the machine.
 static void startExceptionStacks(void) {
     int error = exceptionsStartStacks(&bootCpuTables);
@@ -458,6 +478,7 @@ static bool screenStarted;
     startExceptionStacks();
     memoryProtectAfterInit(&bootInfo, &kernelMemory);
     startAcpi();
+    startInterrupts();
     runPanicTests();
     runFaultTest();
     runStressTest();

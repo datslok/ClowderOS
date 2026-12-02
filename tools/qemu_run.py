@@ -89,8 +89,9 @@ def outcome_of(status):
 
 
 # QEMU's default CPU with RDRAND and RDSEED, which the kernel needs to seed its random numbers
-# (docs/research/RANDOM.md); --cpu names another.
-DEFAULT_CPU = "qemu64,+rdrand,+rdseed"
+# (docs/research/RANDOM.md), and x2APIC, as every real machine we aim at has it (docs/research/APIC.md); --cpu names
+# another.
+DEFAULT_CPU = "qemu64,+rdrand,+rdseed,+x2apic"
 
 
 # QEMU's arguments (its program comes first): hidden and named as Claude's (CLAUDE.md rule 2), the boot folder as a read-only virtio disk (q35's

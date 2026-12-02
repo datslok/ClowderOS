@@ -2,6 +2,7 @@
 
 #include "acpi/acpi.h"
 
+#include "acpi/dmar.h"
 #include "arch/cpu.h"
 #include "lib/errno.h"
 #include "log/log.h"
@@ -21,6 +22,8 @@ const struct SettingsTable acpiSettings = SETTINGS_TABLE(ACPI_SETTINGS);
 static struct AcpiTables kernelTables;
 static struct Madt kernelMadt;
 static bool haveMadt;
+static struct Dmar kernelDmar;
+static bool haveDmar;
 
 // Linux's acpi_support_online_capable: the MADT's Online Capable bit holds from ACPI 6.3, read from the FADT's version,
 // as 6.2b firmware wrote MADT revision 45.
@@ -46,6 +49,22 @@ static void readMadt(void) {
     acpiTableUnmap(&kernelTables, bytes);
 }
 
+// Intel's VT-d table, for its x2APIC opt-out; most machines without VT-d have none, said nothing of.
+static void readDmar(void) {
+    struct AcpiTable *table = acpiTableFind(&kernelTables, "DMAR", 0);
+    if (table == nullptr) {
+        return;
+    }
+    const uint8_t *bytes = nullptr;
+    int error = acpiTableMap(&kernelTables, table, (const void **)&bytes);
+    if (error != 0) {
+        logWarning("DMAR not mapped (error %d)", error);
+        return;
+    }
+    haveDmar = dmarRead(&kernelDmar, bytes, table->header.length) == 0;
+    acpiTableUnmap(&kernelTables, bytes);
+}
+
 int acpiStart(uint64_t rsdpPhysical, const struct AcpiMemory *memory) {
     kernelTables = (struct AcpiTables){.memory = *memory};
     if (acpiChoice == ACPI_OFF) {
@@ -63,6 +82,7 @@ int acpiStart(uint64_t rsdpPhysical, const struct AcpiMemory *memory) {
             fadtLog(&kernelTables.fadt);
         }
         readMadt();
+        readDmar();
     }
     return error;
 }
@@ -77,4 +97,8 @@ const struct Madt *acpiKernelMadt(void) {
 
 const struct Fadt *acpiKernelFadt(void) {
     return kernelTables.haveFadt ? &kernelTables.fadt : nullptr;
+}
+
+bool acpiX2apicOptOut(void) {
+    return haveDmar && (kernelDmar.flags & DMAR_X2APIC_OPT_OUT) != 0;
 }

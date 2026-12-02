@@ -152,6 +152,10 @@ void memoryUnmapFirmware(const void *address) {
     ioUnmap(&ioMapArea, address);
 }
 
+int memoryMapRegisters(uint64_t physical, uint64_t size, void **address) {
+    return ioMap(&ioMapArea, physical, size, PAGE_TYPE_UNCACHED | PAGE_WRITE, address);
+}
+
 void memoryStart(const struct BootInfo *info, struct KernelMemory *memory) {
     earlyMemoryInit(&earlyMemory, info->memoryRegions, info->memoryRegionCount);
     logInfo("early allocator: %llu MiB above 1 MiB",

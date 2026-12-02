@@ -1,7 +1,5 @@
 #include "fake_uart.h"
 
-#include "arch/io.h"
-
 // The 16550's registers, from its base (docs/research/LOGGING.md); the divisor latch bit of line control swaps the
 // first two for the divisor's bytes.
 enum {
@@ -28,8 +26,12 @@ static bool latched(void) {
     return (fakeUart.lineControl & DIVISOR_LATCH) != 0;
 }
 
-uint8_t portReadByte(uint16_t port) {
-    if (!fakeUart.present || port < fakeUart.base || port > fakeUart.base + 7) {
+bool fakeUartClaims(uint16_t port) {
+    return fakeUart.present && port >= fakeUart.base && port <= fakeUart.base + 7;
+}
+
+uint8_t fakeUartRead(uint16_t port) {
+    if (!fakeUartClaims(port)) {
         return NOTHING_ANSWERS;
     }
     switch (port - fakeUart.base) {
@@ -77,8 +79,8 @@ static void sendData(uint8_t value) {
     fakeUart.busyLeft = fakeUart.busyPolls;
 }
 
-void portWriteByte(uint16_t port, uint8_t value) {
-    if (!fakeUart.present || port < fakeUart.base || port > fakeUart.base + 7) {
+void fakeUartWrite(uint16_t port, uint8_t value) {
+    if (!fakeUartClaims(port)) {
         return;
     }
     switch (port - fakeUart.base) {

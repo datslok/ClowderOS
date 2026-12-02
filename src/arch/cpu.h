@@ -38,6 +38,10 @@ static constexpr struct CpuFeature CPU_RDRAND = {.leaf = 1, .reg = CPUID_ECX, .b
 static constexpr struct CpuFeature CPU_RDSEED = {.leaf = 7, .reg = CPUID_EBX, .bit = 18};
 // On Zen 4 and most CPUs since 2010, not QEMU's default CPU.
 static constexpr struct CpuFeature CPU_1G_PAGES = {.leaf = 0x80000001, .reg = CPUID_EDX, .bit = 26};
+// The APIC's registers as MSRs (arch/apic.h): Intel since 2008, AMD since Zen 2; QEMU's qemu64 only with +x2apic.
+static constexpr struct CpuFeature CPU_X2APIC = {.leaf = 1, .reg = CPUID_ECX, .bit = 21};
+// IA32_ARCH_CAPABILITIES (MSR 0x10a) exists: reading it without this bit faults.
+static constexpr struct CpuFeature CPU_ARCH_CAPABILITIES = {.leaf = 7, .reg = CPUID_EDX, .bit = 29};
 // Set by hypervisors, never by a real CPU (Linux's X86_FEATURE_HYPERVISOR): QEMU marks its hotplug CPUs in the MADT.
 static constexpr struct CpuFeature CPU_HYPERVISOR = {.leaf = 1, .reg = CPUID_ECX, .bit = 31};
 
@@ -152,6 +156,23 @@ static inline void cpuLoadPat(uint64_t layout) {
 
 static inline void cpuInterruptsOff(void) {
     __asm__ volatile("cli" : : : "memory");
+}
+
+static inline void cpuInterruptsOn(void) {
+    __asm__ volatile("sti" : : : "memory");
+}
+
+// The spin-wait hint: lets a sibling thread run and saves power while a loop polls.
+static inline void cpuRelax(void) {
+    __asm__ volatile("pause" : : : "memory");
+}
+
+// The physical address bits (CPUID 0x80000008 EAX bits 0-7); 36 where the leaf is missing, as Linux's default.
+static inline unsigned cpuPhysicalAddressBits(void) {
+    if (cpuid(0x80000000, 0).eax < 0x80000008) {
+        return 36;
+    }
+    return cpuid(0x80000008, 0).eax & 0xff;
 }
 
 // Interrupts off, then halt: nothing wakes the core again.

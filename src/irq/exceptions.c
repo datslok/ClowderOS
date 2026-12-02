@@ -4,6 +4,7 @@
 #include "arch/gdt.h"
 #include "arch/page.h"
 #include "arch/sections.h"
+#include "irq/vectors.h"
 #include "lib/errno.h"
 #include "lib/format.h"
 #include "lib/symbols.h"
@@ -258,6 +259,9 @@ static const unsigned char *codeAround(uint64_t rip, const struct PanicSetup *se
 // stack walked from the faulting function's frame.
 void interruptDispatch(struct InterruptFrame *frame) {
     uint64_t cr2 = cpuReadCr2();
+    if (frame->vector >= EXCEPTION_VECTORS && irqDispatch(frame)) {
+        return;
+    }
     logPanicMode(&kernelLog);
     const struct PanicSetup *setup = panicCurrentSetup();
     struct ExceptionState state = {
