@@ -169,3 +169,13 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 - Room for every core counted: the lock nodes, page caches and magazines as arrays from the early allocator (768 bytes a core), each core's on its own cache lines; the slab sized by the count.
 - The loader's memory is kept while cores are parked in it, until stage 4 moves them out first: reclaiming it under spinning cores would hand their code, stack and page tables to the buddy.
 - Seven unit tests, five planted bugs each caught (one only once the test filter named the right test); `boot-nr-cpus-test` new.
+
+### `smp-release`, stage 4: every core off the loader's memory (Dec 2, 2026)
+
+- Released once the clock runs, not right after memory as first planned: the wait for the cores has Linux's 10 s timeout, and time comes only through the clock. The loader's memory is reclaimed right after, at 0.215 s in QEMU instead of 0.000.
+- A released core cannot read the kernel's direct map on Limine's tables, so its start record is read only after one piece of assembly has loaded the kernel's tables and then the stack top from the record, touching no stack in between. No-execute and Linux's PAT go first, as the kernel's tables use both.
+- Parked cores (`maxcpus=`, `nr_cpus=`, `nosmp`) leave Limine's memory too, onto the kernel's tables on no stack, spinning until stage 5's INIT; reclaiming under them would hand their code and tables to the buddy.
+- Each started core's GDT and TSS live in its per-core copy, as Linux's; the guard-page watch list became per-core, as an overflow faults on its own core and the old list of 8 was the boot core's.
+- 3 cores off Limine's memory in 3.6 ms on QEMU's 4, each checked to reach its own copy through GS, on the first boot.
+- Six unit tests (the release through Limine's mailbox, the wait on a fake clock), `boot-nosmp-test` new; five planted bugs caught. A parked core never saying it arrived made `boot-nr-cpus-test` time out, since the kernel's 10 s wait equals the runner's limit; run again with 20 s, the boot named both cores lost and kept the loader's memory.
+- Seen on the way: with GS never set, two cores panicking at once interleave their lines into one garbled line. Stopping the other cores on a panic is the roadmap's NMI step.

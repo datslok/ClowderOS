@@ -172,6 +172,26 @@ bool bootCoreAt(const struct BootInfo *info, size_t index, struct BootCore *core
     return true;
 }
 
+// The kernel's entry for released cores, written before any core is released, so each reads it after its acquire.
+static void (*releasedEntry)(uint64_t argument);
+
+// Where Limine jumps, with the core's own entry: the kernel's argument handed on.
+static void enterFromLimine(struct limine_mp_info *core) {
+    releasedEntry(core->extra_argument);
+}
+
+int bootReleaseCore(const struct BootInfo *info, size_t index, void (*entry)(uint64_t argument), uint64_t argument) {
+    if (info->loaderCores == nullptr || index == 0 || index >= info->coreCount) {
+        return -EINVAL;
+    }
+    struct limine_mp_info *core = (struct limine_mp_info *)loaderCore(info, index);
+    releasedEntry = entry;
+    core->extra_argument = argument;
+    // Limine's protocol: the argument is visible before the address, which the parked core reads with acquire.
+    __atomic_store_n(&core->goto_address, enterFromLimine, __ATOMIC_RELEASE);
+    return 0;
+}
+
 int limineCopy(const struct LimineAnswers *answers, struct BootInfo *info) {
     info->refusal = nullptr;
     info->screenRefusal = nullptr;

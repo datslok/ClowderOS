@@ -16,13 +16,21 @@ size_t perCoreSize(void) {
     return (size_t)(perCoreEnd - perCoreStart);
 }
 
-void perCoreStartBoot(void) {
-    memcpy(perCoreBootCopy, perCoreStart, perCoreSize());
-    uintptr_t offset = (uintptr_t)perCoreBootCopy - (uintptr_t)perCoreStart;
-    *(uintptr_t *)((uintptr_t)&perCoreOffset + offset) = offset;
-    *(unsigned *)((uintptr_t)&perCoreNumber + offset) = 0;
+uintptr_t perCoreMake(void *copy, unsigned number) {
+    memcpy(copy, perCoreStart, perCoreSize());
+    uintptr_t offset = (uintptr_t)copy - (uintptr_t)perCoreStart;
+    *(uintptr_t *)perCoreIn(offset, &perCoreOffset) = offset;
+    *(unsigned *)perCoreIn(offset, &perCoreNumber) = number;
+    return offset;
+}
+
+void perCoreUse(uintptr_t offset) {
     cpuWriteMsr(MSR_GS_BASE, offset);
     cpuWriteMsr(MSR_KERNEL_GS_BASE, 0);
+}
+
+void perCoreStartBoot(void) {
+    perCoreUse(perCoreMake(perCoreBootCopy, 0));
 }
 
 // A word whose template keeps its first value while the boot core's copy is changed.

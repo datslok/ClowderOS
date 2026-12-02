@@ -116,3 +116,8 @@ int bootReadHandOver(struct BootInfo *info);
 // Core number index (0 the boot core, the others in the loader's order): false past coreCount or without a list.
 // Only until the loader's memory is reclaimed.
 bool bootCoreAt(const struct BootInfo *info, size_t index, struct BootCore *core);
+
+// Releases core index (not the boot core) from the loader: it runs entry(argument) on the loader's stack and page
+// tables, with interrupts off; entry never returns. Every release names the same entry. 0, or -EINVAL for the boot
+// core or a core not on the list. Only until the loader's memory is reclaimed.
+int bootReleaseCore(const struct BootInfo *info, size_t index, void (*entry)(uint64_t argument), uint64_t argument);

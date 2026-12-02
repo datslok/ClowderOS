@@ -9,7 +9,7 @@ Data each core keeps for itself, as Linux's per-CPU section: each core has a cop
 - **Declared where it is used:** a system marks its variable `PER_CORE`, `static` in its own `.c` file, as `RO_AFTER_INIT` (`arch/sections.h`). No central struct, so `arch/` never names the NMI's or the timer's types, and no system sees another's state.
 - **The template:** the linker gathers every `PER_CORE` variable into `.data..percore`, placed in the read-only segment between `.rodata` and `.data` (whose `.data.*` would take it otherwise; the program headers' permissions are stated, not taken from the sections). It holds the starting values and is never written: a plain access, a forgotten `THIS_CORE`, faults, which `boot-write-per-core-test` checks. Linux's boot CPU writes into its section early, so its other cores' copies start from those writes; ours start clean.
 - **A core's copy:** the GS base is the copy's distance from the template (Linux's `this_cpu_off`, x86-64 since 6.15 [unverified release]), so `%gs:` plus a variable's own address lands in the copy.
-- **The boot core's** copy is room in `.bss` the template's size, aligned as it: `perCoreStartBoot`, the first thing in `kernelMain` after the GDT is loaded (loading GS's null selector clears its base on Intel), copies the template there, fills its offset and number, writes `GS_BASE` and zeroes `KERNEL_GS_BASE` (as FreeBSD, for `swapgs` once user mode exists). The other cores' copies come from the page allocator when they start; the linker script asserts the template's alignment is at most a page.
+- **The boot core's** copy is room in `.bss` the template's size, aligned as it: `perCoreStartBoot`, the first thing in `kernelMain` after the GDT is loaded (loading GS's null selector clears its base on Intel), makes it (`perCoreMake`: the template copied, its offset and number filled) and uses it (`perCoreUse`: `GS_BASE` written, `KERNEL_GS_BASE` zeroed, as FreeBSD, for `swapgs` once user mode exists). Another core's copy is whole pages from `kmalloc`, made by the boot core before the release, which reaches into it with `perCoreIn` (Linux's `per_cpu_ptr`, by offset); the core uses it once its GDT is loaded (`docs/architecture/smp.md`); the linker script asserts the template's alignment is at most a page.
 - **Size:** 16 KiB a core today, mostly the NMI's two log rings (8.4 KiB) and the machine-check banks (7.3 KiB); the boot logs it.
 
 ## Reaching it
@@ -36,7 +36,7 @@ Data each core keeps for itself, as Linux's per-CPU section: each core has a cop
 | `random/kernel_random.c` | The ChaCha20 generator |
 | `arch/spinlock.c`, `init/memory.c` | The core's number, for the queue's nodes, the page caches and the slab's magazines |
 
-Not per-core data: the queue nodes, page caches and magazines, arrays one per core counted, as other cores reach them (`docs/architecture/smp.md`). Still one copy, for later stages of the roadmap's step: the vector map (`irq/lines.c`; lines choose a core by free vectors), the GDT, TSS and IST stacks (each core's when it starts).
+Not per-core data: the queue nodes, page caches and magazines, arrays one per core counted, as other cores reach them (`docs/architecture/smp.md`). Still one copy, for later stages of the roadmap's step: the vector map (`irq/lines.c`; lines choose a core by free vectors). Per core now too: each started core's GDT and TSS (`smp/release.c`, as Linux's `gdt_page` and `cpu_tss_rw`; the boot core's stay static, loaded before any GS) and the guard-page watch list (`irq/exceptions.c`).
 
 ## Tests
 

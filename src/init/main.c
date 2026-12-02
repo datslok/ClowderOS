@@ -37,6 +37,7 @@
 #include "random/kernel_random.h"
 #include "settings/settings.h"
 #include "smp/cores.h"
+#include "smp/release.h"
 #include "time/kernel_clock.h"
 #include "time/kernel_timer.h"
 
@@ -520,6 +521,22 @@ static void startClock(void) {
 }
 
 // Once the clock and the APIC run; then the clock's refinement, which needs a timer.
+// Once the clock runs, for the wait's timeout: every other core moved off the loader's memory onto the kernel's, so
+// that memory goes to the buddy; kept, and logged, while a core is still in it.
+static void releaseCores(void) {
+    const struct SmpReleaseSetup setup = {
+        .pageTable = kernelMemory.pageTable,
+        .cr4 = memoryProtections(&kernelMemory),
+        .now = clockNow,
+    };
+    size_t missing = smpReleaseCores(&bootInfo, &setup);
+    if (missing != 0) {
+        logError("loader memory: kept, %zu cores still run in it", missing);
+        return;
+    }
+    memoryReclaimLoader(&bootInfo, &kernelMemory);
+}
+
 static void startTimers(void) {
     timerStart();
     clockStartRefinement();
@@ -682,6 +699,7 @@ static bool screenStarted;
     memoryProtectAfterInit(&bootInfo, &kernelMemory);
     startAcpi();
     startClock();
+    releaseCores();
     startInterrupts();
     startTimers();
     mceStartPolling();

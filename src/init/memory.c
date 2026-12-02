@@ -26,9 +26,9 @@ static constexpr uint64_t BYTES_PER_MIB = 1024 * 1024;
 // Written into a page from the buddy at boot and read back: no address looks like it.
 static constexpr uint64_t BUDDY_CHECK_PATTERN = 0x5a5a5a5a5a5a5a5a;
 
-// The kernel's boot stack: 16 KiB, Linux's THREAD_SIZE on x86-64, above a guard page the tables leave unmapped, so an
+// The kernel's boot stack: a kernel stack's size (mm/layout.h), above a guard page the tables leave unmapped, so an
 // overflow faults instead of writing over the data below. Static: Limine's stack lies in its reclaimable memory.
-static constexpr size_t BOOT_STACK_SIZE = 16 * 1024;
+static constexpr size_t BOOT_STACK_SIZE = KERNEL_STACK_SIZE;
 static alignas(PAGE_SIZE) unsigned char bootStack[PAGE_SIZE + BOOT_STACK_SIZE];
 
 // The early allocator's lists, static: about 10 KB.
@@ -190,12 +190,16 @@ void memoryStart(const struct BootInfo *info, struct KernelMemory *memory) {
             (unsigned long long)((freeBefore - earlyMemoryFreeBytes(&earlyMemory)) / BYTES_PER_KIB));
 }
 
-// Each CR4 bit set only when the CPU has its feature, and recorded for the log.
+// Each CR4 bit set only when the CPU has its feature, and recorded for the log and the other cores.
 static uint64_t protectionsFor(struct KernelMemory *memory) {
     memory->globalPages = cpuHas(CPU_GLOBAL_PAGES);
     memory->smep = cpuHas(CPU_SMEP);
     memory->smap = cpuHas(CPU_SMAP);
     memory->umip = cpuHas(CPU_UMIP);
+    return memoryProtections(memory);
+}
+
+uint64_t memoryProtections(const struct KernelMemory *memory) {
     return (memory->globalPages ? CR4_GLOBAL_PAGES : 0) | (memory->smep ? CR4_SMEP : 0) |
            (memory->smap ? CR4_SMAP : 0) | (memory->umip ? CR4_UMIP : 0);
 }
@@ -299,6 +303,11 @@ static uint64_t reclaimLoaderMemory(const struct BootInfo *info, struct Buddy *b
         }
     }
     return bytes;
+}
+
+void memoryReclaimLoader(const struct BootInfo *info, struct KernelMemory *memory) {
+    uint64_t reclaimed = reclaimLoaderMemory(info, &memory->buddy);
+    logInfo("loader memory: %llu KiB reclaimed", (unsigned long long)(reclaimed / BYTES_PER_KIB));
 }
 
 // Read back: a page from the buddy holds what is written to it through the direct map, and its return restores the
@@ -637,13 +646,6 @@ void memoryStartPages(const struct BootInfo *info, struct KernelMemory *memory) 
             (unsigned long long)(ramPages * PAGE_SIZE / BYTES_PER_MIB), sizeof(struct Page));
     makeCoreRoom();
     startBuddy(info, &memory->buddy, pages);
-    // Until the roadmap's next stage moves them out: the other cores Limine parked still run in its memory.
-    if (info->coreCount > 1) {
-        logInfo("loader memory: kept, %zu cores parked in it", info->coreCount - 1);
-    } else {
-        uint64_t reclaimed = reclaimLoaderMemory(info, &memory->buddy);
-        logInfo("loader memory: %llu KiB reclaimed", (unsigned long long)(reclaimed / BYTES_PER_KIB));
-    }
     checkBuddy(&memory->buddy);
     logInfo("buddy: %llu MiB free, %llu MiB of it below 4 GiB; %llu pages in the cores' caches",
             (unsigned long long)(buddyFreePages(&memory->buddy) * PAGE_SIZE / BYTES_PER_MIB),

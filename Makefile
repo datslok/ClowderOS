@@ -55,7 +55,7 @@ KERNEL_OBJECTS := $(KERNEL_SOURCES:%.c=$(BUILD)/kernel/%.o) $(KERNEL_ASSEMBLY:%.
 TEST_SOURCES := $(call findFiles,tests,*.c) $(call findFiles,src/lib,*.c)     $(filter-out src/arch/per_core.c,$(call findFiles,src/arch,*.c)) \
     $(call findFiles,src/settings,*.c) $(call findFiles,src/log,*.c) $(call findFiles,src/mm,*.c) \
     $(call findFiles,src/irq,*.c) $(call findFiles,src/acpi,*.c) $(call findFiles,src/time,*.c) \
-    $(call findFiles,src/mce,*.c) $(call findFiles,src/smp,*.c) $(GENERATED_SOURCES) \
+    $(call findFiles,src/mce,*.c) $(filter-out src/smp/release.c,$(call findFiles,src/smp,*.c)) $(GENERATED_SOURCES) \
     $(filter-out src/boot/limine.c,$(call findFiles,src/boot,*.c))
 TEST_ASSEMBLY := $(call findFiles,src/arch,*.S)
 TEST_OBJECTS := $(TEST_SOURCES:%.c=$(BUILD)/tests/%.o) $(TEST_ASSEMBLY:%.S=$(BUILD)/tests/%.o)
@@ -71,7 +71,7 @@ BOOT_TESTS := boot-test boot-panic-test boot-nested-panic-test boot-panic-screen
     boot-screen-large-test boot-settings-test boot-cpu-max-test boot-double-free-test boot-double-kfree-test \
     boot-no-random-test boot-corrupt-link-test boot-bad-vfree-test boot-stress-test boot-invalid-opcode-test \
     boot-null-read-test boot-stack-overflow-test boot-idt-write-test boot-write-kern-test boot-write-ro-test \
-    boot-exec-rodata-test boot-exec-stack-test boot-exec-kmalloc-test boot-exec-vmalloc-test     boot-write-per-core-test boot-smp-test boot-nr-cpus-test \
+    boot-exec-rodata-test boot-exec-stack-test boot-exec-kmalloc-test boot-exec-vmalloc-test     boot-write-per-core-test boot-smp-test boot-nr-cpus-test boot-nosmp-test \
     boot-xapic-test boot-untrusted-tsc-test boot-nmi-test boot-nmi-panic-test boot-nested-nmi-test \
     boot-mce-poll-test boot-mce-panic-test boot-mce-twice-test boot-mce-intel-test
 boot-test_COMMAND_LINE := test-exit test-idle
@@ -127,11 +127,20 @@ boot-smp-test_RUN := --smp 4,maxcpus=8 --expect "] ACPI: no legacy devices prese
     --expect "] ACPI: INT_SRC_OVR (bus 0 bus_irq 0 global_irq 2 dfl dfl)" \
     --expect "] ACPI: INT_SRC_OVR (bus 0 bus_irq 9 global_irq 9 high level)" \
     --expect "] CPU topo: Allowing 4 present CPUs plus 4 hotplug CPUs" \
-    --expect "] setup_percpu: NR_CPUS:8192 nr_cpumask_bits:4 nr_cpu_ids:4 nr_node_ids:1"
-# nr_cpus=2 on 4 cores: room for 2, the others ignored, as Linux.
+    --expect "] setup_percpu: NR_CPUS:8192 nr_cpumask_bits:4 nr_cpu_ids:4 nr_node_ids:1" \
+    --expect "] smp: 3 cores moved off the loader's memory: 3 to start, each through its own GS; 0 parked" \
+    --expect "] boot: loader memory: " --reject "never left" --reject "kept"
+# nr_cpus=2 on 4 cores: room for 2, the others ignored, as Linux, and parked off the loader's memory.
 boot-nr-cpus-test_COMMAND_LINE := test-exit nr_cpus=2
 boot-nr-cpus-test_RUN := --smp 4 --expect "] CPU topo: CPU limit of 2 reached. Ignoring further CPUs" \
-    --expect "] setup_percpu: NR_CPUS:8192 nr_cpumask_bits:2 nr_cpu_ids:2 nr_node_ids:1"
+    --expect "] setup_percpu: NR_CPUS:8192 nr_cpumask_bits:2 nr_cpu_ids:2 nr_node_ids:1" \
+    --expect "] smp: 3 cores moved off the loader's memory: 1 to start, each through its own GS; 2 parked" \
+    --expect "] boot: loader memory: " --reject "never left"
+# nosmp on 2 cores: room for both, as Linux's nr_cpu_ids, the other parked.
+boot-nosmp-test_COMMAND_LINE := test-exit nosmp
+boot-nosmp-test_RUN := --smp 2 --expect "] setup_percpu: NR_CPUS:8192 nr_cpumask_bits:2 nr_cpu_ids:2 nr_node_ids:1" \
+    --expect "] smp: 1 core moved off the loader's memory: 0 to start, each through its own GS; 1 parked" \
+    --expect "] boot: loader memory: " --reject "never left"
 # QEMU's fullest CPU, with what its default lacks: 1 GiB pages, SMEP, SMAP, UMIP, so the kernel's paths for them run.
 boot-cpu-max-test_COMMAND_LINE := test-exit
 boot-cpu-max-test_RUN := --cpu max --expect ", pages up to 1 GiB" \

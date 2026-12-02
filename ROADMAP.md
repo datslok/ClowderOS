@@ -148,7 +148,7 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
   - [x] 1. Linux's qspinlock, interrupt-saving forms; the log, IOAPIC, allocators, vmalloc and vectors under locks (`smp-locks`)
   - [x] 2. Per-core data as Linux's section, read through GS; each core's copy of today's boot-core state (`per-core-data`)
   - [x] 3. Limine's MP list in the boot information; nr_cpus, maxcpus, nosmp; lock nodes, caches, magazines by count (`smp-release`)
-  - [ ] 4. Every core moved off the loader's memory before its reclaim: kernel tables, its stack, GDT, TSS, IDT, GS; waiting
+  - [x] 4. Every core moved off the loader's memory before its reclaim: kernel tables, stack, GDT, TSS, IDT, GS (`smp-release`)
   - [ ] 5. Each core started: APIC, timer, banks, random, NMI, then idle; cores not started sent INIT; checked against the MADT
   - [ ] 6. Vectors from the core with most free; Linux's TSC warp test with TSC_ADJUST; the page caches' size by core count
 - [ ] Our own trampoline (INIT-SIPI-SIPI) for cores brought back online, resume from sleep and our own loader

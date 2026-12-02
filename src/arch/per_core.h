@@ -36,6 +36,20 @@ static inline unsigned thisCoreNumber(void) {
 // The template's bytes, from the linker script.
 size_t perCoreSize(void);
 
+// Fills copy (perCoreSize bytes, aligned as the template, at most a page) from the template for core number and
+// returns its offset, the value its GS base takes.
+uintptr_t perCoreMake(void *copy, unsigned number);
+
+// Points this core's GS at the copy at offset; IA32_KERNEL_GS_BASE zeroed, as FreeBSD, for swapgs later. Once the
+// core's GDT is loaded: loading GS's null selector clears GS's base on Intel.
+void perCoreUse(uintptr_t offset);
+
+// Variable's place in the copy at offset, for the boot core filling a core's copy before that core runs (Linux's
+// per_cpu_ptr, by offset).
+static inline void *perCoreIn(uintptr_t offset, void *variable) {
+    return (char *)variable + offset;
+}
+
 // The boot core's copy made from the template in .bss and GS pointed at it; IA32_KERNEL_GS_BASE zeroed, as FreeBSD,
 // for swapgs later. First thing on the boot core, once its GDT is loaded: loading GS's null selector clears GS's base
 // on Intel.

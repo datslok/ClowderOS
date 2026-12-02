@@ -418,6 +418,43 @@ TEST(aBrokenCoreListLeavesTheBootCoreAlone) {
     CHECK_EQUAL(info.coresRefusal, "Limine's list of cores is empty");
 }
 
+// What the parked core does when its goto_address is written: calls it with its own entry, as Limine's parking loop.
+static uint64_t enteredWith;
+static unsigned enteredCount;
+
+static void fakeEntry(uint64_t argument) {
+    enteredWith = argument;
+    enteredCount++;
+}
+
+// The protocol: extra_argument first, then goto_address by a release store; the core passes its entry to the
+// kernel's function, which gets the argument.
+TEST(aReleasedCoreRunsTheEntryWithItsArgument) {
+    REQUIRE_EQUAL(limineCopy(fakeHandOver(), &info), 0);
+    enteredCount = 0;
+    CHECK_EQUAL(bootReleaseCore(&info, 2, fakeEntry, 0x1234), 0);
+    // Our core 2 is Limine's third entry (APIC ID 4): the boot core is Limine's second.
+    CHECK_EQUAL(fake.cores[2].extra_argument, 0x1234u);
+    REQUIRE(fake.cores[2].goto_address != nullptr);
+    CHECK(fake.cores[0].goto_address == nullptr);
+    CHECK(fake.cores[3].goto_address == nullptr);
+    fake.cores[2].goto_address(&fake.cores[2]);
+    CHECK_EQUAL(enteredCount, 1u);
+    CHECK_EQUAL(enteredWith, 0x1234u);
+}
+
+// The boot core is running already; a number past the list or without one names no core.
+TEST(onlyAnotherListedCoreIsReleased) {
+    REQUIRE_EQUAL(limineCopy(fakeHandOver(), &info), 0);
+    CHECK_EQUAL(bootReleaseCore(&info, 0, fakeEntry, 1), -EINVAL);
+    CHECK(fake.cores[1].goto_address == nullptr);
+    CHECK_EQUAL(bootReleaseCore(&info, 4, fakeEntry, 1), -EINVAL);
+    struct LimineAnswers *answers = fakeHandOver();
+    answers->mp = nullptr;
+    REQUIRE_EQUAL(limineCopy(answers, &info), 0);
+    CHECK_EQUAL(bootReleaseCore(&info, 1, fakeEntry, 1), -EINVAL);
+}
+
 // The boot core first in Limine's list, as Limine puts it today, and last.
 TEST(theBootCoreIsFoundAnywhereInTheList) {
     fakeHandOver();
