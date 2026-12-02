@@ -298,6 +298,8 @@ TEST(mceLogsLeftoversWithBootlog) {
     CHECK(core.bootlog);
     CHECK(logged("] mce: [Hardware Error]: CPU 0: Machine Check: 0 Bank 3: b200000000000000\n"));
     CHECK_EQUAL(*slot(legacy(3, 1)), 0u);
+    // Queued, not through mce_log (Linux's MCP_QUEUE_LOG): the record without "events logged".
+    CHECK(!logged("Machine check events logged"));
 
     struct MceCpu yonah = SKYLAKE;
     yonah.model = 0xe;
@@ -340,7 +342,7 @@ static void started(const char *settings, struct MceCpu cpu, uint64_t cap) {
     writeCount = 0;
 }
 
-// A corrected error: Linux's lines, rate-limited "events logged" first, then the record; the bank cleared.
+// A corrected error: Linux's lines, "events logged" first, then the record; the bank cleared.
 TEST(mcePollLogsACorrectedError) {
     started("", QEMU64, CAP_10_BANKS);
     *slot(legacy(1, 1)) = CORRECTED;
@@ -471,20 +473,16 @@ TEST(mceDontLogCeLogsOnlyUsableAddresses) {
     CHECK(logged(" Bank 1: ") && !logged(" Bank 2: ") && !logged(" Bank 3: "));
 }
 
-// "Machine check events logged" at most twice a minute (Linux's mce_notify_irq); every record printed.
-TEST(mceEventsLoggedIsRateLimited) {
+// "Machine check events logged" once a record, not rate-limited: Linux's mce_log, a plain pr_info.
+TEST(mceEventsLoggedOnceARecord) {
     started("", QEMU64, CAP_10_BANKS);
     for (unsigned bank = 0; bank < 3; bank++) {
         *slot(legacy(bank, 1)) = CORRECTED;
     }
     CHECK_EQUAL(mcePoll(&core, 0), 3u);
-    CHECK_EQUAL(timesLogged("Machine check events logged"), 2u);
-    CHECK_EQUAL(timesLogged("Machine Check: "), 3u);
-    now_ns = 61'000'000'000;
-    *slot(legacy(0, 1)) = CORRECTED;
-    mcePoll(&core, 0);
-    CHECK(logged("] mce_notify_irq: 1 callbacks suppressed\n"));
     CHECK_EQUAL(timesLogged("Machine check events logged"), 3u);
+    CHECK_EQUAL(timesLogged("Machine Check: "), 3u);
+    CHECK(!logged("callbacks suppressed"));
 }
 
 // --- The interval ---

@@ -132,3 +132,8 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 - Three boot tests through QEMU's monitor: a PCC error panics `Fatal local machine check` with Linux's lines and RIP named; two deferred errors in a row survive, which QEMU allows only if MCIP was cleared; on a Skylake, an action-optional error is logged by irq work. With the MCG_STATUS write planted out, QEMU died at the second #MC.
 - Linux's first look stops at the first fatal bank, marking only the banks before it valid, so banks past it are never scanned: a unit test of mine assumed otherwise and was rewritten.
 - Seventeen tests (fourteen machine-check, three boot), seen failing: twenty planted bugs each failed one, after four plants were rewritten (they left a name unused, so `-Werror` stopped the build) and two cases added (a kept error left alone; an unsignalled error not cleared).
+
+### `mce-events-logged` (Dec 2, 2026)
+
+- "Machine check events logged" now once a record, as Linux master's `mce_log` (a plain `pr_info`); the twice-a-minute limit came from older kernels' `mce_notify_irq`, which master no longer has. The bootlog's records go without the line, queued as Linux's `MCP_QUEUE_LOG`.
+- Two tests changed first and seen failing (2 lines instead of 3; the line printed for a bootlog record).

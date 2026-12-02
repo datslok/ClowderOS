@@ -214,8 +214,7 @@ struct MceCore {
     bool bootlog;
     struct MceBank banks[MCE_BANKS_MOST];
     uint64_t interval_ns;
-    // Linux's "Machine check events logged" at most twice a minute, and its "mcelog --ascii" hint rate-limited.
-    struct RateLimit eventsLogged;
+    // Linux's "mcelog --ascii" hint, rate-limited.
     struct RateLimit mcelogHint;
     // Linux's "MCE records pool full!", rate-limited.
     struct RateLimit poolFull;
@@ -233,9 +232,10 @@ struct MceCore {
     unsigned lost;
 };
 
-// Linux's mce_poll flags (MCP_*): uncorrected errors logged too, as at boot.
+// Linux's mce_poll flags (MCP_*): uncorrected errors logged too, as at boot; records queued, without mce_log's line.
 enum : unsigned {
     MCE_POLL_UC = 1u << 1,
+    MCE_POLL_QUEUE_LOG = 1u << 2,
 };
 
 // Linux's mcheck_cpu_init on this core: false, nothing touched, with mce=off or without MCE and MCA; else the banks

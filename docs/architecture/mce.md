@@ -48,7 +48,7 @@ PROCESSOR 2:60fb1 TIME 0 SOCKET 0 APIC 0 microcode 1000065
 Run the above through 'mcelog --ascii'
 ```
 
-- **`Machine check events logged`** (info) at most twice a minute, Linux's `mce_notify_irq`; then `mce_notify_irq: N callbacks suppressed`.
+- **`Machine check events logged`** (info) once a record, not rate-limited, as Linux's `mce_log`; the bootlog's records go without it, queued as Linux's `MCP_QUEUE_LOG`.
 - **The record** at emergency level, as Linux's `__print_mce`: ` Exception` after `Machine Check` during an #MC; `TSC`, then `ADDR`, `MISC` and SMCA's `SYND`, `SYND1`, `SYND2`, `IPID` when not 0. The poll reads no TSC, as Linux's.
 - **`PROCESSOR`** is Linux's vendor number (0 Intel, 2 AMD) and CPUID 1's EAX. `TIME` is 0 until a real-time clock is read and `SOCKET` 0 until the topology is (the SMP step); no PPIN.
 - **The mcelog hint** only off AMD, rate-limited, as Linux's.
