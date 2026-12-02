@@ -52,14 +52,15 @@ void ioMapInit(struct IoMap *map, const struct IoMapSetup *setup);
 // from then on: 0 or vmallocAreaTake's error.
 int ioMapUseArea(struct IoMap *map, struct VmallocArea *area, const struct PageTableMemory *tables);
 
-// Maps size bytes of device memory at physical with a memory type (arch/paging.h's PAGE_TYPE_*), writable and never
-// executable, the whole pages around it; 0 and the virtual address of physical. A mapping of 2 MiB or more keeps the
-// physical address's place within 2 MiB, so huge pages fit where the device's memory allows, as Linux aligns large
-// ioremaps; a smaller one takes the lowest page free. An unmapped guard page follows each mapping, as Linux's vmalloc.
-// -EINVAL for a size of 0, a range wrapping or a type other than those four; -ENOMEM when the area is used up or the
-// cursor has made IO_MAP_EARLY_MOST; pageTableMap's errors, after which what was mapped is unmapped and flushed and
-// the range given back.
-int ioMap(struct IoMap *map, uint64_t physical, uint64_t size, uint64_t type, void **address);
+// Maps size bytes of device memory at physical with flags, as Linux's ioremap_prot: a memory type (arch/paging.h's
+// PAGE_TYPE_*), and PAGE_WRITE only where the kernel writes (not firmware's tables); never executable. The whole
+// pages around it; 0 and the virtual address of physical. A mapping of 2 MiB or more keeps the physical address's
+// place within 2 MiB, so huge pages fit where the device's memory allows, as Linux aligns large ioremaps; a smaller one
+// takes the lowest page free. An unmapped guard page follows each mapping, as Linux's vmalloc. -EINVAL for a size of
+// 0, a range wrapping, or flags other than a type and PAGE_WRITE; -ENOMEM when the area is used up or the cursor has
+// made IO_MAP_EARLY_MOST; pageTableMap's errors, after which what was mapped is unmapped and flushed and the range
+// given back.
+int ioMap(struct IoMap *map, uint64_t physical, uint64_t size, uint64_t flags, void **address);
 
 // Unmaps the mapping ioMap handed out at address (anywhere in its first page, as Linux's), flushes the TLB, then gives
 // its range back; the cursor's last mapping moves the cursor back. nullptr is ignored, as Linux's; anything else goes

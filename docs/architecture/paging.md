@@ -18,7 +18,7 @@ The page tables the kernel builds for itself and runs on: building and changing 
 
 ## The direct map
 
-`mm/direct_map.c` maps RAM only, as Linux: usable memory, the loader's reclaimable memory, the kernel and its modules. Not ACPI's tables, the framebuffer or other device memory: a hole may be device memory, and one page under two memory types is undefined. ACPI's tables get their own mapping with the device memory (phase 3). Tests: `tests/direct_map_test.c`.
+`mm/direct_map.c` maps RAM only, as Linux: usable memory, the loader's reclaimable memory, the kernel and its modules. Not ACPI's tables, the framebuffer or other device memory: a hole may be device memory, and one page under two memory types is undefined. ACPI's tables get their own mappings, read-only, through `ioMap` (`acpi.md`). Tests: `tests/direct_map_test.c`.
 
 - **Joined:** touching RAM regions of different types are joined first, so a 1 GiB page may span them; each run is cut inward to whole pages.
 - **Bits:** writable, global, never executable.
@@ -36,7 +36,7 @@ The page tables the kernel builds for itself and runs on: building and changing 
 
 ## Device memory
 
-`mm/io_map.c` maps device memory into the vmalloc area with its memory type, as Linux's `ioremap`: the screen now, MMIO and ACPI's tables in phase 3. Writable, never executable, global; the whole pages around the range, the address returned pointing at the range itself. Tests: `tests/io_map_test.c`.
+`mm/io_map.c` maps device memory into the vmalloc area with its flags, as Linux's `ioremap_prot`: the screen and ACPI's tables now, MMIO next. The flags are a memory type and `PAGE_WRITE` where the kernel writes (the screen, not firmware's tables, which are read-only and write-back); never executable, global; the whole pages around the range, the address returned pointing at the range itself. Tests: `tests/io_map_test.c`.
 
 - **Memory types:** Linux's PAT layout (`PAT_LAYOUT` in `arch/paging.h`): 0 WB, 1 WC, 2 UC-, 3 UC, 4 WB, 5 WP, 6 UC-, 7 WT. The four the kernel uses are slots 0-3, picked by write-through and cache-disable alone (`PAGE_TYPE_*`), so the same bits work in 4 KiB and huge pages, whose PAT bits sit in different places. The register is loaded with the switch (below).
 - **Placing:** a mapping of 2 MiB or more keeps its physical address's place within 2 MiB, so huge pages fit, as Linux aligns large ioremaps; a smaller one takes the lowest free page. An unmapped guard page follows each.

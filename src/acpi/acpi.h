@@ -1,0 +1,16 @@
+// The kernel's ACPI: its settings and its tables, read once at boot (acpi/tables.h, docs/architecture/acpi.md).
+#pragma once
+
+#include "acpi/tables.h"
+#include "settings/settings.h"
+
+// Linux's acpi=: force (the default here, as there is no list of machines to keep it from), off, rsdt.
+extern const struct SettingsTable acpiSettings;
+
+// Reads the tables from the RSDP at rsdpPhysical through memory, unless acpi=off, logging what it found or why not.
+// The kernel runs on without them, as Linux runs on one core with the 8259 when ACPI is missing: 0, or
+// acpiTablesRead's error (-ENODEV when told acpi=off).
+int acpiStart(uint64_t rsdpPhysical, const struct AcpiMemory *memory);
+
+// The kernel's tables: none before acpiStart, or without ACPI.
+struct AcpiTables *acpiKernelTables(void);

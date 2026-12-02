@@ -53,7 +53,7 @@ KERNEL_OBJECTS := $(KERNEL_SOURCES:%.c=$(BUILD)/kernel/%.o) $(KERNEL_ASSEMBLY:%.
 # tests read the stubs' bytes. Not boot/limine.c: it holds the requests a real Limine answers.
 TEST_SOURCES := $(call findFiles,tests,*.c) $(call findFiles,src/lib,*.c) $(call findFiles,src/arch,*.c) \
     $(call findFiles,src/settings,*.c) $(call findFiles,src/log,*.c) $(call findFiles,src/mm,*.c) \
-    $(call findFiles,src/irq,*.c) $(GENERATED_SOURCES) \
+    $(call findFiles,src/irq,*.c) $(call findFiles,src/acpi,*.c) $(GENERATED_SOURCES) \
     $(filter-out src/boot/limine.c,$(call findFiles,src/boot,*.c))
 TEST_ASSEMBLY := $(call findFiles,src/arch,*.S)
 TEST_OBJECTS := $(TEST_SOURCES:%.c=$(BUILD)/tests/%.o) $(TEST_ASSEMBLY:%.S=$(BUILD)/tests/%.o)
@@ -87,7 +87,9 @@ boot-test_RUN := --expect "[    0.000000] ClowderOS, kernel Whisker $(VERSION) (
     --expect "] boot: vmalloc: 2 MiB pages where they fit, 4 KiB the rest; vzalloc and vfree checked" \
     --expect "] boot: ioUnmap: a second mapping of the screen's page taken back, checked" \
     --expect "] boot: IST: \#DF, NMI, \#DB, \#MC each on its own 8 KiB stack, a guard page below it" \
-    --expect "] boot: read-only after init: 4 KiB write-protected"
+    --expect "] boot: read-only after init: 4 KiB write-protected" \
+    --expect "] ACPI: RSDP 0x" --expect " (v02 BOCHS )" --expect "] ACPI: XSDT 0x" --expect "] ACPI: FACP 0x" \
+    --expect "] ACPI: APIC 0x" --reject "ACPI BIOS Warning" --reject "] ACPI: no "
 # QEMU's fullest CPU, with what its default lacks: 1 GiB pages, SMEP, SMAP, UMIP, so the kernel's paths for them run.
 boot-cpu-max-test_COMMAND_LINE := test-exit
 boot-cpu-max-test_RUN := --cpu max --expect ", pages up to 1 GiB" \
@@ -114,10 +116,10 @@ boot-screen-large-test_RUN := --screen 2560x1440 --screen-when "] boot: test-scr
     --expect-screen "test-screen: æøå ÆØÅ ╔═╗│┼░▓"
 # Settings from the command line, as Linux takes them: a refused value in Linux's words, the unknown words listed for
 # init, and a font chosen against Linux's rule (8x16 on 1280x800).
-boot-settings-test_COMMAND_LINE := test-exit loglevel=abc console.font=16x32 single x=1
+boot-settings-test_COMMAND_LINE := test-exit loglevel=abc console.font=16x32 acpi=rsdt single x=1
 boot-settings-test_RUN := --expect "] Booting kernel: \`abc' invalid for parameter \`loglevel'" \
     --expect "] Unknown kernel command line parameters \"single x=1\", will be passed to user space." \
-    --expect "] boot: screen console: 80x25 cells of 16x32"
+    --expect "] boot: screen console: 80x25 cells of 16x32" --expect "] ACPI: RSDT 0x" --reject "] ACPI: XSDT 0x"
 # A panic on purpose, two calls deep, so the call stack shows two of the kernel's frames.
 boot-panic-test_COMMAND_LINE := test-exit test-panic
 boot-panic-test_RUN := --want panicked --expect "] Kernel panic - not syncing: test-panic on the command line" \

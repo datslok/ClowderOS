@@ -92,7 +92,7 @@ static bool isMapped(uint64_t virtual) {
 
 TEST(aFramebufferIsWriteCombiningInHugePages) {
     start(VMALLOC_SIZE);
-    uint64_t virtual = mapDevice(FRAMEBUFFER, SCREEN_BYTES, PAGE_TYPE_WRITE_COMBINING);
+    uint64_t virtual = mapDevice(FRAMEBUFFER, SCREEN_BYTES, PAGE_TYPE_WRITE_COMBINING | PAGE_WRITE);
     CHECK_EQUAL(virtual, VMALLOC_START);
     struct PageTranslation translation = translate(virtual);
     CHECK_EQUAL(translation.pageSize, PAGE_SIZE_2M);
@@ -104,6 +104,15 @@ TEST(aFramebufferIsWriteCombiningInHugePages) {
     CHECK_EQUAL(last.pageSize, PAGE_SIZE);
     CHECK_EQUAL(last.physical, FRAMEBUFFER + SCREEN_BYTES - 1);
     CHECK_EQUAL(last.flags & (PAGE_WRITE_THROUGH | PAGE_CACHE_DISABLE), PAGE_TYPE_WRITE_COMBINING);
+}
+
+// Firmware's tables, which the kernel only reads: without PAGE_WRITE the pages are read-only, and never executable.
+TEST(withoutPageWriteAMappingIsReadOnly) {
+    start(VMALLOC_SIZE);
+    uint64_t virtual = mapDevice(0x7ffe0000, 36, PAGE_TYPE_WRITE_BACK);
+    struct PageTranslation translation = translate(virtual);
+    CHECK_EQUAL(translation.flags & (PAGE_WRITE | PAGE_NO_EXECUTE), PAGE_NO_EXECUTE);
+    CHECK_EQUAL(translation.flags & (PAGE_WRITE_THROUGH | PAGE_CACHE_DISABLE), PAGE_TYPE_WRITE_BACK);
 }
 
 // Registers inside a page: the address returned points at them, the whole page around them mapped uncached.
@@ -149,6 +158,7 @@ TEST(badRequestsAreEinval) {
     CHECK_EQUAL(tryMap(FRAMEBUFFER, 0, PAGE_TYPE_UNCACHED), -EINVAL);
     CHECK_EQUAL(tryMap(UINT64_MAX - 10, 20, PAGE_TYPE_UNCACHED), -EINVAL);
     CHECK_EQUAL(tryMap(FRAMEBUFFER, PAGE_SIZE, PAGE_HUGE), -EINVAL);
+    CHECK_EQUAL(tryMap(FRAMEBUFFER, PAGE_SIZE, PAGE_TYPE_UNCACHED | PAGE_USER), -EINVAL);
     CHECK_EQUAL(map.next, VMALLOC_START);
 }
 

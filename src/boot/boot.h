@@ -75,6 +75,8 @@ struct BootInfo {
     uint64_t directMapOffset;
     uint64_t kernelPhysicalBase;
     uint64_t kernelVirtualBase;
+    // Where ACPI's RSDP is (acpi/tables.h), 0 when the loader gave none.
+    uint64_t rsdpPhysical;
     bool hasFramebuffer;
     struct BootFramebuffer framebuffer;
     char commandLine[COMMAND_LINE_SIZE];

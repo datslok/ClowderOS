@@ -15,6 +15,7 @@ struct LimineAnswers {
     const struct limine_framebuffer_response *framebuffers;
     const struct limine_executable_cmdline_response *commandLine;
     const struct limine_executable_file_response *executableFile;
+    const struct limine_rsdp_response *rsdp;
 };
 
 // Copies the answers into info, then checks it (boot/check.h): 0, or bootCheck's error, or -EOPNOTSUPP for an

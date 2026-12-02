@@ -52,6 +52,11 @@ void memoryProtectAfterInit(const struct BootInfo *info, struct KernelMemory *me
 // Logs what the switch turned on, once the console draws at the screen's new address.
 void memoryLogSwitch(const struct KernelMemory *memory);
 
+// Firmware's tables (ACPI's) for reading, through the kernel's ioMap: write-back, as Linux maps them, and read-only,
+// as the kernel never writes them. 0 or ioMap's error.
+int memoryMapFirmware(uint64_t physical, uint64_t size, const void **address);
+void memoryUnmapFirmware(const void *address);
+
 // On the kernel's tables: maps the per-page array (mm/page_array.h) from the early allocator and fills it, every RAM
 // page reserved; then hands what the early allocator left to the buddy (mm/buddy.h), zeroing as init_on_alloc says and
 // panicking on a bad free, closes the early allocator and adds the loader's reclaimable memory. Reads back a record

@@ -69,6 +69,7 @@ settingsApply(line, tables, tableCount, &report, &unknown);
 | `fontSettings` (`src/log/font.c`) | `console.font=` | `auto`, `8x16` or `16x32` (`docs/architecture/console.md`) |
 | `buddySettings` (`src/mm/buddy.c`) | `init_on_alloc` | Every block zeroed as the buddy hands it out; on by default, `init_on_alloc=0` off (`docs/architecture/memory.md`) |
 | | `pcp_batch=`, `pcp_high=` | The per-core caches' batch (63 pages, 1 to 1024) and high mark (252, 0 to 65536); Linux's names inside, not on its command line |
+| `acpiSettings` (`src/acpi/acpi.c`) | `acpi=` | Linux's `force` (the default: there is no list of machines to keep from), `off` (no tables read), `rsdt` (the RSDT, not the XSDT) (`docs/architecture/acpi.md`) |
 | `TEST_SETTINGS` (`src/init/main.c`) | `test-exit`, `test-panic`, `test-panic-in-panic`, `test-double-free`, `test-double-kfree`, `test-screen` | The boot tests' switches (`docs/architecture/boot.md`) |
 
 ## Tests

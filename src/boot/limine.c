@@ -46,6 +46,13 @@ static volatile struct limine_executable_file_request kernelFileRequest = {
     .revision = 0,
 };
 
+// ACPI's root pointer, where the firmware's tables start (acpi/tables.h).
+[[gnu::used, gnu::section(".limine_requests")]]
+static volatile struct limine_rsdp_request rsdpRequest = {
+    .id = LIMINE_RSDP_REQUEST_ID,
+    .revision = 0,
+};
+
 [[gnu::used, gnu::section(".limine_requests_start")]]
 static volatile uint64_t requestsStart[] = LIMINE_REQUESTS_START_MARKER;
 
@@ -61,6 +68,7 @@ int bootReadHandOver(struct BootInfo *info) {
         .framebuffers = framebufferRequest.response,
         .commandLine = commandLineRequest.response,
         .executableFile = kernelFileRequest.response,
+        .rsdp = rsdpRequest.response,
     };
     return limineCopy(&answers, info);
 }

@@ -118,6 +118,12 @@ static void copySymbols(const struct limine_executable_file_response *response, 
     }
 }
 
+// The RSDP lies in Limine's direct map from base revision 4 on; anything below the map is not an address it gives.
+static uint64_t rsdpPhysical(const struct limine_rsdp_response *rsdp, uint64_t directMapOffset) {
+    uint64_t address = rsdp != nullptr ? (uint64_t)(uintptr_t)rsdp->address : 0;
+    return address >= directMapOffset ? address - directMapOffset : 0;
+}
+
 int limineCopy(const struct LimineAnswers *answers, struct BootInfo *info) {
     info->refusal = nullptr;
     info->screenRefusal = nullptr;
@@ -141,6 +147,7 @@ int limineCopy(const struct LimineAnswers *answers, struct BootInfo *info) {
     info->directMapOffset = answers->directMap->offset;
     info->kernelPhysicalBase = answers->kernelAddress->physical_base;
     info->kernelVirtualBase = answers->kernelAddress->virtual_base;
+    info->rsdpPhysical = rsdpPhysical(answers->rsdp, info->directMapOffset);
     copyFramebuffer(answers->framebuffers, info);
     copySymbols(answers->executableFile, info);
     // Checked here, so no caller gets an unchecked hand-over.
