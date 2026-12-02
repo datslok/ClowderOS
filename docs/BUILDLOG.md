@@ -169,3 +169,10 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 - The ISA table's reserved-flag warnings come once at build time, where Linux warns at each use.
 - COM1's transmitter-empty interrupt proves a line end to end; a missing interrupt is an error line, not a panic, as the kernel runs on polled. It passed on its first boot, x2APIC and xAPIC; with the unmask planted out the boot test failed on `never came`.
 - Forty-five tests (thirty-eight IOAPIC, four vector maps, three serial), seen failing: forty-three planted bugs each failed one, six after fixing the plant: four left a name unused, so `-Werror` stopped the build; one tested the wrong path (on an old chip the clearing path's final edge write clears the IRR itself, so the trigger flip is tested through `ioApicEndLevel`); and one vector test gave the same answer with one map as with two, so it was strengthened.
+
+### `runner-progress` (Dec 2, 2026)
+
+- The user asked why the test window sat silent after the bar: only `tests.exe` wrote to the window's screen (`CONOUT$`); the checks and the 26 boot tests printed to the log alone, for a minute or two.
+- The same way out for the rest: `tools/window.py` writes a line to `CONOUT$`, nothing without a window or off Windows (where `CONOUT$` would be a new file). The checks announce themselves; each boot ends with a line in the bar's look, its place given by make (`countTo`, numbers in make alone, no shell).
+- Copying all of make's output to the window was the other way; it would have buried the bar under hundreds of compile lines.
+- Six tools' tests (three each), seen failing: eight planted bugs each failed one, one after fixing the test: with the boot mocked the real time is about 0.0 s, so a planted 0 passed; the test now fixes the clock.

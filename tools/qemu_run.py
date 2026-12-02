@@ -24,6 +24,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import font_build  # noqa: E402
 import msys  # noqa: E402
 import screen_check  # noqa: E402
+import window  # noqa: E402
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -43,6 +44,9 @@ MEMORY = "256M"
 # needs more than its 16 MiB of video memory.
 SCREEN = (1280, 800)
 SCREEN_SIZE = re.compile(r"(\d{3,4})x(\d{3,4})")
+# --progress's place in a list of boots, "5/27"; its bar as wide as tests.exe's (tests/runner.c, PROGRESS_BAR_WIDTH).
+PLACE = re.compile(r"(\d+)/(\d+)")
+BAR_WIDTH = 30
 
 # isa-debug-exit's port: QEMU's default (0x501, two bytes). A value v the kernel writes there ends QEMU with status
 # (v << 1) | 1. The kernel's pass and fail values are Asterinas's; QEMU's own errors give 1, so 0 is never written.
@@ -257,6 +261,21 @@ def judged(outcome, log, expected, want="passed", rejected=()):
     return outcome
 
 
+def place(text):
+    match = PLACE.fullmatch(text)
+    if match is None or not 1 <= int(match.group(1)) <= int(match.group(2)):
+        raise argparse.ArgumentTypeError(f"not a place like 5/27: {text!r}")
+    return int(match.group(1)), int(match.group(2))
+
+
+# A boot's line in the visible runner's window, in the look of tests.exe's bar (tests/progress.c).
+def progress_line(position, name, outcome, seconds):
+    done, total = position
+    filled = done * BAR_WIDTH // total
+    bar = "#" * filled + "-" * (BAR_WIDTH - filled)
+    return f"[{bar}] {done * 100 // total:3d}%  {done}/{total}  {name}  {outcome} in {seconds:.1f} s"
+
+
 def screen_size(text):
     match = SCREEN_SIZE.fullmatch(text)
     if match is None:
@@ -287,7 +306,10 @@ def main(arguments):
                         help="once the serial log holds TEXT, save the screen as build/<name>.ppm and close QEMU")
     parser.add_argument("--expect-screen", action="append", default=[], metavar="TEXT",
                         help="a text the screen must show, '#rrggbb text' in that colour (repeatable)")
+    parser.add_argument("--progress", type=place, metavar="N/TOTAL",
+                        help="this boot's place in a list: its line goes to the window's screen (tools/window.py)")
     options = parser.parse_args(arguments)
+    started = time.monotonic()
     qemu = msys.program("qemu-system-x86_64")
     if qemu is None:
         print("qemu: qemu-system-x86_64 was not found: install it with MSYS2 (pacman)")
@@ -321,6 +343,8 @@ def main(arguments):
             print(f"qemu: not on the screen: {ascii(text)}")
         outcome = Outcome("screen text missing") if missing else outcome
     print(f"qemu: {outcome}; serial log {log.as_posix()}" + (f"; screen {screendump}" if screendump else ""))
+    if options.progress is not None:
+        window.write(progress_line(options.progress, options.name, outcome, time.monotonic() - started))
     return outcome.exit_code()
 
 

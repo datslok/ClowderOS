@@ -261,9 +261,17 @@ kernel: $(KERNEL)
 
 boot: $(BOOT_FILES)
 
-# Every boot test, one after another.
+# 1 2 ... n for a list of n words, in make alone: the next number is the count so far plus one.
+countTo = $(if $(word $(words $(2) x),$(1)),$(call countTo,$(1),$(2) $(words $(2) x)),$(2))
+BOOT_TEST_NUMBERS := $(call countTo,$(BOOT_TESTS))
+
+# Every boot test, one after another, each with its place for the visible runner's window ("5/27").
 boot-tests: $(ALL_BOOT_TEST_FILES)
-	$(foreach test,$(BOOT_TESTS),python -I tools/qemu_run.py $(test) --boot $(BUILD)/$(test) $($(test)_RUN) &&) true
+	$(foreach number,$(BOOT_TEST_NUMBERS),$(call bootTestRun,$(word $(number),$(BOOT_TESTS))) \
+	    --progress $(number)/$(words $(BOOT_TESTS)) &&) true
+
+# A boot test's run, the same alone (make boot-test) and in the list.
+bootTestRun = python -I tools/qemu_run.py $(1) --boot $(BUILD)/$(1) $($(1)_RUN)
 
 # Each boot test's folder and its target. The entry is limine.conf's last block, so a line added at the end belongs
 # to it; the Makefile is a prerequisite, as the command line lives here.
@@ -276,7 +284,7 @@ $(BUILD)/$(1)/limine.conf: src/boot/limine.conf Makefile
 	{ cat $$<; echo '    cmdline: $$($(1)_COMMAND_LINE)'; } > $$@
 
 $(1): $(call bootTestFiles,$(1))
-	python -I tools/qemu_run.py $(1) --boot $(BUILD)/$(1) $$($(1)_RUN)
+	$$(call bootTestRun,$(1))
 endef
 $(foreach test,$(BOOT_TESTS),$(eval $(call bootTest,$(test))))
 
@@ -288,9 +296,12 @@ TOOL_TESTS := $(foreach file,$(call findFiles,tools,*.py),$(if $(filter test_%,$
 # make test TEST_ARGUMENTS="--times page": arguments for tests.exe (a name filter, --times).
 test: $(TESTS) $(ALL_BOOT_TEST_FILES)
 	$(TESTS) $(TEST_ARGUMENTS)
+	python -I tools/window.py "format and docs checks"
 	python -I tools/format_check.py
 	python -I tools/docs_check.py
+	python -I tools/window.py "the tools' tests: $(words $(TOOL_TESTS)) scripts"
 	$(foreach script,$(TOOL_TESTS),python -I $(script) &&) true
+	python -I tools/window.py "boot tests: $(words $(BOOT_TESTS)), each in a hidden QEMU"
 	$(MAKE) --no-print-directory boot-tests
 
 clean:
