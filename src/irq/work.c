@@ -1,5 +1,6 @@
 #include "irq/work.h"
 
+#include "arch/per_core.h"
 #include "irq/apic.h"
 #include "irq/vectors.h"
 
@@ -25,25 +26,25 @@ void irqWorkRunList(struct IrqWorkList *list) {
     }
 }
 
-// The boot core's list until per-core data comes (the SMP step).
-static struct IrqWorkList thisCore;
-static bool started;
+// Each core's list, and whether its APIC takes the interrupt yet.
+PER_CORE static struct IrqWorkList thisCore;
+PER_CORE static bool started;
 
 static void irqWorkInterrupt(struct InterruptFrame *) {
     apicEoi();
-    irqWorkRunList(&thisCore);
+    irqWorkRunList(THIS_CORE_POINTER(thisCore));
 }
 
 void irqWorkQueue(struct IrqWork *work) {
-    if (irqWorkPush(&thisCore, work) && __atomic_load_n(&started, __ATOMIC_RELAXED)) {
+    if (irqWorkPush(THIS_CORE_POINTER(thisCore), work) && THIS_CORE(started)) {
         apicSelfIpi(VECTOR_IRQ_WORK);
     }
 }
 
 void irqWorkStart(void) {
     irqSetHandler(VECTOR_IRQ_WORK, irqWorkInterrupt);
-    __atomic_store_n(&started, true, __ATOMIC_RELAXED);
-    if (__atomic_load_n(&thisCore.head, __ATOMIC_RELAXED) != nullptr) {
+    THIS_CORE(started) = true;
+    if (__atomic_load_n(&THIS_CORE_POINTER(thisCore)->head, __ATOMIC_RELAXED) != nullptr) {
         apicSelfIpi(VECTOR_IRQ_WORK);
     }
 }

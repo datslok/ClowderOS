@@ -3,6 +3,7 @@
 #include "arch/apic.h"
 #include "arch/cpu.h"
 #include "arch/interrupt_flag.h"
+#include "arch/per_core.h"
 #include "irq/apic.h"
 #include "irq/vectors.h"
 #include "log/log.h"
@@ -18,8 +19,8 @@ static constexpr uint64_t CHECK_AHEAD_NS = 1'000'000;
 static constexpr uint64_t CHECK_GRACE_NS = 100'000'000;
 static constexpr uint64_t NS_PER_US = 1000;
 
-// The boot core's queue; one a core once the others start (ROADMAP: all cores started, per-core data).
-static struct TimerQueue bootQueue;
+// Each core's queue, on its own APIC's timer.
+PER_CORE static struct TimerQueue thisCoreQueue;
 static uint64_t apicCountsPerCycle;
 
 // The deadline in TSC cycles, rounded up so the interrupt never comes before the clock reads it.
@@ -47,18 +48,18 @@ static void stopOneShot(void *) {
 // Linux's sysvec_apic_timer_interrupt: the EOI first, then the events, interrupts still off.
 static void timerInterrupt(struct InterruptFrame *) {
     apicEoi();
-    timerQueueExpire(&bootQueue, clockNow());
+    timerQueueExpire(THIS_CORE_POINTER(thisCoreQueue), clockNow());
 }
 
 void timerArm(struct TimerEvent *event, uint64_t deadlineNs) {
     uint64_t flags = cpuInterruptsSave();
-    timerQueueAdd(&bootQueue, event, deadlineNs);
+    timerQueueAdd(THIS_CORE_POINTER(thisCoreQueue), event, deadlineNs);
     cpuInterruptsRestore(flags);
 }
 
 void timerDisarm(struct TimerEvent *event) {
     uint64_t flags = cpuInterruptsSave();
-    timerQueueRemove(&bootQueue, event);
+    timerQueueRemove(THIS_CORE_POINTER(thisCoreQueue), event);
     cpuInterruptsRestore(flags);
 }
 
@@ -119,7 +120,8 @@ static void startOneShot(void) {
     logInfo("APIC: timer: one-shot, divide by 1, %llu.%03llu MHz, %s", (unsigned long long)(hz / 1'000'000),
             (unsigned long long)(hz / 1000 % 1000), APIC_TIMER_SOURCES[rate.source]);
     apicTimerSetUp(apicThisCore(), APIC_TIMER_ONE_SHOT, false);
-    timerQueueInit(&bootQueue, (struct TimerDevice){.program = programOneShot, .stop = stopOneShot});
+    timerQueueInit(THIS_CORE_POINTER(thisCoreQueue),
+                   (struct TimerDevice){.program = programOneShot, .stop = stopOneShot});
 }
 
 static volatile bool checkFired;
@@ -160,7 +162,8 @@ void timerStart(void) {
     if (choice.tscDeadline) {
         logInfo("TSC deadline timer available");
         apicTimerSetUp(apicThisCore(), APIC_TIMER_TSC_DEADLINE, false);
-        timerQueueInit(&bootQueue, (struct TimerDevice){.program = programDeadline, .stop = stopDeadline});
+        timerQueueInit(THIS_CORE_POINTER(thisCoreQueue),
+                       (struct TimerDevice){.program = programDeadline, .stop = stopDeadline});
         checkTimer("lapic-deadline");
         return;
     }

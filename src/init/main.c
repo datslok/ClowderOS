@@ -12,6 +12,7 @@
 #include "arch/idt.h"
 #include "arch/interrupt_flag.h"
 #include "arch/page.h"
+#include "arch/per_core.h"
 #include "arch/qemu.h"
 #include "arch/sections.h"
 #include "boot/boot.h"
@@ -92,10 +93,11 @@ enum FaultTest {
     FAULT_EXEC_RODATA,
     FAULT_EXEC_STACK,
     FAULT_EXEC_KMALLOC,
-    FAULT_EXEC_VMALLOC
+    FAULT_EXEC_VMALLOC,
+    FAULT_WRITE_PER_CORE
 };
-static const char *const FAULT_TESTS[] = {"none",       "WRITE_KERN",   "WRITE_RO",    "EXEC_RODATA",
-                                          "EXEC_STACK", "EXEC_KMALLOC", "EXEC_VMALLOC"};
+static const char *const FAULT_TESTS[] = {"none",       "WRITE_KERN",   "WRITE_RO",     "EXEC_RODATA",
+                                          "EXEC_STACK", "EXEC_KMALLOC", "EXEC_VMALLOC", "WRITE_PER_CORE"};
 static int testFault;
 static const struct Setting TEST_SETTINGS[] = {
     {.name = "test-exit", .type = SETTING_BOOL, .variable = &testExit},
@@ -334,6 +336,9 @@ static const uint8_t RETURN_CODE[] = {0xc3};
 
 // Each case logs where it goes first, as lkdtm's. Writes put back the byte read, so a missing protection changes
 // nothing but the test's result.
+// WRITE_PER_CORE's target, ours, not lkdtm's: a per-core variable written without THIS_CORE, so in the template.
+PER_CORE static uint8_t faultTestPerCore;
+
 [[gnu::noinline]] static void runFaultTest(void) {
     volatile uint8_t *target = nullptr;
     uint8_t stack[16];
@@ -343,6 +348,9 @@ static const uint8_t RETURN_CODE[] = {0xc3};
         break;
     case FAULT_WRITE_RO:
         target = (volatile uint8_t *)(uintptr_t)RETURN_CODE;
+        break;
+    case FAULT_WRITE_PER_CORE:
+        target = &faultTestPerCore;
         break;
     case FAULT_EXEC_RODATA:
         runAt((uint8_t *)(uintptr_t)RETURN_CODE, false);
@@ -696,6 +704,7 @@ static bool screenStarted;
     clockMarkBoot();
     cpuTablesInit(&bootCpuTables);
     cpuTablesLoad(&bootCpuTables);
+    perCoreStartBoot();
     exceptionsStart();
     // The walk's top is this frame: its two words are the loader's frame pointer and return address, never read.
     panicSettings = (struct PanicSetup){
@@ -727,6 +736,10 @@ static bool screenStarted;
     if (settingsError != 0) {
         panicTooManyWords(&unknownWords);
     }
+    if (perCoreCheck() != 0) {
+        panic("per-core: the boot core's copy not reached through GS");
+    }
+    logInfo("per-core: %zu B a core; the boot core's copy reached through GS, checked", perCoreSize());
     memoryStart(&bootInfo, &kernelMemory);
     cpuSwitchStack(kernelMemory.bootStackTop, kernelMainOnOwnStack);
 }

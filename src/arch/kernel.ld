@@ -3,10 +3,12 @@
 OUTPUT_FORMAT(elf64-x86-64)
 ENTRY(kernelMain)
 
+/* Permissions stated, not taken from the sections: the per-core template is writable data to the compiler, yet lies
+   in the read-only segment. 5 read and execute, 4 read, 6 read and write. */
 PHDRS {
-    text   PT_LOAD;
-    rodata PT_LOAD;
-    data   PT_LOAD;
+    text   PT_LOAD FLAGS(5);
+    rodata PT_LOAD FLAGS(4);
+    data   PT_LOAD FLAGS(6);
 }
 
 SECTIONS {
@@ -26,6 +28,14 @@ SECTIONS {
     .rodata : {
         kernelRodataStart = .;
         *(.rodata .rodata.*)
+    } :rodata
+
+    /* The per-core template (arch/per_core.h): read-only, so only a core's copy is ever written. Before .data, whose
+       .data.* would take it. */
+    .data..percore : {
+        perCoreStart = .;
+        KEEP(*(.data..percore))
+        perCoreEnd = .;
     } :rodata
 
     . = ALIGN(CONSTANT(MAXPAGESIZE));
@@ -49,10 +59,17 @@ SECTIONS {
         kernelBssStart = .;
         *(.bss .bss.*)
         *(COMMON)
+        /* The boot core's copy of the per-core template, aligned as it, so each variable keeps its alignment. */
+        . = ALIGN(ALIGNOF(.data..percore));
+        perCoreBootCopy = .;
+        . += SIZEOF(.data..percore);
         kernelBssEnd = .;
         . = ALIGN(CONSTANT(MAXPAGESIZE));
         kernelDataEnd = .;
     } :data
+
+    /* The other cores' copies come from the page allocator, page-aligned. */
+    ASSERT(ALIGNOF(.data..percore) <= 4096, "a per-core variable aligned past a page")
 
     /DISCARD/ : {
         *(.eh_frame*)

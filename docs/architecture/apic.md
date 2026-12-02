@@ -2,7 +2,7 @@
 
 Covers: `src/irq/apic.c`, `src/irq/apic.h`, `src/irq/vectors.c`, `src/irq/vectors.h`, `src/irq/ioapic.c`, `src/irq/ioapic.h`, `src/irq/lines.c`, `src/irq/lines.h`, `src/irq/pic8259.c`, `src/irq/pic8259.h`, `src/arch/apic.h`, `src/acpi/dmar.c`, `src/acpi/dmar.h`
 
-How each core's interrupt controller is brought up, how vectors 32-255 reach their handlers, how device lines travel through the IOAPICs, and how the two old 8259 PICs are silenced. Why this design, and how Linux, FreeBSD, Managarm, Haiku and Asterinas do it: `docs/research/APIC.md`. Tests: `tests/apic_test.c`, `tests/vectors_test.c`, `tests/ioapic_test.c`, `tests/pic8259_test.c`, `tests/acpi_dmar_test.c`; the boot tests in `docs/architecture/boot.md`.
+How each core's interrupt controller is brought up, how vectors 32-255 reach their handlers, how device lines travel through the IOAPICs, and how the two old 8259 PICs are silenced. Why this design, and how Linux, FreeBSD, Managarm, Haiku and Asterinas do it: `docs/research/APIC.md`. Tests: `tests/apic_test.c`, `tests/vectors_test.c`, `tests/ioapic_test.c`, `tests/pic8259_test.c`, `tests/acpi_dmar_test.c`; the boot tests in `docs/architecture/boot-tests.md`.
 
 ## At boot
 

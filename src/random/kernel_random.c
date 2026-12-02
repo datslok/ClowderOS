@@ -1,6 +1,7 @@
 #include "random/kernel_random.h"
 
 #include "arch/cpu.h"
+#include "arch/per_core.h"
 #include "arch/random.h"
 #define LOG_PREFIX "random: "
 #include "log/log.h"
@@ -8,8 +9,8 @@
 
 static constexpr unsigned SEED_WORDS = RANDOM_SEED_SIZE / sizeof(uint64_t);
 
-// One a core; one core runs until phase 3.
-static struct Random generators[1];
+// Each core's generator.
+PER_CORE static struct Random generator;
 
 // A source's samples XORed into the seed when the CPU has it and they pass Linux's check; whether they did.
 static bool mixSource(const char *name, struct CpuFeature feature, bool (*read)(uint64_t *), uint64_t seed[]) {
@@ -41,7 +42,7 @@ void kernelRandomStart(void) {
         panic("no random source: the CPU has no working RDSEED or RDRAND");
     }
     seed[0] ^= cpuCycleCounter();
-    randomSeed(&generators[0], (const uint8_t *)seed);
+    randomSeed(THIS_CORE_POINTER(generator), (const uint8_t *)seed);
     // volatile, so the compiler keeps the zeroing of a seed it sees no further use of.
     volatile uint64_t *erased = seed;
     for (unsigned index = 0; index < SEED_WORDS; index++) {
@@ -52,5 +53,5 @@ void kernelRandomStart(void) {
 }
 
 struct Random *kernelRandom(void) {
-    return &generators[0];
+    return THIS_CORE_POINTER(generator);
 }

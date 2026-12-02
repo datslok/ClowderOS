@@ -64,7 +64,7 @@ enum NmiState : uint8_t {
     NMI_LATCHED,
 };
 
-// A core's NMI state (the boot core's until per-core data comes, the SMP step).
+// A core's NMI state, one in each core's per-core data (arch/per_core.h).
 struct NmiCore {
     unsigned cpu;
     // An NmiState, changed by single read-modify-write instructions, as Linux's this_cpu_dec_return.

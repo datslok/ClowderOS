@@ -104,7 +104,7 @@ Our own drawing, 8x16: ASCII, Latin-1, box drawing and blocks, U+FFFD.
 - **Left out:** the ASCII cat's lines (the report names their range), as the picture stands for them, and the end line, written after the screen leaves the log; the serial port gets both.
 - **The picture's size:** the largest whole scale at most a quarter of the screen's height and half its width (`PANIC_SCREEN_PICTURE_HEIGHT_SHARE`, `PANIC_SCREEN_PICTURE_WIDTH_SHARE`): 4 on QEMU's 1280x800 (256x192 pixels), 7 on 2560x1440. Centred across the screen, from the second row. A screen too short for it and one line of the log (`pictureRows + 7` rows) gets none.
 - **The reason** is cut to one row, centred; its full line is among the log's.
-- **Checked in QEMU** by `boot-panic-screen-test`, which reads back the title, the reason and the call trace's first line in their colours (`docs/architecture/boot.md`).
+- **Checked in QEMU** by `boot-panic-screen-test`, which reads back the title, the reason and the call trace's first line in their colours (`docs/architecture/boot-tests.md`).
 
 ## Pictures
 

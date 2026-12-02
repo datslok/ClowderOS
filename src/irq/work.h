@@ -25,5 +25,5 @@ void irqWorkRunList(struct IrqWorkList *list);
 // Queues work on this core, raising the interrupt once irqWorkStart has run; before, it waits for it.
 void irqWorkQueue(struct IrqWork *work);
 
-// Once the boot core's APIC runs: VECTOR_IRQ_WORK's handler set, and what was queued before raised.
+// Once this core's APIC runs: VECTOR_IRQ_WORK's handler set, and what was queued before raised.
 void irqWorkStart(void);

@@ -2,7 +2,7 @@
 
 Covers: `src/arch/gdt.c`, `src/arch/gdt.h`, `src/arch/idt.c`, `src/arch/idt.h`, `src/arch/interrupt_stubs.S`, `src/irq/exceptions.c`, `src/irq/exceptions.h`
 
-How the kernel catches the CPU's exceptions: the GDT and TSS each core loads, the interrupt table, its entry stubs, and what the kernel does with each exception. Why this design and how Linux, the BSDs, Managarm, Asterinas and Haiku do it: `docs/research/INTERRUPTS.md`. Tests: `tests/gdt_test.c`, `tests/idt_test.c`, `tests/exception_report_test.c`; the boot tests in `docs/architecture/boot.md`.
+How the kernel catches the CPU's exceptions: the GDT and TSS each core loads, the interrupt table, its entry stubs, and what the kernel does with each exception. Why this design and how Linux, the BSDs, Managarm, Asterinas and Haiku do it: `docs/research/INTERRUPTS.md`. Tests: `tests/gdt_test.c`, `tests/idt_test.c`, `tests/exception_report_test.c`; the boot tests in `docs/architecture/boot-tests.md`.
 
 ## The GDT and TSS
 

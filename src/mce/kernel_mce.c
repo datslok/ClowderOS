@@ -1,6 +1,7 @@
 #include "mce/kernel_mce.h"
 
 #include "arch/cpu.h"
+#include "arch/per_core.h"
 #include "irq/exceptions.h"
 #include "irq/work.h"
 #include "log/log.h"
@@ -50,7 +51,7 @@ static struct MceCpu readCpu(void) {
         .overflowRecovery = vendor == MCE_VENDOR_AMD && cpuHas(CPU_MCA_OVERFLOW_RECOVERY),
         .succor = vendor == MCE_VENDOR_AMD && cpuHas(CPU_SUCCOR),
         .signature = cpuid(1, 0).eax,
-        .cpu = 0,
+        .cpu = thisCoreNumber(),
         .apicId = initialApicId(),
         .microcode = microcode,
     };
@@ -61,31 +62,38 @@ static uint64_t now(void) {
     return kernelLog.clock_ns != nullptr ? kernelLog.clock_ns() : 0;
 }
 
-// The boot core's; one a core with per-core data (the SMP step).
-static struct MceCore bootCore;
-static bool started;
-static struct TimerEvent pollEvent;
+// Each core's banks, its poll and the work printing what its #MC logged.
+struct MceThisCore {
+    struct MceCore core;
+    bool started;
+    struct TimerEvent poll;
+    struct IrqWork drain;
+};
+PER_CORE static struct MceThisCore thisCore;
+
+static struct MceThisCore *mine(void) {
+    return THIS_CORE_POINTER(thisCore);
+}
 
 static uint64_t longestInterval(void) {
     return (uint64_t)mceConfig.checkInterval_s * 1'000'000'000;
 }
 
-static void armPoll(uint64_t now_ns) {
-    timerArm(&pollEvent, mceRoundDeadline(now_ns + bootCore.interval_ns, now_ns, bootCore.cpu.cpu));
+static void armPoll(struct MceThisCore *core, uint64_t now_ns) {
+    timerArm(&core->poll, mceRoundDeadline(now_ns + core->core.interval_ns, now_ns, core->core.cpu.cpu));
 }
 
 // Linux's mce_timer_fn: the banks polled, the next interval halved after an error, else doubled.
 static void poll(struct TimerEvent *, uint64_t now_ns) {
-    unsigned logged = mcePoll(&bootCore, 0);
-    bootCore.interval_ns = mceNextInterval(bootCore.interval_ns, logged != 0, longestInterval());
-    armPoll(now_ns);
+    struct MceThisCore *core = mine();
+    unsigned logged = mcePoll(&core->core, 0);
+    core->core.interval_ns = mceNextInterval(core->core.interval_ns, logged != 0, longestInterval());
+    armPoll(core, now_ns);
 }
 
 static void drain(struct IrqWork *) {
-    mceDrain(&bootCore);
+    mceDrain(&mine()->core);
 }
-
-static struct IrqWork drainWork = {.run = drain};
 
 // Linux's exc_machine_check_kernel: the banks graded on the #MC's own stack; a fatal error printed straight into the
 // log, as a panic may write it, then the panic, its call stack from the interrupted code; else the records printed
@@ -93,18 +101,20 @@ static struct IrqWork drainWork = {.run = drain};
 static void machineCheck(struct InterruptFrame *frame) {
     struct MceRegisters registers = {.ip = frame->rip, .cs = (uint16_t)frame->cs, .tsc = cpuReadTsc()};
     struct McePanic verdict;
-    if (!mceHandle(&bootCore, &registers, &verdict)) {
+    struct MceThisCore *core = mine();
+    if (!mceHandle(&core->core, &registers, &verdict)) {
         logPanicMode(&kernelLog);
-        mcePanicReport(&bootCore, &verdict, &kernelLog);
+        mcePanicReport(&core->core, &verdict, &kernelLog);
         panicFrom(frame->rbp, "%s", verdict.message);
     }
-    if (mcePending(&bootCore)) {
-        irqWorkQueue(&drainWork);
+    if (mcePending(&core->core)) {
+        irqWorkQueue(&core->drain);
     }
 }
 
 void mceStart(void) {
-    bootCore = (struct MceCore){
+    struct MceThisCore *core = mine();
+    core->core = (struct MceCore){
         .ops = &CPU_OPS,
         .cpu = readCpu(),
         .config = &mceConfig,
@@ -112,22 +122,24 @@ void mceStart(void) {
         .clock_ns = now,
         .symbols = panicCurrentSetup()->symbols,
     };
+    core->drain = (struct IrqWork){.run = drain};
     exceptionsSetMachineCheck(machineCheck);
-    started = mceStartCore(&bootCore);
+    core->started = mceStartCore(&core->core);
 }
 
 void mceStartPolling(void) {
-    if (!started || mceConfig.ignoreCe || mceConfig.checkInterval_s == 0) {
+    struct MceThisCore *core = mine();
+    if (!core->started || mceConfig.ignoreCe || mceConfig.checkInterval_s == 0) {
         return;
     }
-    pollEvent = (struct TimerEvent){.expire = poll};
-    armPoll(clockNow());
+    core->poll = (struct TimerEvent){.expire = poll};
+    armPoll(core, clockNow());
 }
 
 uint64_t mceExceptions(void) {
-    return __atomic_load_n(&bootCore.exceptions, __ATOMIC_RELAXED);
+    return __atomic_load_n(&mine()->core.exceptions, __ATOMIC_RELAXED);
 }
 
 uint64_t mceLogged(void) {
-    return bootCore.logged;
+    return mine()->core.logged;
 }

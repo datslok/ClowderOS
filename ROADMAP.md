@@ -146,7 +146,7 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
 - [ ] FRED's entry where the CPU has it: NMI unblocked only by its own return, no nested-NMI frames
 - [ ] All cores started, per-core data, locks (IOAPIC's too), vectors a core; no idle ticks; slab sizes by core count ([plan](docs/research/SMP.md))
   - [x] 1. Linux's qspinlock, interrupt-saving forms; the log, IOAPIC, allocators, vmalloc and vectors under locks (`smp-locks`)
-  - [ ] 2. Per-core data as Linux's section, read through GS; each core's copy of today's boot-core state
+  - [x] 2. Per-core data as Linux's section, read through GS; each core's copy of today's boot-core state (`per-core-data`)
   - [ ] 3. Limine's MP list checked against the MADT; every core released, its tables, APIC, timer, banks; nosmp, maxcpus
   - [ ] 4. Vectors from the core with most free; Linux's TSC warp test with TSC_ADJUST; slab and caches by core count
 - [ ] Our own trampoline (INIT-SIPI-SIPI) for cores brought back online, resume from sleep and our own loader

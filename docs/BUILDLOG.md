@@ -149,3 +149,14 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 - The IOAPIC has a lock a chip, the vectors Linux's `vector_lock`, port 0x61 Linux's `nmi_reason_lock` by trylock in a loop (Linux's own loop, not a skip); the handler table only atomic pointers.
 - A slab test crashed 1 run in 40: gdb showed two threads sharing one random generator, which the kernel gives each core. The test's fault; each test core now has its own.
 - Twenty-two new tests (nine spinlock, two log, two buddy, three slab, two vmalloc area, one page table, one vector, one NMI, one IOAPIC), all but two on threads, seen failing: thirty-one planted bugs, twenty-eight caught every time, three races most of the time or never (4 of 5, 3 of 5, the log's retry). Every threaded test ran 50 times together without a failure.
+
+### `per-core-data` (Dec 2, 2026)
+
+- Linux's per-CPU section rather than FreeBSD's `struct pcpu`: each system marks its own `static` variable `PER_CORE`, so `arch/` names no higher layer's types. Clang's `__seg_gs` makes a read or `++` one `%gs:var(%rip)` instruction, checked in its assembly before building.
+- One step past Linux: the section is a template in the read-only segment, never written, and the boot core runs on a copy in `.bss` from `kernelMain`'s fourth line. Linux's boot CPU writes its section early and the other cores' copies inherit those writes; ours start clean, and a plain access (a forgotten `THIS_CORE`) faults. The program headers now state their permissions, as the compiler marks the section writable.
+- `perCoreStartBoot` runs after the GDT is loaded, because loading GS's null selector clears its base on Intel; `KERNEL_GS_BASE` is zeroed for `swapgs` later, as FreeBSD.
+- Per core now: the NMI's state and log rings, the irq work list and its started flag, the APIC, the timer queue, the machine-check banks with their poll and drain work, the random generator, and the core number that the spinlock, page caches and magazines index by. 16 KiB a core: the NMI's rings 8.4 KiB, the banks 7.3 KiB.
+- Left for stages 3 and 4, as other cores reach them: the vector map, the arrays one per core (nodes, caches, magazines), the GDT, TSS and IST stacks.
+- The Windows tests cannot use GS (Windows' thread data), so a fake header makes per-core variables plain ones there, and `arch/per_core.c` stays out of the test build.
+- Two boot checks, both seen failing: `boot-test`'s per-core line (GS never written: the check's write faulted on the template) and `boot-write-per-core-test` (the template moved into `.data`: the write survived). The first plant also showed a check placed before the settings hangs instead of exiting QEMU, so it moved after them.
+- `docs/architecture/boot.md` was at its 20 KB budget, so its boot tests moved to `docs/architecture/boot-tests.md`, with QEMU's exit device; the hand-over stays.
