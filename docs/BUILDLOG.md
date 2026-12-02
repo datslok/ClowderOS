@@ -116,3 +116,13 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 - Left out: `EXEC_DATA` (the boot stack lies in the image's data, the same mapping as `EXEC_STACK`), `WRITE_RO_AFTER_INIT` (`boot-idt-write-test`), the user-space cases (no user mode yet).
 - The expected lines are written once for the write cases and once for the exec cases; the tests are listed in `BOOT_TESTS` by name, as the docs check reads only plain words there. Listing them through variables hid every boot test from it, which it caught.
 - Six planted bugs (code writable, read-only data writable or executable, the boot stack's data, the direct map and vmalloc executable, each with the boot's read-back of it loosened) each failed its test with `test-fault: FAIL`. All six faulted as wanted on the first run; each boot takes about 3 s.
+
+### `acpi-tables` (Dec 2, 2026)
+
+- Research first (`docs/research/ACPI.md`): uACPI in full needs about 43 kernel functions (a clock, sleeping semaphores, PCI configuration, the SCI's interrupt) and its table-only mode would duplicate our own code, so it moved to phase 6, before PCI, by the user's go; this step reads the static tables ourselves.
+- Limine's RSDP joins the hand-over as a physical address: from base revision 4 Limine gives it in its own direct map, and ours holds RAM only.
+- `ioMap` takes flags as Linux's `ioremap_prot`: a memory type and `PAGE_WRITE` only where the kernel writes. Firmware's tables are mapped read-only and write-back; the screen asks for `PAGE_WRITE`.
+- The RSDP is refused on a bad signature or checksum, as every kernel read refuses it; a bad table checksum only warns, as Linux, FreeBSD and uACPI, so firmware that boots elsewhere boots here. Lengths are always checked, with a 16 MiB roof on any table.
+- Where ACPICA keeps a broken XSDT, we fall back to the RSDT the firmware also gave. `acpi=` takes Linux's `force`, `off` and `rsdt`; QEMU under OVMF gives both roots, and `boot-settings-test` boots on the RSDT.
+- QEMU's tables log as Linux logs them under OVMF, the XSDT's empty creator field included (`(v01 BOCHS  BXPC     00000001      01000013)`).
+- Twenty-one tests; fifteen planted bugs each failed one, two only after a fix: a kept null entry was dropped later with a warning, so the count still matched (the test now refuses the warning), and the first revision-0 plant changed nothing, as the XSDT is read only from revision 2. A missing RSDP request failed `boot-test`.

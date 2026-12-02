@@ -130,7 +130,7 @@ static void *mapScreen(const struct BootInfo *info, const struct PageTableMemory
     uint64_t physical = (uintptr_t)framebuffer->address - info->directMapOffset;
     uint64_t size = framebuffer->pitch * framebuffer->height;
     void *address = nullptr;
-    int error = ioMap(&ioMapArea, physical, size, PAGE_TYPE_WRITE_COMBINING, &address);
+    int error = ioMap(&ioMapArea, physical, size, PAGE_TYPE_WRITE_COMBINING | PAGE_WRITE, &address);
     if (error != 0) {
         panic("screen not mapped (error %d)", error);
     }
@@ -139,6 +139,17 @@ static void *mapScreen(const struct BootInfo *info, const struct PageTableMemory
     logInfo("screen mapped: %llu KiB write-combining at %p", (unsigned long long)(alignUp(size) / BYTES_PER_KIB),
             address);
     return address;
+}
+
+int memoryMapFirmware(uint64_t physical, uint64_t size, const void **address) {
+    void *mapped = nullptr;
+    int error = ioMap(&ioMapArea, physical, size, PAGE_TYPE_WRITE_BACK, &mapped);
+    *address = mapped;
+    return error;
+}
+
+void memoryUnmapFirmware(const void *address) {
+    ioUnmap(&ioMapArea, address);
 }
 
 void memoryStart(const struct BootInfo *info, struct KernelMemory *memory) {
@@ -567,7 +578,7 @@ static void checkIoUnmap(struct KernelMemory *memory) {
     uint64_t physical = translatedAt(memory, (uintptr_t)memory->framebuffer).physical;
     uint64_t freeBytes = memory->vmallocArea.freeBytes;
     void *address = nullptr;
-    if (ioMap(&ioMapArea, physical, PAGE_SIZE, PAGE_TYPE_WRITE_COMBINING, &address) != 0 ||
+    if (ioMap(&ioMapArea, physical, PAGE_SIZE, PAGE_TYPE_WRITE_COMBINING | PAGE_WRITE, &address) != 0 ||
         translatedAt(memory, (uintptr_t)address).physical != physical) {
         panic("the screen's first page not mapped a second time");
     }

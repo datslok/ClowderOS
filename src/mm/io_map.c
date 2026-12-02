@@ -20,7 +20,9 @@ int ioMapUseArea(struct IoMap *map, struct VmallocArea *area, const struct PageT
     return 0;
 }
 
-static bool typeIsKnown(uint64_t type) {
+// One of the four memory types, and PAGE_WRITE or not: nothing else.
+static bool flagsAreKnown(uint64_t flags) {
+    uint64_t type = flags & ~PAGE_WRITE;
     return type == PAGE_TYPE_WRITE_BACK || type == PAGE_TYPE_WRITE_COMBINING || type == PAGE_TYPE_UNCACHED_MINUS ||
            type == PAGE_TYPE_UNCACHED;
 }
@@ -76,8 +78,8 @@ static void releaseRange(struct IoMap *map, uint64_t start) {
     }
 }
 
-int ioMap(struct IoMap *map, uint64_t physical, uint64_t size, uint64_t type, void **address) {
-    if (size == 0 || physical + size < physical || !typeIsKnown(type)) {
+int ioMap(struct IoMap *map, uint64_t physical, uint64_t size, uint64_t flags, void **address) {
+    if (size == 0 || physical + size < physical || !flagsAreKnown(flags)) {
         return -EINVAL;
     }
     uint64_t first = physical & ~(PAGE_SIZE - 1);
@@ -94,7 +96,7 @@ int ioMap(struct IoMap *map, uint64_t physical, uint64_t size, uint64_t type, vo
         return error;
     }
     error = pageTableMap(map->setup.tables, map->setup.root, virtual, first, length,
-                         PAGE_WRITE | PAGE_GLOBAL | PAGE_NO_EXECUTE | type, PAGE_SIZE_2M);
+                         PAGE_GLOBAL | PAGE_NO_EXECUTE | flags, PAGE_SIZE_2M);
     if (error != 0) {
         unmapAndFlush(map, virtual, length);
         releaseRange(map, virtual);

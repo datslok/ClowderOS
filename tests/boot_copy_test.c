@@ -17,6 +17,7 @@ static struct {
     struct limine_executable_cmdline_response commandLine;
     struct limine_file kernelFile;
     struct limine_executable_file_response executableFile;
+    struct limine_rsdp_response rsdp;
     struct LimineAnswers answers;
 } fake;
 
@@ -64,6 +65,8 @@ static struct LimineAnswers *fakeHandOver(void) {
     elfFakeMake();
     fake.kernelFile = (struct limine_file){.address = elfFake, .size = ELF_FAKE_SIZE};
     fake.executableFile = (struct limine_executable_file_response){.executable_file = &fake.kernelFile};
+    // In Limine's direct map, as base revision 4 on gives it.
+    fake.rsdp = (struct limine_rsdp_response){.address = (void *)0xffff80007ffe0014};
     fake.answers = (struct LimineAnswers){
         .revisionSupported = true,
         .memoryMap = &fake.memoryMap,
@@ -72,8 +75,35 @@ static struct LimineAnswers *fakeHandOver(void) {
         .framebuffers = &fake.framebuffers,
         .commandLine = &fake.commandLine,
         .executableFile = &fake.executableFile,
+        .rsdp = &fake.rsdp,
     };
     return &fake.answers;
+}
+
+// ACPI's tables lie outside our direct map, so the kernel keeps the RSDP's physical address and maps it itself.
+TEST(theRsdpIsKeptAsAPhysicalAddress) {
+    REQUIRE_EQUAL(limineCopy(fakeHandOver(), &info), 0);
+    CHECK_EQUAL(info.rsdpPhysical, 0x7ffe0014u);
+}
+
+// No ACPI is no stop: the kernel then says so and runs on one core, as Linux.
+TEST(withoutAnRsdpItIsZero) {
+    struct LimineAnswers *answers = fakeHandOver();
+    answers->rsdp = nullptr;
+    REQUIRE_EQUAL(limineCopy(answers, &info), 0);
+    CHECK_EQUAL(info.rsdpPhysical, 0u);
+    fakeHandOver();
+    fake.rsdp.address = nullptr;
+    REQUIRE_EQUAL(limineCopy(&fake.answers, &info), 0);
+    CHECK_EQUAL(info.rsdpPhysical, 0u);
+}
+
+// An address below the direct map is not one Limine's revision gives: taken as none rather than as a wild address.
+TEST(anRsdpOutsideTheDirectMapIsNone) {
+    fakeHandOver();
+    fake.rsdp.address = (void *)0x7ffe0014;
+    REQUIRE_EQUAL(limineCopy(&fake.answers, &info), 0);
+    CHECK_EQUAL(info.rsdpPhysical, 0u);
 }
 
 // A command line of this many letters.

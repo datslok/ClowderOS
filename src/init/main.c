@@ -2,6 +2,7 @@
 // halts until there is more to run.
 #include <stdint.h>
 
+#include "acpi/acpi.h"
 #include "arch/cpu.h"
 #include "arch/gdt.h"
 #include "arch/idt.h"
@@ -135,7 +136,8 @@ static int applySettings(const struct BootInfo *info) {
     if (info->commandLineCut) {
         logWarning("command line cut at %zu bytes, Linux's limit", COMMAND_LINE_SIZE - 1);
     }
-    const struct SettingsTable tables[] = {logSettings, fontSettings, buddySettings, SETTINGS_TABLE(TEST_SETTINGS)};
+    const struct SettingsTable tables[] = {logSettings, fontSettings, buddySettings, acpiSettings,
+                                           SETTINGS_TABLE(TEST_SETTINGS)};
     size_t tableCount = sizeof(tables) / sizeof(tables[0]);
     if (settingsCheckTables(tables, tableCount) != 0) {
         panic("a setting's name is declared twice");
@@ -393,6 +395,33 @@ static void runStressTest(void) {
     logInfo("test-stress: passed");
 }
 
+static int mapFirmware(void *, uint64_t physical, size_t size, const void **address) {
+    return memoryMapFirmware(physical, size, address);
+}
+
+static void unmapFirmware(void *, const void *address) {
+    memoryUnmapFirmware(address);
+}
+
+static void *allocateForAcpi(void *, size_t size) {
+    return kmalloc(size, GFP_KERNEL);
+}
+
+static void freeForAcpi(void *, void *block) {
+    kfree(block);
+}
+
+// Once kmalloc is up; the kernel runs on without ACPI, as Linux does.
+static void startAcpi(void) {
+    const struct AcpiMemory memory = {
+        .map = mapFirmware,
+        .unmap = unmapFirmware,
+        .allocate = allocateForAcpi,
+        .free = freeForAcpi,
+    };
+    acpiStart(bootInfo.rsdpPhysical, &memory);
+}
+
 // Once vmalloc is up: until then a #DF runs on the stack that broke, so a boot stack overflow resets the machine.
 static void startExceptionStacks(void) {
     int error = exceptionsStartStacks(&bootCpuTables);
@@ -426,6 +455,7 @@ static bool screenStarted;
     memoryStartPages(&bootInfo, &kernelMemory);
     startExceptionStacks();
     memoryProtectAfterInit(&bootInfo, &kernelMemory);
+    startAcpi();
     runPanicTests();
     runFaultTest();
     runStressTest();
