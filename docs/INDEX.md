@@ -58,6 +58,7 @@ Every doc, one line each.
 | `docs/research/APIC.md` | The local APIC and x2APIC, the IOAPIC and the old PICs: who turns x2APIC on, bring-up order, vectors, routing, level EOI, the machines, from Linux, FreeBSD, Managarm, Haiku, Asterinas, SerenityOS and QEMU; the plan |
 | `docs/research/TIME.md` | The clock and timers: the invariant TSC, its frequency and calibration, cycles to ns, the TSC deadline and APIC timer, which machine gets which, no ticks at idle; the plan |
 | `docs/research/NMI_MCE.md` | NMI and machine checks: NMI blocking and the IST, Linux's nested-NMI entry, port 0x61, the MCA banks and SMCA, Linux's grades and polling, QEMU's injection, from Linux, the BSDs, Managarm, Asterinas, Haiku and the manuals; the plan |
+| `docs/research/SMP.md` | All cores started: Limine's MP feature and INIT-SIPI-SIPI, per-core data (Linux's section, FreeBSD's struct), qspinlock, vectors a core, the TSC across cores, sizes from the core count; the plan |
 | `docs/research/APPS.md` | Apps in Caracal, the user's language: why it fits, Wayland spoken directly, calling C for the GPU |
 | `docs/research/STEAM.md` | What Steam, Proton and Overwatch's anti-cheat need from the kernel |
 | `.claude/rules/docs.md` | The docs rules: a home for each kind of fact, the writing style, size budgets |

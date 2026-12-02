@@ -144,7 +144,12 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
   - [x] 3. The #MC handler: Linux's grades, the banks logged and cleared, MCIP cleared, a panic when it must (`mce-handler`)
 - [ ] Corrected errors by interrupt where the CPU has one (Intel's CMCI, AMD's threshold and deferred), on real machines
 - [ ] FRED's entry where the CPU has it: NMI unblocked only by its own return, no nested-NMI frames
-- [ ] All cores started, per-core data, locks (IOAPIC's too), vector maps a core; no idle ticks; slab sizes from core count
+- [ ] All cores started, per-core data, locks (IOAPIC's too), vectors a core; no idle ticks; slab sizes by core count ([plan](docs/research/SMP.md))
+  - [ ] 1. Linux's qspinlock, interrupt-saving forms; the log, IOAPIC, allocators, vmalloc and vectors under locks
+  - [ ] 2. Per-core data as Linux's section, read through GS; each core's copy of today's boot-core state
+  - [ ] 3. Limine's MP list checked against the MADT; every core released, its tables, APIC, timer, banks; nosmp, maxcpus
+  - [ ] 4. Vectors from the core with most free; Linux's TSC warp test with TSC_ADJUST; slab and caches by core count
+- [ ] Our own trampoline (INIT-SIPI-SIPI) for cores brought back online, resume from sleep and our own loader
 - [ ] NMIs across cores (stop on panic, backtraces of all), the #MC rendezvous of Intel's broadcast ([plan](docs/research/NMI_MCE.md))
 - [ ] Each core drains its own page caches and magazines when memory runs out, as FreeBSD's `sched_bind` to each
 - [ ] TLB shootdowns across cores, AMD's `invlpgb` when present; freed pages reused only after every flush
