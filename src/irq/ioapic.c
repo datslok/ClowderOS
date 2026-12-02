@@ -168,7 +168,8 @@ int ioApicRegister(struct IoApicSet *set, const struct MadtIoApic *entry, const 
     return 0;
 }
 
-void ioApicEndLevel(const struct IoApic *chip, unsigned pin, uint8_t vector) {
+// The chip's lock held.
+static void endLevel(const struct IoApic *chip, unsigned pin, uint8_t vector) {
     if (chip->version >= IOAPIC_VERSION_EOI) {
         chip->ops->eoi(chip->context, vector);
         return;
@@ -178,11 +179,22 @@ void ioApicEndLevel(const struct IoApic *chip, unsigned pin, uint8_t vector) {
     writeEntry(chip, pin, entry);
 }
 
-// Linux's clear_IO_APIC_pin.
-static void clearPin(const struct IoApic *chip, unsigned pin) {
+// The EOI register is one store, no select, so a level interrupt's end takes no lock on chips that have it.
+void ioApicEndLevel(struct IoApic *chip, unsigned pin, uint8_t vector) {
+    if (chip->version >= IOAPIC_VERSION_EOI) {
+        chip->ops->eoi(chip->context, vector);
+        return;
+    }
+    uint64_t flags = spinLockIrqSave(&chip->lock);
+    endLevel(chip, pin, vector);
+    spinUnlockIrqRestore(&chip->lock, flags);
+}
+
+// Linux's clear_IO_APIC_pin, the chip's lock held: true when the remote IRR stays set.
+static bool clearPin(const struct IoApic *chip, unsigned pin) {
     uint64_t entry = readEntry(chip, pin);
     if ((entry & IOAPIC_DELIVERY_MASK) == IOAPIC_DELIVERY_SMI) {
-        return;
+        return false;
     }
     if ((entry & APIC_LVT_MASKED) == 0) {
         entry |= APIC_LVT_MASKED;
@@ -195,23 +207,27 @@ static void clearPin(const struct IoApic *chip, unsigned pin) {
             entry |= APIC_LEVEL_TRIGGERED;
             writeEntry(chip, pin, entry);
         }
-        ioApicEndLevel(chip, pin, (uint8_t)(entry & APIC_VECTOR_MASK));
+        endLevel(chip, pin, (uint8_t)(entry & APIC_VECTOR_MASK));
     }
     writeMaskedOnly(chip, pin);
-    if ((readEntry(chip, pin) & IOAPIC_REMOTE_IRR) != 0) {
-        logError("Unable to reset IRR for apic: %u, pin :%u", (unsigned)chip->id, pin);
-    }
+    return (readEntry(chip, pin) & IOAPIC_REMOTE_IRR) != 0;
 }
 
-void ioApicClear(const struct IoApic *chip) {
+// The lock a pin at a time, and the log outside it, so no core waits long on the chip.
+void ioApicClear(struct IoApic *chip) {
     for (unsigned pin = 0; pin < pinCount(chip); pin++) {
-        clearPin(chip, pin);
+        uint64_t flags = spinLockIrqSave(&chip->lock);
+        bool stuck = clearPin(chip, pin);
+        spinUnlockIrqRestore(&chip->lock, flags);
+        if (stuck) {
+            logError("Unable to reset IRR for apic: %u, pin :%u", (unsigned)chip->id, pin);
+        }
     }
 }
 
-const struct IoApic *ioApicFind(const struct IoApicSet *set, uint32_t gsi, unsigned *pin) {
+struct IoApic *ioApicFind(const struct IoApicSet *set, uint32_t gsi, unsigned *pin) {
     for (size_t i = 0; i < set->count; i++) {
-        const struct IoApic *chip = &set->chips[i];
+        struct IoApic *chip = &set->chips[i];
         if (gsi >= chip->gsiBase && gsi <= chip->gsiEnd) {
             *pin = gsi - chip->gsiBase;
             return chip;
@@ -221,7 +237,7 @@ const struct IoApic *ioApicFind(const struct IoApicSet *set, uint32_t gsi, unsig
     return nullptr;
 }
 
-void ioApicSetRoute(const struct IoApic *chip, unsigned pin, const struct IoApicRoute *route) {
+void ioApicSetRoute(struct IoApic *chip, unsigned pin, const struct IoApicRoute *route) {
     uint32_t low = route->vector | APIC_DELIVERY_FIXED | APIC_LVT_MASKED;
     if (route->level) {
         low |= APIC_LEVEL_TRIGGERED;
@@ -229,15 +245,19 @@ void ioApicSetRoute(const struct IoApic *chip, unsigned pin, const struct IoApic
     if (route->activeLow) {
         low |= APIC_ACTIVE_LOW;
     }
+    uint64_t flags = spinLockIrqSave(&chip->lock);
     writeEntry(chip, pin, (uint64_t)route->destination << (32 + IOAPIC_DESTINATION_SHIFT) | low);
+    spinUnlockIrqRestore(&chip->lock, flags);
 }
 
-void ioApicMask(const struct IoApic *chip, unsigned pin, bool masked) {
+void ioApicMask(struct IoApic *chip, unsigned pin, bool masked) {
+    uint64_t flags = spinLockIrqSave(&chip->lock);
     uint32_t low = chipRead(chip, lowRegister(pin));
     chipWrite(chip, lowRegister(pin), masked ? low | APIC_LVT_MASKED : low & ~APIC_LVT_MASKED);
     if (masked) {
         chipRead(chip, lowRegister(pin));
     }
+    spinUnlockIrqRestore(&chip->lock, flags);
 }
 
 // The MPS INTI flags (ACPI's Table 5.26), as Linux's irq_active_low and irq_is_level read them for the ISA bus:

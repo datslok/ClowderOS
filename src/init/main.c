@@ -10,6 +10,7 @@
 #include "arch/cpu.h"
 #include "arch/gdt.h"
 #include "arch/idt.h"
+#include "arch/interrupt_flag.h"
 #include "arch/page.h"
 #include "arch/qemu.h"
 #include "arch/sections.h"

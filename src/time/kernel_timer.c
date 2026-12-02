@@ -2,6 +2,7 @@
 
 #include "arch/apic.h"
 #include "arch/cpu.h"
+#include "arch/interrupt_flag.h"
 #include "irq/apic.h"
 #include "irq/vectors.h"
 #include "log/log.h"

@@ -119,18 +119,17 @@ void *vmallocAllocate(const struct Vmalloc *vmalloc, size_t size, bool zero) {
         freeList(vmalloc, list);
         return nullptr;
     }
-    struct VmallocRange *range = vmallocAreaFind(vmalloc->area, virtual);
-    range->use = VMALLOC_USE_PAGES;
-    range->owner = list;
+    vmallocAreaSetUse(vmalloc->area, virtual, VMALLOC_USE_PAGES, list);
     return (void *)(uintptr_t)virtual;
 }
 
+// Claimed first, so of two cores freeing one buffer at once the second is refused before anything is unmapped twice.
 void vmallocFree(const struct Vmalloc *vmalloc, const void *address) {
     if (address == nullptr) {
         return;
     }
-    struct VmallocRange *range = vmallocAreaFind(vmalloc->area, (uint64_t)(uintptr_t)address);
-    if (range == nullptr || range->use != VMALLOC_USE_PAGES) {
+    struct VmallocRange *range = vmallocAreaClaim(vmalloc->area, (uint64_t)(uintptr_t)address, VMALLOC_USE_PAGES);
+    if (range == nullptr) {
         vmalloc->badFree(vmalloc->context, address);
         return;
     }

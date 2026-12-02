@@ -13,6 +13,7 @@
 // drains every cache and tries once more.
 #pragma once
 
+#include "arch/spinlock.h"
 #include "mm/page_array.h"
 #include "settings/settings.h"
 
@@ -61,8 +62,10 @@ static constexpr unsigned BUDDY_CACHE_BATCH = 63;
 static constexpr unsigned BUDDY_CACHE_HIGH = 4 * BUDDY_CACHE_BATCH;
 
 // One core's cache: for each pool and order a list, linked through the blocks' first records (PAGE_CACHED), newest
-// first, so the oldest go back. Touched by its own core only, so no lock; 136 bytes.
+// first, so the oldest go back. Its lock, as Linux's per_cpu_pages since 5.19, is uncontended but when another core
+// drains it as memory runs out, so the line stays in its own core's cache; 140 bytes.
 struct BuddyCache {
+    struct SpinLock lock;
     struct Page *newest[BUDDY_POOLS][BUDDY_CACHE_ORDERS];
     struct Page *oldest[BUDDY_POOLS][BUDDY_CACHE_ORDERS];
     uint32_t pages[BUDDY_POOLS];
@@ -90,8 +93,11 @@ struct BuddySetup {
     unsigned cacheHigh;
 };
 
+// The shared lists and counts are under lock, Linux's zone->lock, taken with interrupts off; a cache's lock comes
+// first when both are held. A cache moves a batch under one hold, so the shared lock is taken once a batch, not a page.
 struct Buddy {
     struct BuddySetup setup;
+    struct SpinLock lock;
     // The first free block of each order, nullptr for none.
     struct Page *free[BUDDY_POOLS][PAGE_MAX_ORDER + 1];
     uint64_t freePages[BUDDY_POOLS];

@@ -95,15 +95,20 @@ static void *allocate(size_t size) {
     return address;
 }
 
+// A class's slots in use, every core's counts summed.
+static int64_t usedIn(const struct SlabCache *cache) {
+    return slabSlotsUsed(&slab, (unsigned)(cache - slab.caches));
+}
+
 // The class a size lands in: the cache whose count of slots in use went up.
 static uint32_t classFor(size_t size) {
-    uint64_t before[SLAB_CLASSES];
+    int64_t before[SLAB_CLASSES];
     for (unsigned index = 0; index < SLAB_CLASSES; index++) {
-        before[index] = slab.caches[index].slotsUsed;
+        before[index] = usedIn(&slab.caches[index]);
     }
     allocate(size);
     for (unsigned index = 0; index < SLAB_CLASSES; index++) {
-        if (slab.caches[index].slotsUsed != before[index]) {
+        if (usedIn(&slab.caches[index]) != before[index]) {
             return slab.caches[index].size;
         }
     }
@@ -397,10 +402,10 @@ TEST(everyDoubleFreeIsCaught) {
         allocate(sizes[index]);
         slabFree(&slab, first);
         slabFree(&slab, second);
-        uint64_t usedBefore = cacheOf(sizes[index])->slotsUsed;
+        int64_t usedBefore = usedIn(cacheOf(sizes[index]));
         checkBadFree(first, SLAB_ALREADY_FREE);
         checkBadFree(second, SLAB_ALREADY_FREE);
-        CHECK_EQUAL(cacheOf(sizes[index])->slotsUsed, usedBefore);
+        CHECK_EQUAL(usedIn(cacheOf(sizes[index])), usedBefore);
     }
 }
 
@@ -434,7 +439,7 @@ TEST(aSlotPastASlabsFirstPageIsFreed) {
     REQUIRE(last >= slabOf(1024)->start + 4 * PAGE_SIZE);
     slabFree(&slab, last);
     CHECK_EQUAL(badFrees, 0u);
-    CHECK_EQUAL(cacheOf(1024)->slotsUsed, 16u);
+    CHECK_EQUAL(usedIn(cacheOf(1024)), 16u);
     checkBadFree(last + 4, SLAB_NOT_A_SLOT);
     checkBadFree(last, SLAB_ALREADY_FREE);
 }
@@ -525,7 +530,7 @@ TEST(kmallocUsesTheSlabNamed) {
     kmallocUse(&slab);
     unsigned char *address = kmalloc(40, GFP_KERNEL);
     REQUIRE(address != nullptr);
-    CHECK_EQUAL(cacheOf(64)->slotsUsed, 1u);
+    CHECK_EQUAL(usedIn(cacheOf(64)), 1u);
     void *kept = kmalloc(40, GFP_KERNEL);
     memset(address, 0xaa, 40);
     kfree(address);
@@ -536,7 +541,7 @@ TEST(kmallocUsesTheSlabNamed) {
     }
     kfree(zeroed);
     kfree(kept);
-    CHECK_EQUAL(cacheOf(64)->slotsUsed, 0u);
+    CHECK_EQUAL(usedIn(cacheOf(64)), 0u);
     kmallocUse(nullptr);
     CHECK_EQUAL(kmalloc(8, GFP_KERNEL), nullptr);
 }
@@ -583,8 +588,8 @@ TEST(aRequestFillsTheCoresMagazine) {
     startWithMagazines();
     allocate(64);
     CHECK_EQUAL(slabCachedSlots(&slab), 62u);
-    CHECK_EQUAL(cacheOf(64)->slotsUsed, 1u);
-    CHECK_EQUAL(cacheOf(1024)->slotsUsed, 1u);
+    CHECK_EQUAL(usedIn(cacheOf(64)), 1u);
+    CHECK_EQUAL(usedIn(cacheOf(1024)), 1u);
     CHECK_EQUAL(magazines[0].main[3]->count, 62u);
 }
 
@@ -640,7 +645,7 @@ TEST(theStoreKeepsAtMostTenFullMagazines) {
     }
     CHECK_EQUAL(cacheOf(64)->fullCount, SLAB_STORE_FULL);
     CHECK(slabCachedSlots(&slab) <= (SLAB_STORE_FULL + 4) * 63);
-    CHECK_EQUAL(cacheOf(64)->slotsUsed, 0u);
+    CHECK_EQUAL(usedIn(cacheOf(64)), 0u);
 }
 
 // A slot in a magazine has its bit clear, so freeing it again is caught, on any core.
@@ -652,7 +657,7 @@ TEST(aDoubleFreeIntoAMagazineIsCaught) {
     checkBadFree(first, SLAB_ALREADY_FREE);
     runningCore = 3;
     checkBadFree(first, SLAB_ALREADY_FREE);
-    CHECK_EQUAL(cacheOf(64)->slotsUsed, 1u);
+    CHECK_EQUAL(usedIn(cacheOf(64)), 1u);
 }
 
 // Draining gives every magazine's slots back, frees the magazines, and every slab with them.
@@ -693,7 +698,7 @@ TEST(drainingGivesEverySlabBack) {
     for (unsigned index = 0; index < SLAB_CLASSES; index++) {
         CHECK_EQUAL(slab.caches[index].fullCount, 0u);
         CHECK_EQUAL(slab.caches[index].emptyCount, 0u);
-        CHECK_EQUAL(slab.caches[index].slotsUsed, slab.caches[index].size == 64 ? COUNT(more) : 0u);
+        CHECK_EQUAL(usedIn(&slab.caches[index]), slab.caches[index].size == 64 ? COUNT(more) : 0u);
     }
     for (unsigned index = 0; index < COUNT(more); index++) {
         slabFree(&slab, more[index]);

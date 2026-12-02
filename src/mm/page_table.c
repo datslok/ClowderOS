@@ -29,24 +29,46 @@ int pageTableCreate(const struct PageTableMemory *memory, uint64_t *root) {
     return memory->allocate(memory->context, root);
 }
 
+// A new table hooked into the empty entry at slot, unless another core hooked one first: then ours goes back and
+// theirs is used, as Linux's __pte_alloc_kernel re-checks under its lock; a compare-exchange makes it with no lock.
+// Released, so a core that reads the entry sees the new table zeroed. Returns the entry as it now stands.
+static int hookTable(const struct PageTableMemory *memory, uint64_t *slot, uint64_t seen, uint64_t *now) {
+    uint64_t physical = 0;
+    int error = memory->allocate(memory->context, &physical);
+    if (error != 0) {
+        return error;
+    }
+    uint64_t made = physical | PAGE_PRESENT | PAGE_WRITE;
+    if (__atomic_compare_exchange_n(slot, &seen, made, false, __ATOMIC_RELEASE, __ATOMIC_ACQUIRE)) {
+        *now = made;
+        return 0;
+    }
+    // Early tables never go back (no free): only one core runs then, so no race can reach here.
+    if (memory->free != nullptr) {
+        memory->free(memory->context, physical);
+    }
+    *now = seen;
+    return 0;
+}
+
 // The entry at level leafLevel for virtual, making the tables above it as needed; -EEXIST when a huge page already
-// covers it.
+// covers it. Cores may map at once: their ranges differ, but the tables above them may be shared (hookTable).
 static int entryFor(const struct PageTableMemory *memory, uint64_t root, uint64_t virtual, unsigned leafLevel,
                     uint64_t **entry) {
     uint64_t table = root;
     for (unsigned level = 0; level < leafLevel; level++) {
         uint64_t *slot = &tableAt(memory, table)[indexAt(virtual, level)];
-        if ((*slot & PAGE_PRESENT) == 0) {
-            uint64_t physical = 0;
-            int error = memory->allocate(memory->context, &physical);
+        uint64_t value = __atomic_load_n(slot, __ATOMIC_ACQUIRE);
+        if ((value & PAGE_PRESENT) == 0) {
+            int error = hookTable(memory, slot, value, &value);
             if (error != 0) {
                 return error;
             }
-            *slot = physical | PAGE_PRESENT | PAGE_WRITE;
-        } else if ((*slot & PAGE_HUGE) != 0) {
+        }
+        if ((value & PAGE_HUGE) != 0) {
             return -EEXIST;
         }
-        table = *slot & PAGE_ADDRESS_MASK;
+        table = value & PAGE_ADDRESS_MASK;
     }
     *entry = &tableAt(memory, table)[indexAt(virtual, leafLevel)];
     return 0;

@@ -116,7 +116,7 @@ Researched again Nov 26, 2026, for the phase 1 step, in Linux's `scripts/link-vm
 
 - **Linux:** since 5.10 a lock-free ring buffer (writers reserve space by compare-and-swap), so logging works from NMIs and panics; printing to consoles is separate, under the console lock or, newer, atomic ownership a panicking core can take over [read].
 - **FreeBSD** stops the other cores first and prints alone; **Managarm** takes an interrupt-safe lock; **Asterinas** a lock so traces do not interleave [read].
-- **For us:** one spinlock with interrupts off around copying a formatted line into the ring and out to the port; formatting outside it; the panic path never takes it but wins an atomic owner and writes straight to the port [inf]. A lock-free ring waits until measurements ask for it [inf].
+- **For us (built, the SMP step's locks):** a spinlock with interrupts off around copying one record into or out of the ring, formatting outside it; the consoles printed by one core at a time, as Linux's console lock, a core finding another printing leaving its line for it, so no core but the printing one waits on the port. Holding one lock across the port's output, as first planned, would make every core logging wait on the slowest console. A panic frees both, as Linux's `zap_locks`. A lock-free ring waits until measurements ask for it [inf].
 
 ## The plan
 

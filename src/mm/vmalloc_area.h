@@ -5,9 +5,11 @@
 // page follows every range, as Linux's, so running off its end faults instead of writing into the next.
 //
 // One record a range, from setup's allocator (kmalloc in the kernel). A request and a free are O(log n), n the ranges;
-// nothing runs when idle. One core until phase 3, so no lock yet.
+// nothing runs when idle. Both trees are under one lock, Linux's vmap_area_lock and free_vmap_area_lock in one, held
+// for one function's walk, never while a range is mapped.
 #pragma once
 
+#include "arch/spinlock.h"
 #include "lib/rbtree.h"
 
 #include <stdint.h>
@@ -46,6 +48,7 @@ struct VmallocSetup {
 
 struct VmallocArea {
     struct VmallocSetup setup;
+    struct SpinLock lock;
     struct RbTree free;
     struct RbTree busy;
     // Bytes free, and ranges handed out.
@@ -68,7 +71,15 @@ int vmallocAreaReserve(struct VmallocArea *area, uint64_t size, uint64_t align, 
 int vmallocAreaTake(struct VmallocArea *area, uint64_t start, uint64_t size);
 
 // The range handed out at address, or nullptr: for its owner's use and record.
-struct VmallocRange *vmallocAreaFind(const struct VmallocArea *area, uint64_t address);
+struct VmallocRange *vmallocAreaFind(struct VmallocArea *area, uint64_t address);
+
+// Records what the range handed out at address holds, once its owner has made it.
+void vmallocAreaSetUse(struct VmallocArea *area, uint64_t address, enum VmallocUse use, void *owner);
+
+// The range handed out at address if it holds use, marked as holding nothing, so a second claim, another core's
+// free of the same address at once, finds nothing: nullptr then. Its owner stays, for the freeing; vmallocAreaRelease
+// takes it back after. As Linux's find_unlink_vmap_area.
+struct VmallocRange *vmallocAreaClaim(struct VmallocArea *area, uint64_t address, enum VmallocUse use);
 
 // Takes back the range handed out at address, merged with the free ranges beside it: returns its size, the guard
 // page not counted. Anything else goes to setup's badFree and returns 0.

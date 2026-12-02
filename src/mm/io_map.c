@@ -13,7 +13,7 @@ int ioMapUseArea(struct IoMap *map, struct VmallocArea *area, const struct PageT
         if (error != 0) {
             return error;
         }
-        vmallocAreaFind(area, map->early[index].start)->use = VMALLOC_USE_IO;
+        vmallocAreaSetUse(area, map->early[index].start, VMALLOC_USE_IO, nullptr);
     }
     map->area = area;
     map->setup.tables = tables;
@@ -103,17 +103,18 @@ int ioMap(struct IoMap *map, uint64_t physical, uint64_t size, uint64_t flags, v
         return error;
     }
     if (map->area != nullptr) {
-        vmallocAreaFind(map->area, virtual)->use = VMALLOC_USE_IO;
+        vmallocAreaSetUse(map->area, virtual, VMALLOC_USE_IO, nullptr);
     }
     *address = (void *)(uintptr_t)(virtual + (physical - first));
     return 0;
 }
 
-// The length of the mapping ioMap made at start, or 0 for none.
+// The length of the mapping ioMap made at start, claimed in the vmalloc area so a second unmap of it at once finds
+// nothing; 0 for none. Before the area, one core runs.
 static uint64_t mappingLength(const struct IoMap *map, uint64_t start) {
     if (map->area != nullptr) {
-        const struct VmallocRange *range = vmallocAreaFind(map->area, start);
-        return range != nullptr && range->use == VMALLOC_USE_IO ? range->end - range->start - PAGE_SIZE : 0;
+        const struct VmallocRange *range = vmallocAreaClaim(map->area, start, VMALLOC_USE_IO);
+        return range != nullptr ? range->end - range->start - PAGE_SIZE : 0;
     }
     int index = cursorFind(map, start);
     return index >= 0 ? map->early[index].size : 0;

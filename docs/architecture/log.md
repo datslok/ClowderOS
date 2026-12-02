@@ -47,7 +47,7 @@ A `struct LogConsole` is a write function and its context (`.write = serialConso
 - **Behind by more than the ring holds**, it prints `** N log lines dropped **`, as Linux's `** N printk messages dropped **`, and goes on from the oldest kept.
 - **A console that logs while it writes** (an interrupt handler, later) does not recurse: the new line is kept and printed after the line in hand, the pass over the consoles repeating until no line was added.
 - Added twice, a console is moved to the end and replays once; `logRemoveConsole` takes one out.
-- **No lock yet:** one core. With more, one spinlock with interrupts off, never taken by a panic.
+- **Many cores at once:** the ring is under `bufferLock`, a spinlock taken with interrupts off around copying one record in or out, never while printing. The consoles are printed by one core at a time, the one that set `printing` (Linux's console lock): a core finding another printing leaves its line in the ring and goes on, and the printing core prints it before it lets go. After letting go it looks once more, as Linux's `console_unlock` retries, so a line kept in that moment is not left waiting. No core waits on a slow console but the one printing, and lines never interleave. `logAddConsole` and `logRemoveConsole` wait until no core prints. A panic frees both, as Linux's `zap_locks`, so a core stopped holding one cannot hang it. Tests: `tests/log_cores_test.c`, on threads.
 
 `kernelMain` adds the serial console first and logs `boot: serial console on COM1 at 115200 baud`, or, with no port, a warning kept for the screen console. Once the hand-over is read it adds the screen console (`docs/architecture/console.md`) and logs `boot: screen console: 160x50 cells of 8x16`.
 
@@ -65,7 +65,7 @@ A `struct LogConsole` is a write function and its context (`.write = serialConso
 - **The check:** in loopback the chip must give back `0xAE` and `0x51`; an empty bus reads `0xFF`, and two opposite patterns catch a line stuck at either value. A port failing it is `-ENODEV` and off.
 - **The modem lines:** data terminal ready and request to send (`0x03`), as Linux's. OUT2 (`0x08`), which lets the port interrupt on a PC, is on only while the boot's IOAPIC check wants the interrupt.
 - **Each byte** waits for line status bit 5 (transmit holding register empty), at most `SERIAL_TRANSMIT_POLLS` reads (`0xFFFF`, Linux's). A transmitter that never gets ready turns the port off: one byte's polls, then nothing, so a dead port neither hangs the kernel nor slows every later line.
-- **State:** a `struct SerialPort` per port, its base and whether it works; COM1's is `kernelMain`'s. No lock yet: one core.
+- **State:** a `struct SerialPort` per port, its base and whether it works; COM1's is `kernelMain`'s. No lock of its own: only the core printing the log writes it, or a panic.
 
 Tests: `tests/log_test.c`, `tests/log_buffer_test.c`, and `tests/serial_test.c` against the fake 16550 (`docs/architecture/tests.md`).
 
