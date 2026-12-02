@@ -158,3 +158,14 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 - QEMU's default CPU gained `+x2apic`; `boot-xapic-test` boots with `nox2apic`. Both passed on their first boot, and `boot-cpu-max-test` and `boot-smp-test` too.
 - The self-IPI check first proved only that the interrupt came; with the handler's EOI planted out the boot still passed, so it now reads the in-service bit back and panics if the interrupt was never ended.
 - Forty-six tests (thirty-two APIC, five dispatch, six 8259, three DMAR) and the runner's CPU test changed, seen failing first; seven planted bugs each failed one, one after fixing the plant: removing the fallback left a name unused, so `-Werror` stopped the build.
+
+### `apic-ioapic` (Dec 2, 2026)
+
+- The IOAPIC pure over a register table, as the local APIC, so Linux's `mp_register_ioapic` checks and `clear_IO_APIC` run on a fake chip that keeps the remote IRR read-only and clears it on an edge write or a matching EOI.
+- Linux's registration code read again before building: the research said the chip's own ID wins on 64-bit; `io_apic_unique_id` keeps the MADT's when free. Corrected in `docs/research/APIC.md`.
+- Two departures from Linux, both stricter: a GSI range around another is refused (Linux checks only the new range's ends), and an ID that does not take is a warning, not a `BUG_ON`.
+- The chips are `kmalloc`'d for the MADT's count, not Linux's fixed 128.
+- Vector maps a core from the start, with "free in every map passed" for level lines (Managarm's warning about shared vectors and broadcast EOIs); 0x80 kept out for 32-bit programs' `int 0x80`. One map until the other cores start; the cores' roadmap line now names the maps and the IOAPIC's lock.
+- The ISA table's reserved-flag warnings come once at build time, where Linux warns at each use.
+- COM1's transmitter-empty interrupt proves a line end to end; a missing interrupt is an error line, not a panic, as the kernel runs on polled. It passed on its first boot, x2APIC and xAPIC; with the unmask planted out the boot test failed on `never came`.
+- Forty-five tests (thirty-eight IOAPIC, four vector maps, three serial), seen failing: forty-three planted bugs each failed one, six after fixing the plant: four left a name unused, so `-Werror` stopped the build; one tested the wrong path (on an old chip the clearing path's final edge write clears the IRR itself, so the trigger flip is tested through `ioApicEndLevel`); and one vector test gave the same answer with one map as with two, so it was strengthened.

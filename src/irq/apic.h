@@ -144,3 +144,9 @@ void apicStart(const struct ApicStartup *startup);
 
 // Ends the interrupt in service on this core.
 void apicEoi(void);
+
+// This core's APIC ID, where IOAPIC lines and IPIs are sent.
+uint32_t apicCoreId(void);
+
+// Whether this core took vector's interrupt as level-triggered (its TMR bit); read before the EOI, which clears it.
+bool apicTakenAsLevel(unsigned vector);

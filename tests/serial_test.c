@@ -167,3 +167,34 @@ TEST(aPortAtAnotherAddressIsNotThisOne) {
     sendText(&port, "two");
     CHECK_EQUAL(sentText(), "two");
 }
+
+// IER's transmitter-empty bit, and OUT2, which a PC's board needs to pass the port's interrupt on.
+static constexpr uint8_t TRANSMIT_EMPTY_INTERRUPT = 0x02;
+static constexpr uint8_t OUT2 = 0x08;
+
+TEST(theTransmitterEmptyInterruptTurnsOnWithOut2) {
+    fakeUartReset(SERIAL_COM1);
+    struct SerialPort port = startedPort();
+    serialInterruptWhenEmpty(&port, true);
+    CHECK_EQUAL(fakeUart.interruptEnable, TRANSMIT_EMPTY_INTERRUPT);
+    CHECK_EQUAL(fakeUart.modemControl, DATA_TERMINAL_READY_REQUEST_TO_SEND | OUT2);
+}
+
+TEST(theTransmitterEmptyInterruptTurnsOff) {
+    fakeUartReset(SERIAL_COM1);
+    struct SerialPort port = startedPort();
+    serialInterruptWhenEmpty(&port, true);
+    serialInterruptWhenEmpty(&port, false);
+    CHECK_EQUAL(fakeUart.interruptEnable, 0);
+    CHECK_EQUAL(fakeUart.modemControl, DATA_TERMINAL_READY_REQUEST_TO_SEND);
+}
+
+TEST(aPortThatIsOffTakesNoInterrupt) {
+    fakeUartReset(SERIAL_COM1);
+    fakeUart.present = false;
+    struct SerialPort port;
+    serialStart(&port, SERIAL_COM1, SERIAL_BAUD_DEFAULT);
+    fakeUart.present = true;
+    serialInterruptWhenEmpty(&port, true);
+    CHECK_EQUAL(fakeUart.interruptEnable, 0);
+}

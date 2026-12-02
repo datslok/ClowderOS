@@ -26,5 +26,9 @@ int serialStart(struct SerialPort *port, uint16_t base, uint32_t baud);
 // Sends text, each "\n" as "\r\n" as terminals expect. Nothing on a port that is off.
 void serialWrite(struct SerialPort *port, const char *text, size_t length);
 
+// The transmitter-empty interrupt on, with OUT2, which a PC's board needs to pass the port's interrupt on; or both
+// off. Nothing on a port that is off. The boot proves an IOAPIC line with it (irq/lines.h); the port stays polled.
+void serialInterruptWhenEmpty(struct SerialPort *port, bool on);
+
 // serialWrite as a log console's write (log/log.h), its context the port.
 void serialConsoleWrite(void *port, const char *text, size_t length);

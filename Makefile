@@ -97,11 +97,14 @@ boot-test_RUN := --expect "[    0.000000] ClowderOS, kernel Whisker $(VERSION) (
     --expect "] boot: 8259: moved to vectors 0x30-0x3f, every line masked" --expect "] x2apic enabled" \
     --expect "] APIC: Switched APIC routing to: physical x2apic" \
     --expect "] APIC: self-IPI on vector 0xf6 taken and ended" --reject "Spurious" --reject "APIC: Stale" \
-    --reject "APIC error"
+    --reject "APIC error" --expect "] IOAPIC[0]: apic_id 0, version 32, address 0xfec00000, GSI 0-23" \
+    --expect "] IOAPIC: COM1's IRQ 4 on GSI 4, vector 0x20, taken" --reject "Unable to reset IRR" \
+    --reject "never came"
 # The xAPIC's page instead of x2APIC's MSRs, as on a Ryzen 1000 or 2000 or a DMAR opt-out, by Linux's nox2apic.
 boot-xapic-test_COMMAND_LINE := test-exit nox2apic
 boot-xapic-test_RUN := --expect "] APIC: Switched APIC routing to: physical flat" \
-    --expect "] APIC: self-IPI on vector 0xf6 taken and ended" --reject "x2apic enabled" --reject "Spurious"
+    --expect "] APIC: self-IPI on vector 0xf6 taken and ended" --reject "x2apic enabled" --reject "Spurious" \
+    --expect "] IOAPIC: COM1's IRQ 4 on GSI 4, vector 0x20, taken"
 # QEMU's MADT with 4 CPUs and 4 hotplug slots, which QEMU lists disabled; debug shows Linux's debug lines too.
 boot-smp-test_COMMAND_LINE := test-exit debug
 boot-smp-test_RUN := --smp 4,maxcpus=8 --expect "] ACPI: no legacy devices present" \

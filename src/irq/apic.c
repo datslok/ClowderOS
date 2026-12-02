@@ -314,6 +314,14 @@ void apicEoi(void) {
     apicWrite(&kernelApic, APIC_EOI, 0);
 }
 
+uint32_t apicCoreId(void) {
+    return kernelApic.ops->id(kernelApic.context);
+}
+
+bool apicTakenAsLevel(unsigned vector) {
+    return (apicRead(&kernelApic, APIC_TMR + vector / 32 * 16) >> (vector % 32) & 1) != 0;
+}
+
 static void spuriousInterrupt(struct InterruptFrame *) {
     logInfo("Spurious APIC interrupt (vector 0xFF) on CPU#%u, should never happen.", coreNumber());
 }
@@ -395,9 +403,6 @@ static void logStale(const struct ApicCoreReport *report) {
     }
 }
 
-// Polls of the self-IPI's flag before giving up: there is no clock yet, and the interrupt comes within a few
-// instructions of interrupts going on; a million pauses are milliseconds.
-static constexpr unsigned SELF_IPI_POLLS = 1u << 20;
 static volatile bool selfIpiTaken;
 
 static void selfIpiInterrupt(struct InterruptFrame *) {
@@ -409,7 +414,7 @@ static void checkSelfIpi(void) {
     irqSetHandler(VECTOR_IRQ_WORK, selfIpiInterrupt);
     kernelApic.ops->sendIpi(kernelApic.context, 0, APIC_ICR_SELF | APIC_DELIVERY_FIXED | VECTOR_IRQ_WORK);
     cpuInterruptsOn();
-    for (unsigned i = 0; i < SELF_IPI_POLLS && !selfIpiTaken; i++) {
+    for (unsigned i = 0; i < IRQ_WAIT_POLLS && !selfIpiTaken; i++) {
         cpuRelax();
     }
     cpuInterruptsOff();

@@ -58,10 +58,11 @@ A `struct LogConsole` is a write function and its context (`.write = serialConso
 |---|---|
 | `serialStart(&port, base, baud)` | Interrupts off, the divisor, 8 data bits, no parity, 1 stop bit, FIFOs on and cleared (14-byte trigger), then the loopback check. 0, `-EINVAL` or `-ENODEV` |
 | `serialWrite(&port, text, length)` | Exactly `length` bytes, each `\n` as `\r\n`; nothing on a port that is off |
+| `serialInterruptWhenEmpty(&port, on)` | The transmitter-empty interrupt (IER bit 1) and OUT2 on, or both off; nothing on a port that is off. Used once at boot to prove an IOAPIC line (`docs/architecture/apic.md`) |
 
 - **The rate:** the divisor is `115200 / baud`, set with the divisor latch; a rate that is 0, above 115200, not 115200 over a whole number, or needing a divisor past 16 bits (1 baud) is refused with `-EINVAL` before the chip is touched.
 - **The check:** in loopback the chip must give back `0xAE` and `0x51`; an empty bus reads `0xFF`, and two opposite patterns catch a line stuck at either value. A port failing it is `-ENODEV` and off.
-- **The modem lines:** data terminal ready and request to send (`0x03`), as Linux's. OUT2, which lets the port interrupt on a PC, stays off until the port gets interrupts.
+- **The modem lines:** data terminal ready and request to send (`0x03`), as Linux's. OUT2 (`0x08`), which lets the port interrupt on a PC, is on only while the boot's IOAPIC check wants the interrupt.
 - **Each byte** waits for line status bit 5 (transmit holding register empty), at most `SERIAL_TRANSMIT_POLLS` reads (`0xFFFF`, Linux's). A transmitter that never gets ready turns the port off: one byte's polls, then nothing, so a dead port neither hangs the kernel nor slows every later line.
 - **State:** a `struct SerialPort` per port, its base and whether it works; COM1's is `kernelMain`'s. No lock yet: one core.
 
