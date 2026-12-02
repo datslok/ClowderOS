@@ -173,13 +173,12 @@ bool mceStartCore(struct MceCore *core) {
     }
     countBanks(core);
     core->bootlog = bootlogWanted(core);
-    core->eventsLogged = (struct RateLimit){.interval_ns = 60'000'000'000, .burst = 2};
     core->mcelogHint = (struct RateLimit)RATE_LIMIT_DEFAULT;
     core->poolFull = (struct RateLimit)RATE_LIMIT_DEFAULT;
     core->interval_ns = (uint64_t)core->config->checkInterval_s * 1'000'000'000;
     startVendor(core);
     if (core->bootlog) {
-        mcePoll(core, MCE_POLL_UC);
+        mcePoll(core, MCE_POLL_UC | MCE_POLL_QUEUE_LOG);
     }
     prepareBanks(core);
     core->ops->enable(core->context);
@@ -352,11 +351,13 @@ static void printRecord(struct MceCore *core, struct Log *log, const struct MceR
     }
 }
 
-// Linux's mce_log then its notifiers: mce_early_notifier's mce_notify_irq, at most twice a minute, then the record.
-static void logRecord(struct MceCore *core, const struct MceRecord *record) {
+// Linux's mce_log, a line a record, then its notifiers printing the record; queued (the bootlog's MCP_QUEUE_LOG),
+// the record alone.
+static void logRecord(struct MceCore *core, const struct MceRecord *record, bool queued) {
     core->logged++;
-    logWriteLimitedTo(core->log, &core->eventsLogged, now(core), "mce_notify_irq", LOG_INFO,
-                      LOG_PREFIX HW_ERR "Machine check events logged");
+    if (!queued) {
+        logWriteTo(core->log, LOG_INFO, LOG_PREFIX HW_ERR "Machine check events logged");
+    }
     printRecord(core, core->log, record);
 }
 
@@ -377,7 +378,7 @@ unsigned mcePoll(struct MceCore *core, unsigned flags) {
         }
         readAux(core, &record);
         if (!core->config->dontLogCe || usableAddress(core, &record)) {
-            logRecord(core, &record);
+            logRecord(core, &record, (flags & MCE_POLL_QUEUE_LOG) != 0);
             count++;
         }
         clearBank(core, &record);
@@ -548,7 +549,7 @@ void mceDrain(struct MceCore *core) {
     }
     unsigned tail = __atomic_load_n(&core->pendingTail, __ATOMIC_ACQUIRE);
     while (core->pendingHead != tail) {
-        logRecord(core, &core->pending[core->pendingHead % MCE_BANKS_MOST]);
+        logRecord(core, &core->pending[core->pendingHead % MCE_BANKS_MOST], false);
         __atomic_store_n(&core->pendingHead, core->pendingHead + 1, __ATOMIC_RELEASE);
     }
 }
