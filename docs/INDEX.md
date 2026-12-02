@@ -50,6 +50,8 @@ Every doc, one line each.
 | `docs/research/RANDOM.md` | Random numbers: RDRAND and RDSEED and their speed, Linux's and FreeBSD's ChaCha20 generators, the slab's hardening; the plan |
 | `docs/research/INTERRUPTS.md` | Exceptions and the interrupt table: the GDT and TSS, gates, entry stubs, IST stacks, what a kernel fault prints, from Linux, the BSDs, Managarm, Asterinas, Haiku and the manuals; the plan |
 | `docs/research/ACPI.md` | ACPI's tables (RSDP, XSDT, MADT, FADT): finding, checking, mapping, what Linux prints, from the spec, Linux, FreeBSD, Managarm, Asterinas, SerenityOS and QEMU; when uACPI runs; the plan |
+| `docs/research/APIC.md` | The local APIC and x2APIC, the IOAPIC and the old PICs: who turns x2APIC on, bring-up order, vectors, routing, level EOI, the machines, from Linux, FreeBSD, Managarm, Haiku, Asterinas, SerenityOS and QEMU; the plan |
+| `docs/research/TIME.md` | The clock and timers: the invariant TSC, its frequency and calibration, cycles to ns, the TSC deadline and APIC timer, which machine gets which, no ticks at idle; the plan |
 | `docs/research/APPS.md` | Apps in Caracal, the user's language: why it fits, Wayland spoken directly, calling C for the GPU |
 | `docs/research/STEAM.md` | What Steam, Proton and Overwatch's anti-cheat need from the kernel |
 | `.claude/rules/docs.md` | The docs rules: a home for each kind of fact, the writing style, size budgets |

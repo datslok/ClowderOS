@@ -132,13 +132,17 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
   - [x] 1. The RSDP from Limine, checked; the XSDT (RSDT without one); each table mapped read-only and logged (`acpi-tables`)
   - [x] 2. The MADT: CPUs, IOAPICs, overrides, NMIs, Linux's rules and lines; the runner's `--smp` (`acpi-madt`)
   - [x] 3. The FADT: SCI, boot-architecture bits, PM timer, reset register; short FADTs, 32/64-bit fields (`acpi-fadt`)
-- [ ] x2APIC, IOAPIC; the invariant TSC as the clock, the deadline timer or the APIC timer
+- [ ] x2APIC, IOAPIC; the invariant TSC as the clock, the deadline timer or the APIC timer ([plan](docs/research/APIC.md), [time](docs/research/TIME.md))
+  - [ ] 1. The local APIC: x2APIC, else xAPIC; Linux's bring-up, LINT pins from the MADT; the 8259s masked (`apic-local`)
+  - [ ] 2. The IOAPICs: Linux's checks, cleared, the ISA table from overrides, a GSI routed; COM1's interrupt (`apic-ioapic`)
+  - [ ] 3. The clock interface, real and fake; the TSC's rate (CPUID, else the PM timer), ns by one multiply (`tsc-clock`)
+  - [ ] 4. One timer a core: TSC deadline, else the APIC timer one-shot; idle halts; the rate refined at 1 s (`timer-oneshot`)
 - [ ] NMI and #MC handled, not panics: Linux's nested-NMI entry, the machine-check banks read and logged
 - [ ] All cores started, per-core data, locks; no timer ticks on idle cores; the slab's sizes from the core count
 - [ ] Each core drains its own page caches and magazines when memory runs out, as FreeBSD's `sched_bind` to each
 - [ ] TLB shootdowns across cores, AMD's `invlpgb` when present; freed pages reused only after every flush
 - [ ] KASLR from RDSEED: the kernel and the direct map, vmalloc and page array at random places
-- [ ] The clock interface (real and fake); a command channel over serial; random numbers reseeded each minute
+- [ ] A command channel over serial; random numbers reseeded each minute
 
 **Milestone:** a clock and a counter per core, every thread running, in QEMU, on the test laptop (4); on the dev PC (16) when the user wants.
 
