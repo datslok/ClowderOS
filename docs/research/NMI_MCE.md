@@ -56,10 +56,9 @@ Linux lets NMI handlers fault (perf reads a user call stack, kprobes, breakpoint
 - **What an NMI may not do:** take a lock other than by trylock, sleep, schedule. printk writes to a lockless ring and defers the consoles while `in_nmi()`.
 - **Early boot:** NMIs before the real IDT are ignored (`early_fixup_exception`).
 
-### Across cores, for the SMP step [read]
+### Across cores [read]
 
-- **Backtrace of every core:** an NMI IPI to a mask, each core prints "NMI backtrace for cpu %d" and clears its bit; the sender waits up to 10 s.
-- **Stopping cores on panic:** a normal IPI, 1 s; then an NMI to the rest ("Shutting down cpus with NMI"), 10 ms; a crash's `nmi_shootdown_cpus` waits 1 s. A disabled APIC still takes NMIs.
+- **Stopping cores on panic, backtraces of every core, Intel's #MC rendezvous:** `NMI_CORES.md`.
 - **Hard lockup watchdog:** a perf cycle counter's overflow NMI every `watchdog_thresh` (10 s) of busy cycles, checking an hrtimer counter moved.
 
 ### The others

@@ -168,7 +168,10 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
 - [x] MTRRs synced on each core as Linux's `mtrr_ap_init`, which Limine did before our trampoline ([plan](docs/research/MTRR.md))
   - [x] 1. The boot core's MTRRs read as Linux's; `MTRRs disabled by BIOS`; `mtrr=debug` prints them (`mtrr-sync`)
   - [x] 2. Each core's copied as it arrives: caches off, only what differs; AMD's SYSCFG bit; Linux's warnings (`mtrr-sync`)
-- [ ] NMIs across cores (stop on panic, backtraces of all), the #MC rendezvous of Intel's broadcast ([plan](docs/research/NMI_MCE.md))
+- [ ] NMIs across cores (stop on panic, backtraces of all), the #MC rendezvous of Intel's broadcast ([plan](docs/research/NMI_CORES.md))
+  - [ ] 1. A panic claims the machine and stops the other cores: stop vector, 1 s, then NMIs; the online cores' bitmap
+  - [ ] 2. Backtraces of every core by NMI, Linux's guard, 10 s wait and lines; `panic_print`'s bit for it
+  - [ ] 3. Intel's broadcast #MC rendezvous: Linux's Monarch, counters, timeouts; stopped cores stay out
 - [ ] Each core drains its own slab magazines when memory runs out, as FreeBSD's `sched_bind`; before cores allocate
 - [ ] TLB shootdowns across cores, AMD's `invlpgb` when present; freed pages reused only after every flush
 - [ ] KASLR from RDSEED: the kernel and the direct map, vmalloc and page array at random places
