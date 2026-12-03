@@ -55,7 +55,7 @@ KERNEL_OBJECTS := $(KERNEL_SOURCES:%.c=$(BUILD)/kernel/%.o) $(KERNEL_ASSEMBLY:%.
 TEST_SOURCES := $(call findFiles,tests,*.c) $(call findFiles,src/lib,*.c)     $(filter-out src/arch/per_core.c,$(call findFiles,src/arch,*.c)) \
     $(call findFiles,src/settings,*.c) $(call findFiles,src/log,*.c) $(call findFiles,src/mm,*.c) \
     $(call findFiles,src/irq,*.c) $(call findFiles,src/acpi,*.c) $(call findFiles,src/time,*.c) \
-    $(call findFiles,src/mce,*.c) $(filter-out src/smp/wake.c src/smp/kernel_trampoline.c,$(call findFiles,src/smp,*.c)) $(GENERATED_SOURCES) \
+    $(call findFiles,src/mce,*.c) $(filter-out src/smp/wake.c src/smp/kernel_trampoline.c src/smp/kernel_stop.c,$(call findFiles,src/smp,*.c)) $(GENERATED_SOURCES) \
     $(filter-out src/boot/limine.c,$(call findFiles,src/boot,*.c))
 TEST_ASSEMBLY := $(call findFiles,src/arch,*.S)
 TEST_OBJECTS := $(TEST_SOURCES:%.c=$(BUILD)/tests/%.o) $(TEST_ASSEMBLY:%.S=$(BUILD)/tests/%.o)
@@ -73,7 +73,7 @@ BOOT_TESTS := boot-test boot-panic-test boot-nested-panic-test boot-panic-screen
     boot-null-read-test boot-stack-overflow-test boot-idt-write-test boot-write-kern-test boot-write-ro-test \
     boot-exec-rodata-test boot-exec-stack-test boot-exec-kmalloc-test boot-exec-vmalloc-test     boot-write-per-core-test boot-smp-test boot-mtrr-test boot-nr-cpus-test boot-nosmp-test \
     boot-nohpet-test boot-xapic-test boot-hpet-clock-test boot-pm-clock-test boot-nmi-test boot-nmi-panic-test boot-nested-nmi-test \
-    boot-mce-poll-test boot-mce-panic-test boot-mce-twice-test boot-mce-intel-test
+    boot-stop-test boot-stop-nmi-test boot-panic-stop-test boot-mce-poll-test boot-mce-panic-test boot-mce-twice-test boot-mce-intel-test
 boot-test_COMMAND_LINE := test-exit test-idle
 boot-test_RUN := --expect "[    0.000000] ClowderOS, kernel Whisker $(VERSION) (clang " --expect "] Hello!" \
     --expect "[    0.000000] boot: serial console on COM1 at 115200 baud" \
@@ -250,6 +250,18 @@ boot-nmi-panic-test_RUN := $(NMI_RUN) --want panicked --expect "] Kernel panic -
 boot-nested-nmi-test_COMMAND_LINE := test-exit test-nested-nmi
 boot-nested-nmi-test_RUN := --reject "Uhhuh" \
     --expect "] boot: test-nested-nmi: a second NMI came inside the first and ran after it, never inside"
+# Stopping the other cores as a panic does (src/smp/stop.h): halted cores take the stop vector; CPU 1 stuck with
+# interrupts off takes only the NMI after Linux's second, which the stop's own NMI handler claims (no "Uhhuh").
+boot-stop-test_COMMAND_LINE := test-exit test-stop
+boot-stop-test_RUN := --smp 4 --expect "] smp: Brought up 1 node, 4 CPUs" \
+    --expect "] boot: test-stop: 1 of 4 cores online after the stop, no NMI needed"
+boot-stop-nmi-test_COMMAND_LINE := test-exit test-stop test-stop-deaf
+STOP_DEAF_RUN := --smp 4 --expect "] boot: test-stop-deaf: CPU 1 spins with interrupts off" --reject "Uhhuh"
+boot-stop-nmi-test_RUN := $(STOP_DEAF_RUN) --expect "] boot: test-stop: 1 of 4 cores online after the stop, some by NMI"
+boot-panic-stop-test_COMMAND_LINE := test-exit test-panic test-stop-deaf
+boot-panic-stop-test_RUN := $(STOP_DEAF_RUN) --want panicked --expect "]  \#1 " \
+    --expect "] Shutting down cpus with NMI" \
+    --expect "] ---[ end Kernel panic - not syncing: test-panic on the command line ]---"
 # A corrected error QEMU's monitor writes into bank 1 (VAL and EN) once the boot waits: no interrupt, so the poll,
 # every second here, finds it and prints Linux's lines (qemu64 is AMD: no mcelog hint).
 boot-mce-poll-test_COMMAND_LINE := test-exit test-mce-wait mce.check_interval=1

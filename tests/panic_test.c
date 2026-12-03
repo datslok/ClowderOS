@@ -15,14 +15,42 @@ static struct LogConsole console;
 
 static const uintptr_t FRAMES[] = {0xffffffff80001234, 0xffffffff80000100};
 
-static const char *report(const uintptr_t *frames, size_t count, const struct SymbolTable *names) {
+static const char *reportWith(const struct PanicReport *panic) {
     log = (struct Log){.buffer = {.storage = storage, .size = sizeof(storage)},
                        .consoleLevel = LOG_CONSOLE_LEVEL_DEFAULT};
     screen = (struct Collected){0};
     console = (struct LogConsole){.write = collectWrite, .context = &screen};
     logAddConsole(&log, &console);
-    panicReport(&log, "boom", frames, count, names, nullptr);
+    panicReport(&log, panic);
     return screen.text;
+}
+
+static const char *report(const uintptr_t *frames, size_t count, const struct SymbolTable *names) {
+    return reportWith(
+        &(struct PanicReport){.message = "boom", .returnAddresses = frames, .frameCount = count, .symbols = names});
+}
+
+// Linux's smp.c line, after the call stack (Linux's dump_stack comes before its smp_send_stop), only when a core
+// needed an NMI.
+TEST(coresStoppedByNmiAreSaidAfterTheCallStack) {
+    const char *text = reportWith(&(struct PanicReport){
+        .message = "boom", .returnAddresses = FRAMES, .frameCount = 2, .coresStoppedByNmi = true});
+    const char *line = strstr(text, "] Shutting down cpus with NMI\n");
+    REQUIRE(line != nullptr);
+    CHECK(strstr(text, " #1 ") < line);
+    CHECK(line < strstr(text, "---[ end"));
+    CHECK(strstr(report(FRAMES, 2, nullptr), "Shutting down") == nullptr);
+}
+
+// Linux's panic_cpu: the first core to panic goes on, a second panic on it is a panic in the panic, and any other
+// core stops.
+TEST(theFirstCoreToPanicOwnsThePanic) {
+    int owner = -1;
+    CHECK_EQUAL(panicClaim(&owner, 2), PANIC_FIRST);
+    CHECK_EQUAL(owner, 2);
+    CHECK_EQUAL(panicClaim(&owner, 2), PANIC_AGAIN);
+    CHECK_EQUAL(panicClaim(&owner, 0), PANIC_ELSEWHERE);
+    CHECK_EQUAL(owner, 2);
 }
 
 TEST(aPanicSaysLinuxsWordsFirstAndLast) {
@@ -82,7 +110,7 @@ TEST(aPanicPrintsAtAnyConsoleLevel) {
     screen = (struct Collected){0};
     console = (struct LogConsole){.write = collectWrite, .context = &screen};
     logAddConsole(&log, &console);
-    panicReport(&log, "boom", FRAMES, 2, nullptr, nullptr);
+    panicReport(&log, &(struct PanicReport){.message = "boom", .returnAddresses = FRAMES, .frameCount = 2});
     logWriteTo(&log, LOG_DEBUG, "after");
     CHECK(strstr(screen.text, "] after\n") != nullptr);
 }

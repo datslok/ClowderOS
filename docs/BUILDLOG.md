@@ -157,3 +157,10 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 - `mtrr=debug` prints Linux's `print_mtrr_state` word for word ("uncachable", Linux's spelling). One test value first ran on a 40-bit machine, where Linux's `+ 3` in the column width changes nothing; a planted drop of it slipped through, so the tests use 39 bits.
 - AMD's TOP_MEM2 read with a plain `rdmsr` where Linux uses `rdmsr_safe`, for hypervisors not passing SYSCFG through; added to the phase-4 line for safe reads. Linux's own SYSCFG check reads it plainly on the same CPUs.
 - 12 unit tests (fake MSRs, the steps' order as text); 17 planted bugs caught, 3 after tests were tightened (the width above, AMD below family 0xf for TOM2, an off-by-one in the fixed MSRs' numbers landing on the same register). 3 kernel plants caught by `boot-mtrr-test` (no copy, no call on arrival, writes dropped).
+
+### `nmi-cores`: NMIs across cores (Dec 3, 2026)
+
+- Linux master's `panic.c`, `smp.c`, `process.c`, `nmi_backtrace.c` and `mce/core.c` read: `docs/research/NMI_CORES.md`, its own file as `NMI_MCE.md` was near its budget.
+- Stage 1, the stop: before it, two cores panicking at once shared one depth count, so the second's panic printed as a panic in the panic. The first core now owns it (Linux's `panic_cpu`), and stops the others before writing a line: Linux's lines wait in a lockless ring until the stop, ours print as written, so the order moved, not the lines. `Shutting down cpus with NMI` is written after the call trace, where Linux's ring has it.
+- The test needed a core deaf to the stop vector: a one-shot timer event on CPU 1 that never returns. The NMI took it after the full second, as Linux's; the three halted cores stop at once.
+- 16 unit tests, 10 planted bugs caught (two plants first failed to build, one test could not tell a bit past the map's end from the end itself); 4 kernel plants caught by the three boot tests.

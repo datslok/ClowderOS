@@ -21,6 +21,8 @@ enum : uint8_t {
     VECTOR_DEFERRED_ERROR = 0xf4,
     // A core's interrupt to itself, Linux's IRQ_WORK_VECTOR; the boot's first self-IPI uses it.
     VECTOR_IRQ_WORK = 0xf6,
+    // Stop: the core halts for good, Linux's REBOOT_VECTOR (a panic's and a reboot's stop of the other cores).
+    VECTOR_REBOOT = 0xf8,
     // Corrected machine-check errors past a bank's threshold, Intel's CMCI and AMD's counters, Linux's
     // THRESHOLD_APIC_VECTOR.
     VECTOR_THRESHOLD = 0xf9,

@@ -21,6 +21,8 @@ struct SmpConfig {
     int nrCpus;
     // Linux's cpu_init_udelay: the wait after INIT in us, whatever the CPU; -1 when not set.
     int cpuInitUdelay;
+    // Linux's nonmi_ipi: stopping the other cores sends no NMIs (smp/stop.h).
+    int noNmiIpi;
 };
 
 struct SmpCounts {

@@ -429,6 +429,16 @@ void apicSendNmi(uint32_t apicId) {
     sendAndWait(apicId, APIC_DELIVERY_NMI);
 }
 
+void apicSendIpi(uint32_t apicId, unsigned vector) {
+    sendAndWait(apicId, APIC_DELIVERY_FIXED | vector);
+}
+
+void apicDisable(void) {
+    const struct Apic *apic = mine();
+    maskLvts(apic, apicMaxLvt(apicRead(apic, APIC_VERSION)));
+    apicWrite(apic, APIC_SVR, apicRead(apic, APIC_SVR) & ~APIC_SVR_ENABLE);
+}
+
 bool apicTakenAsLevel(unsigned vector) {
     return (apicRead(mine(), APIC_TMR + vector / 32 * 16) >> (vector % 32) & 1) != 0;
 }

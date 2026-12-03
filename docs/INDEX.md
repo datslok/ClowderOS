@@ -34,6 +34,7 @@ Every doc, one line each.
 | `docs/architecture/stress.md` | The allocators' stress tests: the pattern in `src/lib/`, the kernel's own on real pages in `src/mm/` (every free page in every order, then the heap) |
 | `docs/architecture/locks.md` | The spinlock in `src/arch/`, Linux's qspinlock: its word, pending waiter, MCS queue and nodes, the interrupt-saving forms, the interrupt flag apart for the tests; what each shared structure holds; tests on threads |
 | `docs/architecture/sort.md` | Linux's heapsort in `src/lib/`: why a heapsort, the heap, its cost and tests |
+| `docs/architecture/stop.md` | Stopping the other cores on panic as Linux's: the online cores' bitmap, the first core owning the panic, the stop vector, then NMIs, `nonmi_ipi` |
 | `docs/architecture/smp.md` | The other cores, `src/smp/`: Limine's MP list in the hand-over, the counts from `nosmp`, `maxcpus=`, `nr_cpus=` as Linux's, room made for each core counted, every core moved off the loader's memory, the MADT's check, the topology from CPUID, each core's systems started, parked cores sent INIT, Linux's bring-up lines |
 | `docs/architecture/per-core.md` | Per-core data in `src/arch/`, Linux's per-CPU section: `PER_CORE`, the read-only template, each core's copy through GS, `THIS_CORE` and its pointer form; what each system keeps per core |
 | `docs/architecture/interrupts.md` | Exceptions in `src/arch/`: the GDT in Linux's layout and the TSS, loaded first in the boot; the interrupt table, its stubs and the fault report as they land |

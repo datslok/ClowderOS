@@ -20,6 +20,7 @@
 #include "mm/slab.h"
 #include "mm/vmalloc.h"
 #include "smp/cores.h"
+#include "smp/kernel_stop.h"
 #include "smp/kernel_trampoline.h"
 #include "smp/start.h"
 #include "smp/topology.h"
@@ -113,6 +114,7 @@ static void waitForGo(struct SmpCoreStart *start) {
     struct Topology own = topologyRead(readCpuid, nullptr, &kernelLog);
     topologyCompare(&kernelLog, start->number, &own, &bootTopology);
     startSystems();
+    smpStopCoreOnline(start->number);
     __atomic_store_n(&start->step, SMP_STEP_ONLINE, __ATOMIC_RELEASE);
     while (true) {
         smpIdleCheck();
@@ -465,6 +467,7 @@ void smpStartCores(const struct SmpStartSetup *setup) {
     clockNs = setup->now;
     *THIS_CORE_POINTER(tscKeep) = (struct TscAdjustKeep){.adjusted = bootTscAdjust};
     syncTscs(setup);
+    smpStopStart(smpCores.possible, bootApicId, setup->now);
     size_t toStart = 0;
     for (size_t index = 0; index < released; index++) {
         struct SmpCoreStart *start = starts[index];
@@ -475,6 +478,7 @@ void smpStartCores(const struct SmpStartSetup *setup) {
             apicSendInit(apicThisCore(), start->apicId);
             continue;
         }
+        smpStopKnowCore(start->number, start->apicId);
         __atomic_store_n(&start->go, 1, __ATOMIC_RELEASE);
         starts[toStart++] = start;
     }

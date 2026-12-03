@@ -39,6 +39,7 @@
 #include "random/kernel_random.h"
 #include "settings/settings.h"
 #include "smp/cores.h"
+#include "smp/kernel_stop.h"
 #include "smp/kernel_trampoline.h"
 #include "smp/wake.h"
 #include "time/kernel_clock.h"
@@ -96,6 +97,13 @@ static bool testTscSync;
 // test-mtrr-check: each core copies the boot core's MTRRs a second time, which must find nothing left to change.
 static bool testMtrrCheck;
 
+// test-stop: once every core runs, the boot core stops the others as a panic does and says how many are left online.
+// test-stop-deaf: CPU 1 first spins forever in a timer event, interrupts off, deaf to the stop vector, so only an NMI
+// stops it; with test-panic, the panic's stop takes the NMI.
+static bool testStop;
+static bool testStopDeaf;
+static constexpr uint64_t TEST_STOP_DEAF_NS = 20'000'000;
+
 // Linux's lkdtm cases (drivers/misc/lkdtm/perms.c) by its names, as its lkdtm.cpoint_type= takes them; "none" first.
 // Each must end in a page fault. The boot stack lies in the image's data, so EXEC_STACK covers lkdtm's EXEC_DATA; the
 // data read-only after init is boot-idt-write-test's.
@@ -124,6 +132,8 @@ static const struct Setting TEST_SETTINGS[] = {
     {.name = "test-idle", .type = SETTING_BOOL, .variable = &testIdle},
     {.name = "test-tsc-sync", .type = SETTING_BOOL, .variable = &testTscSync},
     {.name = "test-mtrr-check", .type = SETTING_BOOL, .variable = &testMtrrCheck},
+    {.name = "test-stop", .type = SETTING_BOOL, .variable = &testStop},
+    {.name = "test-stop-deaf", .type = SETTING_BOOL, .variable = &testStopDeaf},
     {.name = "test-stress", .type = SETTING_BOOL, .variable = &testStress},
     {.name = "test-invalid-opcode", .type = SETTING_BOOL, .variable = &testInvalidOpcode},
     {.name = "test-null-read", .type = SETTING_BOOL, .variable = &testNullRead},
@@ -141,6 +151,9 @@ static const struct Setting TEST_SETTINGS[] = {
 };
 
 static constexpr uint64_t BYTES_PER_MIB = 1024 * 1024;
+
+// The panic's settings, kept for the second half of the boot; the tests read its QEMU switch.
+static struct PanicSetup panicSettings;
 
 // Static, not on the stack: about 94 KB, mostly the symbols' room, and Limine's stack is only promised 64 KB.
 static struct BootInfo bootInfo;
@@ -582,6 +595,16 @@ static void wakeCores(void) {
     memoryLogCaches(&kernelMemory);
 }
 
+static volatile bool stopDeafSpinning;
+
+// test-stop-deaf's event: a timer's interrupt never returning, as a core stuck with interrupts off.
+static void stopDeafExpire(struct TimerEvent *, uint64_t) {
+    stopDeafSpinning = true;
+    for (;;) {
+        cpuRelax();
+    }
+}
+
 // Another core's systems once the boot core says go, in the boot core's order, as Linux's start_secondary: its NMI
 // state, its generator from its own RDSEED and RDRAND, its banks, its APIC in the boot core's mode, its irq work, its
 // timer; then its banks' poll; then it takes device lines.
@@ -594,6 +617,32 @@ static void startCoreSystems(void) {
     timerStartCore();
     mceStartPolling();
     irqLinesCoreOnline(thisCoreNumber(), apicCoreId());
+    if (testStopDeaf && thisCoreNumber() == 1) {
+        static struct TimerEvent deaf = {.expire = stopDeafExpire};
+        timerArm(&deaf, clockNow() + TEST_STOP_DEAF_NS);
+    }
+}
+
+// test-stop-deaf waits for CPU 1 to be stuck; test-stop then stops the other cores and says what is left.
+static void runStopTest(void) {
+    if (testStopDeaf) {
+        uint64_t end = clockNow() + 1'000'000'000;
+        while (!stopDeafSpinning && clockNow() < end) {
+            cpuRelax();
+        }
+        logInfo("test-stop-deaf: CPU 1 %s with interrupts off", stopDeafSpinning ? "spins" : "never spun");
+    }
+    if (!testStop) {
+        return;
+    }
+    unsigned before = smpOnlineCount();
+    bool byNmi = smpStopOtherCores();
+    logInfo("test-stop: %u of %u cores online after the stop, %s", smpOnlineCount(), before,
+            byNmi ? "some by NMI" : "no NMI needed");
+    if (panicSettings.exitsQemu) {
+        qemuExit(QEMU_EXIT_PASSED);
+    }
+    cpuHaltForever();
 }
 
 // Once the clock and the APIC run; then the clock's refinement, which needs a timer.
@@ -732,8 +781,7 @@ static void startExceptionStacks(void) {
     logInfo("NMI: Linux's nested-NMI entry; an NMI let in by an IRET in the handler runs after it");
 }
 
-// The panic's settings, kept for the second half of the boot; and whether each console started.
-static struct PanicSetup panicSettings;
+// Whether each console started.
 static bool serialStarted;
 static bool screenStarted;
 
@@ -768,6 +816,8 @@ static bool screenStarted;
     wakeCores();
     startTimers();
     mceStartPolling();
+    panicSettings.stopOtherCores = smpStopOtherCores;
+    panicSetup(&panicSettings);
     smpStartCores(&(struct SmpStartSetup){
         .systems = startCoreSystems,
         .now = clockNow,
@@ -781,6 +831,7 @@ static bool screenStarted;
     runMceWaitTest();
     runMceTwiceTest();
     runNestedNmiTest();
+    runStopTest();
     runPanicTests();
     runFaultTest();
     runStressTest();

@@ -244,7 +244,7 @@ void logPanicMode(struct Log *log) {
         log->consoleLevel = LOG_CONSOLE_LEVEL_EVERYTHING;
     }
     // Both freed whoever holds them, as Linux's zap_locks: a core stopped while holding one must not hang the panic.
-    // Until a panic stops the other cores (the NMI step on ROADMAP.md), one still running may garble a line.
+    // The panic stops the other cores first; one that never stopped, deaf even to the NMI, may still garble a line.
     log->bufferLock = (struct SpinLock){};
     stopPrinting(log);
 }
