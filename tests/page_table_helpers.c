@@ -6,6 +6,7 @@
 #include <string.h>
 
 void fakePhysicalInit(struct FakePhysical *fake, size_t most) {
+    fake->base = FAKE_PHYSICAL_BASE;
     fake->used = 0;
     memset(fake->freed, 0, sizeof(fake->freed));
     fake->freedCount = 0;
@@ -32,7 +33,7 @@ static int allocate(void *context, uint64_t *physical) {
     fake->freed[index] = false;
     fake->used += index == fake->used;
     memset(fake->pages[index], 0, PAGE_SIZE);
-    *physical = FAKE_PHYSICAL_BASE + index * PAGE_SIZE;
+    *physical = fake->base + index * PAGE_SIZE;
     return 0;
 }
 
@@ -40,8 +41,8 @@ static int allocate(void *context, uint64_t *physical) {
 // as a table), so the test stops with a failure instead of the program crashing.
 static void *reach(void *context, uint64_t physical) {
     struct FakePhysical *fake = context;
-    size_t index = (physical - FAKE_PHYSICAL_BASE) / PAGE_SIZE;
-    bool isTable = physical >= FAKE_PHYSICAL_BASE && physical % PAGE_SIZE == 0 && index < fake->used;
+    size_t index = (physical - fake->base) / PAGE_SIZE;
+    bool isTable = physical >= fake->base && physical % PAGE_SIZE == 0 && index < fake->used;
     REQUIRE(isTable);
     REQUIRE(!fake->freed[index]);
     return fake->pages[index];
@@ -51,7 +52,7 @@ static void *reach(void *context, uint64_t physical) {
 static void freePage(void *context, uint64_t physical) {
     struct FakePhysical *fake = context;
     reach(fake, physical);
-    fake->freed[(physical - FAKE_PHYSICAL_BASE) / PAGE_SIZE] = true;
+    fake->freed[(physical - fake->base) / PAGE_SIZE] = true;
     fake->freedCount++;
 }
 

@@ -55,7 +55,7 @@ KERNEL_OBJECTS := $(KERNEL_SOURCES:%.c=$(BUILD)/kernel/%.o) $(KERNEL_ASSEMBLY:%.
 TEST_SOURCES := $(call findFiles,tests,*.c) $(call findFiles,src/lib,*.c)     $(filter-out src/arch/per_core.c,$(call findFiles,src/arch,*.c)) \
     $(call findFiles,src/settings,*.c) $(call findFiles,src/log,*.c) $(call findFiles,src/mm,*.c) \
     $(call findFiles,src/irq,*.c) $(call findFiles,src/acpi,*.c) $(call findFiles,src/time,*.c) \
-    $(call findFiles,src/mce,*.c) $(filter-out src/smp/release.c,$(call findFiles,src/smp,*.c)) $(GENERATED_SOURCES) \
+    $(call findFiles,src/mce,*.c) $(filter-out src/smp/wake.c src/smp/kernel_trampoline.c,$(call findFiles,src/smp,*.c)) $(GENERATED_SOURCES) \
     $(filter-out src/boot/limine.c,$(call findFiles,src/boot,*.c))
 TEST_ASSEMBLY := $(call findFiles,src/arch,*.S)
 TEST_OBJECTS := $(TEST_SOURCES:%.c=$(BUILD)/tests/%.o) $(TEST_ASSEMBLY:%.S=$(BUILD)/tests/%.o)
@@ -105,7 +105,7 @@ boot-test_RUN := --expect "[    0.000000] ClowderOS, kernel Whisker $(VERSION) (
     --expect "] ACPI: Using ACPI (MADT) for SMP configuration information" \
     --expect "] CPU topo: Allowing 1 present CPUs plus 0 hotplug CPUs" --reject "MADT refused" \
     --expect "] boot: 8259: moved to vectors 0x30-0x3f, every line masked" \
-    --expect "] x2apic: enabled by BIOS, switching to x2apic ops" --expect "] setup_percpu: NR_CPUS:8192 " \
+    --expect "] x2apic enabled" --expect "] setup_percpu: NR_CPUS:8192 " \
     --expect "] APIC: Switched APIC routing to: physical x2apic" \
     --expect "] APIC: self-IPI on vector 0xf6 taken and ended" --reject "Spurious" --reject "APIC: Stale" \
     --reject "APIC error" --expect "] IOAPIC[0]: apic_id 0, version 32, address 0xfec00000, GSI 0-23" \
@@ -118,11 +118,14 @@ boot-test_RUN := --expect "[    0.000000] ClowderOS, kernel Whisker $(VERSION) (
 boot-nohpet-test_COMMAND_LINE := test-exit test-idle nohpet
 boot-nohpet-test_RUN := --expect "] tsc: Detected " --expect " MHz TSC, from the PM timer" --reject "hpet0:" \
     --expect "] tsc: Refined TSC clocksource calibration: " --reject "kept the boot's"
-# The xAPIC's page instead of x2APIC's MSRs, as on a Ryzen 1000 or 2000 or a DMAR opt-out, by Linux's nox2apic.
+# The xAPIC's page instead of x2APIC's MSRs, as on a Ryzen 1000 or 2000 or a DMAR opt-out, by Linux's nox2apic;
+# the second core woken through the page's ICR.
 boot-xapic-test_COMMAND_LINE := test-exit nox2apic
-boot-xapic-test_RUN := --expect "] APIC: Switched APIC routing to: physical flat" \
+boot-xapic-test_RUN := --smp 2 --expect "] APIC: Switched APIC routing to: physical flat" \
     --expect "] APIC: self-IPI on vector 0xf6 taken and ended" --reject "x2apic enabled" --reject "Spurious" \
-    --expect "] IOAPIC: COM1's IRQ 4 on GSI 4, vector 0x20 on CPU\#0, taken"
+    --expect "] IOAPIC: COM1's IRQ 4 on GSI 4, vector 0x20 on CPU\#1, taken" \
+    --expect "] smp: 1 core woken through the trampoline in " --expect "] smp: Brought up 1 node, 2 CPUs" \
+    --reject "APIC never delivered" --reject "APIC delivery error" --reject "failed to report alive"
 # QEMU's MADT with 4 CPUs and 4 hotplug slots, which QEMU lists disabled; debug shows Linux's debug lines too. Four
 # packages of one core and two threads: the 4 present CPUs are 2 packages' threads, from Intel's leaf 0xb (QEMU's AMD
 # CPUs warn of threads without topoext).
@@ -140,29 +143,30 @@ boot-smp-test_RUN := --cpu Skylake-Client,+x2apic,-pcid,-tsc-deadline,-hle,-invp
     --expect "] CPU topo: Max. logical packages:   2" --expect "] CPU topo: Max. threads per core:   2" \
     --expect "] CPU topo: Num. cores per package:     1" --expect "] CPU topo: Num. threads per package:   2" \
     --reject "Firmware Bug" \
-    --expect "] smp: 3 cores moved off the loader's memory: 3 to start, each through its own GS; 0 parked" \
+    --expect "] smp: trampoline: code at 0x" --expect "] smp: 3 cores woken through the trampoline in " \
+    --expect " us, each through its own GS; 0 left asleep" \
     --expect "] boot: loader memory: " --expect " at a time; over 4 cores" \
     --expect "] smp: Bringing up secondary CPUs ..." \
     --expect "] mce: CPU 1: 10 banks" --expect "] mce: CPU 2: 10 banks" --expect "] mce: CPU 3: 10 banks" \
     --expect "] smpboot: x86: Booting SMP configuration:" --expect "] .... node  \#0, CPUs:      \#1 \#2 \#3" \
-    --expect "] smp: Brought up 1 node, 4 CPUs" --reject "never left" --reject "kept" --reject "never came" \
+    --expect "] smp: Brought up 1 node, 4 CPUs" --reject "failed to report alive" --reject "never came" \
+    --reject "do_boot_cpu failed" --reject "APIC never delivered" --reject "APIC delivery error" \
     --expect "] IOAPIC: COM1's IRQ 4 on GSI 4, vector 0x20 on CPU\#1, taken" \
     --expect "] TSC synchronization [CPU\#0 -> CPU\#1]: passed" --expect "] TSC synchronization [CPU\#0 -> CPU\#2]: passed" \
     --expect "] TSC synchronization [CPU\#0 -> CPU\#3]: passed" --reject "TSC warp" --reject "never answered" \
-    --reject "in the MADT" --reject "APIC: Stale" --reject "Spurious" --reject "APIC error"
-# nr_cpus=2 on 4 cores: room for 2, the others ignored, as Linux, parked off the loader's memory and sent INIT.
+    --reject "APIC: Stale" --reject "Spurious" --reject "APIC error"
+# nr_cpus=2 on 4 cores: room for 2, the others ignored, as Linux, and sent INIT.
 boot-nr-cpus-test_COMMAND_LINE := test-exit nr_cpus=2
 boot-nr-cpus-test_RUN := --smp 4 --expect "] CPU topo: CPU limit of 2 reached. Ignoring further CPUs" \
     --expect "] setup_percpu: NR_CPUS:8192 nr_cpumask_bits:2 nr_cpu_ids:2 nr_node_ids:1" \
-    --expect "] smp: 3 cores moved off the loader's memory: 1 to start, each through its own GS; 2 parked" \
+    --expect "] smp: 1 core woken through the trampoline in " --expect " us, each through its own GS; 0 left asleep" \
     --expect "] boot: loader memory: " --expect "] .... node  \#0, CPUs:      \#1" \
-    --expect "] smp: Brought up 1 node, 2 CPUs" --reject "never left" --reject "never came" --reject "in the MADT"
-# nosmp on 2 cores: room for both, as Linux's nr_cpu_ids, the other parked and sent INIT.
+    --expect "] smp: Brought up 1 node, 2 CPUs" --reject "failed to report alive" --reject "never came"
+# nosmp on 2 cores: room for both, as Linux's nr_cpu_ids, the other never woken, sent INIT.
 boot-nosmp-test_COMMAND_LINE := test-exit nosmp
 boot-nosmp-test_RUN := --smp 2 --expect "] setup_percpu: NR_CPUS:8192 nr_cpumask_bits:2 nr_cpu_ids:2 nr_node_ids:1" \
-    --expect "] smp: 1 core moved off the loader's memory: 0 to start, each through its own GS; 1 parked" \
-    --expect "] boot: loader memory: " --expect "] smp: Brought up 1 node, 1 CPU" --reject "Booting SMP" \
-    --reject "never left"
+    --expect "] smp: 0 cores woken through the trampoline in " --expect " us, each through its own GS; 1 left asleep" \
+    --expect "] boot: loader memory: " --expect "] smp: Brought up 1 node, 1 CPU" --reject "Booting SMP"
 # QEMU's fullest CPU, with what its default lacks: 1 GiB pages, SMEP, SMAP, UMIP, so the kernel's paths for them run.
 boot-cpu-max-test_COMMAND_LINE := test-exit
 boot-cpu-max-test_RUN := --cpu max --expect ", pages up to 1 GiB" \
@@ -170,12 +174,13 @@ boot-cpu-max-test_RUN := --cpu max --expect ", pages up to 1 GiB" \
 # The screen read back from QEMU's picture: lines at three levels, each in its colour; yellow's red and blue differ,
 # so swapped channels fail too. The kernel waits, so the runner takes the picture and closes QEMU. Memory's stats,
 # phase 2's milestone, are on it: the boot line's start and end, and the low pool's line. The test runs right after
-# memory starts, so later systems' lines never push the banner off its 50 rows.
+# memory starts, so later systems' lines never push the banner off; ACPI's lines come before memory's (Linux's
+# order), so the screen is 1280x1024, 64 rows of the same font, to keep the banner on it.
 boot-screen-test_COMMAND_LINE := test-screen
-boot-screen-test_RUN := --screen-when "] boot: test-screen: drawn" \
+boot-screen-test_RUN := --screen 1280x1024 --screen-when "] boot: test-screen: drawn" \
     --expect-screen "[    0.000000] ClowderOS, kernel Whisker $(VERSION) (clang " \
     --expect-screen "\#ffffff [    0.000000] Hello!" \
-    --expect-screen "[    0.000000] boot: screen console: 160x50 cells of 8x16" \
+    --expect-screen "[    0.000000] boot: screen console: 160x64 cells of 8x16" \
     --expect-screen "\#c8c8c8 ] Memory: " --expect-screen " reserved, 0K cma-reserved)" \
     --expect-screen "] Node 0, zone    DMA32 " \
     --expect-screen "\#d94f4f boot: test-screen: an error, in red" \

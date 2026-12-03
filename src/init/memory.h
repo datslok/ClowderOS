@@ -27,8 +27,9 @@ struct KernelMemory {
     // Physical memory once the per-page array is up (memoryStartPages), kmalloc's slab on it, and the vmalloc
     // area's addresses, records from kmalloc.
     struct Buddy buddy;
-    // Table pages from the buddy, once it is up.
+    // Table pages from the buddy, once it is up; lowTables' below 4 GiB.
     struct PageTableMemory tables;
+    struct PageTableMemory lowTables;
     struct Slab slab;
     struct VmallocArea vmallocArea;
     // vmalloc over the area, the tables and the buddy.
@@ -49,16 +50,23 @@ void memorySwitch(struct BootInfo *info, struct KernelMemory *memory);
 // right, the TLB flushed, read back and logged, as Linux's mark_rodata_ro. Panics on failure.
 void memoryProtectAfterInit(const struct BootInfo *info, struct KernelMemory *memory);
 
+// The kernel's pages in [start, start + size) lose their write right, the TLB flushed; a panic naming what on failure.
+void memoryWriteProtect(struct KernelMemory *memory, uintptr_t start, uint64_t size, const char *what);
+
 // The CR4 protections the switch turned on (global pages, SMEP, SMAP, UMIP), which every other core turns on too.
 uint64_t memoryProtections(const struct KernelMemory *memory);
 
-// The loader's reclaimable memory to the buddy, once no core runs in it (smp/release.h); logged. Nothing reads the
+// The loader's reclaimable memory to the buddy, once no core runs in it (smp/wake.h); logged. Nothing reads the
 // hand-over's loader-side parts again: the core list, the kernel file.
 void memoryReclaimLoader(const struct BootInfo *info, struct KernelMemory *memory);
 
 // Logs the page caches' sizes, Linux's from the pools' pages and the cores that run (mm/buddy.h), once the loader's
 // memory is reclaimed or kept, so they are final.
 void memoryLogCaches(const struct KernelMemory *memory);
+
+// Between the switch and memoryStartPages: size bytes from the early allocator, page-aligned, in the direct map, kept
+// for the kernel's life (never freed); nullptr when none is left. For ACPI's lists, read before the cores are counted.
+void *memoryEarlyAllocate(size_t size);
 
 // Logs what the switch turned on, once the console draws at the screen's new address.
 void memoryLogSwitch(const struct KernelMemory *memory);

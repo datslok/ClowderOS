@@ -80,3 +80,27 @@ TEST(bothSettingsTogether) {
     CHECK_EQUAL(counts.possible, 2u);
     CHECK_EQUAL(counts.started, 2u);
 }
+
+// Linux's smp_set_init_udelay: no wait after INIT on Intel from the Pentium Pro (every x86-64 Intel is family 6 or
+// 0xf), AMD from family 0xf, Hygon from 0x18; the MP spec's 10 ms on anything else.
+TEST(modernCpusWaitNothingAfterInit) {
+    CHECK_EQUAL(smpInitDelayUs(CPU_VENDOR_INTEL, 6, -1), 0u);
+    CHECK_EQUAL(smpInitDelayUs(CPU_VENDOR_INTEL, 0xf, -1), 0u);
+    CHECK_EQUAL(smpInitDelayUs(CPU_VENDOR_INTEL, 0x13, -1), 0u);
+    CHECK_EQUAL(smpInitDelayUs(CPU_VENDOR_AMD, 0xf, -1), 0u);
+    CHECK_EQUAL(smpInitDelayUs(CPU_VENDOR_AMD, 0x19, -1), 0u);
+    CHECK_EQUAL(smpInitDelayUs(CPU_VENDOR_HYGON, 0x18, -1), 0u);
+}
+
+TEST(olderOrUnknownCpusWaitTenMilliseconds) {
+    CHECK_EQUAL(smpInitDelayUs(CPU_VENDOR_INTEL, 5, -1), 10'000u);
+    CHECK_EQUAL(smpInitDelayUs(CPU_VENDOR_AMD, 0xe, -1), 10'000u);
+    CHECK_EQUAL(smpInitDelayUs(CPU_VENDOR_HYGON, 0x17, -1), 10'000u);
+    CHECK_EQUAL(smpInitDelayUs(CPU_VENDOR_OTHER, 6, -1), 10'000u);
+}
+
+// cpu_init_udelay= wins whatever the CPU, 0 included.
+TEST(theSettingOverridesTheCpu) {
+    CHECK_EQUAL(smpInitDelayUs(CPU_VENDOR_INTEL, 6, 500), 500u);
+    CHECK_EQUAL(smpInitDelayUs(CPU_VENDOR_OTHER, 6, 0), 0u);
+}

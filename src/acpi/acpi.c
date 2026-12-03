@@ -87,6 +87,10 @@ int acpiStart(uint64_t rsdpPhysical, const struct AcpiMemory *memory) {
     return error;
 }
 
+void acpiUseMemory(const struct AcpiMemory *memory) {
+    kernelTables.memory = *memory;
+}
+
 struct AcpiTables *acpiKernelTables(void) {
     return &kernelTables;
 }

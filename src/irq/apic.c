@@ -4,6 +4,7 @@
 #include "arch/interrupt_flag.h"
 #include "arch/per_core.h"
 #include "irq/vectors.h"
+#include "lib/errno.h"
 #include "lib/format.h"
 #include "log/log.h"
 #include "log/panic.h"
@@ -360,6 +361,64 @@ static void sendAndWait(uint32_t destination, uint32_t command) {
 void apicSendInit(const struct Apic *apic, uint32_t apicId) {
     sendOn(apic, apicId, APIC_LEVEL_TRIGGERED | APIC_ICR_ASSERT | APIC_DELIVERY_INIT);
     sendOn(apic, apicId, APIC_LEVEL_TRIGGERED | APIC_DELIVERY_INIT);
+}
+
+// Linux's apic_mem_wait_icr_idle_timeout: 1000 polls 100 us apart. The x2APIC's ICR has no pending bit and reads
+// idle at once (Linux skips the wait there).
+static constexpr unsigned ICR_IDLE_POLLS = 1000;
+static constexpr uint64_t ICR_IDLE_POLL_US = 100;
+// Linux's waits around a STARTUP IPI, the old ones with an INIT delay, and its accept_status mask over the ESR (0xef).
+static constexpr uint64_t STARTUP_SEND_US = 10;
+static constexpr uint64_t STARTUP_ACCEPT_US = 10;
+static constexpr uint64_t LEGACY_STARTUP_SEND_US = 300;
+static constexpr uint64_t LEGACY_STARTUP_ACCEPT_US = 200;
+static constexpr uint32_t STARTUP_ERRORS = 0xef;
+static constexpr unsigned STARTUP_IPIS = 2;
+
+static bool waitIcrIdle(const struct Apic *apic, const struct ApicWakeDelays *delays) {
+    for (unsigned poll = 0; poll < ICR_IDLE_POLLS; poll++) {
+        if ((apicRead(apic, APIC_ICR_LOW) & APIC_DELIVERY_PENDING) == 0) {
+            return true;
+        }
+        delays->delayUs(ICR_IDLE_POLL_US);
+    }
+    return false;
+}
+
+// Linux's erratum 3AP: written before read only past 3 LVTs. Returns what it holds.
+static uint32_t clearEsr(const struct Apic *apic, unsigned maxLvt) {
+    if (maxLvt > 3) {
+        apicWrite(apic, APIC_ESR, 0);
+    }
+    return apicRead(apic, APIC_ESR);
+}
+
+int apicWakeCore(const struct Apic *apic, uint32_t apicId, uint8_t vector, const struct ApicWakeDelays *delays) {
+    unsigned maxLvt = apicMaxLvt(apicRead(apic, APIC_VERSION));
+    clearEsr(apic, maxLvt);
+    apic->ops->sendIpi(apic->context, apicId, APIC_LEVEL_TRIGGERED | APIC_ICR_ASSERT | APIC_DELIVERY_INIT);
+    waitIcrIdle(apic, delays);
+    delays->delayUs(delays->initUs);
+    apic->ops->sendIpi(apic->context, apicId, APIC_LEVEL_TRIGGERED | APIC_DELIVERY_INIT);
+    waitIcrIdle(apic, delays);
+    bool legacy = delays->initUs != 0;
+    for (unsigned startup = 0; startup < STARTUP_IPIS; startup++) {
+        clearEsr(apic, maxLvt);
+        apic->ops->sendIpi(apic->context, apicId, APIC_DELIVERY_STARTUP | vector);
+        delays->delayUs(legacy ? LEGACY_STARTUP_SEND_US : STARTUP_SEND_US);
+        bool sent = waitIcrIdle(apic, delays);
+        delays->delayUs(legacy ? LEGACY_STARTUP_ACCEPT_US : STARTUP_ACCEPT_US);
+        uint32_t errors = clearEsr(apic, maxLvt) & STARTUP_ERRORS;
+        if (!sent) {
+            logError("APIC never delivered???");
+            return -EIO;
+        }
+        if (errors != 0) {
+            logError("APIC delivery error (%x)", errors);
+            return -EIO;
+        }
+    }
+    return 0;
 }
 
 void apicSelfIpi(unsigned vector) {

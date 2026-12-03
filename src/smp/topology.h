@@ -41,6 +41,12 @@ static inline uint32_t topologyUnit(const struct Topology *topology, enum Topolo
     return level == TOPOLOGY_THREAD ? apicId : apicId >> topology->shifts[level - 1];
 }
 
+// Linux's topology_is_primary_thread: the APIC ID's thread bits are 0. Primary threads are woken before their
+// siblings, as Linux's parallel bring-up, so no sibling runs while its core's first thread loads microcode.
+static inline bool topologyIsPrimaryThread(const struct Topology *topology, uint32_t apicId) {
+    return (apicId & ((1u << topology->shifts[TOPOLOGY_THREAD]) - 1)) == 0;
+}
+
 // A core's own shifts against the boot core's: Linux's FW_BUG line for each level that differs; how many did.
 unsigned topologyCompare(struct Log *log, unsigned core, const struct Topology *own, const struct Topology *boot);
 

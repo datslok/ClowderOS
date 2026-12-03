@@ -53,14 +53,8 @@ static volatile struct limine_rsdp_request rsdpRequest = {
     .revision = 0,
 };
 
-// The other cores: Limine wakes each and parks it in its own memory until the kernel releases it. x2APIC where the
-// CPU has it, as without it Limine skips every core whose APIC ID is past 0xfe (docs/research/SMP.md).
-[[gnu::used, gnu::section(".limine_requests")]]
-static volatile struct limine_mp_request mpRequest = {
-    .id = LIMINE_MP_REQUEST_ID,
-    .revision = 0,
-    .flags = LIMINE_MP_REQUEST_X86_64_X2APIC,
-};
+// No MP request: Limine then never touches the other cores ("This will not be done if this request is not
+// present"), and the kernel wakes them through its own trampoline (docs/research/TRAMPOLINE.md).
 
 [[gnu::used, gnu::section(".limine_requests_start")]]
 static volatile uint64_t requestsStart[] = LIMINE_REQUESTS_START_MARKER;
@@ -78,7 +72,6 @@ int bootReadHandOver(struct BootInfo *info) {
         .commandLine = commandLineRequest.response,
         .executableFile = kernelFileRequest.response,
         .rsdp = rsdpRequest.response,
-        .mp = mpRequest.response,
     };
     return limineCopy(&answers, info);
 }

@@ -1,5 +1,5 @@
-// What the boot core hands each core it releases, and the wait for them to arrive (docs/architecture/smp.md). Pure:
-// the release itself is smp/release.c's.
+// What the boot core hands each core it wakes, and the wait for them to arrive (docs/architecture/smp.md). Pure: the
+// wake itself is smp/wake.c's.
 #pragma once
 
 #include <stddef.h>
@@ -7,9 +7,9 @@
 
 struct CpuTables;
 
-// In kernel memory, one a released core. The core reads it only once on the kernel's page tables.
+// In kernel memory, one a core but the boot core. The core reads it only once on the kernel's page tables.
 struct SmpCoreStart {
-    // Its kernel stack, [bottom, top); a top of 0 parks the core, on no stack. First: the entry's assembly reads it.
+    // Its kernel stack, [bottom, top); a top of 0 leaves the core asleep, never woken.
     uintptr_t stackTop;
     uintptr_t stackBottom;
     // Its per-core copy's distance from the template (arch/per_core.h) and its tables there.
@@ -42,7 +42,7 @@ enum : uint32_t {
     SMP_ORDER_TSC_WRITE = 2,
 };
 
-// A core's steps, in order. The entry's assembly writes SMP_STEP_ARRIVED for a parked core.
+// A core's steps, in order.
 enum : uint32_t {
     SMP_STEP_ARRIVED = 1,
     SMP_STEP_ONLINE = 2,

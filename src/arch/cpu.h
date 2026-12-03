@@ -175,32 +175,6 @@ static inline void cpuLoadPat(uint64_t layout) {
     __builtin_unreachable();
 }
 
-// A core leaving the loader: loads the page tables at pageTable, then the stack top stored at *stackTopAt, read only
-// on the new tables, as the loader's do not map the kernel's direct map; nothing in between touches the old stack,
-// which the new tables do not map. A top of 0 parks the core instead: interrupts stay off, *parked is set to 1 and
-// the core spins on no stack until an INIT. Otherwise next(argument) runs on the new stack, its frame the walk's end.
-[[noreturn]] static inline void cpuEnterTables(uint64_t pageTable, const uintptr_t *stackTopAt, uint32_t *parked,
-                                               void (*next)(void *), void *argument) {
-    // clang-format off: it would run the lines of assembly together.
-    __asm__ volatile("mov %0, %%cr3\n\t"
-                     "mov (%1), %%rsp\n\t"
-                     "test %%rsp, %%rsp\n\t"
-                     "jz 2f\n\t"
-                     "xor %%ebp, %%ebp\n\t"
-                     "call *%3\n\t"
-                     "ud2\n"
-                     "2:\n\t"
-                     "movl $1, (%2)\n"
-                     "3:\n\t"
-                     "pause\n\t"
-                     "jmp 3b"
-                     :
-                     : "r"(pageTable), "r"(stackTopAt), "r"(parked), "r"(next), "D"(argument)
-                     : "memory");
-    // clang-format on
-    __builtin_unreachable();
-}
-
 // An IRET to the next instruction, on the same stack: it ends the CPU's NMI blocking, as any IRET does (SDM 7.7.2),
 // the way FreeBSD's hwpmc leaves NMI mode. In 64-bit mode CS and SS cannot be pushed directly, so through a register.
 static inline void cpuReturnToSelf(void) {

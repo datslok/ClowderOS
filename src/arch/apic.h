@@ -72,6 +72,8 @@ static constexpr uint32_t APIC_VECTOR_MASK = 0xff;
 static constexpr uint32_t APIC_DELIVERY_FIXED = 0x000;
 static constexpr uint32_t APIC_DELIVERY_NMI = 0x400;
 static constexpr uint32_t APIC_DELIVERY_INIT = 0x500;
+// A STARTUP IPI: the vector is the page number where the woken core starts, in real mode.
+static constexpr uint32_t APIC_DELIVERY_STARTUP = 0x600;
 static constexpr uint32_t APIC_DELIVERY_EXTINT = 0x700;
 // The ICR's level bit: set to assert INIT, clear to deassert it (Linux's APIC_INT_ASSERT).
 static constexpr uint32_t APIC_ICR_ASSERT = 1u << 14;

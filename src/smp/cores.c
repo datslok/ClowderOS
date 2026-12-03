@@ -8,7 +8,10 @@
 
 #include <stdint.h>
 
-struct SmpConfig smpConfig = {.maxCpus = SMP_MOST_CORES, .nrCpus = 0};
+struct SmpConfig smpConfig = {.maxCpus = SMP_MOST_CORES, .nrCpus = 0, .cpuInitUdelay = -1};
+
+// The MP spec 1.4's example (Linux's UDELAY_10MS_LEGACY).
+static constexpr uint32_t LEGACY_INIT_DELAY_US = 10'000;
 RO_AFTER_INIT struct SmpCounts smpCores = {.possible = 1, .started = 1};
 
 // Linux's nosmp is setup_max_cpus = 0, as maxcpus=0; the last word wins, as Linux's early params. Linux's
@@ -18,8 +21,18 @@ static const struct Setting SMP_SETTINGS[] = {
     {.name = "nosmp", .type = SETTING_PRESET, .variable = &smpConfig.maxCpus, .preset = 0},
     {.name = "maxcpus", .type = SETTING_INTEGER, .variable = &smpConfig.maxCpus, .maximum = INT32_MAX},
     {.name = "nr_cpus", .type = SETTING_INTEGER, .variable = &smpConfig.nrCpus, .maximum = INT32_MAX},
+    {.name = "cpu_init_udelay", .type = SETTING_INTEGER, .variable = &smpConfig.cpuInitUdelay, .maximum = INT32_MAX},
 };
 const struct SettingsTable smpSettings = SETTINGS_TABLE(SMP_SETTINGS);
+
+uint32_t smpInitDelayUs(enum CpuVendor vendor, unsigned family, int setting) {
+    if (setting >= 0) {
+        return (uint32_t)setting;
+    }
+    bool modern = (vendor == CPU_VENDOR_INTEL && family >= 6) || (vendor == CPU_VENDOR_AMD && family >= 0xf) ||
+                  (vendor == CPU_VENDOR_HYGON && family >= 0x18);
+    return modern ? 0 : LEGACY_INIT_DELAY_US;
+}
 
 struct SmpCounts smpCount(size_t loaderCores, const struct SmpConfig *settings) {
     size_t found = loaderCores == 0 ? 1 : loaderCores;
@@ -78,38 +91,6 @@ void smpLogBroughtUp(struct Log *log, unsigned possible, const unsigned online[]
     }
     size_t cpus = count + 1;
     logWriteTo(log, LOG_INFO, "smp: Brought up 1 node, %zu CPU%s", cpus, cpus == 1 ? "" : "s");
-}
-
-static int compareIds(const void *left, const void *right) {
-    uint32_t a = *(const uint32_t *)left;
-    uint32_t b = *(const uint32_t *)right;
-    return (a > b) - (a < b);
-}
-
-size_t smpCompareCores(struct Log *log, uint32_t madtIds[], size_t madtCount, uint32_t loaderIds[],
-                       size_t loaderCount) {
-    sort(madtIds, madtCount, sizeof(madtIds[0]), compareIds);
-    sort(loaderIds, loaderCount, sizeof(loaderIds[0]), compareIds);
-    size_t differ = 0;
-    size_t inMadt = 0;
-    size_t inLoader = 0;
-    while (inMadt < madtCount || inLoader < loaderCount) {
-        bool madtFirst = inLoader == loaderCount || (inMadt < madtCount && madtIds[inMadt] < loaderIds[inLoader]);
-        bool loaderFirst = inMadt == madtCount || (inLoader < loaderCount && loaderIds[inLoader] < madtIds[inMadt]);
-        if (madtFirst) {
-            logWriteTo(log, LOG_WARNING, "smp: APIC ID %#x is in the MADT, but the loader did not start it",
-                       (unsigned)madtIds[inMadt++]);
-            differ++;
-        } else if (loaderFirst) {
-            logWriteTo(log, LOG_WARNING, "smp: APIC ID %#x was started by the loader, but is not in the MADT",
-                       (unsigned)loaderIds[inLoader++]);
-            differ++;
-        } else {
-            inMadt++;
-            inLoader++;
-        }
-    }
-    return differ;
 }
 
 void smpCountCores(size_t loaderCores, const char *refusal) {

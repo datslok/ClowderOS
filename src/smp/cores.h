@@ -2,6 +2,7 @@
 // nr_cpus= (kernel/smp.c; docs/architecture/smp.md). Pure but for the kernel's settings and counts below.
 #pragma once
 
+#include "arch/cpu.h"
 #include "log/log.h"
 #include "settings/settings.h"
 
@@ -18,6 +19,8 @@ struct SmpConfig {
     int maxCpus;
     // Linux's nr_cpus: the most cores there can ever be, taken only when 0 < nr_cpus < the cores found.
     int nrCpus;
+    // Linux's cpu_init_udelay: the wait after INIT in us, whatever the CPU; -1 when not set.
+    int cpuInitUdelay;
 };
 
 struct SmpCounts {
@@ -39,11 +42,13 @@ void smpCountLog(struct Log *log, const struct SmpCounts *counts);
 // among them), its columns as wide as possible's digits, then smp_init's "Brought up 1 node, N CPUs".
 void smpLogBroughtUp(struct Log *log, unsigned possible, const unsigned online[], size_t count);
 
-// The MADT's enabled cores against those the loader started, by APIC ID: both arrays sorted in place, then walked
-// together, each ID on one only logged. Returns how many differ.
-size_t smpCompareCores(struct Log *log, uint32_t madtIds[], size_t madtCount, uint32_t loaderIds[], size_t loaderCount);
+// Linux's smp_set_init_udelay: the setting when set; else 0 on Intel from the Pentium Pro (every x86-64 Intel is
+// family 6 or 0xf, so the model never matters), AMD from family 0xf, Hygon from 0x18, which "don't require that
+// delay"; else the MP spec's 10 ms.
+uint32_t smpInitDelayUs(enum CpuVendor vendor, unsigned family, int setting);
 
-// The kernel's settings (nosmp, maxcpus, nr_cpus) and the counts smpCountCores set from them, read-only after init.
+// The kernel's settings (nosmp, maxcpus, nr_cpus, cpu_init_udelay) and the counts smpCountCores set from them,
+// read-only after init.
 extern struct SmpConfig smpConfig;
 extern const struct SettingsTable smpSettings;
 extern struct SmpCounts smpCores;
