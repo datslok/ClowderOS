@@ -38,7 +38,7 @@
 #include "settings/settings.h"
 #include "smp/cores.h"
 #include "smp/kernel_trampoline.h"
-#include "smp/release.h"
+#include "smp/wake.h"
 #include "time/kernel_clock.h"
 #include "time/kernel_hpet.h"
 #include "time/kernel_timer.h"
@@ -476,15 +476,36 @@ static void freeForAcpi(void *, void *block) {
     kfree(block);
 }
 
-// Once kmalloc is up; the kernel runs on without ACPI, as Linux does.
+static void *allocateEarlyForAcpi(void *, size_t size) {
+    return memoryEarlyAllocate(size);
+}
+
+// The early allocator's blocks are never given back: only acpiStart's failures free, and those few bytes stay taken.
+static void freeEarlyForAcpi(void *, void *) {}
+
+// Before the buddy, as Linux reads the MADT in setup_arch: the cores are counted from it, and memory's per-core room
+// sized by that count. The kernel runs on without ACPI, as Linux does, on one core.
 static void startAcpi(void) {
+    const struct AcpiMemory memory = {
+        .map = mapFirmware,
+        .unmap = unmapFirmware,
+        .allocate = allocateEarlyForAcpi,
+        .free = freeEarlyForAcpi,
+    };
+    acpiStart(bootInfo.rsdpPhysical, &memory);
+    const struct Madt *madt = acpiKernelMadt();
+    smpCountCores(madt != nullptr ? madt->enabledCount : 1, madt != nullptr ? nullptr : "no MADT");
+}
+
+// Once kmalloc is up.
+static void moveAcpiToKmalloc(void) {
     const struct AcpiMemory memory = {
         .map = mapFirmware,
         .unmap = unmapFirmware,
         .allocate = allocateForAcpi,
         .free = freeForAcpi,
     };
-    acpiStart(bootInfo.rsdpPhysical, &memory);
+    acpiUseMemory(&memory);
 }
 
 static int mapApicPage(uint64_t physical, void **address) {
@@ -538,32 +559,28 @@ static void startClock(void) {
     clockStart(&startup);
 }
 
-// Once the clock and the APIC run; then the clock's refinement, which needs a timer.
-// Once the clock runs, for the wait's timeout: every other core moved off the loader's memory onto the kernel's, so
-// that memory goes to the buddy; kept, and logged, while a core is still in it.
 static void writeProtectKernel(uintptr_t start, uint64_t size, const char *what) {
     memoryWriteProtect(&kernelMemory, start, size, what);
 }
 
-static void releaseCores(void) {
-    kernelTrampolineStart(&(struct KernelTrampolineSetup){
+// Once the clock (the waits' timeouts) and the boot core's APIC (the IPIs) run: the trampoline in place, every other
+// core woken through it into its waiting room or sent INIT, before the loader's memory goes to the buddy, as firmware
+// may have parked cores in what it calls usable.
+static void wakeCores(void) {
+    int error = kernelTrampolineStart(&(struct KernelTrampolineSetup){
         .info = &bootInfo,
         .lowTables = &kernelMemory.lowTables,
         .kernelPageTable = kernelMemory.pageTable,
         .writeProtect = writeProtectKernel,
     });
-    const struct SmpReleaseSetup setup = {
+    const struct SmpWakeSetup setup = {
         .pageTable = kernelMemory.pageTable,
         .cr4 = memoryProtections(&kernelMemory),
         .now = clockNow,
-        .madt = acpiKernelMadt(),
+        .madt = error == 0 ? acpiKernelMadt() : nullptr,
     };
-    size_t missing = smpReleaseCores(&bootInfo, &setup);
-    if (missing != 0) {
-        logError("loader memory: kept, %zu cores still run in it", missing);
-    } else {
-        memoryReclaimLoader(&bootInfo, &kernelMemory);
-    }
+    smpWakeCores(&setup);
+    memoryReclaimLoader(&bootInfo, &kernelMemory);
     memoryLogCaches(&kernelMemory);
 }
 
@@ -581,6 +598,7 @@ static void startCoreSystems(void) {
     irqLinesCoreOnline(thisCoreNumber(), apicCoreId());
 }
 
+// Once the clock and the APIC run; then the clock's refinement, which needs a timer.
 static void startTimers(void) {
     timerStart();
     clockStartTimers();
@@ -735,17 +753,18 @@ static bool screenStarted;
         consoleMoveScreen(&screen, screenOffset);
     }
     memoryLogSwitch(&kernelMemory);
+    startAcpi();
     kernelRandomStart();
     memoryStartPages(&bootInfo, &kernelMemory);
+    moveAcpiToKmalloc();
     // Here, as memory's stats are its last lines to show: whatever starts later would push the banner off the screen.
     runScreenTest();
     startExceptionStacks();
     mceStart();
     memoryProtectAfterInit(&bootInfo, &kernelMemory);
-    startAcpi();
     startClock();
-    releaseCores();
     startInterrupts();
+    wakeCores();
     startTimers();
     mceStartPolling();
     smpStartCores(&(struct SmpStartSetup){
@@ -812,7 +831,6 @@ static bool screenStarted;
         panic("per-core: the boot core's copy not reached through GS");
     }
     logInfo("per-core: %zu B a core; the boot core's copy reached through GS, checked", perCoreSize());
-    smpCountCores(bootInfo.coreCount, bootInfo.coresRefusal);
     memoryStart(&bootInfo, &kernelMemory);
     cpuSwitchStack(kernelMemory.bootStackTop, kernelMainOnOwnStack);
 }

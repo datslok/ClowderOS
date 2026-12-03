@@ -145,6 +145,17 @@ static void *mapScreen(const struct BootInfo *info, const struct PageTableMemory
     return address;
 }
 
+// Whole pages, as the early allocator hands out: ACPI asks for a few blocks (its list, the MADT's one block), so the
+// rounding costs a few KiB once.
+void *memoryEarlyAllocate(size_t size) {
+    uint64_t physical = 0;
+    uint64_t pages = (size + PAGE_SIZE - 1) & ~(uint64_t)(PAGE_SIZE - 1);
+    if (earlyMemoryAllocate(&earlyMemory, pages, PAGE_SIZE, &physical) != 0) {
+        return nullptr;
+    }
+    return (void *)(DIRECT_MAP_START + physical);
+}
+
 int memoryMapFirmware(uint64_t physical, uint64_t size, const void **address) {
     void *mapped = nullptr;
     int error = ioMap(&ioMapArea, physical, size, PAGE_TYPE_WRITE_BACK, &mapped);

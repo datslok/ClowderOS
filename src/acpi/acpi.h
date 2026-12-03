@@ -14,6 +14,10 @@ extern const struct SettingsTable acpiSettings;
 // acpiTablesRead's error (-ENODEV when told acpi=off).
 int acpiStart(uint64_t rsdpPhysical, const struct AcpiMemory *memory);
 
+// The memory the tables are reached and listed through from now on: acpiStart runs before the buddy, on the early
+// allocator; kmalloc takes over once it is up. Blocks had before are never freed through the new one.
+void acpiUseMemory(const struct AcpiMemory *memory);
+
 // The kernel's tables: none before acpiStart, or without ACPI.
 struct AcpiTables *acpiKernelTables(void);
 

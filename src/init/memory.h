@@ -56,13 +56,17 @@ void memoryWriteProtect(struct KernelMemory *memory, uintptr_t start, uint64_t s
 // The CR4 protections the switch turned on (global pages, SMEP, SMAP, UMIP), which every other core turns on too.
 uint64_t memoryProtections(const struct KernelMemory *memory);
 
-// The loader's reclaimable memory to the buddy, once no core runs in it (smp/release.h); logged. Nothing reads the
+// The loader's reclaimable memory to the buddy, once no core runs in it (smp/wake.h); logged. Nothing reads the
 // hand-over's loader-side parts again: the core list, the kernel file.
 void memoryReclaimLoader(const struct BootInfo *info, struct KernelMemory *memory);
 
 // Logs the page caches' sizes, Linux's from the pools' pages and the cores that run (mm/buddy.h), once the loader's
 // memory is reclaimed or kept, so they are final.
 void memoryLogCaches(const struct KernelMemory *memory);
+
+// Between the switch and memoryStartPages: size bytes from the early allocator, page-aligned, in the direct map, kept
+// for the kernel's life (never freed); nullptr when none is left. For ACPI's lists, read before the cores are counted.
+void *memoryEarlyAllocate(size_t size);
 
 // Logs what the switch turned on, once the console draws at the screen's new address.
 void memoryLogSwitch(const struct KernelMemory *memory);

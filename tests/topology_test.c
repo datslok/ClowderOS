@@ -80,6 +80,27 @@ TEST(intelsLeaf0x1fGivesEachLevelsShift) {
     CHECK(!logged("FW_BUG") && !logged("Firmware Bug"));
 }
 
+// A core's first thread has its thread bits 0: with two threads a core, the even APIC IDs.
+TEST(primaryThreadsHaveNoThreadBits) {
+    struct Log *log = startLog();
+    const struct Leaf leaves[] = {
+        {0, 0, INTEL_TO_0x1F},
+        {0x1f, 0, level(1, 2, 1, 0, 0)},
+        {0x1f, 1, level(6, 32, 2, 1, 0)},
+    };
+    struct Topology twoThreads = READ(leaves);
+    CHECK(topologyIsPrimaryThread(&twoThreads, 0x44));
+    CHECK(!topologyIsPrimaryThread(&twoThreads, 0x45));
+    const struct Leaf oneThread[] = {
+        {0, 0, INTEL_TO_0x1F},
+        {0x1f, 0, level(0, 1, 1, 0, 0)},
+        {0x1f, 1, level(4, 16, 2, 1, 0)},
+    };
+    struct Topology single = READ(oneThread);
+    CHECK(topologyIsPrimaryThread(&single, 0x45));
+    CHECK(!logged("FW_BUG") && !logged("Firmware Bug"));
+}
+
 // A die level in 0x1f takes bits of its own: packages of two dies.
 TEST(aDieLevelOwnsItsBits) {
     struct Log *log = startLog();

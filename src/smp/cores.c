@@ -93,38 +93,6 @@ void smpLogBroughtUp(struct Log *log, unsigned possible, const unsigned online[]
     logWriteTo(log, LOG_INFO, "smp: Brought up 1 node, %zu CPU%s", cpus, cpus == 1 ? "" : "s");
 }
 
-static int compareIds(const void *left, const void *right) {
-    uint32_t a = *(const uint32_t *)left;
-    uint32_t b = *(const uint32_t *)right;
-    return (a > b) - (a < b);
-}
-
-size_t smpCompareCores(struct Log *log, uint32_t madtIds[], size_t madtCount, uint32_t loaderIds[],
-                       size_t loaderCount) {
-    sort(madtIds, madtCount, sizeof(madtIds[0]), compareIds);
-    sort(loaderIds, loaderCount, sizeof(loaderIds[0]), compareIds);
-    size_t differ = 0;
-    size_t inMadt = 0;
-    size_t inLoader = 0;
-    while (inMadt < madtCount || inLoader < loaderCount) {
-        bool madtFirst = inLoader == loaderCount || (inMadt < madtCount && madtIds[inMadt] < loaderIds[inLoader]);
-        bool loaderFirst = inMadt == madtCount || (inLoader < loaderCount && loaderIds[inLoader] < madtIds[inMadt]);
-        if (madtFirst) {
-            logWriteTo(log, LOG_WARNING, "smp: APIC ID %#x is in the MADT, but the loader did not start it",
-                       (unsigned)madtIds[inMadt++]);
-            differ++;
-        } else if (loaderFirst) {
-            logWriteTo(log, LOG_WARNING, "smp: APIC ID %#x was started by the loader, but is not in the MADT",
-                       (unsigned)loaderIds[inLoader++]);
-            differ++;
-        } else {
-            inMadt++;
-            inLoader++;
-        }
-    }
-    return differ;
-}
-
 void smpCountCores(size_t loaderCores, const char *refusal) {
     if (refusal != nullptr) {
         logWarning("only the boot core: %s", refusal);

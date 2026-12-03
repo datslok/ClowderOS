@@ -1,5 +1,6 @@
 // Our own trampoline: where a core woken by INIT and a STARTUP IPI first runs, below 1 MiB, and the page table it
-// climbs to 64-bit mode on (docs/research/TRAMPOLINE.md). Pure: the copying and the waking are smp/release.c's.
+// climbs to 64-bit mode on (docs/research/TRAMPOLINE.md). Pure: the copying and the waking are
+// smp/kernel_trampoline.c's and smp/wake.c's.
 #pragma once
 
 #include "boot/boot.h"

@@ -65,18 +65,3 @@ TEST(aLongBringUpWrapsUnderItsFirstLine) {
     CHECK(logged(" #200\n"));
     CHECK(logged("smp: Brought up 1 node, 201 CPUs\n"));
 }
-
-// Both lists sorted and walked together: each APIC ID on one but not the other is logged, and counted.
-TEST(theLoadersCoresAreComparedWithTheMadt) {
-    struct Log *log = startLog();
-    uint32_t madt[] = {6, 0, 2, 4};
-    uint32_t loader[] = {2, 0, 4, 6};
-    CHECK_EQUAL(smpCompareCores(log, madt, 4, loader, 4), 0u);
-    CHECK(!logged("APIC ID"));
-    uint32_t madtMore[] = {6, 0, 8, 2, 4};
-    uint32_t loaderOther[] = {2, 0, 5, 4};
-    CHECK_EQUAL(smpCompareCores(log, madtMore, 5, loaderOther, 4), 3u);
-    CHECK(logged("smp: APIC ID 0x6 is in the MADT, but the loader did not start it\n"));
-    CHECK(logged("smp: APIC ID 0x8 is in the MADT, but the loader did not start it\n"));
-    CHECK(logged("smp: APIC ID 0x5 was started by the loader, but is not in the MADT\n"));
-}

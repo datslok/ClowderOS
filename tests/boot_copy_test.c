@@ -18,9 +18,6 @@ static struct {
     struct limine_file kernelFile;
     struct limine_executable_file_response executableFile;
     struct limine_rsdp_response rsdp;
-    struct limine_mp_info cores[4];
-    struct limine_mp_info *corePointers[4];
-    struct limine_mp_response mp;
     struct LimineAnswers answers;
 } fake;
 
@@ -70,13 +67,6 @@ static struct LimineAnswers *fakeHandOver(void) {
     fake.executableFile = (struct limine_executable_file_response){.executable_file = &fake.kernelFile};
     // In Limine's direct map, as base revision 4 on gives it.
     fake.rsdp = (struct limine_rsdp_response){.address = (void *)0xffff80007ffe0014};
-    // Four cores with APIC IDs 0, 2, 4, 6 and ACPI IDs 10-13; the boot core (APIC ID 2) second in Limine's list.
-    for (uint32_t index = 0; index < 4; index++) {
-        fake.cores[index] = (struct limine_mp_info){.processor_id = 10 + index, .lapic_id = index * 2};
-        fake.corePointers[index] = &fake.cores[index];
-    }
-    fake.mp = (struct limine_mp_response){
-        .flags = LIMINE_MP_RESPONSE_X86_64_X2APIC, .bsp_lapic_id = 2, .cpu_count = 4, .cpus = fake.corePointers};
     fake.answers = (struct LimineAnswers){
         .revisionSupported = true,
         .memoryMap = &fake.memoryMap,
@@ -86,7 +76,6 @@ static struct LimineAnswers *fakeHandOver(void) {
         .commandLine = &fake.commandLine,
         .executableFile = &fake.executableFile,
         .rsdp = &fake.rsdp,
-        .mp = &fake.mp,
     };
     return &fake.answers;
 }
@@ -367,108 +356,4 @@ TEST(withoutAReadableKernelFileThereAreNoNames) {
     REQUIRE_EQUAL(limineCopy(&fake.answers, &info), 0);
     CHECK_EQUAL(info.symbolsRefusal, "the kernel file is not an ELF whose symbols the kernel can read");
     CHECK_EQUAL(info.symbols.count, 0u);
-}
-
-// Our core numbers: the boot core is 0, the others follow in Limine's order, as Linux numbers the boot CPU 0.
-TEST(theCoresAreCopiedTheBootCoreFirst) {
-    REQUIRE_EQUAL(limineCopy(fakeHandOver(), &info), 0);
-    REQUIRE_EQUAL(info.coreCount, 4u);
-    CHECK(info.coresX2apic);
-    CHECK(info.coresRefusal == nullptr);
-    const uint32_t apicIds[] = {2, 0, 4, 6};
-    const uint32_t acpiIds[] = {11, 10, 12, 13};
-    for (size_t index = 0; index < 4; index++) {
-        struct BootCore core = {};
-        REQUIRE(bootCoreAt(&info, index, &core));
-        CHECK_EQUAL(core.apicId, apicIds[index]);
-        CHECK_EQUAL(core.acpiId, acpiIds[index]);
-    }
-    struct BootCore past = {};
-    CHECK(!bootCoreAt(&info, 4, &past));
-}
-
-// Without the MP answer no other core was started: the boot core alone, which no list describes.
-TEST(withoutAnMpAnswerTheBootCoreIsAlone) {
-    struct LimineAnswers *answers = fakeHandOver();
-    answers->mp = nullptr;
-    REQUIRE_EQUAL(limineCopy(answers, &info), 0);
-    CHECK_EQUAL(info.coreCount, 1u);
-    CHECK(!info.coresX2apic);
-    CHECK_EQUAL(info.coresRefusal, "Limine gave no MP answer");
-    struct BootCore core = {};
-    CHECK(!bootCoreAt(&info, 0, &core));
-}
-
-// A list without the boot core, or an empty one, is not trusted: no other core is used, and the boot goes on.
-TEST(aBrokenCoreListLeavesTheBootCoreAlone) {
-    fakeHandOver();
-    fake.mp.bsp_lapic_id = 7;
-    REQUIRE_EQUAL(limineCopy(&fake.answers, &info), 0);
-    CHECK_EQUAL(info.coreCount, 1u);
-    CHECK_EQUAL(info.coresRefusal, "the boot core is not on Limine's list of cores");
-    fakeHandOver();
-    fake.mp.cpus = nullptr;
-    REQUIRE_EQUAL(limineCopy(&fake.answers, &info), 0);
-    CHECK_EQUAL(info.coreCount, 1u);
-    CHECK_EQUAL(info.coresRefusal, "Limine's list of cores is empty");
-    fakeHandOver();
-    fake.mp.cpu_count = 0;
-    REQUIRE_EQUAL(limineCopy(&fake.answers, &info), 0);
-    CHECK_EQUAL(info.coreCount, 1u);
-    CHECK_EQUAL(info.coresRefusal, "Limine's list of cores is empty");
-}
-
-// What the parked core does when its goto_address is written: calls it with its own entry, as Limine's parking loop.
-static uint64_t enteredWith;
-static unsigned enteredCount;
-
-static void fakeEntry(uint64_t argument) {
-    enteredWith = argument;
-    enteredCount++;
-}
-
-// The protocol: extra_argument first, then goto_address by a release store; the core passes its entry to the
-// kernel's function, which gets the argument.
-TEST(aReleasedCoreRunsTheEntryWithItsArgument) {
-    REQUIRE_EQUAL(limineCopy(fakeHandOver(), &info), 0);
-    enteredCount = 0;
-    CHECK_EQUAL(bootReleaseCore(&info, 2, fakeEntry, 0x1234), 0);
-    // Our core 2 is Limine's third entry (APIC ID 4): the boot core is Limine's second.
-    CHECK_EQUAL(fake.cores[2].extra_argument, 0x1234u);
-    REQUIRE(fake.cores[2].goto_address != nullptr);
-    CHECK(fake.cores[0].goto_address == nullptr);
-    CHECK(fake.cores[3].goto_address == nullptr);
-    fake.cores[2].goto_address(&fake.cores[2]);
-    CHECK_EQUAL(enteredCount, 1u);
-    CHECK_EQUAL(enteredWith, 0x1234u);
-}
-
-// The boot core is running already; a number past the list or without one names no core.
-TEST(onlyAnotherListedCoreIsReleased) {
-    REQUIRE_EQUAL(limineCopy(fakeHandOver(), &info), 0);
-    CHECK_EQUAL(bootReleaseCore(&info, 0, fakeEntry, 1), -EINVAL);
-    CHECK(fake.cores[1].goto_address == nullptr);
-    CHECK_EQUAL(bootReleaseCore(&info, 4, fakeEntry, 1), -EINVAL);
-    struct LimineAnswers *answers = fakeHandOver();
-    answers->mp = nullptr;
-    REQUIRE_EQUAL(limineCopy(answers, &info), 0);
-    CHECK_EQUAL(bootReleaseCore(&info, 1, fakeEntry, 1), -EINVAL);
-}
-
-// The boot core first in Limine's list, as Limine puts it today, and last.
-TEST(theBootCoreIsFoundAnywhereInTheList) {
-    fakeHandOver();
-    fake.mp.bsp_lapic_id = 0;
-    REQUIRE_EQUAL(limineCopy(&fake.answers, &info), 0);
-    struct BootCore core = {};
-    REQUIRE(bootCoreAt(&info, 0, &core));
-    CHECK_EQUAL(core.apicId, 0u);
-    REQUIRE(bootCoreAt(&info, 1, &core));
-    CHECK_EQUAL(core.apicId, 2u);
-    fake.mp.bsp_lapic_id = 6;
-    REQUIRE_EQUAL(limineCopy(&fake.answers, &info), 0);
-    REQUIRE(bootCoreAt(&info, 0, &core));
-    CHECK_EQUAL(core.apicId, 6u);
-    REQUIRE(bootCoreAt(&info, 3, &core));
-    CHECK_EQUAL(core.apicId, 4u);
 }

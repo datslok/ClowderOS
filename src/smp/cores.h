@@ -42,10 +42,6 @@ void smpCountLog(struct Log *log, const struct SmpCounts *counts);
 // among them), its columns as wide as possible's digits, then smp_init's "Brought up 1 node, N CPUs".
 void smpLogBroughtUp(struct Log *log, unsigned possible, const unsigned online[], size_t count);
 
-// The MADT's enabled cores against those the loader started, by APIC ID: both arrays sorted in place, then walked
-// together, each ID on one only logged. Returns how many differ.
-size_t smpCompareCores(struct Log *log, uint32_t madtIds[], size_t madtCount, uint32_t loaderIds[], size_t loaderCount);
-
 // Linux's smp_set_init_udelay: the setting when set; else 0 on Intel from the Pentium Pro (every x86-64 Intel is
 // family 6 or 0xf, so the model never matters), AMD from family 0xf, Hygon from 0x18, which "don't require that
 // delay"; else the MP spec's 10 ms.
