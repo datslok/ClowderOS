@@ -158,6 +158,24 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 - AMD's TOP_MEM2 read with a plain `rdmsr` where Linux uses `rdmsr_safe`, for hypervisors not passing SYSCFG through; added to the phase-4 line for safe reads. Linux's own SYSCFG check reads it plainly on the same CPUs.
 - 12 unit tests (fake MSRs, the steps' order as text); 17 planted bugs caught, 3 after tests were tightened (the width above, AMD below family 0xf for TOM2, an off-by-one in the fixed MSRs' numbers landing on the same register). 3 kernel plants caught by `boot-mtrr-test` (no copy, no call on arrival, writes dropped).
 
+### `apic-timer-retry`: the APIC timer's measurement survives a busy host (Dec 3, 2026)
+
+- Found by running the boot tests 4 at once: 2 of 12 suites panicked with `its rate could not be measured against the TSC`, the flake `boot-cpu-max-test` showed once alone. A throwaway diagnostic, 16 QEMUs at once: both failures were the window's start read stalled 5 times in a row.
+- The cause: in QEMU's software CPU a read of the APIC timer's count takes a median 47,000 TSC cycles (11 µs at 4.2 GHz), just under our fixed 50,000-cycle bracket; 116 of 304 reads went past it under load, the widest 318,000.
+- Linux's source read (`arch/x86/kernel/tsc.c`, `apic/apic.c`): `tsc_read_refs` now allows `tsc_khz >> 5` cycles (31 µs), or `0x20000` before the rate is known; 50,000 was its older `SMI_TRESHOLD`. `pit_hpet_ptimer_calibrate_cpu` tries three times. `calibrate_APIC_clock` reads without a bracket over 100 ms, and on failure turns the APIC timer off and uses another; it never panics.
+- Now: Linux's limit in one function for both the TSC's calibration and the APIC timer's, the APIC timer's measurement tried three times, and the panic, with no other timer to fall back on yet, names its reason.
+- Checked: 160 boots, 16 at once, none failed (before, 4 of 160).
+- 6 unit tests; 4 planted bugs caught. Not planted: the refinement's known rate (kernel glue, not reachable from the Windows tests).
+
+### `parallel-boot-tests`: the boot tests several at once (Dec 3, 2026)
+
+- Each boot test was already independent (its own folder, serial log and QMP port; the firmware read-only), so `make boot-tests` became one make target a test under `-j -O`; the `&&` chain and its fixed `--progress 5/40` numbering went.
+- The window's bar counts boots as they end: each claims the first free place by creating `build/boot-places/<n>` exclusively, atomic in the file system, so no lock and no shared number.
+- Measured, 40 tests, 16 hardware threads: 106 s one at a time, 54 s at 2, 31-37 s at 4, 24 s at 6, 21 s at 8. The default is half the hardware threads (`nproc`), so a smaller machine runs fewer.
+- The first runs at 4 failed 2 of 12: the APIC timer's measurement, not the tests; fixed first on `apic-timer-retry`. After it, 14 runs at 4, 6 and 8 passed.
+- 4 runner tests; 3 planted bugs caught (a place claimed without the exclusive create, every place handed out past the total, a total of 0 accepted).
+- `boot-tests-four`: watched in Task Manager, 8 at once took every hardware thread near full for 20 s, not the half expected; at 4, about four, the rest mostly free, for 30 s. The user chose 4, for room to do other things.
+
 ### `nmi-cores`: NMIs across cores (Dec 3, 2026)
 
 - Linux master's `panic.c`, `smp.c`, `process.c`, `nmi_backtrace.c` and `mce/core.c` read: `docs/research/NMI_CORES.md`, its own file as `NMI_MCE.md` was near its budget.

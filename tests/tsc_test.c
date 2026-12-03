@@ -147,6 +147,37 @@ TEST(aStalledReferenceIsReadAgain) {
     CHECK(near(calibrate(&machine), 2400 * MHZ));
 }
 
+// Linux's tsc_read_refs limit: a 32nd of a millisecond of the TSC (tsc_khz >> 5), or 0x20000 cycles before its rate is
+// known.
+TEST(theReferenceBracketIsLinuxs) {
+    CHECK_EQUAL(tscReferenceMostCycles(0), 0x20000u);
+    CHECK_EQUAL(tscReferenceMostCycles(2400 * MHZ), 75'000u);
+    CHECK_EQUAL(tscReferenceMostCycles(4200 * MHZ), 131'250u);
+}
+
+static bool readReference(struct FakeMachine *machine, uint64_t knownHz) {
+    const struct ClockCounter reference = {
+        .name = "fake", .read = fakeReadReference, .context = machine, .mask = machine->mask, .hz = PM_TIMER_HZ};
+    const struct TscCalibration calibration = {
+        .readTsc = fakeReadTsc, .context = machine, .reference = &reference, .tscHz = knownHz};
+    struct TscReference read;
+    return tscReadReference(&calibration, &read);
+}
+
+// A 100,000-cycle stall is past a 2.4 GHz TSC's 75,000 and read again, within a 4.2 GHz TSC's 131,250 and kept, and
+// within 0x20000 while the rate is unknown.
+TEST(theBracketGrowsWithTheKnownRate) {
+    struct FakeMachine slow = {.hz = 2400 * MHZ, .mask = PM_TIMER_MASK_24, .stallAt = 0, .stallCycles = 100'000};
+    CHECK(readReference(&slow, 2400 * MHZ));
+    CHECK_EQUAL(slow.reads, 2u);
+    struct FakeMachine fast = {.hz = 4200 * MHZ, .mask = PM_TIMER_MASK_24, .stallAt = 0, .stallCycles = 100'000};
+    CHECK(readReference(&fast, 4200 * MHZ));
+    CHECK_EQUAL(fast.reads, 1u);
+    struct FakeMachine unknown = {.hz = 2400 * MHZ, .mask = PM_TIMER_MASK_24, .stallAt = 0, .stallCycles = 100'000};
+    CHECK(readReference(&unknown, 0));
+    CHECK_EQUAL(unknown.reads, 1u);
+}
+
 // A stall too short for the bracket to see (40,000 cycles) in the first window's last reference makes that window
 // 0.17% fast; the others are right, and the lowest is kept.
 TEST(theLowestWindowIsKept) {

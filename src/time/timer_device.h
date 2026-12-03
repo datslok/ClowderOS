@@ -67,13 +67,29 @@ struct ApicTimerCalibration {
     uint32_t (*readCount)(void *context);
     void *context;
     uint64_t windowCycles;
-    // How far apart the two reads around a count may be: TSC_REFERENCE_MAX_CYCLES on the TSC (Linux's tsc_read_refs),
-    // APIC_BRACKET_MOST_NS of a slower counter's ticks, where 50,000 would be 14 ms of the PM timer.
+    // How far apart the two reads around a count may be: tscReferenceMostCycles on the TSC (Linux's tsc_read_refs),
+    // APIC_BRACKET_MOST_NS of a slower counter's ticks, where 131,072 would be 37 ms of the PM timer.
     uint64_t bracketMost;
 };
 // Linux's WATCHDOG_READOUT_MAX_NS, the most it lets a clocksource read take (kernel/time/clocksource.c).
 static constexpr uint64_t APIC_BRACKET_MOST_NS = 50'000;
+// Whole measurements before giving up, as Linux's pit_hpet_ptimer_calibrate_cpu tries the TSC's three times.
+static constexpr unsigned APIC_MEASURE_TRIES = 3;
+
+// Why the last try failed.
+enum ApicMeasureFailure {
+    APIC_MEASURE_DONE,
+    APIC_MEASURE_START_STALLED,
+    APIC_MEASURE_END_STALLED,
+    APIC_MEASURE_NO_COUNT,
+};
+
+struct ApicTimerMeasurement {
+    uint64_t countsPerCycle;
+    enum ApicMeasureFailure failure;
+};
 
 // The counts over a window of windowCycles, each end a count between two reads kept only when they are closer than
-// bracketMost and placed at their middle; 0 when every try stalled, or the timer stopped or never moved.
-uint64_t apicTimerMeasure(const struct ApicTimerCalibration *calibration);
+// bracketMost and placed at their middle; the first of APIC_MEASURE_TRIES that succeeds. No rate when each try
+// stalled at an end, or the timer stopped or ran out.
+struct ApicTimerMeasurement apicTimerMeasure(const struct ApicTimerCalibration *calibration);

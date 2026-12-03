@@ -13,8 +13,8 @@
 #include "time/timer_device.h"
 
 // The APIC timer is measured over 30 ms of the clock's counter, the boot's three calibration windows: a bracket of up
-// to 50,000 TSC cycles (or 50 µs of a slower counter) at each end is then at most 0.17% of it, and in practice a few
-// hundred cycles, parts per million.
+// to 31 µs of the TSC (or 50 µs of a slower counter) at each end, its middle taken, is then at most 0.1% off, and in
+// practice a few hundred cycles, parts per million.
 static constexpr uint64_t APIC_MEASURE_MS = 30;
 // The boot's check: an event this far ahead, given this long past its time to fire.
 static constexpr uint64_t CHECK_AHEAD_NS = 1'000'000;
@@ -89,7 +89,14 @@ static uint32_t readCount(void *) {
     return apicRead(apicThisCore(), APIC_TIMER_CURRENT);
 }
 
-// Masked, counting down from its largest count, against the clock's counter.
+static const char *const APIC_MEASURE_FAILURES[] = {
+    [APIC_MEASURE_START_STALLED] = "each read at the window's start took too long",
+    [APIC_MEASURE_END_STALLED] = "each read at the window's end took too long",
+    [APIC_MEASURE_NO_COUNT] = "the timer stopped or ran out",
+};
+
+// Masked, counting down from its largest count, against the clock's counter. Linux turns the timer off when its
+// measure fails and uses another; with none yet, the boot cannot go on.
 static uint64_t measureApicTimer(void) {
     const struct Apic *apic = apicThisCore();
     apicTimerSetUp(apic, APIC_TIMER_ONE_SHOT, true);
@@ -98,11 +105,16 @@ static uint64_t measureApicTimer(void) {
         .readCycles = readCycles,
         .readCount = readCount,
         .windowCycles = clockHz() / 1000 * APIC_MEASURE_MS,
-        .bracketMost = clockOnTsc() ? TSC_REFERENCE_MAX_CYCLES : clockHz() * APIC_BRACKET_MOST_NS / NS_PER_SECOND,
+        .bracketMost =
+            clockOnTsc() ? tscReferenceMostCycles(clockHz()) : clockHz() * APIC_BRACKET_MOST_NS / NS_PER_SECOND,
     };
-    uint64_t rate = apicTimerMeasure(&calibration);
+    struct ApicTimerMeasurement measured = apicTimerMeasure(&calibration);
     apicWrite(apic, APIC_TIMER_INITIAL, 0);
-    return rate;
+    if (measured.failure != APIC_MEASURE_DONE) {
+        panic("APIC: timer: its rate could not be measured against %s in %u tries: %s", clockTitle(),
+              APIC_MEASURE_TRIES, APIC_MEASURE_FAILURES[measured.failure]);
+    }
+    return measured.countsPerCycle;
 }
 
 static const char *const APIC_TIMER_SOURCES[] = {
@@ -124,9 +136,6 @@ static void startOneShot(void) {
     struct ApicTimerRate rate = apicTimerExactRate(clockCpuid(), clockHz());
     if (rate.source == APIC_TIMER_NONE) {
         rate = (struct ApicTimerRate){.countsPerCycle = measureApicTimer(), .source = APIC_TIMER_MEASURED};
-    }
-    if (rate.countsPerCycle == 0) {
-        panic("APIC: timer: its rate could not be measured against %s", clockTitle());
     }
     apicCountsPerCycle = rate.countsPerCycle;
     uint64_t hz = (uint64_t)((unsigned __int128)rate.countsPerCycle * clockHz() >> APIC_TIMER_SHIFT);
