@@ -174,6 +174,19 @@ void apicSendNmi(uint32_t apicId);
 // STARTUP IPI, as a core never started does. Linux's delay between them is 0 on every CPU since the Pentium Pro.
 void apicSendInit(const struct Apic *apic, uint32_t apicId);
 
+// The waits of Linux's wakeup_secondary_cpu_via_init, through the kernel's clock in the kernel.
+struct ApicWakeDelays {
+    void (*delayUs)(uint64_t us);
+    // After INIT: Linux's init_udelay (smp/cores.h's smpInitDelayUs); when not 0, the STARTUP IPIs' old waits too.
+    uint64_t initUs;
+};
+
+// Linux's wakeup_secondary_cpu_via_init: the ESR cleared, INIT asserted and deasserted, then two STARTUP IPIs naming
+// the page vector, each followed by 10 us, a wait for the ICR, 10 us (300 and 200 with an INIT delay) and the ESR
+// read. Every x86-64 APIC is integrated, so both are sent. 0; -EIO after "APIC never delivered???" when the ICR stays
+// busy 100 ms, or "APIC delivery error (%x)" when the ESR has an error.
+int apicWakeCore(const struct Apic *apic, uint32_t apicId, uint8_t vector, const struct ApicWakeDelays *delays);
+
 // Another core's APIC, once the boot core's is up: the boot core's mode, its page if xAPIC, Linux's bring-up with
 // both pins masked (only the boot core takes the external NMI and ExtINT). No line logged but stale vectors; panics
 // when this core cannot take the boot core's mode.

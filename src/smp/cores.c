@@ -8,7 +8,10 @@
 
 #include <stdint.h>
 
-struct SmpConfig smpConfig = {.maxCpus = SMP_MOST_CORES, .nrCpus = 0};
+struct SmpConfig smpConfig = {.maxCpus = SMP_MOST_CORES, .nrCpus = 0, .cpuInitUdelay = -1};
+
+// The MP spec 1.4's example (Linux's UDELAY_10MS_LEGACY).
+static constexpr uint32_t LEGACY_INIT_DELAY_US = 10'000;
 RO_AFTER_INIT struct SmpCounts smpCores = {.possible = 1, .started = 1};
 
 // Linux's nosmp is setup_max_cpus = 0, as maxcpus=0; the last word wins, as Linux's early params. Linux's
@@ -18,8 +21,18 @@ static const struct Setting SMP_SETTINGS[] = {
     {.name = "nosmp", .type = SETTING_PRESET, .variable = &smpConfig.maxCpus, .preset = 0},
     {.name = "maxcpus", .type = SETTING_INTEGER, .variable = &smpConfig.maxCpus, .maximum = INT32_MAX},
     {.name = "nr_cpus", .type = SETTING_INTEGER, .variable = &smpConfig.nrCpus, .maximum = INT32_MAX},
+    {.name = "cpu_init_udelay", .type = SETTING_INTEGER, .variable = &smpConfig.cpuInitUdelay, .maximum = INT32_MAX},
 };
 const struct SettingsTable smpSettings = SETTINGS_TABLE(SMP_SETTINGS);
+
+uint32_t smpInitDelayUs(enum CpuVendor vendor, unsigned family, int setting) {
+    if (setting >= 0) {
+        return (uint32_t)setting;
+    }
+    bool modern = (vendor == CPU_VENDOR_INTEL && family >= 6) || (vendor == CPU_VENDOR_AMD && family >= 0xf) ||
+                  (vendor == CPU_VENDOR_HYGON && family >= 0x18);
+    return modern ? 0 : LEGACY_INIT_DELAY_US;
+}
 
 struct SmpCounts smpCount(size_t loaderCores, const struct SmpConfig *settings) {
     size_t found = loaderCores == 0 ? 1 : loaderCores;

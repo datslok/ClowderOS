@@ -20,7 +20,7 @@ How the kernel counts the cores and makes room for them. The research, Limine's 
 | `possible` | `nr_cpu_ids` | The cores room is made for: the loader's count, at most `SMP_MOST_CORES` (8192, Linux's `NR_CPUS` under `CONFIG_MAXSMP`), lowered by `nr_cpus=` |
 | `started` | `setup_max_cpus` | The cores run, the boot core included: at most `maxcpus=`; `nosmp` and `maxcpus=0` leave the boot core alone |
 
-- **Settings, Linux's to the letter:** `nosmp` is `maxcpus=0`, the last word winning; `nr_cpus=` is taken only when above 0 and below the cores found. Where we differ: Linux's `nosmp` also turns the IOAPIC off on x86; ours keeps it: one core still takes its devices' interrupts through it, and Linux keeps its own `noapic` for turning it off.
+- **Settings, Linux's to the letter:** `nosmp` is `maxcpus=0`, the last word winning; `nr_cpus=` is taken only when above 0 and below the cores found; `cpu_init_udelay=` sets the wait after INIT in µs (`smpInitDelayUs`: unset, it is 0 on Intel from family 6, AMD from 0xf, Hygon from 0x18, else the MP spec's 10 ms, as Linux's `smp_set_init_udelay`). Where we differ: Linux's `nosmp` also turns the IOAPIC off on x86; ours keeps it: one core still takes its devices' interrupts through it, and Linux keeps its own `noapic` for turning it off.
 - **Lines:** past the limit, `CPU topo: CPU limit of 2 reached. Ignoring further CPUs` (Linux's `pr_warn_once`); always setup_percpu's `setup_percpu: NR_CPUS:8192 nr_cpumask_bits:4 nr_cpu_ids:4 nr_node_ids:1` (Linux's masks are off-stack under `MAXSMP`, so the bits are `nr_cpu_ids`).
 - **When:** `smpCountCores` right after the settings, before memory starts: the slab is sized before ACPI's tables are read, so the count comes from Limine. The MADT later lists the same cores (`CPU topo: Allowing 4 present CPUs plus 4 hotplug CPUs`).
 
@@ -85,6 +85,7 @@ Being built, to replace Limine's start of the cores (`docs/research/TRAMPOLINE.m
 
 ## Tests
 
+- `tests/apic_wake_test.c`: Linux's wake event by event (writes, IPIs, waits) on a modern and an old CPU, the ESR with few LVTs, an error from a STARTUP stopping it, one from the INIT not blamed on the STARTUP, a busy ICR given up after 100 ms; `tests/smp_count_test.c`: the INIT delay by vendor and family, and the setting; twenty-three planted bugs caught.
 - `tests/trampoline_data_test.c`: the climb fits a page and starts with `cli; wbinvd`; the jumps land at the code page's labels through Linux's selectors; Linux's GDT, its register, the empty IDT; CR4, EFER masked, PAT, CR3, the list and entry passed on; the CPUID leaf; eighteen planted bugs caught. The bytes were checked by disassembling each mode.
 - `tests/trampoline_test.c`: the pages' choice (the highest, cut at 1 MiB and to whole pages, usable only, never page 0, two touching or none); the table's two pages and their rights, nothing else, a top table above 4 GiB refused, running out of tables, the kernel's half copied; fourteen planted bugs caught.
 
