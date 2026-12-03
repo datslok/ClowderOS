@@ -29,6 +29,9 @@ struct CpuFeature {
 
 static constexpr struct CpuFeature CPU_GLOBAL_PAGES = {.leaf = 1, .reg = CPUID_EDX, .bit = 13};
 static constexpr struct CpuFeature CPU_PAT = {.leaf = 1, .reg = CPUID_EDX, .bit = 16};
+// Memory types by range (mm/mtrr.h); the caches snoop the core's own writes, so changing types needs no wbinvd.
+static constexpr struct CpuFeature CPU_MTRR = {.leaf = 1, .reg = CPUID_EDX, .bit = 12};
+static constexpr struct CpuFeature CPU_SELF_SNOOP = {.leaf = 1, .reg = CPUID_EDX, .bit = 27};
 static constexpr struct CpuFeature CPU_SMEP = {.leaf = 7, .reg = CPUID_EBX, .bit = 7};
 static constexpr struct CpuFeature CPU_SMAP = {.leaf = 7, .reg = CPUID_EBX, .bit = 20};
 static constexpr struct CpuFeature CPU_UMIP = {.leaf = 7, .reg = CPUID_ECX, .bit = 2};

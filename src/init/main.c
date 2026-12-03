@@ -33,7 +33,9 @@
 #include "log/serial.h"
 #include "mce/kernel_mce.h"
 #include "mce/mce.h"
+#include "mm/kernel_mtrr.h"
 #include "mm/memory_stress.h"
+#include "mm/mtrr.h"
 #include "random/kernel_random.h"
 #include "settings/settings.h"
 #include "smp/cores.h"
@@ -91,6 +93,9 @@ static constexpr uint64_t TEST_IDLE_NS = 1'500'000'000;
 // CPU is never invariant, so its boots always run reliable, and the test would never run there.
 static bool testTscSync;
 
+// test-mtrr-check: each core copies the boot core's MTRRs a second time, which must find nothing left to change.
+static bool testMtrrCheck;
+
 // Linux's lkdtm cases (drivers/misc/lkdtm/perms.c) by its names, as its lkdtm.cpoint_type= takes them; "none" first.
 // Each must end in a page fault. The boot stack lies in the image's data, so EXEC_STACK covers lkdtm's EXEC_DATA; the
 // data read-only after init is boot-idt-write-test's.
@@ -118,6 +123,7 @@ static const struct Setting TEST_SETTINGS[] = {
     {.name = "test-screen", .type = SETTING_BOOL, .variable = &testScreen},
     {.name = "test-idle", .type = SETTING_BOOL, .variable = &testIdle},
     {.name = "test-tsc-sync", .type = SETTING_BOOL, .variable = &testTscSync},
+    {.name = "test-mtrr-check", .type = SETTING_BOOL, .variable = &testMtrrCheck},
     {.name = "test-stress", .type = SETTING_BOOL, .variable = &testStress},
     {.name = "test-invalid-opcode", .type = SETTING_BOOL, .variable = &testInvalidOpcode},
     {.name = "test-null-read", .type = SETTING_BOOL, .variable = &testNullRead},
@@ -186,17 +192,9 @@ static int applySettings(const struct BootInfo *info) {
     if (info->commandLineCut) {
         logWarning("command line cut at %zu bytes, Linux's limit", COMMAND_LINE_SIZE - 1);
     }
-    const struct SettingsTable tables[] = {logSettings,
-                                           fontSettings,
-                                           buddySettings,
-                                           acpiSettings,
-                                           apicSettings,
-                                           clockSettings,
-                                           hpetSettings,
-                                           nmiSettings,
-                                           mceSettings,
-                                           smpSettings,
-                                           SETTINGS_TABLE(TEST_SETTINGS)};
+    const struct SettingsTable tables[] = {logSettings,  fontSettings,  buddySettings, acpiSettings,
+                                           apicSettings, clockSettings, hpetSettings,  nmiSettings,
+                                           mceSettings,  smpSettings,   mtrrSettings,  SETTINGS_TABLE(TEST_SETTINGS)};
     size_t tableCount = sizeof(tables) / sizeof(tables[0]);
     if (settingsCheckTables(tables, tableCount) != 0) {
         panic("a setting's name is declared twice");
@@ -764,6 +762,9 @@ static bool screenStarted;
     memoryProtectAfterInit(&bootInfo, &kernelMemory);
     startClock();
     startInterrupts();
+    if (testMtrrCheck) {
+        mtrrKernelTestCheck();
+    }
     wakeCores();
     startTimers();
     mceStartPolling();
@@ -774,6 +775,7 @@ static bool screenStarted;
         .tscReliable = clockTscReliable(),
         .tscTest = testTscSync && clockOnTsc(),
     });
+    mtrrKernelWarn();
     irqLinesCheckSerial(&com1);
     runNmiWaitTest();
     runMceWaitTest();

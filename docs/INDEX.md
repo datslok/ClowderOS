@@ -68,6 +68,7 @@ Every doc, one line each.
 | `docs/research/MCE_INTERRUPTS.md` | Corrected errors by interrupt: Intel's CMCI, AMD's threshold counters and deferred errors, the extended LVT, Linux's storms, from Linux, FreeBSD and the manuals; the plan |
 | `docs/research/SMP.md` | All cores started: Limine's MP feature and INIT-SIPI-SIPI, per-core data (Linux's section, FreeBSD's struct), qspinlock, vectors a core, the TSC across cores, sizes from the core count; the plan |
 | `docs/research/TRAMPOLINE.md` | Our own trampoline: INIT-SIPI-SIPI and its delays, the page below 1 MiB, the climb to 64-bit mode, parallel start, offline and sleep, from Linux, the BSDs, Managarm, Haiku, Asterinas and Limine; the plan |
+| `docs/research/MTRR.md` | MTRRs on every core: why they can differ, Linux's copy (cache off, compare, write), its warnings and AMD's SYSCFG bit, from Linux, Limine, FreeBSD, OpenBSD and Haiku; the plan |
 | `docs/research/APPS.md` | Apps in Caracal, the user's language: why it fits, Wayland spoken directly, calling C for the GPU |
 | `docs/research/STEAM.md` | What Steam, Proton and Overwatch's anti-cheat need from the kernel |
 | `.claude/rules/docs.md` | The docs rules: a home for each kind of fact, the writing style, size budgets |
