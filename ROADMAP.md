@@ -171,7 +171,10 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
 - [x] The APIC timer's measurement survives a busy host: Linux's bracket limit, three tries, the panic's reason (`apic-timer-retry`)
 - [x] Boot tests 4 at once (`make -j`), output whole, the bar counting as they end (`parallel-boot-tests`, `boot-tests-four`)
 - [ ] A timer to fall back on when the APIC timer's measure fails, as Linux's broadcast (the HPET's events), not a panic
-- [ ] NMIs across cores (stop on panic, backtraces of all), the #MC rendezvous of Intel's broadcast ([plan](docs/research/NMI_MCE.md))
+- [x] NMIs across cores (stop on panic, backtraces of all), the #MC rendezvous of Intel's broadcast ([plan](docs/research/NMI_CORES.md))
+  - [x] 1. A panic claims the machine and stops the other cores: stop vector, 1 s, then NMIs; online bitmap (`nmi-cores`)
+  - [x] 2. Backtraces of every core by NMI, Linux's guard, 10 s wait and lines; `panic_sys_info=all_bt` (`nmi-cores`)
+  - [x] 3. Intel's broadcast #MC rendezvous: Linux's Monarch, counters, timeouts; stopped cores stay out (`nmi-cores`)
 - [ ] Each core drains its own slab magazines when memory runs out, as FreeBSD's `sched_bind`; before cores allocate
 - [ ] TLB shootdowns across cores, AMD's `invlpgb` when present; freed pages reused only after every flush
 - [ ] KASLR from RDSEED: the kernel and the direct map, vmalloc and page array at random places

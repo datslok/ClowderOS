@@ -45,3 +45,11 @@ void symbolsFinish(struct SymbolTable *table);
 const struct Symbol *symbolsFind(const struct SymbolTable *table, uint64_t address);
 
 const char *symbolsName(const struct SymbolTable *table, const struct Symbol *symbol);
+
+// Room for a description: a name up to ~120 bytes and two 64-bit offsets; a longer name is cut, not lost. Linux's
+// KSYM_SYMBOL_LEN allows 512-byte names, for C++ and Rust's long mangled ones the kernel does not have.
+static constexpr size_t SYMBOL_TEXT_MAX = 160;
+
+// Linux's %pS: "name+0xoffset/0xsize" for the symbol holding address, written as formatText writes; false, nothing
+// written, when table is nullptr or no symbol holds it.
+bool symbolsDescribe(char *text, size_t size, const struct SymbolTable *table, uint64_t address);

@@ -36,14 +36,14 @@ After an NMI the CPU holds back the next one until an IRET, but any IRET: a faul
 
 ## Its lines
 
-An NMI may have interrupted a write to the log, so its lines go to the core's deferred log (`docs/architecture/log.md`). Once it has returned, irq work copies them into the kernel's log with their own times.
+An NMI may have interrupted a write to the log, so its lines go to the core's deferred log (`docs/architecture/log.md`), each message one marked batch, the IOCHK's lines and registers one batch together. Once it has returned, irq work copies them into the kernel's log with their own times. Another core's handler (the NMI backtrace's, `docs/architecture/stop.md`) writes the same log (`nmiThisCoreLog`). The IOCHK's registers come with their call trace now, as Linux's `show_regs`.
 
 - **Irq work** (`src/irq/work.h`, Linux's `irq_work`): a lock-free list a core, pushed by compare-exchange, so an NMI coming in the middle of a push pushes safely around it. The push onto an empty list raises `VECTOR_IRQ_WORK` (0xf6) by a self-IPI (`apicSelfIpi`); a work already waiting is not pushed twice; the interrupt takes the whole list, clears each work's flag and runs it, so a work may queue itself again. Before the APIC runs, work waits and `irqWorkStart` raises it.
 - **From an NMI, the xAPIC's ICR:** `apicSelfIpi` and `apicSendNmi` leave a sender they interrupted able to go on, and a shorthand leaves its destination alone (`docs/architecture/apic.md`).
 
 ## Per core
 
-Each core's `struct NmiCore` (its latch, back-to-back state, counts, rate limits, deferred log of 8 KiB, two 4 KiB rings) and irq work list are its per-core data (`docs/architecture/per-core.md`); only the boot core runs yet.
+Each core's `struct NmiCore` (its latch, back-to-back state, counts, rate limits, deferred log of 16 KiB, two 8 KiB rings, Linux's old per-core NMI buffer, as a backtrace with its call trace is about 4 KiB) and irq work list are its per-core data (`docs/architecture/per-core.md`).
 
 ## Cost
 

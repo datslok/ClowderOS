@@ -26,6 +26,7 @@ How the kernel names addresses: from the kernel ELF's own symbol table, read as 
 | `symbolsFinish(&table)` | Sorts by address; a symbol without a size (`st_size` 0, as some assembly) reaches to the next one's start, as Linux sizes every symbol |
 | `symbolsFind(&table, address)` | The symbol holding the address: the last one starting at or below it, if the address is within its size; else `nullptr` |
 | `symbolsName(&table, symbol)` | Its name |
+| `symbolsDescribe(text, size, &table, address)` | Linux's `%pS`: name+0xoffset/0xsize for the symbol holding the address, into `text` (up to `SYMBOL_TEXT_MAX`, 160, a longer name cut); false, nothing written, for none. The fault's RIP line and an idle core's backtrace line use it |
 
 - **Each symbol:** address, size, kind (`SYMBOL_FUNCTION`, `SYMBOL_DATA`) and an offset into the names, 24 bytes. Data symbols and the kind are kept for what reads the table later: tracing, live patching, a module's own names; a second index by name goes on top when one needs it.
 - **Sorting:** insertion sort, in place and stable, a few million steps for a few thousand symbols once at boot; a faster one only if a measurement asks for it.
@@ -39,7 +40,7 @@ How the kernel names addresses: from the kernel ELF's own symbol table, read as 
 
 ## Tests
 
-- `tests/symbols_test.c`: symbols added out of order found from their first byte to their last and not past them; a symbol without a size reaching the next, the last holding only its own address; kinds kept; the room for symbols and for names at its exact edge; an empty table; a guard before the room catching a search that reads before the first symbol.
+- `tests/symbols_test.c`: symbols added out of order found from their first byte to their last and not past them; a symbol without a size reaching the next, the last holding only its own address; kinds kept; the room for symbols and for names at its exact edge; an empty table; a guard before the room catching a search that reads before the first symbol; `%pS`, the offset 0x0 spelled out.
 - `tests/boot_copy_test.c`: the hand-over's symbols from a made-up kernel file, the reason cleared when a later copy reads one; no file and an unreadable one leaving no names, said why, the boot going on.
 - `tests/panic_test.c`: frames named as Linux's `%pB` (a return address at a function's end named for that function), and an address no symbol holds keeping only its number.
 - **A made-up ELF** (`tests/elf_helpers.h`), shared by the ELF's and the hand-over's tests.

@@ -1,5 +1,7 @@
 #include "lib/symbols.h"
 
+#include "lib/format.h"
+
 void symbolsInit(struct SymbolTable *table, struct Symbol *symbols, size_t capacity, char *names,
                  size_t namesCapacity) {
     *table = (struct SymbolTable){
@@ -77,4 +79,15 @@ const struct Symbol *symbolsFind(const struct SymbolTable *table, uint64_t addre
 
 const char *symbolsName(const struct SymbolTable *table, const struct Symbol *symbol) {
     return table->names + symbol->name;
+}
+
+// 0x spelled out, as %#llx writes a zero offset as a bare 0 and Linux's %pS writes 0x0.
+bool symbolsDescribe(char *text, size_t size, const struct SymbolTable *table, uint64_t address) {
+    const struct Symbol *symbol = table != nullptr ? symbolsFind(table, address) : nullptr;
+    if (symbol == nullptr) {
+        return false;
+    }
+    formatText(text, size, "%s+0x%llx/0x%llx", symbolsName(table, symbol),
+               (unsigned long long)(address - symbol->address), (unsigned long long)symbol->size);
+    return true;
 }

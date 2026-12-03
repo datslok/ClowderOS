@@ -6,6 +6,7 @@
 #include "mce/internal.h"
 
 #include "arch/gdt.h"
+#include "lib/bitmap.h"
 #include "lib/errno.h"
 #include "lib/format.h"
 #include "lib/value.h"
@@ -96,7 +97,7 @@ static bool bootlogWanted(const struct MceCore *core) {
         return cpu->family >= 0x11;
     }
     if (cpu->vendor == MCE_VENDOR_INTEL) {
-        return cpu->family > 6 || (cpu->family == 6 && cpu->model >= 0xe);
+        return intelFromYonah(cpu);
     }
     return true;
 }
@@ -504,29 +505,45 @@ static void scanBanks(struct MceCore *core, const struct MceRecord *gathered, co
     }
 }
 
-static bool fatal(struct McePanic *verdict, const char *message, const struct MceRecord *final, const char *reason) {
-    *verdict = (struct McePanic){.message = message, .reason = reason, .hasFinal = final != nullptr};
-    if (final != nullptr) {
-        verdict->final = *final;
-    }
-    return false;
+static bool fatal(struct MceCore *core, struct McePanic *verdict, const char *message, const struct MceRecord *final,
+                  const char *reason) {
+    return mcePanicVerdict(core, verdict, message, core, final, reason);
 }
 
-// Linux's mce_reign with one core: the worst error panics; none at all on a broadcast #MC is from an unknown source.
-static bool reign(const struct MceCore *core, const struct Scan *scan, const struct MceRegisters *registers,
-                  struct McePanic *verdict) {
-    if (scan->worst >= MCE_PANIC_SEVERITY) {
-        const char *reason = nullptr;
-        mceSeverity(core, &scan->final, mceErrorContext(&scan->final, registers->recoverable), true, &reason);
-        return fatal(verdict, "Fatal machine check", &scan->final, reason);
+// Linux's mce_check_crashing_cpu: an offline core (stopped by a panic, or not yet up) never joins the rendezvous, so
+// it leaves at once, MCIP cleared, when it can go on (RIPV). Linux's other case, kdump's crashing_cpu, has no kdump
+// here.
+static bool offlineCoreLeaves(struct MceCore *core) {
+    if (core->rendezvous == nullptr || core->rendezvous->ops->online(core->cpu.cpu)) {
+        return false;
     }
-    if (scan->worst <= MCE_KEEP_SEVERITY) {
-        return fatal(verdict, "Fatal machine check from unknown source", nullptr, nullptr);
+    if ((readMsr(core, MSR_MCG_STATUS) & MCG_STATUS_RIPV) == 0) {
+        return false;
+    }
+    writeMsr(core, MSR_MCG_STATUS, 0);
+    return true;
+}
+
+// Linux's last word after a broadcast #MC's rendezvous: with none (or after a timeout), this core's own errors
+// decide.
+static bool endBroadcast(struct MceCore *core, int order, bool panicking, const struct Scan *scan, const char *reason,
+                         struct McePanic *verdict) {
+    core->seenSeverity = scan->worst;
+    core->seen = scan->final;
+    int end = mceRendezvousEnd(core, order, verdict);
+    if (end == MCE_ORDER_PANIC) {
+        return false;
+    }
+    if (end == MCE_ORDER_ALONE && (panicking || scan->worst >= MCE_PANIC_SEVERITY)) {
+        return fatal(core, verdict, "Fatal machine check on current CPU", &scan->final, reason);
     }
     return true;
 }
 
 bool mceHandle(struct MceCore *core, const struct MceRegisters *registers, struct McePanic *verdict) {
+    if (offlineCoreLeaves(core)) {
+        return true;
+    }
     core->exceptions++;
     struct MceRecord record = gatherInfo(core, registers);
     const char *reason = nullptr;
@@ -535,7 +552,14 @@ bool mceHandle(struct MceCore *core, const struct MceRegisters *registers, struc
     // AMD's #MC is always this core's alone; Intel's unless LMCE_S says so.
     bool local = core->cpu.vendor != MCE_VENDOR_INTEL || (record.mcgStatus & MCG_STATUS_LMCES) != 0;
     if (local && panicking) {
-        return fatal(verdict, "Fatal local machine check", &record, reason);
+        return fatal(core, verdict, "Fatal local machine check", &record, reason);
+    }
+    int order = MCE_ORDER_ALONE;
+    if (!local) {
+        order = mceRendezvousStart(core, &panicking, verdict);
+        if (order == MCE_ORDER_PANIC) {
+            return false;
+        }
     }
     struct Scan scan = {.final = record};
     scanBanks(core, &record, registers, valid, panicking, &scan);
@@ -546,12 +570,12 @@ bool mceHandle(struct MceCore *core, const struct MceRegisters *registers, struc
             }
         }
     }
-    if (!local && !reign(core, &scan, registers, verdict)) {
+    if (!local && !endBroadcast(core, order, panicking, &scan, reason, verdict)) {
         return false;
     }
     if (local && scan.worst >= MCE_PANIC_SEVERITY) {
         mceSeverity(core, &scan.final, mceErrorContext(&scan.final, registers->recoverable), true, &reason);
-        return fatal(verdict, "Local fatal machine check!", &scan.final, reason);
+        return fatal(core, verdict, "Local fatal machine check!", &scan.final, reason);
     }
     bool killCurrentTask = (record.mcgStatus & MCG_STATUS_RIPV) == 0;
     if (scan.worst == MCE_AR_SEVERITY || killCurrentTask) {
@@ -559,10 +583,10 @@ bool mceHandle(struct MceCore *core, const struct MceRegisters *registers, struc
         // (kill_me_maybe); there is no user mode yet to come from. In the kernel, Linux's fixup_exception jumps to
         // recoverable code's exit, of which there is none yet either.
         if ((scan.final.cs & 3) == 3) {
-            return fatal(verdict, "Machine check in user mode before processes", &scan.final, nullptr);
+            return fatal(core, verdict, "Machine check in user mode before processes", &scan.final, nullptr);
         }
         if (mceErrorContext(&scan.final, registers->recoverable) == MCE_IN_KERNEL_RECOV) {
-            return fatal(verdict, "Failed kernel mode recovery", &scan.final, nullptr);
+            return fatal(core, verdict, "Failed kernel mode recovery", &scan.final, nullptr);
         }
     }
     writeMsr(core, MSR_MCG_STATUS, 0);
@@ -593,22 +617,53 @@ static bool sameError(const struct MceRecord *one, const struct MceRecord *other
            one->misc == other->misc;
 }
 
+// Core number's banks: with a rendezvous every core's (Linux's records pool is one for all), else core's alone.
+static struct MceCore *reportedCore(struct MceCore *core, unsigned number) {
+    if (core->rendezvous == nullptr) {
+        return number == 0 ? core : nullptr;
+    }
+    return core->rendezvous->ops->core(number);
+}
+
+// The records core queued: corrected ones (pass 0) or uncorrected ones but the final (pass 1).
+static void reportPending(struct MceCore *core, const struct McePanic *verdict, struct Log *log, unsigned pass) {
+    for (unsigned index = core->pendingHead; index != core->pendingTail; index++) {
+        const struct MceRecord *record = &core->pending[index % MCE_BANKS_MOST];
+        bool uncorrected = (record->status & MCI_STATUS_UC) != 0;
+        if (uncorrected != (pass == 1) || (uncorrected && verdict->hasFinal && sameError(record, &verdict->final))) {
+            continue;
+        }
+        printRecord(core, log, record);
+    }
+}
+
 void mcePanicReport(struct MceCore *core, const struct McePanic *verdict, struct Log *log) {
-    unsigned tail = core->pendingTail;
+    if (verdict->notResponding) {
+        char cores[LOG_LINE_MAX];
+        bitmapFormatList(cores, sizeof(cores), core->rendezvous->missing, core->rendezvous->possible);
+        logWriteTo(log, LOG_EMERG, LOG_PREFIX "CPUs not responding to MCE broadcast (may include false positives): %s",
+                   cores);
+    }
+    if (verdict->waitForPanic) {
+        return;
+    }
+    unsigned count = core->rendezvous != nullptr ? core->rendezvous->possible : 1;
     for (unsigned pass = 0; pass < 2; pass++) {
-        for (unsigned index = core->pendingHead; index != tail; index++) {
-            const struct MceRecord *record = &core->pending[index % MCE_BANKS_MOST];
-            bool uncorrected = (record->status & MCI_STATUS_UC) != 0;
-            if (uncorrected != (pass == 1) ||
-                (uncorrected && verdict->hasFinal && sameError(record, &verdict->final))) {
-                continue;
+        for (unsigned number = 0; number < count; number++) {
+            struct MceCore *owner = reportedCore(core, number);
+            if (owner != nullptr) {
+                reportPending(owner, verdict, log, pass);
             }
-            printRecord(core, log, record);
         }
     }
-    core->pendingHead = tail;
+    for (unsigned number = 0; number < count; number++) {
+        struct MceCore *owner = reportedCore(core, number);
+        if (owner != nullptr) {
+            owner->pendingHead = owner->pendingTail;
+        }
+    }
     if (verdict->hasFinal) {
-        printRecord(core, log, &verdict->final);
+        printRecord(verdict->finalCore != nullptr ? verdict->finalCore : core, log, &verdict->final);
     }
     if (verdict->reason != nullptr) {
         logWriteTo(log, LOG_EMERG, LOG_PREFIX HW_ERR "Machine check: %s", verdict->reason);

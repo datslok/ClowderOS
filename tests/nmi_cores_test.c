@@ -61,7 +61,7 @@ TEST(onlyOneCoreAtATimeHandlesTheNmisReason) {
                                        .dazed = RATE_LIMIT_DEFAULT,
                                        .tooLong = RATE_LIMIT_DEFAULT,
                                        .showRegisters = showNothing};
-        deferredLogInit(&cores[core].log, deferredStorage[core], sizeof(deferredStorage[core]), &log);
+        deferredLogInit(&cores[core].log, deferredStorage[core], sizeof(deferredStorage[core]), core, &log);
         frames[core] = (struct InterruptFrame){.rip = 0xffffffff80001000 + core, .vector = 2};
         done[core] = false;
     }

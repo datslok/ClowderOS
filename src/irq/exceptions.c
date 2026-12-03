@@ -107,16 +107,13 @@ static void writePageFault(struct Log *log, uint64_t code, uint64_t address) {
 
 // Linux's %pS: the symbol holding the address itself, as RIP is where the fault was, not a return address.
 static void writeIp(struct Log *log, const struct InterruptFrame *frame, const struct SymbolTable *symbols) {
-    const struct Symbol *symbol = symbols != nullptr ? symbolsFind(symbols, frame->rip) : nullptr;
-    if (symbol == nullptr) {
+    char where[SYMBOL_TEXT_MAX];
+    if (!symbolsDescribe(where, sizeof(where), symbols, frame->rip)) {
         logWriteTo(log, LOG_WARNING, "RIP: %04llx:%#llx", (unsigned long long)frame->cs,
                    (unsigned long long)frame->rip);
         return;
     }
-    // 0x spelled out, as %#llx writes a zero offset as a bare 0 and Linux's %pS writes 0x0.
-    logWriteTo(log, LOG_WARNING, "RIP: %04llx:%s+0x%llx/0x%llx", (unsigned long long)frame->cs,
-               symbolsName(symbols, symbol), (unsigned long long)(frame->rip - symbol->address),
-               (unsigned long long)symbol->size);
+    logWriteTo(log, LOG_WARNING, "RIP: %04llx:%s", (unsigned long long)frame->cs, where);
 }
 
 // Linux's show_opcodes: "%42ph <%02x> %21ph", the byte at RIP in angle brackets.
@@ -173,6 +170,15 @@ const struct GuardedStack *exceptionGuardHit(const struct GuardedStack *stacks, 
     return nullptr;
 }
 
+const struct GuardedStack *exceptionStackOf(const struct GuardedStack *stacks, size_t count, uint64_t address) {
+    for (size_t index = 0; index < count; index++) {
+        if (address >= stacks[index].bottom && address < stacks[index].top) {
+            return &stacks[index];
+        }
+    }
+    return nullptr;
+}
+
 // What the fault dies as in Linux's die(): an overflow as "stack guard page" with error code 0, a page fault as
 // "Oops", the rest by their names; a page fault's or double fault's own lines first.
 static const char *writeCause(struct Log *log, const struct ExceptionState *state) {
@@ -222,6 +228,12 @@ void exceptionsWatchStack(const char *name, uintptr_t bottom, uintptr_t top) {
     if (mine->count < EXCEPTION_STACKS_WATCHED) {
         mine->stacks[mine->count++] = (struct GuardedStack){.name = name, .bottom = bottom, .top = top};
     }
+}
+
+uintptr_t exceptionsStackTop(uintptr_t address) {
+    const struct WatchedStacks *mine = THIS_CORE_POINTER(watched);
+    const struct GuardedStack *stack = exceptionStackOf(mine->stacks, mine->count, address);
+    return stack != nullptr ? stack->top : 0;
 }
 
 // Linux's IST stacks and their names (arch/x86/kernel/dumpstack_64.c).
@@ -314,6 +326,9 @@ void exceptionShowRegisters(struct Log *log, const struct InterruptFrame *frame)
     const struct PanicSetup *setup = panicCurrentSetup();
     struct ExceptionState state = stateOf(frame, cpuReadCr2(), setup);
     writeContext(log, &state, setup->symbols);
+    uintptr_t returnAddresses[PANIC_FRAMES_MAX];
+    size_t count = panicWalk(frame->rbp, returnAddresses);
+    panicWriteCallTrace(log, LOG_WARNING, returnAddresses, count, setup->symbols);
 }
 
 // Read-only once the boot has set it, as the IDT: a stray write cannot send an #MC elsewhere.

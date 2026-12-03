@@ -56,10 +56,9 @@ Linux lets NMI handlers fault (perf reads a user call stack, kprobes, breakpoint
 - **What an NMI may not do:** take a lock other than by trylock, sleep, schedule. printk writes to a lockless ring and defers the consoles while `in_nmi()`.
 - **Early boot:** NMIs before the real IDT are ignored (`early_fixup_exception`).
 
-### Across cores, for the SMP step [read]
+### Across cores [read]
 
-- **Backtrace of every core:** an NMI IPI to a mask, each core prints "NMI backtrace for cpu %d" and clears its bit; the sender waits up to 10 s.
-- **Stopping cores on panic:** a normal IPI, 1 s; then an NMI to the rest ("Shutting down cpus with NMI"), 10 ms; a crash's `nmi_shootdown_cpus` waits 1 s. A disabled APIC still takes NMIs.
+- **Stopping cores on panic, backtraces of every core, Intel's #MC rendezvous:** `NMI_CORES.md`.
 - **Hard lockup watchdog:** a perf cycle counter's overflow NMI every `watchdog_thresh` (10 s) of busy cycles, checking an hrtimer counter moved.
 
 ### The others
@@ -129,7 +128,7 @@ Linux lets NMI handlers fault (perf reads a user call stack, kprobes, breakpoint
 ### Machine checks
 
 - **Init per core:** Linux's order, SMCA's addresses and McaX on AMD, the old-CPU quirks (the SDM's pre-Nehalem bank 0, AMD's GART bit), leftovers logged. Built in `mca-poll`: `docs/architecture/mce.md`.
-- **#MC:** banks read and graded by Linux's tables (Intel's and AMD's) with no user mode yet, so an uncorrected error in the kernel panics; corrected and deferred ones logged; banks and MCIP cleared; Linux's "[Hardware Error]" lines. The Monarch rendezvous comes with the SMP step.
+- **#MC:** banks read and graded by Linux's tables (Intel's and AMD's) with no user mode yet, so an uncorrected error in the kernel panics; corrected and deferred ones logged; banks and MCIP cleared; Linux's "[Hardware Error]" lines. The Monarch rendezvous: `NMI_CORES.md`.
 - **Polling:** every 5 minutes, adaptive as Linux's, on the kernel's timer. **Cost:** one wake a core every 5 minutes, a few dozen MSR reads (microseconds): idle is not quite free. CMCI and AMD's interrupts remove it where present, polling staying as the fallback (QEMU): built in `mce-interrupts` (`docs/research/MCE_INTERRUPTS.md`).
 - **Settings:** `mce=off`, `nomce`, `mce=nobootlog`, `mce=dont_log_ce`, `mce=ignore_ce`, `mce=print_all`.
 

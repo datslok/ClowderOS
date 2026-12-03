@@ -101,3 +101,20 @@ TEST(anEmptyTableHoldsNothing) {
     symbolsFinish(&table);
     CHECK_EQUAL(nameAt(0x1000), "none");
 }
+
+// Linux's %pS: the symbol holding the address, name+0xoffset/0xsize, the offset 0x0 spelled out; false and nothing
+// written when no symbol holds it.
+TEST(anAddressIsDescribedAsLinuxsPercentPS) {
+    start();
+    add(0x1000, 0x20, SYMBOL_FUNCTION, "cpuWaitForInterrupt");
+    symbolsFinish(&table);
+    char text[64] = "untouched";
+    CHECK(symbolsDescribe(text, sizeof(text), &table, 0x1006));
+    CHECK_EQUAL(text, "cpuWaitForInterrupt+0x6/0x20");
+    CHECK(symbolsDescribe(text, sizeof(text), &table, 0x1000));
+    CHECK_EQUAL(text, "cpuWaitForInterrupt+0x0/0x20");
+    strcpy(text, "untouched");
+    CHECK(!symbolsDescribe(text, sizeof(text), &table, 0x2000));
+    CHECK_EQUAL(text, "untouched");
+    CHECK(!symbolsDescribe(text, sizeof(text), nullptr, 0x1006));
+}

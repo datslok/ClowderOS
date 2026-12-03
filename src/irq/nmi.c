@@ -75,9 +75,21 @@ static uint64_t now(const struct NmiCore *core) {
     return clock_ns != nullptr ? clock_ns() : 0;
 }
 
-static struct Log *lines(struct NmiCore *core) {
-    return deferredLogTarget(&core->log);
+// One line onto the core's deferred log, as a batch of its own (log/deferred.h).
+[[gnu::format(printf, 3, 4)]] static void writeLine(struct NmiCore *core, int level, const char *format, ...) {
+    va_list arguments;
+    va_start(arguments, format);
+    logWriteListTo(deferredLogBegin(&core->log), level, format, arguments);
+    va_end(arguments);
+    deferredLogEnd(&core->log);
 }
+
+// A rate-limited one, Linux's printk_ratelimited.
+#define writeLimited(core, limit, ...)                                                                                 \
+    do {                                                                                                               \
+        logWriteLimitedTo(deferredLogBegin(&(core)->log), (limit), now(core), __func__, __VA_ARGS__);                  \
+        deferredLogEnd(&(core)->log);                                                                                  \
+    } while (0)
 
 // Linux's nmi_check_duration.
 static void checkDuration(struct NmiCore *core, struct NmiAction *action, uint64_t duration_ns) {
@@ -85,9 +97,9 @@ static void checkDuration(struct NmiCore *core, struct NmiAction *action, uint64
         return;
     }
     action->longest_ns = duration_ns;
-    logWriteLimitedTo(lines(core), &core->tooLong, now(core), __func__, LOG_INFO,
-                      "INFO: NMI handler (%s) took too long to run: %llu.%03u msecs", action->name,
-                      (unsigned long long)(duration_ns / 1'000'000), (unsigned)(duration_ns % 1'000'000 / 1000));
+    writeLimited(core, &core->tooLong, LOG_INFO, "INFO: NMI handler (%s) took too long to run: %llu.%03u msecs",
+                 action->name, (unsigned long long)(duration_ns / 1'000'000),
+                 (unsigned)(duration_ns % 1'000'000 / 1000));
 }
 
 // Linux's nmi_handle: every handler, as one NMI may stand for several sources; how many they handled.
@@ -107,11 +119,11 @@ static const char *systemError(struct NmiCore *core, uint8_t reason, struct Inte
     if (runHandlers(core, NMI_SERR, frame) > 0) {
         return nullptr;
     }
-    logWriteTo(lines(core), LOG_EMERG, "NMI: PCI system error (SERR) for reason %02x on CPU %u.", reason, core->cpu);
+    writeLine(core, LOG_EMERG, "NMI: PCI system error (SERR) for reason %02x on CPU %u.", reason, core->cpu);
     if (panicOnUnrecoveredNmi != 0) {
         return "NMI: Not continuing";
     }
-    logWriteTo(lines(core), LOG_EMERG, "Dazed and confused, but trying to continue");
+    writeLine(core, LOG_EMERG, "Dazed and confused, but trying to continue");
     portWriteByte(NMI_REASON_PORT, (reason & NMI_REASON_CLEAR_MASK) | NMI_REASON_CLEAR_SERR);
     return nullptr;
 }
@@ -121,9 +133,10 @@ static const char *ioCheckError(struct NmiCore *core, uint8_t reason, struct Int
     if (runHandlers(core, NMI_IO_CHECK, frame) > 0) {
         return nullptr;
     }
-    logWriteTo(lines(core), LOG_EMERG, "NMI: IOCK error (debug interrupt?) for reason %02x on CPU %u.", reason,
-               core->cpu);
-    core->showRegisters(lines(core), frame);
+    struct Log *lines = deferredLogBegin(&core->log);
+    logWriteTo(lines, LOG_EMERG, "NMI: IOCK error (debug interrupt?) for reason %02x on CPU %u.", reason, core->cpu);
+    core->showRegisters(lines, frame);
+    deferredLogEnd(&core->log);
     if (panicOnIoNmi != 0) {
         return "NMI IOCK error: Not continuing";
     }
@@ -145,13 +158,12 @@ static const char *nmiUnknown(struct NmiCore *core, uint8_t reason, struct Inter
         return nullptr;
     }
     core->unknown++;
-    logWriteLimitedTo(lines(core), &core->uhhuh, now(core), __func__, LOG_EMERG,
-                      "Uhhuh. NMI received for unknown reason %02x on CPU %u.", reason, core->cpu);
+    writeLimited(core, &core->uhhuh, LOG_EMERG, "Uhhuh. NMI received for unknown reason %02x on CPU %u.", reason,
+                 core->cpu);
     if (unknownNmiPanic != 0 || panicOnUnrecoveredNmi != 0) {
         return "NMI: Not continuing";
     }
-    logWriteLimitedTo(lines(core), &core->dazed, now(core), __func__, LOG_EMERG,
-                      "Dazed and confused, but trying to continue");
+    writeLimited(core, &core->dazed, LOG_EMERG, "Dazed and confused, but trying to continue");
     return nullptr;
 }
 
@@ -200,10 +212,11 @@ const char *nmiHandle(struct NmiCore *core, struct InterruptFrame *frame) {
 
 struct NmiHandlers nmiHandlers;
 
-// Each core's state and its lines' rings: two of 4 KiB, as an IOCHK's report is ~2 KiB.
+// Each core's state and its lines' rings: two of 8 KiB, Linux's old per-core NMI buffer (NMI_LOG_BUF_SHIFT 13), as an
+// NMI backtrace with its call trace is ~4 KiB.
 struct NmiThisCore {
     struct NmiCore core;
-    char log[8192];
+    char log[16384];
 };
 PER_CORE static struct NmiThisCore thisCore;
 
@@ -223,7 +236,11 @@ void nmiStart(void) {
         .tooLong = RATE_LIMIT_DEFAULT,
         .showRegisters = exceptionShowRegisters,
     };
-    deferredLogInit(&mine->core.log, mine->log, sizeof(mine->log), &kernelLog);
+    deferredLogInit(&mine->core.log, mine->log, sizeof(mine->log), mine->core.cpu, &kernelLog);
+}
+
+struct DeferredLog *nmiThisCoreLog(void) {
+    return &THIS_CORE_POINTER(thisCore)->core.log;
 }
 
 uint64_t nmiCount(void) {

@@ -22,6 +22,7 @@ static const struct Setting SMP_SETTINGS[] = {
     {.name = "maxcpus", .type = SETTING_INTEGER, .variable = &smpConfig.maxCpus, .maximum = INT32_MAX},
     {.name = "nr_cpus", .type = SETTING_INTEGER, .variable = &smpConfig.nrCpus, .maximum = INT32_MAX},
     {.name = "cpu_init_udelay", .type = SETTING_INTEGER, .variable = &smpConfig.cpuInitUdelay, .maximum = INT32_MAX},
+    {.name = "nonmi_ipi", .type = SETTING_PRESET, .variable = &smpConfig.noNmiIpi, .preset = 1},
 };
 const struct SettingsTable smpSettings = SETTINGS_TABLE(SMP_SETTINGS);
 

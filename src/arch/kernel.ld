@@ -19,6 +19,10 @@ SECTIONS {
     .text : {
         kernelCodeStart = .;
         *(.text .text.*)
+        /* Linux's __cpuidle functions, for its cpu_in_idle (arch/idle.h). */
+        cpuidleTextStart = .;
+        *(.cpuidle.text)
+        cpuidleTextEnd = .;
         kernelCodeEnd = .;
     } :text
 

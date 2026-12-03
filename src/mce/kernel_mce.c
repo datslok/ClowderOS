@@ -7,9 +7,13 @@
 #include "irq/exceptions.h"
 #include "irq/vectors.h"
 #include "irq/work.h"
+#include "lib/bitmap.h"
 #include "log/log.h"
 #include "log/panic.h"
 #include "mce/mce.h"
+#include "mm/slab.h"
+#include "smp/cores.h"
+#include "smp/kernel_stop.h"
 #include "time/kernel_clock.h"
 #include "time/kernel_timer.h"
 
@@ -46,6 +50,47 @@ static const struct MceOps CPU_OPS = {.read = readMsr,
                                       .apicWrite = apicWriteOp,
                                       .readTsc = readTsc};
 static struct MceShared shared;
+
+// Every core's banks by number, for the Monarch (possible of them, each set as its core starts); nullptr without room.
+static struct MceCore **cores;
+
+static struct MceCore *coreNumbered(unsigned number) {
+    return __atomic_load_n(&cores[number], __ATOMIC_ACQUIRE);
+}
+
+// Online as the stop of the cores sees it (smp/kernel_stop.h): the boot core alone before the others start.
+static bool online(unsigned number) {
+    struct SmpCoresKnown known = smpCoresKnown();
+    if (known.possible == 0) {
+        return number == 0;
+    }
+    return bitmapTest(known.online, number);
+}
+
+static void relax(void) {
+    cpuRelax();
+}
+
+static const struct MceRendezvousOps RENDEZVOUS_OPS = {
+    .core = coreNumbered, .online = online, .onlineCount = smpOnlineCount, .now = clockNow, .relax = relax};
+static struct MceRendezvous rendezvous = {.ops = &RENDEZVOUS_OPS};
+
+// Room for the rendezvous, by the boot core before any other starts. Without it each core decides alone, as Linux's
+// with monarch_timeout 0.
+static void startRendezvous(void) {
+    unsigned possible = smpCores.possible;
+    cores = kzalloc(possible * sizeof(*cores), GFP_KERNEL);
+    rendezvous.missing = kzalloc(bitmapWords(possible) * sizeof(uint64_t), GFP_KERNEL);
+    if (cores == nullptr || rendezvous.missing == nullptr) {
+        kfree(cores);
+        kfree(rendezvous.missing);
+        cores = nullptr;
+        rendezvous.missing = nullptr;
+        return;
+    }
+    rendezvous.possible = possible;
+    mceRendezvousInit(&rendezvous);
+}
 
 // The core's initial APIC ID, Linux's topo.initial_apicid: x2APIC's 32 bits from CPUID 0xb, else CPUID 1's 8.
 static uint32_t initialApicId(void) {
@@ -142,16 +187,31 @@ static void drain(struct IrqWork *) {
     mceDrain(&mine()->core);
 }
 
+// Linux's wait_for_panic: interrupts on, so the panicking core's stop vector reaches this one, for 5 s; then this
+// core panics too, which only stops it, as another already panics.
+static void waitForPanic(void) {
+    cpuInterruptsOn();
+    uint64_t deadline_ns = clockNow() + MCE_PANIC_WAIT_NS;
+    while (clockNow() < deadline_ns) {
+        cpuRelax();
+    }
+}
+
 // Linux's exc_machine_check_kernel: the banks graded on the #MC's own stack; a fatal error printed straight into the
 // log, as a panic may write it, then the panic, its call stack from the interrupted code; else the records printed
-// by irq work once the #MC has returned.
+// by irq work once the #MC has returned. A core whose #MC finds another's panicking waits for that panic first.
 static void machineCheck(struct InterruptFrame *frame) {
     struct MceRegisters registers = {.ip = frame->rip, .cs = (uint16_t)frame->cs, .tsc = cpuReadTsc()};
     struct McePanic verdict;
     struct MceThisCore *core = mine();
     if (!mceHandle(&core->core, &registers, &verdict)) {
-        logPanicMode(&kernelLog);
+        if (!verdict.waitForPanic) {
+            logPanicMode(&kernelLog);
+        }
         mcePanicReport(&core->core, &verdict, &kernelLog);
+        if (verdict.waitForPanic) {
+            waitForPanic();
+        }
         panicFrom(frame->rbp, "%s", verdict.message);
     }
     if (mcePending(&core->core)) {
@@ -163,6 +223,7 @@ void mceStart(void) {
     exceptionsSetMachineCheck(machineCheck);
     irqSetHandler(VECTOR_THRESHOLD, thresholdInterrupt);
     irqSetHandler(VECTOR_DEFERRED_ERROR, deferredInterrupt);
+    startRendezvous();
     mceStartThisCore();
 }
 
@@ -176,9 +237,13 @@ void mceStartThisCore(void) {
         .log = &kernelLog,
         .clock_ns = now,
         .symbols = panicCurrentSetup()->symbols,
+        .rendezvous = cores != nullptr ? &rendezvous : nullptr,
     };
     core->drain = (struct IrqWork){.run = drain};
     core->started = mceStartCore(&core->core);
+    if (core->started && cores != nullptr) {
+        __atomic_store_n(&cores[thisCoreNumber()], &core->core, __ATOMIC_RELEASE);
+    }
 }
 
 void mceStartPolling(void) {

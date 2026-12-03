@@ -84,10 +84,24 @@ Run the above through 'mcelog --ascii'
 - **First look** (`mce_no_way_out`): each valid bank graded until one is a panic; the valid banks marked, so banks past a fatal one are not scanned, as Linux's.
 - **Local or broadcast:** AMD's #MC is always the core's own; Intel's too when MCG_STATUS has LMCE_S. A fatal local one panics at once: `Fatal local machine check`.
 - **The scan** (`__mc_scan_banks`): each valid bank's signalled error (S with SER, else UC) graded; corrected, deferred and UCNA ones left for the poll unless the core must panic; "not enabled" cleared but ignored; the others queued and their banks cleared.
-- **Intel's broadcast** is decided as Linux's Monarch decides it with one core (`mce_reign`): the worst error a panic is `Fatal machine check`; nothing found at all is `Fatal machine check from unknown source`. The rendezvous of every core, its 1 s timeout and "Some CPUs didn't answer" come with the SMP step.
+- **Intel's broadcast** reaches every core at once; they meet before and after the scan (`src/mce/rendezvous.c`, Linux's `mce_start` and `mce_end`), below.
 - **Then** a local error found fatal only by the scan is `Local fatal machine check!`; MCG_STATUS is written 0, clearing MCIP, so the next #MC does not shut the core down.
 - **On a panic** the banks are left as found, for the firmware and the next boot's bootlog. The log goes to panic mode, `mcePanicReport` prints Linux's `mce_panic` lines (the queued records, corrected first, then uncorrected but the final, then the final, then `Machine check: <grade's message>`), and the panic's call stack starts at the interrupted code.
 - **Where we differ, until processes (phase 4):** an action-required error from user mode, which Linux answers with a SIGBUS or by taking the page off (`kill_me_maybe`), panics `Machine check in user mode before processes`; there is no user mode yet to come from. Kernel code that recovers (Linux's `copy_mc` and MCE-safe exception-table entries) does not exist yet either, so `MceRegisters.recoverable` is always false.
+
+## The broadcast's rendezvous
+
+Linux's counters, shared by every core in one `MceRendezvous` (research: `docs/research/NMI_CORES.md`):
+
+- **Arrive:** the core's no_way_out added to `globalNwo`, its order taken from `callin` (1 is the Monarch), its bit cleared from `missing`. All wait until `callin` is the online count.
+- **Scan in turn:** the Monarch sets `executing` to 1; each other core waits until it reaches its order, so a bank two cores share is seen by the first alone, which clears it. Each takes `globalNwo` back: one core's fatal error makes every core's scan take even its corrected errors, left in the banks.
+- **Reign** (`mce_reign`): each core leaves its worst grade and that record in its own `MceCore.seen` (Linux's per-cpu `hw_errs_seen`) and moves `executing` on. The Monarch waits until `executing` passes the online count, then grades every core: the worst at panic is `Fatal machine check`, with that core's record and CPU; nothing anywhere is `Fatal machine check from unknown source`. Else it forgets every core's worst and resets the counters, `executing` last, which lets the others go.
+- **Timeouts** (`monarch_timeout`, `mceMonarchTimeout_ns`): 1 s on Intel from the Core Yonah, 0 elsewhere, `mce=<µs>` over both; each of the two meetings has the whole time. Linux's messages: `Timeout: Not all CPUs entered broadcast exception handler`, `Subject CPUs unable to finish`, `Monarch CPU unable to finish`, `Monarch CPU did not finish machine check processing`, after `CPUs not responding to MCE broadcast (may include false positives): 1-3` when cores still online never came. With 0 there is no meeting: each core's own fatal error is `Fatal machine check on current CPU`, and nothing found goes on.
+- **Where we differ:** Linux counts 100 ns spins (`ndelay(SPINUNIT)`), which a virtual machine stretches; ours reads the kernel's clock, so the tests' clock is fake.
+- **One panic** (Linux's `mce_panicked`): the first core to reach the #MC's panic panics; a later one, or one still waiting when it does, waits 5 s with interrupts on (Linux's `wait_for_panic`), so the panic's stop vector halts it, then panics `Panicing machine check CPU died`. The panicking core's report prints every core's queued records.
+- **Offline cores stay out** (Linux's `mce_check_crashing_cpu`): a core stopped by a panic, or not yet up, clears MCIP and returns at once when RIPV says it can; it is never counted, so nobody waits for it.
+- **Cost:** nothing until a broadcast #MC; a bit and a pointer a possible core (`kernel_mce.c`'s table of every core's banks).
+- **Tests:** `mce_rendezvous_test.c` plays the other cores in a script at each pause of the real core's waits; `mce_rendezvous_cores_test.c` races four threads; `boot-mce-broadcast-test` and `boot-mce-broadcast-panic-test` use QEMU's `mce -b`, which gives the other cores bank 1 with VAL and UC alone (QEMU's `cpu_x86_inject_mce`), not signalled, so no record of theirs.
 
 ## The grades
 
@@ -124,7 +138,8 @@ Linux's `mce_timer_fn`, on the kernel's timer (`docs/architecture/time.md`):
 | `mce=print_all` | Every record printed: already so |
 | `mce=no_cmci` | No CMCI and no storm tracking; the banks polled |
 | `mce=bios_cmci_threshold` | Firmware's CMCI threshold kept, 1 where it set none |
-| `mce=no_lmce`, `mce=recovery`, `mce=<µs>` | Kept for the steps they belong to: local machine checks, the #MC's recovery, the Monarch's timeout |
+| `mce=<µs>` | The Monarch's timeout; 0, no rendezvous |
+| `mce=no_lmce`, `mce=recovery` | Kept for the steps they belong to: local machine checks, the #MC's recovery |
 | `mce.check_interval=` | Ours, seconds: Linux sets it in sysfs; its dot makes Linux ignore it as a module's |
 
 - **Each `mce=` word adds,** as Linux's `mcheck_enable` runs once a word: `mce=dont_log_ce mce=nobootlog` sets both. A bare `mce` (the 32-bit Pentium's switch) does nothing; an unknown word is refused as any bad value, where Linux passes it to init (`docs/architecture/settings.md`).

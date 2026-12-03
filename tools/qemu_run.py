@@ -1,8 +1,9 @@
 """Boots the kernel in QEMU, hidden, for seconds, and reports how it ended (docs/architecture/qemu-runner.md).
 
     python -I tools/qemu_run.py <name> [--boot <folder>] [--timeout <seconds>] [--screendump] [--visible]
-        [--screen <width>x<height>] [--expect <text>] [--reject <text>] [--want panicked] [--screen-when <text>]
-        [--expect-screen <text>] [--monitor-when <text> <command>]
+        [--screen <width>x<height>] [--expect <text>] [--expect-in-order <text>] [--expect-before <first> <then>]
+        [--reject <text>] [--want panicked] [--screen-when <text>] [--expect-screen <text>]
+        [--monitor-when <text> <command>]
 Boots build/boot/ (make boot first), or the folder --boot names, as QEMU named claude-<name>, the serial log in
 build/<name>.log; with --screendump, the screen in build/<name>.png at the time limit; with --screen-when, in
 build/<name>.ppm once the serial log holds the text, read back by --expect-screen; with --monitor-when, the command
@@ -257,6 +258,31 @@ def missing_texts(log, expected):
     return [text for text in expected if text.encode() not in found]
 
 
+# The texts not in the serial log after the one before them: those from the first out of order on that is missing.
+def missing_in_order(log, ordered):
+    found = log_bytes(log)
+    at = 0
+    missing = []
+    for text in ordered:
+        place = found.find(text.encode(), at)
+        if place < 0:
+            missing.append(text)
+        else:
+            at = place + len(text.encode())
+    return missing
+
+
+# The pairs (first, then) whose then is not in the serial log after first's first place.
+def pairs_out_of_order(log, pairs):
+    found = log_bytes(log)
+    wrong = []
+    for first, then in pairs:
+        place = found.find(first.encode())
+        if place < 0 or found.find(then.encode(), place + len(first.encode())) < 0:
+            wrong.append((first, then))
+    return wrong
+
+
 # The texts that are in the serial log.
 def found_texts(log, rejected):
     found = log_bytes(log)
@@ -266,9 +292,9 @@ def found_texts(log, rejected):
 # The run passes when it ended as wanted ("passed", or "panicked" for a test that panics on purpose), the kernel
 # wrote every expected text and none rejected, so the serial log is checked, not only the exit code. A pass when
 # another ending was wanted fails; any other outcome stands as it is.
-def judged(outcome, log, expected, want="passed", rejected=()):
+def judged(outcome, log, expected, want="passed", rejected=(), ordered=(), pairs=()):
     if outcome.kind == want:
-        if missing_texts(log, expected):
+        if missing_texts(log, expected) or missing_in_order(log, ordered) or pairs_out_of_order(log, pairs):
             return Outcome("serial text missing")
         return Outcome("serial text rejected") if found_texts(log, rejected) else Outcome("passed")
     if outcome.kind == "passed":
@@ -323,6 +349,10 @@ def main(arguments):
     parser.add_argument("--screendump", action="store_true")
     parser.add_argument("--expect", action="append", default=[], metavar="TEXT",
                         help="a text the serial log must hold for a pass (repeatable)")
+    parser.add_argument("--expect-in-order", action="append", default=[], metavar="TEXT",
+                        help="a text the serial log must hold after the one before it (repeatable)")
+    parser.add_argument("--expect-before", action="append", default=[], nargs=2, metavar=("FIRST", "THEN"),
+                        help="two texts the serial log must hold in this order (repeatable)")
     parser.add_argument("--reject", action="append", default=[], metavar="TEXT",
                         help="a text the serial log must not hold for a pass (repeatable)")
     parser.add_argument("--want", default="passed", choices=["passed", "panicked"],
@@ -360,11 +390,17 @@ def main(arguments):
                          screen_when=options.screen_when, visible=options.visible, screen=options.screen,
                          cpu=options.cpu, smp=options.smp,
                          monitor_when=[tuple(pair) for pair in options.monitor_when]), log,
-                     options.expect, want, options.reject)
+                     options.expect, want, options.reject, options.expect_in_order,
+                     [tuple(pair) for pair in options.expect_before])
     if options.visible and outcome.kind == "QEMU closed":
         outcome = Outcome("window closed")
     for text in missing_texts(log, options.expect) if outcome.kind == "serial text missing" else []:
         print(f"qemu: not in the serial log: {ascii(text)}")
+    for text in missing_in_order(log, options.expect_in_order) if outcome.kind == "serial text missing" else []:
+        print(f"qemu: not in the serial log after the text before it: {ascii(text)}")
+    pairs = [tuple(pair) for pair in options.expect_before]
+    for first, then in pairs_out_of_order(log, pairs) if outcome.kind == "serial text missing" else []:
+        print(f"qemu: not in the serial log in this order: {ascii(first)}, then {ascii(then)}")
     for text in found_texts(log, options.reject) if outcome.kind == "serial text rejected" else []:
         print(f"qemu: in the serial log, rejected: {ascii(text)}")
     if outcome.kind == "passed" and options.expect_screen:

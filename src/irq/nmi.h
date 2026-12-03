@@ -102,3 +102,6 @@ void nmiStart(void);
 
 // NMIs taken on this core so far.
 uint64_t nmiCount(void);
+
+// This core's NMI lines, for an NMI handler's own (log/deferred.h): copied after the NMI, by irq work.
+struct DeferredLog *nmiThisCoreLog(void);

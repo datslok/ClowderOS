@@ -19,7 +19,7 @@ How the kernel counts the cores from the MADT, makes room for them and wakes the
 | `possible` | `nr_cpu_ids` | The cores room is made for: the MADT's enabled count, at most `SMP_MOST_CORES` (8192, Linux's `NR_CPUS` under `CONFIG_MAXSMP`), lowered by `nr_cpus=` |
 | `started` | `setup_max_cpus` | The cores run, the boot core included: at most `maxcpus=`; `nosmp` and `maxcpus=0` leave the boot core alone |
 
-- **Settings, Linux's to the letter:** `nosmp` is `maxcpus=0`, the last word winning; `nr_cpus=` is taken only when above 0 and below the cores found; `cpu_init_udelay=` sets the wait after INIT in µs (`smpInitDelayUs`: unset, it is 0 on Intel from family 6, AMD from 0xf, Hygon from 0x18, else the MP spec's 10 ms, as Linux's `smp_set_init_udelay`). Where we differ: Linux's `nosmp` also turns the IOAPIC off on x86; ours keeps it: one core still takes its devices' interrupts through it, and Linux keeps its own `noapic` for turning it off.
+- **Settings, Linux's to the letter:** `nosmp` is `maxcpus=0`, the last word winning; `nr_cpus=` is taken only when above 0 and below the cores found; `cpu_init_udelay=` sets the wait after INIT in µs (`smpInitDelayUs`: unset, it is 0 on Intel from family 6, AMD from 0xf, Hygon from 0x18, else the MP spec's 10 ms, as Linux's `smp_set_init_udelay`); `nonmi_ipi` sends no NMIs when stopping the cores. Where we differ: Linux's `nosmp` also turns the IOAPIC off on x86; ours keeps it: one core still takes its devices' interrupts through it, and Linux keeps its own `noapic` for turning it off.
 - **Lines:** past the limit, `CPU topo: CPU limit of 2 reached. Ignoring further CPUs` (Linux's `pr_warn_once`); always setup_percpu's `setup_percpu: NR_CPUS:8192 nr_cpumask_bits:4 nr_cpu_ids:4 nr_node_ids:1` (Linux's masks are off-stack under `MAXSMP`, so the bits are `nr_cpu_ids`).
 - **When:** `smpCountCores` counts as soon as ACPI's tables are read, before the buddy (`docs/architecture/acpi.md`), and the per-core room below is sized by it.
 
@@ -56,7 +56,7 @@ Which cores share a core (threads), a die or a package, as Linux's `arch/x86/ker
 - **Online,** then idle: halted with interrupts on, no timer armed but the banks' 5-minute poll (Linux's too); only a due event or an interrupt sent to it wakes it.
 - **The boot core waits** Linux's 10 s for each to come online (`CPU#2 (APIC ID 0x2) never came online` otherwise), then logs Linux's lines (`smpLogBroughtUp`): `smpboot: x86: Booting SMP configuration:`, `.... node  #0, CPUs:      #1 #2 #3` (`announce_cpu`'s columns, one wider than the possible cores' digits), `smp: Brought up 1 node, 4 CPUs`. Linux continues the CPUs' line to its record's end; ours wraps past 100 columns, under the first line's numbers. Linux's `Total of 4 processors activated (... BogoMIPS)` is not logged: there is no delay loop to measure.
 - **In QEMU,** 3 cores are online within 4 ms of go.
-- **Not yet:** only the boot core changes mappings; the others never touch what it unmaps until the roadmap's TLB shootdowns. A panic does not yet stop the other cores (the roadmap's NMI step).
+- **Not yet:** only the boot core changes mappings; the others never touch what it unmaps until the roadmap's TLB shootdowns.
 
 ## The TSC across cores
 
@@ -78,6 +78,10 @@ The page every core climbs from, at boot and later for cores back online and aft
 - **The climb** (`src/arch/trampoline_climb.S`, 205 bytes, no relocations), as Linux's trampoline_64.S: in real mode `cli`, `wbinvd`, DS from CS, the code page's address into EBX, an empty IDT (a fault shuts the core down), Linux's GDT (`0x08` 32-bit code, `0x10` 64-bit code, `0x18` data), CR0's PE, a far jump; in 32-bit mode the segments, Linux's PAT, the boot core's CR4 (PCIDE off), the trampoline's CR3, the boot core's EFER (LMA off), CR0 with paging (Linux's `CR0_STATE`), a far jump; in 64-bit mode its APIC ID from CPUID (leaf 0xb's x2APIC ID, else leaf 1's top byte; Linux reads the APIC instead), searched for in the kernel's list of `{APIC ID, stack top, argument}`, then `entry(argument)` on that stack, still on the trampoline's table. Not on the list: `cli; hlt` for good, as Linux's. No stack before its own, so no lock: every core climbs at once.
 - **Its data page** (`trampolineFillData`, `src/arch/trampoline.c`, pure): everything that depends on an address, so the code is copied as is: the jumps' targets, the GDT's base, CR3, CR4, EFER, PAT, the list, the entry, the CPUID leaf. `kernelTrampolineArm` fills it from the boot core's registers and copies the kernel's half in before each wake.
 - **At boot** (`src/smp/kernel_trampoline.c`, before the wake): the code page filled with `int3` (OpenBSD's choice) past the climb, copied in, and its direct-map alias made read-only (`memoryWriteProtect`; below 640 KiB the direct map is in 4 KiB pages, as the VGA hole ends RAM's run there); `smp: trampoline: code at 0x9e000 (STARTUP vector 0x9e), data at 0x9f000, page table at 0xd5bb000` in QEMU. Without two pages, Linux's `No memory below 1 MiB for the real-mode trampoline`, and no core is woken.
+
+## Stopped
+
+A panic stops every other core before it writes a line, and any core can ask every core for its NMI backtrace; both are readied by `smpStartCores` before it lets a core go (`smpStopStart`, `smpBacktraceStart`): `docs/architecture/stop.md`.
 
 ## Tests
 

@@ -3,8 +3,11 @@
 #include "arch/cpu.h"
 #include "arch/frames.h"
 #include "arch/interrupt_flag.h"
+#include "arch/per_core.h"
 #include "arch/qemu.h"
+#include "lib/errno.h"
 #include "lib/format.h"
+#include "lib/value.h"
 #include "log/deferred.h"
 
 // The user's idea: a cat pushing the kernel off the edge of a table. Plain ASCII, for any serial terminal.
@@ -22,6 +25,8 @@ static const char *const CAT[] = {
 static const char NESTED_PANIC[] = "Kernel panic in the panic: ";
 
 static struct PanicSetup settings;
+// The panicking core (Linux's panic_cpu), and how deep in panics it is: only that core changes depth.
+static int panicCore = -1;
 static int depth;
 // Static, as Linux's panic buffer: the stack may be nearly full when a panic comes.
 static char message[LOG_LINE_MAX];
@@ -31,39 +36,121 @@ void panicSetup(const struct PanicSetup *setup) {
     settings = *setup;
 }
 
+// Linux's panic_print, which panic_sys_info= sets too; a 64-bit word, as Linux's unsigned long.
+static uint64_t sysInfo;
+
+// Linux's si_names (lib/sys_info.c), by bit; SYS_INFO_PANIC_CONSOLE_REPLAY's is empty, so no name sets it.
+static const char *const SYS_INFO_NAMES[] = {"tasks",  "mem", "timers", "locks",
+                                             "ftrace", "",    "all_bt", "blocked_tasks"};
+
+// Linux's sys_info_parse_param: the names replace what was set; an unknown one is skipped, and the first empty one
+// ends the list, as its strsep loop does.
+static int setSysInfo(void *variable, const char *value, size_t length) {
+    if (value == nullptr) {
+        return -EINVAL;
+    }
+    uint64_t bits = 0;
+    size_t start = 0;
+    while (start <= length) {
+        size_t end = start;
+        while (end < length && value[end] != ',') {
+            end++;
+        }
+        if (end == start) {
+            break;
+        }
+        for (size_t bit = 0; bit < sizeof(SYS_INFO_NAMES) / sizeof(SYS_INFO_NAMES[0]); bit++) {
+            if (valueIs(value + start, end - start, SYS_INFO_NAMES[bit])) {
+                bits |= 1ull << bit;
+            }
+        }
+        start = end + 1;
+    }
+    *(uint64_t *)variable = bits;
+    return 0;
+}
+
+// Linux's panic_print_set and its sysctl's handler: the deprecation said once (pr_info_once), however often it is
+// set, before the number is read.
+static int setPrint(void *variable, const char *value, size_t length) {
+    static bool deprecationSaid;
+    if (!deprecationSaid) {
+        deprecationSaid = true;
+        // clang-format off
+        logWriteTo(&kernelLog, LOG_INFO,
+                   "Kernel: The 'panic_print' parameter is now deprecated. Please use 'panic_sys_info' and "
+                   "'panic_console_replay' instead.");
+        // clang-format on
+    }
+    if (value == nullptr) {
+        return -EINVAL;
+    }
+    return valueParseUnsigned(value, length, variable);
+}
+
+static const struct Setting PANIC_INFO_SETTINGS[] = {
+    {.name = "panic_print", .type = SETTING_HANDLER, .variable = &sysInfo, .handler = setPrint},
+    {.name = "sysctl.kernel.panic_print", .type = SETTING_HANDLER, .variable = &sysInfo, .handler = setPrint},
+    {.name = "panic_sys_info", .type = SETTING_HANDLER, .variable = &sysInfo, .handler = setSysInfo},
+    {.name = "sysctl.kernel.panic_sys_info", .type = SETTING_HANDLER, .variable = &sysInfo, .handler = setSysInfo},
+};
+const struct SettingsTable panicInfoSettings = SETTINGS_TABLE(PANIC_INFO_SETTINGS);
+
+uint64_t panicSysInfo(void) {
+    return sysInfo;
+}
+
+int panicCoreNow(void) {
+    return __atomic_load_n(&panicCore, __ATOMIC_ACQUIRE);
+}
+
 // Linux's %pB: the return address less 1 is looked up, as a call that is a function's last instruction returns to
 // the next function's first byte; the offset printed is the address's own.
-static void writeFrame(struct Log *log, size_t frame, uintptr_t address, const struct SymbolTable *symbols) {
+static void writeFrame(struct Log *log, int level, size_t frame, uintptr_t address, const struct SymbolTable *symbols) {
     const struct Symbol *symbol = symbols != nullptr && address != 0 ? symbolsFind(symbols, address - 1) : nullptr;
     if (symbol == nullptr) {
-        logWriteTo(log, LOG_EMERG, " #%zu %p", frame, (void *)address);
+        logWriteTo(log, level, " #%zu %p", frame, (void *)address);
         return;
     }
-    logWriteTo(log, LOG_EMERG, " #%zu %p %s+%#llx/%#llx", frame, (void *)address, symbolsName(symbols, symbol),
+    logWriteTo(log, level, " #%zu %p %s+%#llx/%#llx", frame, (void *)address, symbolsName(symbols, symbol),
                (unsigned long long)(address - symbol->address), (unsigned long long)symbol->size);
 }
 
-void panicReport(struct Log *log, const char *text, const uintptr_t *returnAddresses, size_t frameCount,
-                 const struct SymbolTable *symbols, const struct PanicScreen *screen) {
+void panicWriteCallTrace(struct Log *log, int level, const uintptr_t *returnAddresses, size_t count,
+                         const struct SymbolTable *symbols) {
+    logWriteTo(log, level, count == 0 ? "Call trace: none found" : "Call trace:");
+    for (size_t frame = 0; frame < count; frame++) {
+        writeFrame(log, level, frame, returnAddresses[frame], symbols);
+    }
+}
+
+void panicReport(struct Log *log, const struct PanicReport *report) {
     logPanicMode(log);
-    logWriteTo(log, LOG_EMERG, "Kernel panic - not syncing: %s", text);
+    logWriteTo(log, LOG_EMERG, "Kernel panic - not syncing: %s", report->message);
     uint64_t catFrom = log->buffer.nextSequence;
     for (size_t line = 0; line < sizeof(CAT) / sizeof(CAT[0]); line++) {
         logWriteTo(log, LOG_EMERG, "%s", CAT[line]);
     }
     uint64_t catTo = log->buffer.nextSequence;
-    if (frameCount == 0) {
-        logWriteTo(log, LOG_EMERG, "Call trace: none found");
-    } else {
-        logWriteTo(log, LOG_EMERG, "Call trace:");
+    panicWriteCallTrace(log, LOG_EMERG, report->returnAddresses, report->frameCount, report->symbols);
+    if (report->others != nullptr) {
+        report->others(log);
     }
-    for (size_t frame = 0; frame < frameCount; frame++) {
-        writeFrame(log, frame, returnAddresses[frame], symbols);
+    if (report->coresStoppedByNmi) {
+        logWriteTo(log, LOG_EMERG, "Shutting down cpus with NMI");
     }
-    if (screen != nullptr) {
-        panicScreenShow(screen, log, text, catFrom, catTo);
+    if (report->screen != nullptr) {
+        panicScreenShow(report->screen, log, report->message, catFrom, catTo);
     }
-    logWriteTo(log, LOG_EMERG, "---[ end Kernel panic - not syncing: %s ]---", text);
+    logWriteTo(log, LOG_EMERG, "---[ end Kernel panic - not syncing: %s ]---", report->message);
+}
+
+enum PanicClaim panicClaim(int *owner, unsigned core) {
+    int none = -1;
+    if (__atomic_compare_exchange_n(owner, &none, (int)core, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+        return PANIC_FIRST;
+    }
+    return none == (int)core ? PANIC_AGAIN : PANIC_ELSEWHERE;
 }
 
 // Copies text after length bytes of line, up to room bytes in all; returns the new length. No formatting: the nested
@@ -99,24 +186,62 @@ const struct PanicSetup *panicCurrentSetup(void) {
     return &settings;
 }
 
+size_t panicWalk(uintptr_t framePointer, uintptr_t *returnAddresses) {
+    uintptr_t top = settings.stackTopOf != nullptr ? settings.stackTopOf(framePointer) : settings.stackTop;
+    struct FrameBounds bounds = {
+        .low = framePointer,
+        .high = top,
+        .codeStart = settings.codeStart,
+        .codeEnd = settings.codeEnd,
+    };
+    return framesWalk(framePointer, &bounds, returnAddresses, PANIC_FRAMES_MAX);
+}
+
+// After the call stack: the other cores' backtraces, when panic_sys_info asked for them, then whatever their NMIs
+// left; Linux prints both before its stop, whose NMI line follows.
+static bool backtraced;
+
+static void reportOthers(struct Log *log) {
+    if (backtraced) {
+        settings.reportBacktraces(log);
+    }
+    deferredLogFlushOthers(log, (unsigned)panicCore);
+}
+
 [[noreturn]] static void panicList(uintptr_t framePointer, const char *format, va_list arguments) {
     cpuInterruptsOff();
+    // Linux's panic_smp_self_stop: halted, interrupts off, where the panicking core's NMI stops it for good.
+    if (panicClaim(&panicCore, thisCoreNumber()) == PANIC_ELSEWHERE) {
+        cpuHaltForever();
+    }
     depth++;
     if (depth > 1) {
         panicAgain(format);
     }
+    // Before any line, as no core may write the log or a console under the panic once its locks are freed; Linux's
+    // order (its lines wait in a lockless ring until the consoles are flushed, after the stop). The backtraces too,
+    // into the other cores' deferred logs, as they need the cores running.
+    backtraced = (sysInfo & PANIC_SYS_INFO_ALL_BT) != 0 && settings.backtraceOthers != nullptr &&
+                 settings.reportBacktraces != nullptr;
+    if (backtraced) {
+        settings.backtraceOthers();
+    }
+    bool coresStoppedByNmi = settings.stopOtherCores != nullptr && settings.stopOtherCores();
     formatTextList(message, sizeof(message), format, arguments);
     logPanicMode(&kernelLog);
-    deferredLogFlushAll(&kernelLog);
-    struct FrameBounds bounds = {
-        .low = framePointer,
-        .high = settings.stackTop,
-        .codeStart = settings.codeStart,
-        .codeEnd = settings.codeEnd,
-    };
+    // This core's own NMIs' lines first, as they came before the panic; the others' after the call stack.
+    deferredLogFlushCore(&kernelLog, (unsigned)panicCore);
     uintptr_t returnAddresses[PANIC_FRAMES_MAX];
-    size_t frameCount = framesWalk(framePointer, &bounds, returnAddresses, PANIC_FRAMES_MAX);
-    panicReport(&kernelLog, message, returnAddresses, frameCount, settings.symbols, settings.screen);
+    size_t frameCount = panicWalk(framePointer, returnAddresses);
+    panicReport(&kernelLog, &(struct PanicReport){
+                                .message = message,
+                                .returnAddresses = returnAddresses,
+                                .frameCount = frameCount,
+                                .symbols = settings.symbols,
+                                .screen = settings.screen,
+                                .coresStoppedByNmi = coresStoppedByNmi,
+                                .others = reportOthers,
+                            });
     stop();
 }
 

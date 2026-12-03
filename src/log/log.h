@@ -95,6 +95,11 @@ void logWriteRaw(struct Log *log, const char *text, size_t length);
 // tells it the pass ended; console need not be the log's. For the panic screen, which shows the newest of them.
 void logReplay(const struct Log *log, struct LogConsole *console, uint64_t skipFrom, uint64_t skipTo);
 
+// Returns once every line logged so far is printed: waits for a core printing to let go, then prints what is left,
+// as Linux's pr_flush. Before the kernel ends QEMU, so lines left to another core are not lost; never from a
+// console's own functions.
+void logSync(struct Log *log);
+
 // From a panic on, as Linux's console_verbose and console_flush_on_panic: every line prints (unless the console level
 // is 0, silent), even if a console was cut off mid-line.
 void logPanicMode(struct Log *log);

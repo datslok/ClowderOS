@@ -170,6 +170,13 @@ uint32_t apicCoreId(void);
 void apicSelfIpi(unsigned vector);
 void apicSendNmi(uint32_t apicId);
 
+// A fixed interrupt on vector to the core apicId, waited out the same way.
+void apicSendIpi(uint32_t apicId, unsigned vector);
+
+// Linux's disable_local_APIC on this core: every LVT masked, then the APIC soft-disabled. An NMI sent to it still
+// comes, as Linux's stop_this_cpu relies on (its comment).
+void apicDisable(void);
+
 // Linux's send_init_sequence through apic: INIT asserted, then deasserted, to the core apicId, which then waits for a
 // STARTUP IPI, as a core never started does. Linux's delay between them is 0 on every CPU since the Pentium Pro.
 void apicSendInit(const struct Apic *apic, uint32_t apicId);
