@@ -174,3 +174,4 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 - Measured, 40 tests, 16 hardware threads: 106 s one at a time, 54 s at 2, 31-37 s at 4, 24 s at 6, 21 s at 8. The default is half the hardware threads (`nproc`), so a smaller machine runs fewer.
 - The first runs at 4 failed 2 of 12: the APIC timer's measurement, not the tests; fixed first on `apic-timer-retry`. After it, 14 runs at 4, 6 and 8 passed.
 - 4 runner tests; 3 planted bugs caught (a place claimed without the exclusive create, every place handed out past the total, a total of 0 accepted).
+- `boot-tests-four`: watched in Task Manager, 8 at once took every hardware thread near full for 20 s, not the half expected; at 4, about four, the rest mostly free, for 30 s. The user chose 4, for room to do other things.

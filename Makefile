@@ -396,9 +396,10 @@ kernel: $(KERNEL)
 
 boot: $(BOOT_FILES)
 
-# How many boot tests run at once: half the machine's hardware threads, so each QEMU's busy cores have room
-# (make test BOOT_TEST_JOBS=1 for one after another). Measured in docs/architecture/boot-tests.md.
-BOOT_TEST_JOBS := $(shell echo $$(( ($$(nproc) + 1) / 2 )))
+# How many boot tests run at once (the user's choice, Dec 3, 2026): 4, which leaves the machine room for other work,
+# as 8 took every hardware thread (make test BOOT_TEST_JOBS=1 for one after another). Measured in
+# docs/architecture/boot-tests.md.
+BOOT_TEST_JOBS := 4
 # The places boots claim as they end, for the window's progress line ("5/27"): tools/qemu_run.py's PLACES.
 BOOT_PLACES := $(BUILD)/boot-places
 
