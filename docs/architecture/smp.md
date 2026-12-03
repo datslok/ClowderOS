@@ -81,7 +81,7 @@ The page every core climbs from, at boot and later for cores back online and aft
 
 ## Stopped
 
-A panic stops every other core before it writes a line: `docs/architecture/stop.md`.
+A panic stops every other core before it writes a line, and any core can ask every core for its NMI backtrace; both are readied by `smpStartCores` before it lets a core go (`smpStopStart`, `smpBacktraceStart`): `docs/architecture/stop.md`.
 
 ## Tests
 
