@@ -283,6 +283,8 @@ struct FakeTimer {
     uint64_t bracketMost;
     bool stallEvery;
     bool stopped;
+    // Another pattern of stalls, by the read's number.
+    bool (*stalls)(unsigned read);
 };
 
 static uint64_t fakeReadTsc(void *context) {
@@ -296,22 +298,27 @@ static uint32_t fakeReadCount(void *context) {
     timer->tsc += 500;
     uint64_t counted = (uint64_t)((unsigned __int128)timer->tsc * timer->apicHz / timer->tscHz);
     uint32_t count = timer->stopped || counted >= UINT32_MAX ? 0 : (uint32_t)(UINT32_MAX - counted);
-    if (timer->stallEvery || timer->reads == timer->stallAt) {
+    if (timer->stallEvery || timer->reads == timer->stallAt ||
+        (timer->stalls != nullptr && timer->stalls(timer->reads))) {
         timer->tsc += timer->stallCycles != 0 ? timer->stallCycles : 1'000'000;
     }
     timer->reads++;
     return count;
 }
 
-static uint64_t measure(struct FakeTimer *timer) {
+static struct ApicTimerMeasurement measureFully(struct FakeTimer *timer) {
     const struct ApicTimerCalibration calibration = {
         .readCycles = fakeReadTsc,
         .readCount = fakeReadCount,
         .context = timer,
         .windowCycles = timer->tscHz / 1000 * 30,
-        .bracketMost = timer->bracketMost != 0 ? timer->bracketMost : TSC_REFERENCE_MAX_CYCLES,
+        .bracketMost = timer->bracketMost != 0 ? timer->bracketMost : tscReferenceMostCycles(timer->tscHz),
     };
     return apicTimerMeasure(&calibration);
+}
+
+static uint64_t measure(struct FakeTimer *timer) {
+    return measureFully(timer).countsPerCycle;
 }
 
 // Within 1 part in 10^5 of the true ratio.
@@ -342,15 +349,55 @@ TEST(aStalledCountIsReadAgain) {
     CHECK(closeTo(measure(&timer), 1000 * MHZ, 2400 * MHZ));
 }
 
-TEST(aTimerThatNeverCountsGivesNoRate) {
+// QEMU's software CPU: a count's read takes some 47,000 TSC cycles at 4.2 GHz, past 50,000 under a busy host. Within
+// Linux's 131,250 it is kept.
+TEST(qemusSlowCountReadsAreWithinTheBracket) {
+    struct FakeTimer timer = {.tscHz = 4200 * MHZ, .apicHz = 1000 * MHZ, .stallEvery = true, .stallCycles = 60'000};
+    CHECK(closeTo(measure(&timer), 1000 * MHZ, 4200 * MHZ));
+}
+
+// Every try at the window's start stalls in the first measurement (5 reads); the second measurement succeeds.
+static bool firstStartStalls(unsigned read) {
+    return read < TSC_REFERENCE_TRIES;
+}
+
+TEST(aFailedMeasurementIsTriedAgain) {
+    struct FakeTimer timer = {.tscHz = 2400 * MHZ, .apicHz = 1000 * MHZ, .stallAt = ~0u, .stalls = firstStartStalls};
+    struct ApicTimerMeasurement measured = measureFully(&timer);
+    CHECK(closeTo(measured.countsPerCycle, 1000 * MHZ, 2400 * MHZ));
+    CHECK_EQUAL(measured.failure, APIC_MEASURE_DONE);
+}
+
+// Each measurement's start read clean, every read at its end stalled: each try reads once, then 5 times.
+static bool everyEndStalls(unsigned read) {
+    return read % (1 + TSC_REFERENCE_TRIES) != 0;
+}
+
+// Three tries, as Linux's pit_hpet_ptimer_calibrate_cpu, then no rate and the last try's reason.
+TEST(threeFailedMeasurementsGiveTheirReason) {
     struct FakeTimer stalled = {.tscHz = 2400 * MHZ, .apicHz = 1000 * MHZ, .stallEvery = true};
-    CHECK_EQUAL(measure(&stalled), 0);
+    struct ApicTimerMeasurement measured = measureFully(&stalled);
+    CHECK_EQUAL(measured.countsPerCycle, 0);
+    CHECK_EQUAL(measured.failure, APIC_MEASURE_START_STALLED);
+    CHECK_EQUAL(stalled.reads, APIC_MEASURE_TRIES * TSC_REFERENCE_TRIES);
+    struct FakeTimer endStalled = {.tscHz = 2400 * MHZ, .apicHz = 1000 * MHZ, .stallAt = ~0u, .stalls = everyEndStalls};
+    measured = measureFully(&endStalled);
+    CHECK_EQUAL(measured.countsPerCycle, 0);
+    CHECK_EQUAL(measured.failure, APIC_MEASURE_END_STALLED);
+    CHECK_EQUAL(endStalled.reads, APIC_MEASURE_TRIES * (1 + TSC_REFERENCE_TRIES));
+}
+
+TEST(aTimerThatNeverCountsGivesNoRate) {
     struct FakeTimer stopped = {.tscHz = 2400 * MHZ, .apicHz = 1000 * MHZ, .stallAt = ~0u, .stopped = true};
-    CHECK_EQUAL(measure(&stopped), 0);
+    struct ApicTimerMeasurement measured = measureFully(&stopped);
+    CHECK_EQUAL(measured.countsPerCycle, 0);
+    CHECK_EQUAL(measured.failure, APIC_MEASURE_NO_COUNT);
 }
 
 // A timer so fast it counts its 2^32 down within the window stops at 0: what it counted is unknown, so no rate.
 TEST(aTimerThatRanOutGivesNoRate) {
     struct FakeTimer timer = {.tscHz = 2400 * MHZ, .apicHz = 200'000 * MHZ, .stallAt = ~0u};
-    CHECK_EQUAL(measure(&timer), 0);
+    struct ApicTimerMeasurement measured = measureFully(&timer);
+    CHECK_EQUAL(measured.countsPerCycle, 0);
+    CHECK_EQUAL(measured.failure, APIC_MEASURE_NO_COUNT);
 }

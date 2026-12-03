@@ -48,9 +48,16 @@ struct TscRate tscExactRate(const struct TscCpuid *cpuid);
 struct TscRate tscBaseClockRate(const struct TscCpuid *cpuid);
 
 // Linux's tsc_read_refs: a reference read is kept only when the two TSC reads around the reference's are closer than
-// SMI_TRESHOLD's 50,000 cycles, in at most MAX_RETRIES' 5 tries, so an SMI or an emulation stall is thrown away.
-static constexpr uint64_t TSC_REFERENCE_MAX_CYCLES = 50'000;
+// tscReferenceMostCycles, in at most MAX_RETRIES' 5 tries, so an SMI or an emulation stall is thrown away.
 static constexpr unsigned TSC_REFERENCE_TRIES = 5;
+// Linux's TSC_DEFAULT_THRESHOLD, the limit before the TSC's rate is known.
+static constexpr uint64_t TSC_REFERENCE_UNKNOWN_RATE_CYCLES = 0x20000;
+
+// Linux's limit, tsc_khz >> 5: a 32nd of a millisecond of the TSC at tscHz (31 µs), or the unknown rate's when 0.
+// QEMU's software CPU takes some 11 µs for a read of the APIC timer's count, so a fixed 50,000 cycles (Linux's older
+// SMI_TRESHOLD) failed it under a busy host.
+uint64_t tscReferenceMostCycles(uint64_t tscHz);
+
 // Above any TSC made: a window whose reference has not moved by the time 10 GHz would have counted it gives up.
 static constexpr uint64_t TSC_MAX_HZ = 10'000'000'000;
 
@@ -62,6 +69,8 @@ struct TscCalibration {
     // A window, in the reference's ticks.
     uint64_t windowTicks;
     unsigned windows;
+    // The TSC's rate once known (for the refinement), else 0: the limit on a reference's read (tscReferenceMostCycles).
+    uint64_t tscHz;
 };
 
 // The TSC's rate over each window of the reference's ticks, the lowest kept, as Linux's pit_hpet_ptimer_calibrate_cpu

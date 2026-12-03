@@ -168,6 +168,8 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
 - [x] MTRRs synced on each core as Linux's `mtrr_ap_init`, which Limine did before our trampoline ([plan](docs/research/MTRR.md))
   - [x] 1. The boot core's MTRRs read as Linux's; `MTRRs disabled by BIOS`; `mtrr=debug` prints them (`mtrr-sync`)
   - [x] 2. Each core's copied as it arrives: caches off, only what differs; AMD's SYSCFG bit; Linux's warnings (`mtrr-sync`)
+- [x] The APIC timer's measurement survives a busy host: Linux's bracket limit, three tries, the panic's reason (`apic-timer-retry`)
+- [ ] A timer to fall back on when the APIC timer's measure fails, as Linux's broadcast (the HPET's events), not a panic
 - [ ] NMIs across cores (stop on panic, backtraces of all), the #MC rendezvous of Intel's broadcast ([plan](docs/research/NMI_MCE.md))
 - [ ] Each core drains its own slab magazines when memory runs out, as FreeBSD's `sched_bind`; before cores allocate
 - [ ] TLB shootdowns across cores, AMD's `invlpgb` when present; freed pages reused only after every flush

@@ -358,6 +358,7 @@ void clockStartTimers(void) {
     if (rateSource != TSC_RATE_HPET && rateSource != TSC_RATE_PM_TIMER) {
         return;
     }
+    calibration.tscHz = tscCounter.hz;
     refineEvent = (struct TimerEvent){.expire = refine};
     timerArm(&refineEvent, clockNow());
 }
