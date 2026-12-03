@@ -84,6 +84,7 @@ boot-test_RUN := --expect "[    0.000000] ClowderOS, kernel Whisker $(VERSION) (
     --expect "] boot: page tables: " \
     --expect "] boot: page tables: switched; no-execute, write protection, global pages on" \
     --expect "] boot: page array: " --expect "] boot: loader memory: " --expect "] boot: buddy: " \
+    --expect "] boot: page caches: a core holds up to " --expect " at a time; over 1 core" \
     --expect "] Memory: " --expect " reserved, 0K cma-reserved)" --expect "] Node 0, zone    DMA32 " \
     --expect "] random: ChaCha20 generator seeded from " --expect "] boot: slab: " \
     --expect "] boot: vmalloc area: 32 TiB, 1 mapping of the boot's taken over, 4004 KiB in use" \
@@ -135,7 +136,8 @@ boot-smp-test_RUN := --cpu Skylake-Client,+x2apic,-pcid,-tsc-deadline,-hle,-invp
     --expect "] CPU topo: Num. cores per package:     1" --expect "] CPU topo: Num. threads per package:   2" \
     --reject "Firmware Bug" \
     --expect "] smp: 3 cores moved off the loader's memory: 3 to start, each through its own GS; 0 parked" \
-    --expect "] boot: loader memory: " --expect "] smp: Bringing up secondary CPUs ..." \
+    --expect "] boot: loader memory: " --expect " at a time; over 4 cores" \
+    --expect "] smp: Bringing up secondary CPUs ..." \
     --expect "] mce: CPU 1: 10 banks" --expect "] mce: CPU 2: 10 banks" --expect "] mce: CPU 3: 10 banks" \
     --expect "] smpboot: x86: Booting SMP configuration:" --expect "] .... node  \#0, CPUs:      \#1 \#2 \#3" \
     --expect "] smp: Brought up 1 node, 4 CPUs" --reject "never left" --reject "kept" --reject "never came" \

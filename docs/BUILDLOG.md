@@ -101,3 +101,12 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 - A warp of 5,000,000 cycles planted in CPU#2's reads: measured 4,999,914, CPU#2 parked, CPU#3 then ran its own 20 ms (its package had no passed core) and passed; 3 CPUs up.
 - The threaded unit tests read one shared counter as the TSC, the new core's view offset: deterministic warps on real threads. 60 repeated runs, no flake.
 - Ten unit tests; ten planted bugs caught on Windows (two plants first failed to build and were replanted), and the failure path in QEMU.
+
+### `smp-spread`, stage 9: the page caches sized by core count (Dec 3, 2026)
+
+- Linux's sizes for each pool as a zone, read word for word from `mm/page_alloc.c`: batch `zone_batchsize`; high `zone_highsize`'s `high_min`, the low watermark over the cores, at least 4 batches; the watermark from `calculate_min_free_kbytes` and `__setup_per_zone_wmarks`. The research had taken Linux's ceiling (`managed / 8`) for its mark; corrected in stage 6.
+- Linux tunes each core's mark between the low watermark's share and an eighth of the pool as the core frees and allocates; that needs the watermarks reclaim uses, so it went to phase 5 with reclaim.
+- Set again at every `buddyAdd`, so the loader's reclaimed memory counts; logged once that is in. QEMU's 256 MiB: batch 15, high 620 pages on 1 core, 155 on 4. The empty pool above 4 GiB gets the floor: batch 1, high 4.
+- `pcp_batch=` and `pcp_high=` default to 0 for Linux's sizes, as Linux's `percpu_pagelist_high_fraction=0`; a set value still wins.
+- The cores are those that run (`started`), as Linux splits over the online CPUs; a core parked later by the TSC test is still counted, a one-core error, until hotplug recomputes them.
+- Six unit tests; twelve planted bugs caught. Three first slipped through: a clamp tested at its exact edge, a value far past the other clamp, a plant too weak to change the result; the tests now sit between the edges.

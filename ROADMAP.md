@@ -144,7 +144,7 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
   - [x] 3. The #MC handler: Linux's grades, the banks logged and cleared, MCIP cleared, a panic when it must (`mce-handler`)
 - [ ] Corrected errors by interrupt where the CPU has one (Intel's CMCI, AMD's threshold and deferred), on real machines
 - [ ] FRED's entry where the CPU has it: NMI unblocked only by its own return, no nested-NMI frames
-- [ ] All cores started, per-core data, locks (IOAPIC's too), vectors a core; no idle ticks; slab sizes by core count ([plan](docs/research/SMP.md))
+- [x] All cores started, per-core data, locks (IOAPIC's too), vectors a core; no idle ticks; slab sizes by core count ([plan](docs/research/SMP.md))
   - [x] 1. Linux's qspinlock, interrupt-saving forms; the log, IOAPIC, allocators, vmalloc and vectors under locks (`smp-locks`)
   - [x] 2. Per-core data as Linux's section, read through GS; each core's copy of today's boot-core state (`per-core-data`)
   - [x] 3. Limine's MP list in the boot information; nr_cpus, maxcpus, nosmp; lock nodes, caches, magazines by count (`smp-release`)
@@ -153,7 +153,7 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
   - [x] 6. The topology from CPUID as Linux's (0x1F, 0xB, AMD's leaves): package, die, core, thread; `CPU topo:` lines (`smp-spread`)
   - [x] 7. A vector map a core: an edge line to the online core with the most free, a level line free on all (`smp-spread`)
   - [x] 8. Linux's TSC warp test with TSC_ADJUST, a package's first core only; a warp left parks the core (`smp-spread`)
-  - [ ] 9. The page caches' high mark: Linux's low watermark over the cores, at least 4 batches
+  - [x] 9. The page caches' high mark: Linux's low watermark over the cores, at least 4 batches (`smp-spread`)
 - [ ] The HPET as a second clock, for machines whose TSC cannot be the clock (Linux's fallback; a slower read)
 - [ ] Our own trampoline (INIT-SIPI-SIPI) for cores brought back online, resume from sleep and our own loader
 - [ ] NMIs across cores (stop on panic, backtraces of all), the #MC rendezvous of Intel's broadcast ([plan](docs/research/NMI_MCE.md))

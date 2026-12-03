@@ -539,9 +539,10 @@ static void releaseCores(void) {
     size_t missing = smpReleaseCores(&bootInfo, &setup);
     if (missing != 0) {
         logError("loader memory: kept, %zu cores still run in it", missing);
-        return;
+    } else {
+        memoryReclaimLoader(&bootInfo, &kernelMemory);
     }
-    memoryReclaimLoader(&bootInfo, &kernelMemory);
+    memoryLogCaches(&kernelMemory);
 }
 
 // Another core's systems once the boot core says go, in the boot core's order, as Linux's start_secondary: its NMI

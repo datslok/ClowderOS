@@ -5,13 +5,13 @@
 #include "mm/layout.h"
 
 static bool initOnAlloc = true;
-static int cacheBatch = BUDDY_CACHE_BATCH;
-static int cacheHigh = BUDDY_CACHE_HIGH;
+static int cacheBatch;
+static int cacheHigh;
 
-// A batch up to 4 MiB, a whole block; a cache's high mark up to 256 MiB.
+// A batch up to 4 MiB, a whole block; a cache's high mark up to 256 MiB; 0 for Linux's.
 static const struct Setting BUDDY_SETTINGS[] = {
     {.name = "init_on_alloc", .type = SETTING_BOOL, .variable = &initOnAlloc},
-    {.name = "pcp_batch", .type = SETTING_INTEGER, .variable = &cacheBatch, .minimum = 1, .maximum = PAGE_BLOCK_PAGES},
+    {.name = "pcp_batch", .type = SETTING_INTEGER, .variable = &cacheBatch, .minimum = 0, .maximum = PAGE_BLOCK_PAGES},
     {.name = "pcp_high",
      .type = SETTING_INTEGER,
      .variable = &cacheHigh,
@@ -30,6 +30,85 @@ unsigned buddyCacheBatch(void) {
 
 unsigned buddyCacheHigh(void) {
     return (unsigned)cacheHigh;
+}
+
+unsigned buddyLinuxBatch(uint64_t poolPages) {
+    uint64_t batch = poolPages >> 12;
+    if (batch > 64) {
+        batch = 64;
+    }
+    if (batch <= 1) {
+        return 1;
+    }
+    batch += batch / 2;
+    uint64_t power = 1;
+    while (power * 2 <= batch) {
+        power *= 2;
+    }
+    return (unsigned)(power - 1);
+}
+
+// Linux's int_sqrt: the largest root whose square is at most value, a bit at a time.
+static uint64_t intSqrt(uint64_t value) {
+    uint64_t root = 0;
+    for (uint64_t bit = 1ull << 31; bit != 0; bit >>= 1) {
+        uint64_t trial = root | bit;
+        if (trial * trial <= value) {
+            root = trial;
+        }
+    }
+    return root;
+}
+
+// Linux's min_free_kbytes limits, KiB.
+static constexpr uint64_t MIN_FREE_LEAST_KIB = 128;
+static constexpr uint64_t MIN_FREE_MOST_KIB = 262144;
+// Linux's watermark_scale_factor: the gap between watermarks, in ten-thousandths of the pool.
+static constexpr uint64_t WATERMARK_SCALE_FACTOR = 10;
+
+uint64_t buddyLinuxLowWatermark(uint64_t poolPages, uint64_t totalPages) {
+    if (totalPages == 0) {
+        return 0;
+    }
+    uint64_t pageKib = PAGE_SIZE / 1024;
+    uint64_t minFreeKib = intSqrt(totalPages * pageKib * 16);
+    minFreeKib = minFreeKib < MIN_FREE_LEAST_KIB ? MIN_FREE_LEAST_KIB : minFreeKib;
+    minFreeKib = minFreeKib > MIN_FREE_MOST_KIB ? MIN_FREE_MOST_KIB : minFreeKib;
+    uint64_t least = minFreeKib / pageKib * poolPages / totalPages;
+    uint64_t gap = poolPages * WATERMARK_SCALE_FACTOR / 10000;
+    return least + (least / 4 > gap ? least / 4 : gap);
+}
+
+unsigned buddyLinuxHigh(uint64_t lowWatermark, unsigned cores, unsigned batch) {
+    uint64_t high = lowWatermark / (cores == 0 ? 1 : cores);
+    uint64_t least = 4ull * batch;
+    high = high < least ? least : high;
+    return high > UINT32_MAX ? UINT32_MAX : (unsigned)high;
+}
+
+// Each pool's batch and high mark from setup's, else Linux's from its pages now. Under the buddy's lock.
+static void sizeCaches(struct Buddy *buddy) {
+    uint64_t total = buddy->managedPages[BUDDY_POOL_HIGH] + buddy->managedPages[BUDDY_POOL_LOW];
+    for (unsigned pool = 0; pool < BUDDY_POOLS; pool++) {
+        uint64_t pages = buddy->managedPages[pool];
+        unsigned batch = buddy->setup.cacheBatch != 0 ? buddy->setup.cacheBatch : buddyLinuxBatch(pages);
+        unsigned high = buddy->setup.cacheHigh != 0
+                            ? buddy->setup.cacheHigh
+                            : buddyLinuxHigh(buddyLinuxLowWatermark(pages, total), buddy->setup.cores, batch);
+        __atomic_store_n(&buddy->cacheBatch[pool], batch, __ATOMIC_RELAXED);
+        __atomic_store_n(&buddy->cacheHigh[pool], high, __ATOMIC_RELAXED);
+    }
+}
+
+// The sizes in use; setup's read again, so a test may set them once the buddy has its RAM.
+static unsigned batchOf(const struct Buddy *buddy, enum BuddyPool pool) {
+    unsigned batch = buddy->setup.cacheBatch;
+    return batch != 0 ? batch : __atomic_load_n(&buddy->cacheBatch[pool], __ATOMIC_RELAXED);
+}
+
+static unsigned highOf(const struct Buddy *buddy, enum BuddyPool pool) {
+    unsigned high = buddy->setup.cacheHigh;
+    return high != 0 ? high : __atomic_load_n(&buddy->cacheHigh[pool], __ATOMIC_RELAXED);
 }
 
 static enum BuddyPool poolOf(uint64_t page) {
@@ -140,7 +219,7 @@ static void cacheUnlink(struct BuddyCache *cache, enum BuddyPool pool, struct Pa
 // As Linux's rmqueue_bulk: max(batch >> order, 2) blocks from the pool's lists, fewer when they run out, under one
 // hold of the shared lock. The cache's lock is held, so interrupts are already off.
 static void cacheFill(struct Buddy *buddy, struct BuddyCache *cache, enum BuddyPool pool, unsigned order) {
-    unsigned blocks = buddy->setup.cacheBatch >> order;
+    unsigned blocks = batchOf(buddy, pool) >> order;
     if (blocks < 2) {
         blocks = 2;
     }
@@ -227,6 +306,7 @@ static int takeAny(struct Buddy *buddy, unsigned order, unsigned flags, uint64_t
 
 void buddyInit(struct Buddy *buddy, const struct BuddySetup *setup) {
     *buddy = (struct Buddy){.setup = *setup};
+    sizeCaches(buddy);
 }
 
 void buddyAdd(struct Buddy *buddy, uint64_t base, uint64_t end) {
@@ -248,6 +328,7 @@ void buddyAdd(struct Buddy *buddy, uint64_t base, uint64_t end) {
         freeBlock(buddy, page, order);
         page += 1ull << order;
     }
+    sizeCaches(buddy);
     spinUnlockIrqRestore(&buddy->lock, flags);
 }
 
@@ -350,8 +431,9 @@ void buddyFree(struct Buddy *buddy, uint64_t physical, unsigned order) {
     uint64_t flags = spinLockIrqSave(&cache->lock);
     cachePush(cache, pool, &buddy->setup.pages[page], order);
     uint64_t held = cache->pages[pool];
-    if (held >= buddy->setup.cacheHigh) {
-        cacheDrain(buddy, cache, pool, held > buddy->setup.cacheBatch ? held - buddy->setup.cacheBatch : 0);
+    unsigned batch = batchOf(buddy, pool);
+    if (held >= highOf(buddy, pool)) {
+        cacheDrain(buddy, cache, pool, held > batch ? held - batch : 0);
     }
     spinUnlockIrqRestore(&cache->lock, flags);
 }

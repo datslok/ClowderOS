@@ -56,10 +56,20 @@ enum BuddyBadFree {
 // The orders a core's cache holds: 0-3, as Linux's PAGE_ALLOC_COSTLY_ORDER; bigger blocks are rare.
 static constexpr unsigned BUDDY_CACHE_ORDERS = 4;
 
-// Linux's per_cpu_pages numbers for zones of 256 MiB and up: blocks move between a cache and the buddy 63 pages at a
-// time; a cache past 252 pages gives a batch back (Linux's high, at least 4 batches).
-static constexpr unsigned BUDDY_CACHE_BATCH = 63;
-static constexpr unsigned BUDDY_CACHE_HIGH = 4 * BUDDY_CACHE_BATCH;
+// Linux's per_cpu_pages sizes, a pool standing for a zone: blocks move between a cache and the buddy a batch at a time
+// (63 pages from 1 GiB); a cache past its high mark gives a batch back. The mark is Linux's high_min, the pool's low
+// watermark over the cores, at least 4 batches; Linux's tuning up to an eighth of the pool comes with reclaim.
+
+// Linux's zone_batchsize: a 4096th of the pool's pages, at most 64, rounded down to 2^k - 1; 1 at least.
+unsigned buddyLinuxBatch(uint64_t poolPages);
+
+// Linux's low watermark for a pool of the buddy's totalPages: min_free_kbytes = sqrt(16 × KiB of all), 128 KiB to
+// 256 MiB (calculate_min_free_kbytes), its pages split over the pools by size, plus the larger of a quarter of that
+// and a thousandth of the pool (watermark_scale_factor 10; __setup_per_zone_wmarks).
+uint64_t buddyLinuxLowWatermark(uint64_t poolPages, uint64_t totalPages);
+
+// Linux's zone_highsize: lowWatermark over the cores (0 counts as 1), at least 4 batches.
+unsigned buddyLinuxHigh(uint64_t lowWatermark, unsigned cores, unsigned batch);
 
 // One core's cache: for each pool and order a list, linked through the blocks' first records (PAGE_CACHED), newest
 // first, so the oldest go back. Its lock, as Linux's per_cpu_pages since 5.19, is uncontended but when another core
@@ -89,9 +99,12 @@ struct BuddySetup {
     struct BuddyCache *caches;
     unsigned cacheCount;
     unsigned (*core)(void *context);
-    // Pages moved at a time, at least 1, and the pages a cache's pool may hold before a batch goes back.
+    // Pages moved at a time, and the pages a cache's pool may hold before a batch goes back; 0 for Linux's sizes from
+    // the pool's pages and the cores (buddyLinuxBatch, buddyLinuxHigh).
     unsigned cacheBatch;
     unsigned cacheHigh;
+    // The cores the caches' pages are split over: those that run.
+    unsigned cores;
 };
 
 // The shared lists and counts are under lock, Linux's zone->lock, taken with interrupts off; a cache's lock comes
@@ -105,6 +118,10 @@ struct Buddy {
     // The blocks on each list, and the pages buddyAdd handed to each pool: Linux's nr_free and managed pages.
     uint64_t freeBlocks[BUDDY_POOLS][PAGE_MAX_ORDER + 1];
     uint64_t managedPages[BUDDY_POOLS];
+    // Each pool's batch and high mark in use: setup's, or Linux's, set again as RAM is added, as Linux's
+    // setup_per_zone_wmarks on memory added. Written under lock, read without it.
+    unsigned cacheBatch[BUDDY_POOLS];
+    unsigned cacheHigh[BUDDY_POOLS];
     struct BuddyReclaimer *reclaimers;
 };
 
@@ -142,7 +159,8 @@ const char *buddyBadFreeName(enum BuddyBadFree why);
 // Linux's init_on_alloc=, a boolean, on by default: whether the kernel's buddy sets zeroEverything. Linux measured
 // "<1%, some synthetic up to 7%" (docs/research/MEMORY.md).
 bool buddyInitOnAlloc(void);
-// pcp_batch= and pcp_high= (Linux's names inside, not its command line): the kernel's cacheBatch and cacheHigh.
+// pcp_batch= and pcp_high= (Linux's names inside, not its command line): the kernel's cacheBatch and cacheHigh; 0, the
+// default, for Linux's sizes, as Linux's percpu_pagelist_high_fraction=0.
 unsigned buddyCacheBatch(void);
 unsigned buddyCacheHigh(void);
 extern const struct SettingsTable buddySettings;

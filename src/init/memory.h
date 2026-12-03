@@ -56,6 +56,10 @@ uint64_t memoryProtections(const struct KernelMemory *memory);
 // hand-over's loader-side parts again: the core list, the kernel file.
 void memoryReclaimLoader(const struct BootInfo *info, struct KernelMemory *memory);
 
+// Logs the page caches' sizes, Linux's from the pools' pages and the cores that run (mm/buddy.h), once the loader's
+// memory is reclaimed or kept, so they are final.
+void memoryLogCaches(const struct KernelMemory *memory);
+
 // Logs what the switch turned on, once the console draws at the screen's new address.
 void memoryLogSwitch(const struct KernelMemory *memory);
 
