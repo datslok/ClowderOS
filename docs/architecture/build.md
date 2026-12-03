@@ -32,7 +32,7 @@ Source files are found by the makefile, so a new file needs no makefile line. Ea
 
 ## `compile_commands.json`, for the editor
 
-Each compile also writes its exact command with Clang's `-MJ` (`build/**/*.o.json`); `make` joins them into `compile_commands.json` at the root (git-ignored), so VS Code's C/C++ extension (pointed at it by `.vscode/settings.json`) sees the kernel's and the tests' own flags per file. Only the current objects' fragments are joined, so a deleted file leaves no stale entry. Clang records its full path, so the editor finds it without MSYS2 on `PATH`.
+Each compile also writes its exact command with Clang's `-MJ` (`build/**/*.o.json`); `make` joins them into `compile_commands.json` at the root (git-ignored), so VS Code's C/C++ extension (pointed at it by a git-ignored `.vscode/settings.json` holding `"C_Cpp.default.compileCommands": "${workspaceFolder}/compile_commands.json"`, each machine's own) sees the kernel's and the tests' own flags per file. Only the current objects' fragments are joined, so a deleted file leaves no stale entry. Clang records its full path, so the editor finds it without MSYS2 on `PATH`.
 
 ## Kernel flags, and why
 
