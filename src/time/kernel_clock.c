@@ -6,6 +6,7 @@
 #include "log/log.h"
 #include "log/panic.h"
 #include "time/clock.h"
+#include "time/counter.h"
 #include "time/kernel_timer.h"
 #include "time/tsc.h"
 
@@ -40,8 +41,9 @@ static uint64_t bootCycles;
 // What CPUID said and where the rate came from, for the timer and the refinement.
 static struct TscCpuid bootCpuid;
 static enum TscRateSource rateSource;
-// The PM timer's reads, for the refinement: readPmTimer unset without one.
-static struct TscCalibration pmTimer;
+// The measure's reference and windows, for the refinement: reference nullptr without one.
+static struct TscCalibration calibration;
+static struct ClockCounter pmTimer;
 
 // Linux's tsc_refine_calibration_work: a second after its first reference, the rate measured over that second.
 static constexpr uint64_t REFINE_AFTER_NS = NS_PER_SECOND;
@@ -119,24 +121,37 @@ static uint64_t readTsc(void *) {
     return cpuReadTsc();
 }
 
-static uint32_t readPmTimer(void *context) {
+static uint64_t readPmTimer(void *context) {
     return portReadLong((uint16_t)(uintptr_t)context);
 }
 
-// The PM timer's reads kept for the refinement, its windows for the boot's measure.
-static uint64_t measure(const struct ClockStartup *startup, uint32_t window_ms) {
-    if (startup->pmTimerPort == 0 || startup->pmTimerPort > UINT16_MAX) {
-        return 0;
+// Linux's pit_hpet_ptimer_calibrate_cpu: the HPET when there is one, else the PM timer; nullptr for neither.
+static const struct ClockCounter *chooseReference(const struct ClockStartup *startup) {
+    if (startup->hpet != nullptr) {
+        return startup->hpet;
     }
-    pmTimer = (struct TscCalibration){
-        .readTsc = readTsc,
-        .readPmTimer = readPmTimer,
+    if (startup->pmTimerPort == 0 || startup->pmTimerPort > UINT16_MAX) {
+        return nullptr;
+    }
+    pmTimer = (struct ClockCounter){
+        .name = "acpi_pm",
+        .read = readPmTimer,
         .context = (void *)(uintptr_t)startup->pmTimerPort,
-        .pmTimerMask = startup->pmTimer32 ? UINT32_MAX : PM_TIMER_MASK_24,
-        .windowTicks = PM_TIMER_HZ / 1000 * window_ms,
+        .mask = startup->pmTimer32 ? UINT32_MAX : PM_TIMER_MASK_24,
+        .hz = PM_TIMER_HZ,
+    };
+    return &pmTimer;
+}
+
+// The reference kept for the refinement, its windows for the boot's measure.
+static uint64_t measure(const struct ClockCounter *reference, uint32_t window_ms) {
+    calibration = (struct TscCalibration){
+        .readTsc = readTsc,
+        .reference = reference,
+        .windowTicks = reference->hz * window_ms / 1000,
         .windows = CALIBRATION_WINDOWS,
     };
-    return tscCalibrate(&pmTimer);
+    return tscCalibrate(&calibration);
 }
 
 static uint32_t windowLength_ms(void) {
@@ -146,14 +161,18 @@ static uint32_t windowLength_ms(void) {
 // The most exact rate the machine gives, then the PM timer's, then the base clock's.
 static struct TscRate findRate(const struct ClockStartup *startup, const struct TscCpuid *cpuid) {
     struct TscRate rate = tscExactRate(cpuid);
-    if (rate.source == TSC_RATE_NONE) {
-        rate = (struct TscRate){.hz = measure(startup, windowLength_ms()), .source = TSC_RATE_PM_TIMER};
+    const struct ClockCounter *reference = chooseReference(startup);
+    if (rate.source == TSC_RATE_NONE && reference != nullptr) {
+        rate = (struct TscRate){
+            .hz = measure(reference, windowLength_ms()),
+            .source = reference == startup->hpet ? TSC_RATE_HPET : TSC_RATE_PM_TIMER,
+        };
     }
     if (rate.hz == 0) {
         rate = tscBaseClockRate(cpuid);
     }
     if (rate.hz == 0) {
-        panic("no way to know the TSC's rate: no CPUID leaf gives it and no PM timer measures it");
+        panic("no way to know the TSC's rate: no CPUID leaf gives it and no HPET or PM timer measures it");
     }
     return rate;
 }
@@ -161,6 +180,7 @@ static struct TscRate findRate(const struct ClockStartup *startup, const struct 
 static const char *const RATE_SOURCES[] = {
     [TSC_RATE_HYPERVISOR] = "the hypervisor's CPUID leaf 0x40000010",
     [TSC_RATE_CRYSTAL] = "CPUID 0x15's crystal",
+    [TSC_RATE_HPET] = "the HPET",
     [TSC_RATE_PM_TIMER] = "the PM timer",
     [TSC_RATE_BASE_CLOCK] = "CPUID 0x16's base clock, nominal",
 };
@@ -169,7 +189,7 @@ static const char *const RATE_SOURCES[] = {
 static void logRate(struct TscRate rate, const struct TscCpuid *cpuid) {
     logInfo("Detected %llu.%03llu MHz TSC, from %s", (unsigned long long)(rate.hz / 1'000'000),
             (unsigned long long)(rate.hz / 1000 % 1000), RATE_SOURCES[rate.source]);
-    if (rate.source == TSC_RATE_PM_TIMER) {
+    if (rate.source == TSC_RATE_HPET || rate.source == TSC_RATE_PM_TIMER) {
         logInfo("calibrated over the lowest of %u windows of %u ms", CALIBRATION_WINDOWS, (unsigned)windowLength_ms());
     }
     uint64_t base = cpuid->baseMhz * 1'000'000ull;
@@ -207,17 +227,17 @@ static bool refineStarted;
 // The first run takes the start reference and comes back a second later, as Linux's; a stalled end starts over.
 static void refine(struct TimerEvent *event, uint64_t nowNs) {
     if (!refineStarted) {
-        refineStarted = tscReadReference(&pmTimer, &refineStart);
+        refineStarted = tscReadReference(&calibration, &refineStart);
         timerArm(event, nowNs + REFINE_AFTER_NS);
         return;
     }
     struct TscReference end;
-    if (!tscReadReference(&pmTimer, &end)) {
+    if (!tscReadReference(&calibration, &end)) {
         refineStarted = false;
         timerArm(event, nowNs);
         return;
     }
-    uint64_t hz = tscRateBetween(&refineStart, &end, pmTimer.pmTimerMask);
+    uint64_t hz = tscRateBetween(&refineStart, &end, calibration.reference);
     uint64_t oldHz = clockHz();
     // Linux keeps the boot's rate without a word; we say so, as the boot's rate was then wrong by over 1%.
     if (!tscRefinementAccepted(oldHz, hz)) {
@@ -232,7 +252,7 @@ static void refine(struct TimerEvent *event, uint64_t nowNs) {
 }
 
 void clockStartRefinement(void) {
-    if (rateSource != TSC_RATE_PM_TIMER) {
+    if (rateSource != TSC_RATE_HPET && rateSource != TSC_RATE_PM_TIMER) {
         return;
     }
     refineEvent = (struct TimerEvent){.expire = refine};

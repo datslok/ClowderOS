@@ -7,6 +7,7 @@
 #include "lib/value.h"
 #define LOG_PREFIX "hpet: "
 #include "log/log.h"
+#include "time/hpet.h"
 
 struct HpetConfig {
     bool disabled;
@@ -74,12 +75,15 @@ static uint64_t readTsc(void *) {
 }
 
 // One 64-bit load: the spec allows it at 0xf0 (2.3), and it cannot tear as two 32-bit halves can (2.4.7).
-uint64_t hpetKernelRead(void) {
-    if (kernelHpet.wide) {
-        return *(volatile uint64_t *)(registersBase + HPET_COUNTER);
-    }
+static uint64_t readWide(void *) {
+    return *(volatile uint64_t *)(registersBase + HPET_COUNTER);
+}
+
+static uint64_t readNarrow(void *) {
     return *word(HPET_COUNTER);
 }
+
+static struct ClockCounter hpetCounter;
 
 static bool readTable(struct HpetTable *table) {
     struct AcpiTables *tables = acpiKernelTables();
@@ -123,7 +127,7 @@ static void logCounter(void) {
                kernelHpet.wide ? 64 : 32, (unsigned)(kernelHpet.hz / 1'000'000), (unsigned)(kernelHpet.hz % 1'000'000));
 }
 
-const struct Hpet *hpetKernelStart(const struct HpetMapping *mapping) {
+const struct ClockCounter *hpetKernelStart(const struct HpetMapping *mapping) {
     struct HpetTable table;
     if (hpetConfig.disabled || !readTable(&table) || pc10Damaged()) {
         return nullptr;
@@ -142,5 +146,11 @@ const struct Hpet *hpetKernelStart(const struct HpetMapping *mapping) {
         return nullptr;
     }
     logCounter();
-    return &kernelHpet;
+    hpetCounter = (struct ClockCounter){
+        .name = "hpet",
+        .read = kernelHpet.wide ? readWide : readNarrow,
+        .mask = kernelHpet.wide ? UINT64_MAX : UINT32_MAX,
+        .hz = kernelHpet.hz,
+    };
+    return &hpetCounter;
 }

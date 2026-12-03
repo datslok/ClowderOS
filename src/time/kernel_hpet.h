@@ -4,7 +4,7 @@
 #pragma once
 
 #include "settings/settings.h"
-#include "time/hpet.h"
+#include "time/counter.h"
 
 #include <stdint.h>
 
@@ -18,9 +18,7 @@ struct HpetMapping {
 };
 
 // Once ACPI's tables are read: the table read (hpet=force mends its bogus base), Intel's PC10 checked, the registers
-// mapped and started, logging Linux's lines and its "hpet0: 3 comparators, 64-bit 100.000000 MHz counter". The HPET
-// counting, or nullptr with none, told not to, or refused (its registers then unmapped).
-const struct Hpet *hpetKernelStart(const struct HpetMapping *mapping);
-
-// The counter: 64 bits in one read when it has them, else its 32. Only after hpetKernelStart found it.
-uint64_t hpetKernelRead(void);
+// mapped and started, logging Linux's lines and its "hpet0: 3 comparators, 64-bit 100.000000 MHz counter". The HPET as
+// a counter, "hpet", read as 64 bits in one load when it has them, else its 32; nullptr with none, told not to, or
+// refused (its registers then unmapped).
+const struct ClockCounter *hpetKernelStart(const struct HpetMapping *mapping);

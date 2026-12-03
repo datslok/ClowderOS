@@ -39,13 +39,15 @@ TEST(theBaseClockIsTheLastResort) {
     CHECK_EQUAL(tscBaseClockRate(&none).source, TSC_RATE_NONE);
 }
 
-// A simulated machine: a TSC at hz, each read costing cycles, and a PM timer counting the same time from start. An SMI
-// may land after the PM timer's read numbered stallAt (or every read), before the TSC is read again.
+// A simulated machine: a TSC at hz, each read costing cycles, and a reference (the PM timer unless referenceHz says
+// otherwise) counting the same time from start. An SMI may land after the reference's read numbered stallAt (or every
+// read), before the TSC is read again.
 struct FakeMachine {
     uint64_t hz;
     uint64_t tsc;
-    uint32_t start;
-    uint32_t mask;
+    uint64_t start;
+    uint64_t mask;
+    uint64_t referenceHz;
     unsigned reads;
     unsigned stallAt;
     uint64_t stallCycles;
@@ -64,11 +66,15 @@ static uint64_t fakeReadTsc(void *context) {
     return machine->tsc;
 }
 
-static uint32_t fakeReadPmTimer(void *context) {
+static uint64_t referenceHz(const struct FakeMachine *machine) {
+    return machine->referenceHz != 0 ? machine->referenceHz : PM_TIMER_HZ;
+}
+
+static uint64_t fakeReadReference(void *context) {
     struct FakeMachine *machine = context;
     machine->tsc += PM_READ_CYCLES;
-    uint32_t ticks = (uint32_t)((unsigned __int128)machine->tsc * PM_TIMER_HZ / machine->hz);
-    uint32_t value = machine->stuck ? 0xffffffff : (machine->start + ticks) & machine->mask;
+    uint64_t ticks = (uint64_t)((unsigned __int128)machine->tsc * referenceHz(machine) / machine->hz);
+    uint64_t value = machine->stuck ? machine->mask : (machine->start + ticks) & machine->mask;
     if (machine->stallEvery || machine->reads == machine->stallAt) {
         machine->tsc += machine->stallCycles != 0 ? machine->stallCycles : SMI_CYCLES;
     }
@@ -77,12 +83,16 @@ static uint32_t fakeReadPmTimer(void *context) {
 }
 
 static uint64_t calibrateWindows(struct FakeMachine *machine, unsigned windows) {
+    const struct ClockCounter reference = {.name = "fake",
+                                           .read = fakeReadReference,
+                                           .context = machine,
+                                           .mask = machine->mask,
+                                           .hz = referenceHz(machine)};
     const struct TscCalibration calibration = {
         .readTsc = fakeReadTsc,
-        .readPmTimer = fakeReadPmTimer,
         .context = machine,
-        .pmTimerMask = machine->mask,
-        .windowTicks = PM_TIMER_HZ / 100,
+        .reference = &reference,
+        .windowTicks = referenceHz(machine) / 100,
         .windows = windows,
     };
     return tscCalibrate(&calibration);
@@ -116,6 +126,20 @@ TEST(aWrapOfTheThirtyTwoBitTimerIsCounted) {
     CHECK(near(calibrate(&machine), 1800 * MHZ));
 }
 
+// Linux's first reference: QEMU's HPET, 64 bits at 100 MHz, which a 10 ms window measures to a tick in a million.
+TEST(theRateIsMeasuredAgainstTheHpet) {
+    struct FakeMachine machine = {
+        .hz = 2400 * MHZ, .mask = UINT64_MAX, .referenceHz = 100 * MHZ, .start = 1ull << 40, .stallAt = NO_STALL};
+    CHECK(near(calibrate(&machine), 2400 * MHZ));
+}
+
+// A 32-bit HPET at 14.318 MHz, started just below its wrap.
+TEST(aWrapOfAThirtyTwoBitHpetIsCounted) {
+    struct FakeMachine machine = {
+        .hz = 2400 * MHZ, .mask = 0xffffffff, .referenceHz = 14'318'179, .start = 0xffffff00, .stallAt = NO_STALL};
+    CHECK(near(calibrate(&machine), 2400 * MHZ));
+}
+
 // An SMI between the PM timer's read and the TSC's makes the reference late by a millisecond: thrown away and read
 // again, it costs nothing. Kept, the first window would measure 4% slow, and the lowest window is the one kept.
 TEST(aStalledReferenceIsReadAgain) {
@@ -144,19 +168,37 @@ TEST(aStuckPmTimerGivesNoRate) {
     CHECK_EQUAL(calibrate(&machine), 0);
 }
 
+// A stuck HPET gives up after its own windows at 10 GHz, 10^8 cycles each, not the PM timer's 28 times as many.
+TEST(aStuckHpetGivesUpAfterItsWindows) {
+    struct FakeMachine machine = {
+        .hz = 2400 * MHZ, .mask = UINT64_MAX, .referenceHz = 100 * MHZ, .stallAt = NO_STALL, .stuck = true};
+    CHECK_EQUAL(calibrate(&machine), 0);
+    CHECK(machine.tsc < 3 * (TSC_MAX_HZ / 100 + 1'000'000));
+}
+
 // The refinement's second (time/tsc.h): 3,579,545 ticks over exactly 2.4 × 10^9 cycles is 2.4 GHz, across the 24-bit
 // timer's wrap.
+static const struct ClockCounter PM_TIMER_24 = {.name = "acpi_pm", .mask = PM_TIMER_MASK_24, .hz = PM_TIMER_HZ};
+
 TEST(theRateBetweenTwoReferencesCrossesTheWrap) {
     struct TscReference start = {.ticks = 0xfff000, .tsc = 1000};
     struct TscReference end = {.ticks = (0xfff000 + PM_TIMER_HZ) & PM_TIMER_MASK_24, .tsc = 1000 + 2400 * MHZ};
-    CHECK_EQUAL(tscRateBetween(&start, &end, PM_TIMER_MASK_24), 2400 * MHZ);
+    CHECK_EQUAL(tscRateBetween(&start, &end, &PM_TIMER_24), 2400 * MHZ);
+}
+
+// The HPET's second: 100,000,000 ticks over 2.4 × 10^9 cycles, its rate taken from the counter.
+TEST(theRateBetweenTwoReferencesTakesTheCountersRate) {
+    const struct ClockCounter hpet = {.name = "hpet", .mask = UINT64_MAX, .hz = 100 * MHZ};
+    struct TscReference start = {.ticks = 5, .tsc = 1000};
+    struct TscReference end = {.ticks = 5 + 100 * MHZ, .tsc = 1000 + 2400 * MHZ};
+    CHECK_EQUAL(tscRateBetween(&start, &end, &hpet), 2400 * MHZ);
 }
 
 // Linux's "hpet or pmtimer available ?": a PM timer that did not move gives no rate, not a division by zero.
 TEST(aStillPmTimerGivesNoRateBetween) {
     struct TscReference start = {.ticks = 5, .tsc = 1000};
     struct TscReference end = {.ticks = 5, .tsc = 2000};
-    CHECK_EQUAL(tscRateBetween(&start, &end, PM_TIMER_MASK_24), 0);
+    CHECK_EQUAL(tscRateBetween(&start, &end, &PM_TIMER_24), 0);
 }
 
 // Within 1 part in 100 of the boot's rate, either way, the refined rate is taken; further, or none at all, it is not.

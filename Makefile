@@ -72,7 +72,7 @@ BOOT_TESTS := boot-test boot-panic-test boot-nested-panic-test boot-panic-screen
     boot-no-random-test boot-corrupt-link-test boot-bad-vfree-test boot-stress-test boot-invalid-opcode-test \
     boot-null-read-test boot-stack-overflow-test boot-idt-write-test boot-write-kern-test boot-write-ro-test \
     boot-exec-rodata-test boot-exec-stack-test boot-exec-kmalloc-test boot-exec-vmalloc-test     boot-write-per-core-test boot-smp-test boot-nr-cpus-test boot-nosmp-test \
-    boot-xapic-test boot-untrusted-tsc-test boot-nmi-test boot-nmi-panic-test boot-nested-nmi-test \
+    boot-nohpet-test boot-xapic-test boot-untrusted-tsc-test boot-nmi-test boot-nmi-panic-test boot-nested-nmi-test \
     boot-mce-poll-test boot-mce-panic-test boot-mce-twice-test boot-mce-intel-test
 boot-test_COMMAND_LINE := test-exit test-idle
 boot-test_RUN := --expect "[    0.000000] ClowderOS, kernel Whisker $(VERSION) (clang " --expect "] Hello!" \
@@ -100,7 +100,7 @@ boot-test_RUN := --expect "[    0.000000] ClowderOS, kernel Whisker $(VERSION) (
     --expect "] ACPI: PM-Timer IO Port: 0x608" --reject "ACPI BIOS Warning" --reject "] ACPI: no " \
     --expect "] ACPI: HPET id: 0x8086a201 base: 0xfed00000" --expect "] hpet0: 3 comparators, 64-bit 100.000000 MHz counter" \
     --expect "] tsc: not invariant; trusted, as tsc=reliable says" \
-    --expect "] tsc: Detected " --expect " MHz TSC, from the PM timer" \
+    --expect "] tsc: Detected " --expect " MHz TSC, from the HPET" \
     --expect "] tsc: calibrated over the lowest of 3 windows of 50 ms" --reject "] tsc: CPUID 0x16 names" \
     --expect "] ACPI: Using ACPI (MADT) for SMP configuration information" \
     --expect "] CPU topo: Allowing 1 present CPUs plus 0 hotplug CPUs" --reject "MADT refused" \
@@ -114,6 +114,10 @@ boot-test_RUN := --expect "[    0.000000] ClowderOS, kernel Whisker $(VERSION) (
     --expect "] timer: lapic on vector 0xec; an event 1 ms ahead fired " --reject "TSC deadline timer available" \
     --expect "] tsc: Refined TSC clocksource calibration: " --reject "kept the boot's" \
     --expect "] smp: Brought up 1 node, 1 CPU" --expect "] boot: test-idle: woken from halt by the timer after 15"
+# Linux's nohpet: the TSC measured and refined against the PM timer, as on a machine without an HPET.
+boot-nohpet-test_COMMAND_LINE := test-exit test-idle nohpet
+boot-nohpet-test_RUN := --expect "] tsc: Detected " --expect " MHz TSC, from the PM timer" --reject "hpet0:" \
+    --expect "] tsc: Refined TSC clocksource calibration: " --reject "kept the boot's"
 # The xAPIC's page instead of x2APIC's MSRs, as on a Ryzen 1000 or 2000 or a DMAR opt-out, by Linux's nox2apic.
 boot-xapic-test_COMMAND_LINE := test-exit nox2apic
 boot-xapic-test_RUN := --expect "] APIC: Switched APIC routing to: physical flat" \

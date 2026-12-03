@@ -1,8 +1,10 @@
 // The TSC's rate, from the most exact source a machine has (docs/research/TIME.md): a hypervisor's leaf 0x40000010,
-// then CPUID 0x15 when it names the crystal; else measured against the ACPI PM timer by Linux's rules
-// (arch/x86/kernel/tsc.c); CPUID 0x16's base clock only as a last resort. Pure: CPUID's values and the two counters
-// come from the caller, so tests give a simulated machine.
+// then CPUID 0x15 when it names the crystal; else measured by Linux's rules (arch/x86/kernel/tsc.c) against a reference
+// counter, the HPET, else the ACPI PM timer (time/counter.h); CPUID 0x16's base clock only as a last resort. Pure:
+// CPUID's values and the counters come from the caller, so tests give a simulated machine.
 #pragma once
+
+#include "time/counter.h"
 
 #include <stdint.h>
 
@@ -29,6 +31,7 @@ enum TscRateSource : uint8_t {
     TSC_RATE_NONE,
     TSC_RATE_HYPERVISOR,
     TSC_RATE_CRYSTAL,
+    TSC_RATE_HPET,
     TSC_RATE_PM_TIMER,
     TSC_RATE_BASE_CLOCK,
 };
@@ -44,38 +47,39 @@ struct TscRate tscExactRate(const struct TscCpuid *cpuid);
 // CPUID 0x16's base clock, nominal (Linux's estimate on Skylake is 3600 ppm off): only when nothing can measure it.
 struct TscRate tscBaseClockRate(const struct TscCpuid *cpuid);
 
-// Linux's tsc_read_refs: a reference read is kept only when the two TSC reads around the PM timer's are closer than
+// Linux's tsc_read_refs: a reference read is kept only when the two TSC reads around the reference's are closer than
 // SMI_TRESHOLD's 50,000 cycles, in at most MAX_RETRIES' 5 tries, so an SMI or an emulation stall is thrown away.
 static constexpr uint64_t TSC_REFERENCE_MAX_CYCLES = 50'000;
 static constexpr unsigned TSC_REFERENCE_TRIES = 5;
-// Above any TSC made: a window whose PM timer has not moved by the time 10 GHz would have counted it gives up.
+// Above any TSC made: a window whose reference has not moved by the time 10 GHz would have counted it gives up.
 static constexpr uint64_t TSC_MAX_HZ = 10'000'000'000;
 
 struct TscCalibration {
     uint64_t (*readTsc)(void *context);
-    uint32_t (*readPmTimer)(void *context);
     void *context;
-    // PM_TIMER_MASK_24, or all 32 bits with the FADT's flag.
-    uint32_t pmTimerMask;
-    uint32_t windowTicks;
+    // The HPET or the PM timer, its own context in it.
+    const struct ClockCounter *reference;
+    // A window, in the reference's ticks.
+    uint64_t windowTicks;
     unsigned windows;
 };
 
-// The TSC's rate over each window of the PM timer's ticks, the lowest kept, as Linux's pit_hpet_ptimer_calibrate_cpu
+// The TSC's rate over each window of the reference's ticks, the lowest kept, as Linux's pit_hpet_ptimer_calibrate_cpu
 // keeps its tsc_ref_min; 0 when no window could be measured.
 uint64_t tscCalibrate(const struct TscCalibration *calibration);
 
-// The PM timer's count with the TSC just after it.
+// The reference's count with the TSC just after it.
 struct TscReference {
-    uint32_t ticks;
+    uint64_t ticks;
     uint64_t tsc;
 };
 
 // One reference read as Linux's tsc_read_refs: false when every try was stalled.
 bool tscReadReference(const struct TscCalibration *calibration, struct TscReference *reference);
 
-// The TSC's rate between two references; 0 when the PM timer did not move (Linux's "hpet or pmtimer available ?").
-uint64_t tscRateBetween(const struct TscReference *start, const struct TscReference *end, uint32_t pmTimerMask);
+// The TSC's rate between two references of counter; 0 when it did not move (Linux's "hpet or pmtimer available ?").
+uint64_t tscRateBetween(const struct TscReference *start, const struct TscReference *end,
+                        const struct ClockCounter *counter);
 
 // Linux's tsc_refine_calibration_work, ~1 s after the boot's measure: the new rate is taken only within 1 part in 100
 // of the old, as a bigger change means the measure went wrong, not the boot's.

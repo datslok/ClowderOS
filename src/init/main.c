@@ -522,7 +522,8 @@ static void startInterrupts(void) {
     irqLinesStart(&lines);
 }
 
-// Once ACPI's tables are read, for the PM timer's port: from here on the log's lines carry the time since boot.
+// Once ACPI's tables are read, for the HPET and the PM timer's port: from here on the log's lines carry the time since
+// boot.
 static void startClock(void) {
     const struct Fadt *fadt = acpiKernelFadt();
     struct ClockStartup startup = {};
@@ -532,7 +533,7 @@ static void startClock(void) {
             .pmTimer32 = (fadt->flags & FADT_32BIT_TIMER) != 0,
         };
     }
-    hpetKernelStart(&(struct HpetMapping){.map = memoryMapRegisters, .unmap = memoryUnmap});
+    startup.hpet = hpetKernelStart(&(struct HpetMapping){.map = memoryMapRegisters, .unmap = memoryUnmap});
     clockStart(&startup);
 }
 

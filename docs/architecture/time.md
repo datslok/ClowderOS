@@ -16,11 +16,11 @@ The kernel's clock: the invariant TSC, its rate found at boot and refined a seco
 
 ## The rate
 
-`src/time/tsc.c` is pure: CPUID's values and the two counters come from the caller.
+`src/time/tsc.c` is pure: CPUID's values and the counters come from the caller, each counter a `struct ClockCounter` (`src/time/counter.h`, Linux's clocksource: a name, a read, a mask, a rate).
 
 - **Exact sources first:** a hypervisor's leaf 0x40000010 (kHz, VMware's convention), then CPUID 0x15 when ECX gives the crystal (TSC = crystal × EBX / EAX). Skylake and Kaby Lake leave the crystal 0, so they are measured.
-- **Measured against the ACPI PM timer** (3,579,545 Hz, 24 or 32 bits): a reference read is the PM timer between two TSC reads, kept only when they are under 50,000 cycles apart (Linux's `SMI_TRESHOLD`), up to 5 tries, so an SMI or an emulation stall is thrown away. A window runs from one reference until the PM timer has counted its ticks, to the next; three windows, the lowest rate kept, as Linux's `tsc_ref_min`. 10 ms windows, 50 ms under a hypervisor, as Linux.
-- **A dead PM timer** (all ones at the port) gives up once 10 GHz would have counted the window, so the boot goes on to the next source.
+- **Measured against a reference,** as Linux's `pit_hpet_ptimer_calibrate_cpu`: the HPET when there is one (below), else the ACPI PM timer (3,579,545 Hz, 24 or 32 bits). A reference read is its count between two TSC reads, kept only when they are under 50,000 cycles apart (Linux's `SMI_TRESHOLD`), up to 5 tries, so an SMI or an emulation stall is thrown away. A window runs from one reference until the reference has counted its ticks, to the next, differences masked to its width so a wrap counts; three windows, the lowest rate kept, as Linux's `tsc_ref_min`. 10 ms windows, 50 ms under a hypervisor, as Linux.
+- **A dead reference** (a PM timer reading all ones at the port) gives up once 10 GHz would have counted the window at the reference's own rate, so the boot goes on to the next source.
 - **CPUID 0x16's base clock** is the last resort, nominal. Without any source the kernel panics.
 
 ## At boot
@@ -28,16 +28,16 @@ The kernel's clock: the invariant TSC, its rate found at boot and refined a seco
 `src/time/kernel_clock.c`, the kernel's glue:
 
 - **`clockMarkBoot`**, the first thing `kernelMain` does, reads the TSC: time counts from there. Lines logged before the clock starts show 0, as Linux's first lines. First, as Linux's `tsc_sanitize_first_cpu`, a boot core whose TSC_ADJUST firmware left non-zero has it forced to 0, so every read counts from the same TSC; `clockStart` then logs `[Firmware Bug]: TSC ADJUST: CPU0: <value> force to 0`. The other cores are checked against the boot core as they start (`docs/architecture/smp.md`).
-- **`clockStart`**, once ACPI's tables are read (the FADT gives the PM timer's port and width), before the interrupts:
+- **`clockStart`**, once ACPI's tables are read and the HPET started (the FADT gives the PM timer's port and width), before the interrupts:
   - **the invariant bit** (CPUID 0x80000007 EDX bit 8) is required; without it the kernel panics, `the TSC is not invariant, so it cannot be the clock (tsc=reliable trusts it)`. `tsc=reliable` (Linux's name) trusts it with a warning: QEMU's software CPU never sets the bit, so every boot test but `boot-untrusted-tsc-test` passes it.
   - **AMD**, family 10h on and not under a hypervisor: DE_CFG's bit making `lfence` dispatch-serializing is set, and HWCR's TscFreqSel checked, Linux's `[Firmware Bug]: TSC doesn't count with P0 frequency!` without it.
-  - **the rate** as above, then the clock goes to the log (`kernelLog.clock_ns`), so its own lines carry the time: `tsc: Detected 2399.987 MHz TSC, from the PM timer` and the windows used; CPUID 0x16's base clock too when it is more than 1% off.
+  - **the rate** as above, then the clock goes to the log (`kernelLog.clock_ns`), so its own lines carry the time: `tsc: Detected 2399.987 MHz TSC, from the HPET` (or `the PM timer`) and the windows used; CPUID 0x16's base clock too when it is more than 1% off.
 - **`clockNow`** is `lfence; rdtsc` (`cpuReadTsc`, Linux's `rdtsc_ordered`), a multiply and a few loads; 0 before `clockStart`.
 - **Cost:** reading only; idle costs nothing. Boot: three windows, 30 ms on hardware, 150 ms in QEMU.
 
 ## The refinement
 
-Linux's `tsc_refine_calibration_work`, when the rate came from the PM timer (`clockStartRefinement`): a timer event takes a reference (the PM timer between two TSC reads, the boot's bracket rule), comes back a second later for another, and measures the rate between them (`tscRateBetween`, wraps masked). Within 1 part in 100 of the boot's rate it is taken, from the end reference's cycle on, so time stays continuous: `tsc: Refined TSC clocksource calibration: <MHz>`. Further off, the boot's rate is kept and, unlike Linux, a warning says so. A stalled end reference starts over; a PM timer that did not move gives no rate. One PM tick in a second is about 0.3 ppm.
+Linux's `tsc_refine_calibration_work`, when the rate was measured (`clockStartRefinement`): a timer event takes a reference (the boot's reference between two TSC reads, the boot's bracket rule), comes back a second later for another, and measures the rate between them (`tscRateBetween`, wraps masked). Within 1 part in 100 of the boot's rate it is taken, from the end reference's cycle on, so time stays continuous: `tsc: Refined TSC clocksource calibration: <MHz>`. Further off, the boot's rate is kept and, unlike Linux, a warning says so. A stalled end reference starts over; a reference that did not move gives no rate. One PM tick in a second is about 0.3 ppm, one of QEMU's HPET 0.01 ppm.
 
 ## The timers
 

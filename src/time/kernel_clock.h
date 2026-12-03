@@ -17,9 +17,12 @@ void clockMarkBoot(void);
 // tsc=reliable: the TSC trusted across cores too, so no core runs Linux's warp test (smp/tsc_sync.h).
 bool clockTscReliable(void);
 
-// The ACPI PM timer, the boot's yardstick when CPUID gives no exact rate: its I/O port (0 for none) and whether it
-// counts 32 bits rather than 24 (the FADT's TMR_VAL_EXT).
+// The yardsticks when CPUID gives no exact rate, as Linux's order: the HPET (time/kernel_hpet.h), nullptr without
+// one; else the ACPI PM timer, its I/O port (0 for none) and whether it counts 32 bits rather than 24 (the FADT's
+// TMR_VAL_EXT).
+struct ClockCounter;
 struct ClockStartup {
+    const struct ClockCounter *hpet;
     uint32_t pmTimerPort;
     bool pmTimer32;
 };
@@ -41,6 +44,6 @@ uint64_t clockHz(void);
 struct TscCpuid;
 const struct TscCpuid *clockCpuid(void);
 
-// Once the timers run, when the rate was measured against the PM timer: Linux's refinement, the rate measured again
-// over a second from the timer's interrupt, taken when within 1% of the boot's (time/tsc.h).
+// Once the timers run, when the rate was measured against the HPET or the PM timer: Linux's refinement, the rate
+// measured again against it over a second from the timer's interrupt, taken when within 1% of the boot's (time/tsc.h).
 void clockStartRefinement(void);

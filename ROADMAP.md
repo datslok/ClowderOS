@@ -158,7 +158,7 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
   - [x] 9. The page caches' high mark: Linux's low watermark over the cores, at least 4 batches (`smp-spread`)
 - [ ] The HPET as a second clock, for machines whose TSC cannot be the clock (Linux's fallback; a slower read) ([plan](docs/research/HPET.md))
   - [x] 1. The HPET's ACPI table read and checked, its registers mapped; Linux's checks and lines (`hpet-clock`)
-  - [ ] 2. One counter interface: the TSC calibrated and refined against the HPET first, then the PM timer (`hpet-clock`)
+  - [x] 2. One counter interface: the TSC calibrated and refined against the HPET first, then the PM timer (`hpet-clock`)
   - [ ] 3. The clock on the HPET or PM timer, narrow counters stretched, the APIC timer against it, settings, boot tests (`hpet-clock`)
 - [ ] Our own trampoline (INIT-SIPI-SIPI): cores back online (CMCI's banks re-claimed), resume from sleep, our own loader
 - [ ] NMIs across cores (stop on panic, backtraces of all), the #MC rendezvous of Intel's broadcast ([plan](docs/research/NMI_MCE.md))
