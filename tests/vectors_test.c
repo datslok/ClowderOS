@@ -104,3 +104,94 @@ TEST(vectorTakesOneFreeInEveryMap) {
     CHECK_EQUAL(vectorTake(&maps[0], 1), VECTOR_FIRST_EXTERNAL + 1);
     CHECK_EQUAL(vectorTake(&maps[1], 1), VECTOR_FIRST_EXTERNAL + 3);
 }
+
+// Linux's irq_matrix's choice: an edge line goes to the core with the most free device vectors.
+TEST(anEdgeLineGoesToTheCoreWithTheMostFree) {
+    struct VectorMap maps[3] = {0};
+    const bool eligible[3] = {true, true, true};
+    vectorTake(&maps[0], 1);
+    vectorTake(&maps[0], 1);
+    vectorTake(&maps[1], 1);
+    size_t core = 99;
+    CHECK_EQUAL(vectorTakeSpread(maps, eligible, 3, false, &core), VECTOR_FIRST_EXTERNAL);
+    CHECK_EQUAL(core, 2u);
+    CHECK_EQUAL(vectorFreeCount(&maps[2]), vectorFreeCount(&maps[1]));
+}
+
+// On a tie, the lowest-numbered core, as Linux's walk finds it first.
+TEST(aTieGoesToTheLowestCore) {
+    struct VectorMap maps[3] = {0};
+    const bool eligible[3] = {true, true, true};
+    vectorTake(&maps[0], 1);
+    size_t core = 99;
+    vectorTakeSpread(maps, eligible, 3, false, &core);
+    CHECK_EQUAL(core, 1u);
+}
+
+// An edge line takes the lowest vector free on its own core, whatever the others hold.
+TEST(anEdgeLineTakesItsOwnCoresLowestFree) {
+    struct VectorMap maps[2] = {0};
+    const bool eligible[2] = {true, true};
+    vectorTake(&maps[0], 1);
+    vectorTake(&maps[0], 1);
+    vectorTake(&maps[0], 1);
+    vectorTake(&maps[1], 1);
+    size_t core = 99;
+    CHECK_EQUAL(vectorTakeSpread(maps, eligible, 2, false, &core), VECTOR_FIRST_EXTERNAL + 1);
+    CHECK_EQUAL(core, 1u);
+    CHECK_EQUAL(vectorTake(&maps[0], 1), VECTOR_FIRST_EXTERNAL + 3);
+}
+
+// A core not online, or one the IOAPIC cannot name, is never chosen, however free.
+TEST(anIneligibleCoreIsNeverChosen) {
+    struct VectorMap maps[3] = {0};
+    const bool eligible[3] = {true, true, false};
+    vectorTake(&maps[0], 1);
+    vectorTake(&maps[1], 1);
+    vectorTake(&maps[1], 1);
+    size_t core = 99;
+    vectorTakeSpread(maps, eligible, 3, false, &core);
+    CHECK_EQUAL(core, 0u);
+}
+
+// A level line's vector is free on every core, eligible or not, and taken on all; its core is still the freest.
+TEST(aLevelLineTakesAVectorFreeOnEveryCore) {
+    struct VectorMap maps[3] = {0};
+    const bool eligible[3] = {true, true, false};
+    vectorTake(&maps[0], 1);
+    vectorTake(&maps[2], 1);
+    vectorTake(&maps[2], 1);
+    size_t core = 99;
+    CHECK_EQUAL(vectorTakeSpread(maps, eligible, 3, true, &core), VECTOR_FIRST_EXTERNAL + 2);
+    CHECK_EQUAL(core, 1u);
+    CHECK_EQUAL(vectorTake(&maps[1], 1), VECTOR_FIRST_EXTERNAL);
+    CHECK_EQUAL(vectorTake(&maps[2], 1), VECTOR_FIRST_EXTERNAL + 3);
+}
+
+// No core may take it: no vector.
+TEST(noEligibleCoreIsNoSpace) {
+    struct VectorMap maps[2] = {0};
+    const bool eligible[2] = {false, false};
+    size_t core = 99;
+    CHECK_EQUAL(vectorTakeSpread(maps, eligible, 2, false, &core), -ENOSPC);
+    CHECK_EQUAL(vectorFreeCount(&maps[0]), vectorFreeCount(&maps[1]));
+}
+
+// Device vectors 0x20 up to the system ones, int 0x80 never: 202 free on an empty map.
+TEST(anEmptyMapHasEveryDeviceVectorFree) {
+    struct VectorMap map = {0};
+    CHECK_EQUAL(vectorFreeCount(&map), (unsigned)(VECTOR_FIRST_SYSTEM - VECTOR_FIRST_EXTERNAL - 1));
+}
+
+// The 8259s' vectors reserved on the boot core: none handed out, the free count 16 lower.
+TEST(reservedVectorsAreNeverHandedOut) {
+    struct VectorMap map = {0};
+    vectorReserve(&map, VECTOR_ISA_FIRST, 16);
+    CHECK_EQUAL(vectorFreeCount(&map), (unsigned)(VECTOR_FIRST_SYSTEM - VECTOR_FIRST_EXTERNAL - 1 - 16));
+    int vector = 0;
+    for (unsigned taken = 0; taken < VECTOR_ISA_FIRST - VECTOR_FIRST_EXTERNAL; taken++) {
+        vector = vectorTake(&map, 1);
+    }
+    CHECK_EQUAL(vector, VECTOR_ISA_FIRST - 1);
+    CHECK_EQUAL(vectorTake(&map, 1), VECTOR_ISA_FIRST + 16);
+}

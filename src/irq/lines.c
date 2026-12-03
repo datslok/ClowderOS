@@ -2,6 +2,7 @@
 
 #include "arch/cpu.h"
 #include "arch/interrupt_flag.h"
+#include "arch/per_core.h"
 #include "irq/apic.h"
 #include "lib/errno.h"
 #include "log/log.h"
@@ -9,10 +10,44 @@
 
 static struct IoApicSet chips;
 static struct IoApicIsa isa;
-// The boot core's vectors; each core gets its own map when the others start.
-static struct VectorMap bootVectors;
+// Each core's vectors, whether it takes lines yet, and its APIC ID, by core number; coreCount of each.
+static struct VectorMap *coreVectors;
+static bool *coreEligible;
+static uint32_t *coreApicIds;
+static size_t coreCount;
+
+// The physical destination a line's entry holds without interrupt remapping: 8 bits, 0xff broadcast.
+static constexpr uint32_t IOAPIC_MOST_APIC_ID = 0xfe;
+
+static bool startCores(size_t cores) {
+    coreVectors = kzalloc(cores * sizeof(coreVectors[0]), GFP_KERNEL);
+    coreEligible = kzalloc(cores * sizeof(coreEligible[0]), GFP_KERNEL);
+    coreApicIds = kzalloc(cores * sizeof(coreApicIds[0]), GFP_KERNEL);
+    if (coreVectors == nullptr || coreEligible == nullptr || coreApicIds == nullptr) {
+        kfree(coreVectors);
+        kfree(coreEligible);
+        kfree(coreApicIds);
+        logError("IOAPIC: no memory for %zu cores' vectors", cores);
+        return false;
+    }
+    coreCount = cores;
+    vectorReserve(&coreVectors[0], VECTOR_ISA_FIRST, 16);
+    irqLinesCoreOnline(0, apicCoreId());
+    return true;
+}
+
+void irqLinesCoreOnline(unsigned number, uint32_t apicId) {
+    if (number >= coreCount) {
+        return;
+    }
+    coreApicIds[number] = apicId;
+    __atomic_store_n(&coreEligible[number], apicId <= IOAPIC_MOST_APIC_ID, __ATOMIC_RELEASE);
+}
 
 void irqLinesStart(const struct IrqLinesStartup *startup) {
+    if (!startCores(startup->cores)) {
+        return;
+    }
     const struct Madt *madt = startup->madt;
     if (madt == nullptr || madt->ioApicCount == 0) {
         logInfo("IOAPIC: none listed; no device lines until MSI");
@@ -47,16 +82,21 @@ int irqLineTakeIsa(unsigned isaIrq, InterruptHandler *handler, struct IrqLine *l
     if (chip == nullptr) {
         return -ENOENT;
     }
-    int vector = vectorTake(&bootVectors, 1);
+    size_t core = 0;
+    int vector = vectorTakeSpread(coreVectors, coreEligible, coreCount, isaLine->level, &core);
     if (vector < 0) {
         return vector;
     }
-    *line = (struct IrqLine){
-        .chip = chip, .pin = pin, .gsi = isaLine->gsi, .vector = (uint8_t)vector, .level = isaLine->level};
+    *line = (struct IrqLine){.chip = chip,
+                             .pin = pin,
+                             .gsi = isaLine->gsi,
+                             .core = core,
+                             .vector = (uint8_t)vector,
+                             .level = isaLine->level};
     irqSetHandler(line->vector, handler);
     const struct IoApicRoute route = {
         .vector = line->vector,
-        .destination = (uint8_t)apicCoreId(),
+        .destination = (uint8_t)coreApicIds[core],
         .level = isaLine->level,
         .activeLow = isaLine->activeLow,
     };
@@ -67,7 +107,11 @@ int irqLineTakeIsa(unsigned isaIrq, InterruptHandler *handler, struct IrqLine *l
 void irqLineGive(struct IrqLine *line) {
     ioApicMask(line->chip, line->pin, true);
     irqSetHandler(line->vector, nullptr);
-    vectorGive(&bootVectors, 1, line->vector);
+    if (line->level) {
+        vectorGive(coreVectors, coreCount, line->vector);
+    } else {
+        vectorGive(&coreVectors[line->core], 1, line->vector);
+    }
 }
 
 void irqLineMask(const struct IrqLine *line, bool masked) {
@@ -86,11 +130,14 @@ void irqLineEnd(const struct IrqLine *line) {
 static constexpr unsigned COM1_IRQ = 4;
 static struct SerialPort *checkedPort;
 static struct IrqLine serialLine;
-static volatile bool serialTaken;
+// Set by the handler, on whichever core the line went to, and that core's number.
+static bool serialTaken;
+static unsigned serialCore;
 
 static void serialInterrupt(struct InterruptFrame *) {
     serialInterruptWhenEmpty(checkedPort, false);
-    serialTaken = true;
+    serialCore = thisCoreNumber();
+    __atomic_store_n(&serialTaken, true, __ATOMIC_RELEASE);
     irqLineEnd(&serialLine);
 }
 
@@ -104,20 +151,27 @@ void irqLinesCheckSerial(struct SerialPort *port) {
         return;
     }
     checkedPort = port;
+    __atomic_store_n(&serialTaken, false, __ATOMIC_RELAXED);
     irqLineMask(&serialLine, false);
     serialInterruptWhenEmpty(port, true);
     cpuInterruptsOn();
-    for (unsigned i = 0; i < IRQ_WAIT_POLLS && !serialTaken; i++) {
+    bool taken = false;
+    for (unsigned i = 0; i < IRQ_WAIT_POLLS && !taken; i++) {
         cpuRelax();
+        taken = __atomic_load_n(&serialTaken, __ATOMIC_ACQUIRE);
     }
     cpuInterruptsOff();
     serialInterruptWhenEmpty(port, false);
     irqLineGive(&serialLine);
-    if (!serialTaken) {
-        logError("IOAPIC: COM1's IRQ %u on GSI %u, vector %#x, never came", COM1_IRQ, serialLine.gsi,
-                 (unsigned)serialLine.vector);
+    if (!taken) {
+        logError("IOAPIC: COM1's IRQ %u on GSI %u, vector %#x on CPU#%zu, never came", COM1_IRQ, serialLine.gsi,
+                 (unsigned)serialLine.vector, serialLine.core);
         return;
     }
-    logInfo("IOAPIC: COM1's IRQ %u on GSI %u, vector %#x, taken", COM1_IRQ, serialLine.gsi,
-            (unsigned)serialLine.vector);
+    if (serialCore != serialLine.core) {
+        logError("IOAPIC: COM1's IRQ %u routed to CPU#%zu but taken on CPU#%u", COM1_IRQ, serialLine.core, serialCore);
+        return;
+    }
+    logInfo("IOAPIC: COM1's IRQ %u on GSI %u, vector %#x on CPU#%u, taken", COM1_IRQ, serialLine.gsi,
+            (unsigned)serialLine.vector, serialCore);
 }

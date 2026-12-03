@@ -107,7 +107,7 @@ boot-test_RUN := --expect "[    0.000000] ClowderOS, kernel Whisker $(VERSION) (
     --expect "] APIC: Switched APIC routing to: physical x2apic" \
     --expect "] APIC: self-IPI on vector 0xf6 taken and ended" --reject "Spurious" --reject "APIC: Stale" \
     --reject "APIC error" --expect "] IOAPIC[0]: apic_id 0, version 32, address 0xfec00000, GSI 0-23" \
-    --expect "] IOAPIC: COM1's IRQ 4 on GSI 4, vector 0x20, taken" --reject "Unable to reset IRR" \
+    --expect "] IOAPIC: COM1's IRQ 4 on GSI 4, vector 0x20 on CPU\#0, taken" --reject "Unable to reset IRR" \
     --reject "never came" --expect "] APIC: timer: one-shot, divide by 1, " --expect " MHz, measured against the TSC" \
     --expect "] timer: lapic on vector 0xec; an event 1 ms ahead fired " --reject "TSC deadline timer available" \
     --expect "] tsc: Refined TSC clocksource calibration: " --reject "kept the boot's" \
@@ -116,7 +116,7 @@ boot-test_RUN := --expect "[    0.000000] ClowderOS, kernel Whisker $(VERSION) (
 boot-xapic-test_COMMAND_LINE := test-exit nox2apic
 boot-xapic-test_RUN := --expect "] APIC: Switched APIC routing to: physical flat" \
     --expect "] APIC: self-IPI on vector 0xf6 taken and ended" --reject "x2apic enabled" --reject "Spurious" \
-    --expect "] IOAPIC: COM1's IRQ 4 on GSI 4, vector 0x20, taken"
+    --expect "] IOAPIC: COM1's IRQ 4 on GSI 4, vector 0x20 on CPU\#0, taken"
 # QEMU's MADT with 4 CPUs and 4 hotplug slots, which QEMU lists disabled; debug shows Linux's debug lines too. Four
 # packages of one core and two threads: the 4 present CPUs are 2 packages' threads, from Intel's leaf 0xb (QEMU's AMD
 # CPUs warn of threads without topoext).
@@ -139,6 +139,7 @@ boot-smp-test_RUN := --cpu Skylake-Client,+x2apic,-pcid,-tsc-deadline,-hle,-invp
     --expect "] mce: CPU 1: 10 banks" --expect "] mce: CPU 2: 10 banks" --expect "] mce: CPU 3: 10 banks" \
     --expect "] smpboot: x86: Booting SMP configuration:" --expect "] .... node  \#0, CPUs:      \#1 \#2 \#3" \
     --expect "] smp: Brought up 1 node, 4 CPUs" --reject "never left" --reject "kept" --reject "never came" \
+    --expect "] IOAPIC: COM1's IRQ 4 on GSI 4, vector 0x20 on CPU\#1, taken" \
     --reject "in the MADT" --reject "APIC: Stale" --reject "Spurious" --reject "APIC error"
 # nr_cpus=2 on 4 cores: room for 2, the others ignored, as Linux, parked off the loader's memory and sent INIT.
 boot-nr-cpus-test_COMMAND_LINE := test-exit nr_cpus=2

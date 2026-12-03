@@ -492,7 +492,8 @@ static int sciInterrupt(void) {
 }
 
 // Once ACPI's tables are read: the 8259s silenced, then the boot core's APIC, which takes every interrupt from then
-// on, then the IOAPICs, COM1's line checked through them. Interrupts stay off but for the two checks.
+// on, then the IOAPICs. Interrupts stay off but for the self-IPI's check; COM1's line is checked once the other cores
+// run, so on more than one it goes to another core.
 static void startInterrupts(void) {
     const struct Madt *madt = acpiKernelMadt();
     if (pic8259Silence(madt != nullptr && madt->pcatCompat)) {
@@ -502,9 +503,9 @@ static void startInterrupts(void) {
     const struct ApicStartup startup = {.madt = madt, .optOut = acpiX2apicOptOut(), .mapPage = mapApicPage};
     apicStart(&startup);
     irqWorkStart();
-    const struct IrqLinesStartup lines = {.madt = madt, .sci = sciInterrupt(), .map = mapIoApic, .unmap = memoryUnmap};
+    const struct IrqLinesStartup lines = {
+        .madt = madt, .sci = sciInterrupt(), .map = mapIoApic, .unmap = memoryUnmap, .cores = smpCores.possible};
     irqLinesStart(&lines);
-    irqLinesCheckSerial(&com1);
 }
 
 // Once ACPI's tables are read, for the PM timer's port: from here on the log's lines carry the time since boot.
@@ -540,7 +541,7 @@ static void releaseCores(void) {
 
 // Another core's systems once the boot core says go, in the boot core's order, as Linux's start_secondary: its NMI
 // state, its generator from its own RDSEED and RDRAND, its banks, its APIC in the boot core's mode, its irq work, its
-// timer; then its banks' poll.
+// timer; then its banks' poll; then it takes device lines.
 static void startCoreSystems(void) {
     nmiStart();
     kernelRandomStart();
@@ -549,6 +550,7 @@ static void startCoreSystems(void) {
     irqWorkStart();
     timerStartCore();
     mceStartPolling();
+    irqLinesCoreOnline(thisCoreNumber(), apicCoreId());
 }
 
 static void startTimers(void) {
@@ -718,6 +720,7 @@ static bool screenStarted;
     startTimers();
     mceStartPolling();
     smpStartCores(startCoreSystems, clockNow);
+    irqLinesCheckSerial(&com1);
     runNmiWaitTest();
     runMceWaitTest();
     runMceTwiceTest();

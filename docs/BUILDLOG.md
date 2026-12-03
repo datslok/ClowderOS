@@ -82,3 +82,12 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 - QEMU's AMD CPU models warn of threads without `topoext`, so the boot test runs Skylake-Client with `sockets=4,cores=1,threads=2`: the 4 present CPUs are 2 packages of 2 threads. Its log showed the wiring planted wrong at once: 4 packages and a `Firmware Bug` line a core.
 - Three planted bugs first slipped through: the counts in the tests were powers of two, so an off-by-one rounded to the same bits. The tests now use 5 cores and 4 threads + 1.
 - Sixteen unit tests; fourteen planted bugs caught, and the wiring's in the boot test.
+
+### `smp-spread`, stage 7: a vector map a core (Dec 3, 2026)
+
+- Linux's `irq_matrix` choice: an edge line goes to the online core with the most free device vectors, the lowest-numbered on a tie, and takes that core's lowest free vector; a level line still takes a vector free on every core. A walk of every map: lines are taken when a driver starts, never on a hot path.
+- The boot core keeps 0x30-0x3f reserved, where the masked 8259s still might send a spurious IRQ 7 or 15; with 16 fewer free, new lines go to the other cores first.
+- A core takes lines only after its own systems run, and only with an APIC ID up to 0xfe: without interrupt remapping an IOAPIC entry names its core in 8 bits.
+- COM1's check moved after the other cores start, so on 4 cores its interrupt crosses to CPU 1; the handler records the core it ran on, and the line names that core, so a wrong destination shows (`routed to CPU#1 but taken on CPU#0`, seen with the destination planted wrong).
+- `#` in the new expectations is `\#`: sed wrote it bare once, and the Makefile read the rest of the line as a comment.
+- Eight unit tests; six planted bugs caught on Windows, two in the 4-core boot test (the wrong destination, cores never marked online).

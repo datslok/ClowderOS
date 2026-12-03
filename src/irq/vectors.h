@@ -44,6 +44,19 @@ int vectorTake(struct VectorMap *maps, size_t count);
 // Gives vector back in each of count maps.
 void vectorGive(struct VectorMap *maps, size_t count, unsigned vector);
 
+// Linux's irq_matrix choosing a core: of the count cores' maps, among those eligible (online, and reachable by the
+// line), the one with the most free device vectors, the lowest-numbered on a tie, in *core. An edge line takes that
+// core's lowest free vector; a level line the lowest free in every map, as vectorTake. The vector, or -ENOSPC when
+// no core is eligible or none has one free.
+int vectorTakeSpread(struct VectorMap *maps, const bool eligible[], size_t count, bool level, size_t *core);
+
+// The device vectors free in map.
+unsigned vectorFreeCount(const struct VectorMap *map);
+
+// Marks count vectors from first in use in map, never handed out: the boot core's 8259 vectors, where a spurious
+// IRQ 7 or 15 can still arrive although every line is masked.
+void vectorReserve(struct VectorMap *map, unsigned first, unsigned count);
+
 typedef void InterruptHandler(struct InterruptFrame *frame);
 
 // vector's handler from now on (32-255); nullptr takes it back.
