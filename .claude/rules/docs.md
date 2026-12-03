@@ -20,6 +20,7 @@ Pick the narrowest home. One home per fact; elsewhere, link to it.
 | A rule for one folder | `src/<folder>/CLAUDE.md` | Only when files in that folder are touched |
 | A rule across folders | `.claude/rules/<name>.md` with `paths:` | Only when matching files are touched |
 | A procedure | `.claude/skills/<name>/SKILL.md` | Only when the skill is invoked |
+| A mistake in Claude's work, and how often | `docs/MISTAKES.md`, its count raised when it happens again | When looked up |
 | A check a tool can make | a test or a hook, not a rule | Never needs reading: it fails loudly |
 | Anything personal or machine-specific | `CLAUDE.local.md` or a git-ignored `*.local.*` file | Never committed |
 

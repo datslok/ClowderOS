@@ -17,7 +17,7 @@ The event is read as UTF-8 with an optional byte-order mark, which a PowerShell 
 
 | Check | Event | Does |
 |---|---|---|
-| `commands` | PreToolUse, Bash and PowerShell | Blocks forbidden flags in a build, disk writes, breaks of the branch flow, and QEMU started shown or unnamed; asks before slow runs; reminds of the docs before a commit |
+| `commands` | PreToolUse, Bash and PowerShell | Blocks forbidden flags in a build, disk writes, QEMU started shown or unnamed, a heredoc with a backslash, breaks of the branch flow, and a commit on a feature branch changing code but not `ROADMAP.md`; asks before slow runs; reminds of the docs before a commit |
 | `build-files` | PreToolUse, Edit and Write | Blocks a forbidden flag written into the `Makefile` (or a `.mk` file) outside a `#` comment |
 | `format` | PostToolUse, Edit and Write | Formats the C file just written with `.clang-format` |
 | `qemu` | Stop | Keeps the turn going while one of Claude's QEMUs runs |
@@ -33,7 +33,11 @@ The event is read as UTF-8 with an optional byte-order mark, which a PowerShell 
 
 It guards against Claude's mistakes; it is not a sandbox. A script Claude wrote could still call a writer: Windows refuses those without administrator rights, which Claude does not have.
 
-**The branch flow** (rule 12): on `main`, every commit is blocked except the one finishing a merge (`MERGE_HEAD` exists), docs-only ones too. A merge into `main` needs `--no-ff`; `--abort`, `--continue` and `--quit` pass.
+**The branch flow** (rule 12): on `main`, every commit is blocked except the one finishing a merge (`MERGE_HEAD` exists), docs-only ones too. A merge into `main` needs `--no-ff`; `--abort`, `--continue` and `--quit` pass. The branch is read before the command runs, so a branch made in the same command (`git checkout -b`, `git switch -c`, their capital and long forms) counts for the commands after it only through a chain of `&&`: after `;`, a line break or `||`, the commit runs even when making the branch failed, so it counts as on `main`. The refusal says so.
+
+**Heredocs** (`docs/MISTAKES.md`): a heredoc whose body holds a backslash is blocked. The Bash tool turns an escaped line break in one into a real one (14 times in Caracal, whose hook this is); the refusal says to write the script with Write, or change the file with Edit.
+
+**The roadmap line** (rule 4, and Docs in `CLAUDE.md`): on a feature branch, a commit changing code (`src/`, `tests/`, `tools/`, the root build files) must change `ROADMAP.md` too, ticking or rewriting its step's line, or listing the stage it finishes. Docs-only commits and merge commits pass. It cannot see a split only announced in chat: the stages go on the roadmap before their code.
 
 **Slow runs:** a build command (`BUILDERS`: make, Clang, the linkers) naming the `ltp`, `kselftest` or `gvisor` target (Linux's test suites in QEMU, planned in `docs/research/OS_PLAN.md`) asks the user. The names are matched whole, so `build/ltp-notes` passes.
 

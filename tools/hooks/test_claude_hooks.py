@@ -149,6 +149,66 @@ class MainBranch(unittest.TestCase):
         self.assertIsNone(claude_hooks.main_branch_problem("git merge --abort", "main", True))
         self.assertIsNone(claude_hooks.main_branch_problem("git merge main", "claude-hooks", False))
 
+    # A branch made earlier in the same command, joined by && so the commit runs only if it was made, is the
+    # commit's branch (docs/MISTAKES.md).
+    def test_branch_made_in_the_same_command(self):
+        for line in ["git checkout -b x && git add -A && git commit -m y", "git switch -c x && git commit",
+                     "git switch --create x && git commit", "git checkout -B x && git commit"]:
+            self.assertEqual(claude_hooks.commit_branch(line, "main"), "x", line)
+            self.assertIsNone(claude_hooks.main_branch_problem(line, "main", False), line)
+
+    # Joined by anything but &&, the commit runs on main even when making the branch failed.
+    def test_branch_made_without_and_is_main(self):
+        for line in ["git switch -c x; git commit", "git switch -c x\ngit commit", "git switch -c x || git commit",
+                     "git switch -c x && git add -A; git commit", "git commit && git switch -c x"]:
+            self.assertEqual(claude_hooks.commit_branch(line, "main"), "main", line)
+            self.assertIsNotNone(claude_hooks.main_branch_problem(line, "main", False), line)
+
+    # The refusal says how to make the branch so the commit sees it.
+    def test_refusal_says_how(self):
+        self.assertIn("&&", claude_hooks.main_branch_problem("git switch -c x; git commit", "main", False))
+
+    # Switching to an existing branch, or naming a file, is not making one.
+    def test_other_checkouts_change_nothing(self):
+        self.assertEqual(claude_hooks.commit_branch("git checkout a.txt && git commit", "main"), "main")
+        self.assertEqual(claude_hooks.commit_branch("git commit", "feature"), "feature")
+
+
+class Heredocs(unittest.TestCase):
+    # The Bash tool turns \n in a heredoc's body into a real line break, breaking escapes (docs/MISTAKES.md).
+    def test_backslash_in_a_body_is_blocked(self):
+        for line in ["python - <<'EOF'\nprint('a\\nb')\nEOF", 'cat > a.c <<EOF\nx = "\\t";\nEOF\nls']:
+            self.assertIsNotNone(claude_hooks.heredoc_backslash(line), line)
+
+    # The refusal names what to do instead.
+    def test_refusal_says_how(self):
+        self.assertIn("Write", claude_hooks.heredoc_backslash("python - <<'EOF'\n'\\n'\nEOF"))
+
+    # Bodies without a backslash, and backslashes outside a body, pass.
+    def test_others_pass(self):
+        for line in ["cat > a.txt <<'EOF'\nplain\nEOF", "ls C:\\x", "git commit -F msg.txt"]:
+            self.assertIsNone(claude_hooks.heredoc_backslash(line), line)
+
+
+class RoadmapLine(unittest.TestCase):
+    # Each step's commit ticks or rewrites its roadmap line (CLAUDE.md, Docs): code changed without it is blocked.
+    def test_code_without_the_roadmap_is_blocked(self):
+        for changed in [["tools/docs_check.py"], ["src/mm/tlb.h", "docs/BUILDLOG.md"], ["tests/mm/tlb.c"],
+                        ["Makefile"]]:
+            self.assertIsNotNone(claude_hooks.roadmap_problem(changed, "tlb", False), changed)
+
+    def test_code_with_the_roadmap_passes(self):
+        self.assertIsNone(claude_hooks.roadmap_problem(["tools/x.py", "ROADMAP.md"], "tlb", False))
+
+    # Research and docs alone are not a step's code.
+    def test_docs_alone_pass(self):
+        self.assertIsNone(claude_hooks.roadmap_problem(["docs/research/OS_PLAN.md"], "tlb", False))
+
+    # A merge commit brings others' commits, each of which passed; main has its own check (MainBranch).
+    def test_merges_and_main_pass(self):
+        self.assertIsNone(claude_hooks.roadmap_problem(["tools/x.py"], "tlb", True))
+        self.assertIsNone(claude_hooks.roadmap_problem(["tools/x.py"], "main", False))
+
 
 class VanishedFacts(unittest.TestCase):
     # A doc's facts: backticked names, link targets, numbers with a decimal, two digits or a unit (with it); not bare
@@ -325,6 +385,12 @@ class EndToEnd(unittest.TestCase):
         blocked = run_hook("commands", {"tool_name": "PowerShell", "tool_input": {"command": "Clear-Disk 2"}})
         self.assertEqual(blocked.returncode, 2)
         self.assertIn("rule 3", blocked.stderr)
+
+    # A heredoc with a backslash is blocked through the commands check.
+    def test_heredoc_backslash_blocks(self):
+        result = run_hook("commands", {"tool_name": "Bash", "tool_input": {"command": "python - <<'EOF'\n'\\n'\nEOF"}})
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("heredoc", result.stderr)
 
     # A slow run asks the user rather than blocking.
     def test_slow_run_asks(self):

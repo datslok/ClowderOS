@@ -6,6 +6,7 @@ Every doc, one line each.
 |---|---|
 | `README.md` | What ClowderOS is, its status, requirements |
 | `ROADMAP.md` | Planned and done work by phase; work order |
+| `docs/MISTAKES.md` | Mistakes in Claude's work, each counted; at 3, a rule, skill or hook against it |
 | `docs/LAYOUT.md` | `src/` folders and their layers |
 | `docs/BUILDLOG.md` | Why things were built, what was tried and measured; the current phase, and the index of its parts |
 | `docs/buildlog/phase-0.md` | The build log's first part: the planning, and phase 0 |

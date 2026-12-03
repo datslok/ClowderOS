@@ -1,0 +1,21 @@
+# Mistakes
+
+Everything that goes wrong in Claude's work on ClowderOS: a shell that crashes, a command eaten or blocked, a bug made, a tool misread. **Rule (the user's, Dec 3 2026, from Caracal; here Dec 4 2026):** each goes here when it happens; one already here gets its count raised and its date updated. At 3, Claude proposes a rule, a skill or a hook that prevents it, and the line says which one was made.
+
+Counts before Dec 4 2026 weren't kept: those mistakes start at 1, noted "earlier". Caracal, the user's language, keeps the same log of the same tools' mistakes; a hook it earned may be ported before the count here reaches 3.
+
+| Mistake | Count | Last | What prevents it |
+|---|---|---|---|
+| A plant script read the test runner's last line from stderr only; with nothing there it crashed before reporting (the file was restored) | 1 | Dec 4 2026 | Read stdout and stderr together, and the exit code |
+| The Bash tool turns `\n` inside a heredoc's body into a real line break (a `\0` into a null byte), so a replacement matched nothing or a file was damaged; 14 times in Caracal | 1 (earlier) | earlier | Hook (`mistakes-log`): a heredoc whose body holds a backslash is blocked; use Write or Edit |
+| The branch hook checks a command before it runs, so `git checkout -b x && … git commit` in one command was refused as a commit on `main`; 3 times in Caracal | 1 (earlier) | earlier | Hook (`mistakes-log`): a branch made earlier in the command, joined by `&&`, counts; otherwise the refusal says to join with `&&` |
+| `make \| grep -m` stopped early (every compile line holds `-Werror`), make died before linking and a stale exe ran | 1 (earlier) | earlier | Read build output whole (`.claude/rules/tooling.md`) |
+| `make` output grepped for "error" alone matched every `-Werror` | 1 (earlier) | earlier | Grep for `error:` |
+| A planted bug left a variable unused, the build failed `-Werror`, and the old exe "passed" | 1 (earlier) | earlier | The plant script checks each build succeeded (`add-test` skill, tooling rule) |
+| A planted file restored with PowerShell's `Copy-Item` kept its old time, so make kept the planted object and the suite failed | 1 (earlier) | earlier | Restore by writing the file |
+| MSYS2's programs run from Git Bash lose `USERPROFILE`, so `make test` stopped at the personal check's tests | 1 (earlier) | earlier | Build and test from PowerShell (tooling rule) |
+| PowerShell 5.1's `Set-Content -Encoding utf8` adds a byte-order mark | 1 (earlier) | earlier | Append from Bash, or write through another tool |
+| `cmd /c` inside a `powershell -File` script opened a dialog on the user's screen | 1 (earlier) | earlier | `Start-Process -NoNewWindow -Wait -PassThru` (tooling rule) |
+| `gpg --verify` hung on its agent | 1 (earlier) | earlier | `gpgv --keyring <exported key file>` |
+| clang-format split adjacent string literals (asm, tests) | 1 (earlier) | earlier | `// clang-format off/on` around them |
+| Merging a branch that untracks a file deleted the working copy (`.vscode/settings.json`, restored from git) | 1 (earlier) | earlier | Before merging, list the files the branch deletes (`git diff --name-status main...`) |
