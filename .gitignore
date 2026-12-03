@@ -18,7 +18,8 @@ CLAUDE.local.md
 # Python bytecode.
 __pycache__/
 
-# Editor and OS clutter.
+# Editor and OS clutter; VS Code's settings are each machine's own (docs/architecture/build.md).
 .vs/
+.vscode/settings.json
 Thumbs.db
 [Dd]esktop.ini
