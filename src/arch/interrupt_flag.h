@@ -27,3 +27,11 @@ static inline void cpuInterruptsRestore(uint64_t flags) {
         cpuInterruptsOn();
     }
 }
+
+// Whether interrupts are on on this core, Linux's !irqs_disabled(): off too in an interrupt handler, as the kernel's
+// gates clear the flag.
+static inline bool cpuInterruptsEnabled(void) {
+    uint64_t flags;
+    __asm__ volatile("pushfq; pop %0" : "=r"(flags) : : "memory");
+    return (flags & CPU_FLAGS_INTERRUPTS) != 0;
+}

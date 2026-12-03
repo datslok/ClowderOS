@@ -22,6 +22,7 @@
 #include "mm/vmalloc.h"
 #include "smp/cores.h"
 #include "smp/kernel_backtrace.h"
+#include "smp/kernel_call.h"
 #include "smp/kernel_stop.h"
 #include "smp/kernel_trampoline.h"
 #include "smp/start.h"
@@ -471,6 +472,7 @@ void smpStartCores(const struct SmpStartSetup *setup) {
     syncTscs(setup);
     smpStopStart(smpCores.possible, bootApicId, setup->now);
     smpBacktraceStart(setup->now);
+    smpCallStart();
     size_t toStart = 0;
     for (size_t index = 0; index < released; index++) {
         struct SmpCoreStart *start = starts[index];

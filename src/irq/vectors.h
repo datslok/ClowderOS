@@ -26,6 +26,8 @@ enum : uint8_t {
     // Corrected machine-check errors past a bank's threshold, Intel's CMCI and AMD's counters, Linux's
     // THRESHOLD_APIC_VECTOR.
     VECTOR_THRESHOLD = 0xf9,
+    // A function to run for another core, waited for (smp/call.h), Linux's CALL_FUNCTION_VECTOR.
+    VECTOR_CALL_FUNCTION = 0xfc,
     VECTOR_ERROR = 0xfe,
     // The APIC's spurious interrupt: its low four bits must be 1 on old CPUs, and it never takes an EOI.
     VECTOR_SPURIOUS = 0xff,

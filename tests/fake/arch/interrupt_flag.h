@@ -29,3 +29,7 @@ static inline void cpuInterruptsRestore(uint64_t flags) {
         fakeInterruptsOn = true;
     }
 }
+
+static inline bool cpuInterruptsEnabled(void) {
+    return fakeInterruptsOn;
+}
