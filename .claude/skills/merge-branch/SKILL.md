@@ -15,4 +15,7 @@ CLAUDE.md rule 12 in short: one branch a feature, merged into `main` with `--no-
 6. **Delete locally:** `git branch -d <branch>`. It refuses when GitHub's copy of the branch is behind the local one; check `git branch --contains <branch>` lists `main`, then `git branch -D <branch>`.
 7. **Delete on GitHub** only if it was pushed there (`git ls-remote --heads origin <branch>` prints it): `git push origin --delete <branch>`.
 8. **Check:** `git status -sb` shows `main` level with GitHub's, nothing ahead, and `git ls-remote --heads origin` lists no merged branch.
-9. **Reply** with what was merged, whether the test ran on `main` and why, and what comes next on `ROADMAP.md`.
+9. **Reply** as a full report the user can scan (their wish, Dec 3, 2026), bold-led sections of short bullets:
+   - one opening line: merged, pushed, deleted; whether the test ran on `main` and why;
+   - **What it does** (plain words), **Surprises** (findings that changed the plan), **Tests** (counts, planted bugs caught);
+   - **Left for later** (gaps, offers not on the roadmap), **Next** on `ROADMAP.md`, and what happens before building it.
