@@ -23,12 +23,17 @@ struct TscRate tscBaseClockRate(const struct TscCpuid *cpuid) {
     return (struct TscRate){.hz = cpuid->baseMhz * HZ_PER_MHZ, .source = TSC_RATE_BASE_CLOCK};
 }
 
+uint64_t tscReferenceMostCycles(uint64_t tscHz) {
+    return tscHz != 0 ? tscHz / HZ_PER_KHZ >> 5 : TSC_REFERENCE_UNKNOWN_RATE_CYCLES;
+}
+
 bool tscReadReference(const struct TscCalibration *calibration, struct TscReference *reference) {
+    uint64_t most = tscReferenceMostCycles(calibration->tscHz);
     for (unsigned attempt = 0; attempt < TSC_REFERENCE_TRIES; attempt++) {
         uint64_t before = calibration->readTsc(calibration->context);
         reference->ticks = calibration->reference->read(calibration->reference->context);
         reference->tsc = calibration->readTsc(calibration->context);
-        if (reference->tsc - before < TSC_REFERENCE_MAX_CYCLES) {
+        if (reference->tsc - before < most) {
             return true;
         }
     }

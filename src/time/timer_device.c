@@ -113,19 +113,33 @@ static bool readCountReference(const struct ApicTimerCalibration *calibration, s
     return false;
 }
 
-uint64_t apicTimerMeasure(const struct ApicTimerCalibration *calibration) {
+static struct ApicTimerMeasurement measureOnce(const struct ApicTimerCalibration *calibration) {
     struct CountReference start;
     if (!readCountReference(calibration, &start)) {
-        return 0;
+        return (struct ApicTimerMeasurement){.failure = APIC_MEASURE_START_STALLED};
     }
     while (calibration->readCycles(calibration->context) - start.tsc < calibration->windowCycles) {
     }
     struct CountReference end;
     if (!readCountReference(calibration, &end)) {
-        return 0;
+        return (struct ApicTimerMeasurement){.failure = APIC_MEASURE_END_STALLED};
     }
     if (end.count == 0 || end.count >= start.count || end.tsc <= start.tsc) {
-        return 0;
+        return (struct ApicTimerMeasurement){.failure = APIC_MEASURE_NO_COUNT};
     }
-    return wideDivide((unsigned __int128)(start.count - end.count) << APIC_TIMER_SHIFT, end.tsc - start.tsc);
+    uint64_t rate = wideDivide((unsigned __int128)(start.count - end.count) << APIC_TIMER_SHIFT, end.tsc - start.tsc);
+    return (struct ApicTimerMeasurement){.countsPerCycle = rate, .failure = APIC_MEASURE_DONE};
+}
+
+// The timer keeps counting down from where the last try left it: 3 windows of 30 ms are 90 million counts at 1 GHz,
+// far from its 2^32.
+struct ApicTimerMeasurement apicTimerMeasure(const struct ApicTimerCalibration *calibration) {
+    struct ApicTimerMeasurement measured = {};
+    for (unsigned attempt = 0; attempt < APIC_MEASURE_TRIES; attempt++) {
+        measured = measureOnce(calibration);
+        if (measured.failure == APIC_MEASURE_DONE) {
+            break;
+        }
+    }
+    return measured;
 }
