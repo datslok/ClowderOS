@@ -179,6 +179,7 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
   - [x] 1. Linux's call-function interrupt (0xfc): a function run on the other cores, waited for (`slab-own-drain`)
   - [x] 2. The slab asks each core to empty its own magazines, with interrupts on; tests where cores run out (`slab-own-drain`)
   - [x] 3. A boot check: every core fills its magazines by the call, the boot core drains, none left (`slab-own-drain`)
+- [x] `docs/MISTAKES.md`, each mistake counted; hooks: heredoc backslashes, same-command branches, the roadmap line (`mistakes-log`)
 - [ ] TLB shootdowns across cores, AMD's `invlpgb` when present; freed pages reused only after every flush
 - [ ] KASLR from RDSEED: the kernel and the direct map, vmalloc and page array at random places
 - [ ] A command channel over serial; random numbers reseeded each minute

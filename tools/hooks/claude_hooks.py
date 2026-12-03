@@ -62,8 +62,11 @@ HEREDOC = re.compile(r"<<-?\s*['\"]?(\w+)['\"]?[^\n]*\n.*?\n\1\s*(\n|$)", re.DOT
 # Quoted text: a message, a string or a quoted path.
 QUOTED = re.compile(r"\"[^\"]*\"|'[^']*'")
 
-# Where one command ends and the next starts.
-COMMAND_BREAK = re.compile(r"&&|\|\||[;|\n]")
+# Where one command ends and the next starts; captured, since && (the next runs only if this one succeeded) matters.
+COMMAND_BREAK = re.compile(r"(&&|\|\||[;|\n])")
+
+# git's ways to make a branch and switch to it, by subcommand: the branch's name is the word after the option.
+MAKES_BRANCH = {"checkout": {"-b", "-B"}, "switch": {"-c", "-C", "--create", "--force-create"}}
 
 # Words before a command's program: PowerShell's call operator and bash's VAR=value.
 BEFORE_PROGRAM = re.compile(r"^(&|\w+=\S*)$")
@@ -95,12 +98,14 @@ GIT_OPTIONS_WITH_VALUE = {"-C", "-c", "--git-dir", "--work-tree"}
 
 
 # One program a command line runs. words: its words with quoted text emptied, so a quoted message says nothing about
-# what runs; text: its original text, quotes included, where a flag may hide (KERNEL_CFLAGS="-O2 -DNDEBUG").
+# what runs; text: its original text, quotes included, where a flag may hide (KERNEL_CFLAGS="-O2 -DNDEBUG");
+# after_success: joined to the command before by &&, so it runs only if that one succeeded.
 @dataclass
 class Command:
     program: str
     words: list
     text: str
+    after_success: bool = False
 
 
 # A program's bare name, lower case: C:\x\Make.EXE and "build/tests.exe" become make and tests.
@@ -123,7 +128,10 @@ def commands_run(command_line):
 
     masked_line = QUOTED.sub(mask, HEREDOC.sub("\n", command_line))
     commands = []
-    for part in COMMAND_BREAK.split(masked_line):
+    # split with a captured break alternates parts and breaks: part, break, part, ...
+    pieces = COMMAND_BREAK.split(masked_line)
+    for index in range(0, len(pieces), 2):
+        part = pieces[index]
         masked_words = part.split()
         while masked_words and BEFORE_PROGRAM.match(masked_words[0]):
             masked_words.pop(0)
@@ -131,8 +139,20 @@ def commands_run(command_line):
             continue
         # The program's name from its original word: a quoted path names a program, not a message.
         words = [re.sub(r"\x00\d+\x00", '""', word) for word in masked_words]
-        commands.append(Command(program=program_name(unmask(masked_words[0])), words=words, text=unmask(part).strip()))
+        after_success = index > 0 and pieces[index - 1] == "&&"
+        commands.append(Command(program=program_name(unmask(masked_words[0])), words=words, text=unmask(part).strip(),
+                                after_success=after_success))
     return commands
+
+
+# Why a command line must not run, or None: a heredoc whose body holds a backslash. The Bash tool turns \n in a
+# heredoc's body into a real line break, which broke escapes in Caracal fourteen times (docs/MISTAKES.md).
+def heredoc_backslash(command_line):
+    for match in HEREDOC.finditer(command_line):
+        if "\\" in match.group(0).split("\n", 1)[1]:
+            return ("This heredoc's body holds a backslash, which the Bash tool may turn into something else (\\n into "
+                    "a line break): write the script to a file with Write, or change the file with Edit.")
+    return None
 
 
 # Why a command line must not run, or None: a build with a flag that breaks the tests.
@@ -218,18 +238,68 @@ def git_subcommands(command_line):
     return [subcommand for subcommand in found if subcommand is not None]
 
 
+# The branch a command makes and switches to (git switch -c x), or None.
+def made_branch(command):
+    subcommand = git_subcommand(command)
+    if subcommand is None or subcommand[0] not in MAKES_BRANCH:
+        return None
+    name, words = subcommand
+    for index, word in enumerate(words[:-1]):
+        if word in MAKES_BRANCH[name]:
+            return words[index + 1]
+    return None
+
+
+# Each git subcommand a line runs, with its words and the branch it runs on. The hook runs before the line, so it
+# reads branch, the one checked out now; a branch made earlier in the line counts only through a chain of &&, which
+# stops if making it failed.
+def git_subcommands_on_branches(command_line, branch):
+    found = []
+    made = None
+    for command in commands_run(command_line):
+        if not command.after_success:
+            made = None
+        subcommand = git_subcommand(command)
+        if subcommand is not None:
+            found.append((*subcommand, made or branch))
+        made = made_branch(command) or made
+    return found
+
+
+# The branch a line's first commit runs on; branch, the one checked out now, when it makes none.
+def commit_branch(command_line, branch):
+    for name, _, on_branch in git_subcommands_on_branches(command_line, branch):
+        if name == "commit":
+            return on_branch
+    return branch
+
+
 # Why git commands break the branch flow (CLAUDE.md rule 12), or None. On main, the only commit is the one finishing
 # a merge (after resolving conflicts); merges keep the branch in the history with --no-ff.
 def main_branch_problem(command_line, branch, merging):
-    if branch != "main":
-        return None
-    for name, words in git_subcommands(command_line):
+    for name, words, on_branch in git_subcommands_on_branches(command_line, branch):
+        if on_branch != "main":
+            continue
         if name == "commit" and not merging:
-            return "Committing straight onto main: make a feature branch, commit there, merge with --no-ff (rule 12)."
+            return ("Committing straight onto main: make a feature branch, commit there, merge with --no-ff (rule 12). "
+                    "In one command, join them with && (git switch -c x && git commit), so the hook sees the branch.")
         stops_a_merge = any(word in ("--abort", "--continue", "--quit") for word in words)
         if name == "merge" and "--no-ff" not in words and not stops_a_merge:
             return "Merges into main use --no-ff, so the branch stays visible in the history (CLAUDE.md rule 12)."
     return None
+
+
+# Why a commit on a feature branch skips the roadmap, or None. Each step's commit ticks or rewrites its line, and new
+# work goes on the roadmap before its code (CLAUDE.md rule 4 and Docs), so code changed without ROADMAP.md is blocked.
+# Merges bring commits that passed already; main has its own check (main_branch_problem).
+def roadmap_problem(changed, branch, merging):
+    if branch == "main" or merging or "ROADMAP.md" in changed:
+        return None
+    code = [path for path in changed if is_described_code(path, ())]
+    if not code:
+        return None
+    return (f"This commit changes code ({', '.join(code[:MOST_NAMED])}) but not ROADMAP.md: tick or rewrite the "
+            "step's line, or list the piece it finishes under its step first (CLAUDE.md rule 4 and Docs).")
 
 
 # Runs git in the repo and returns its output, or "" when git fails.
@@ -404,21 +474,26 @@ def check_qemu(event):
               f"Stop-Process -Id it, then check Get-Process qemu-system-* (CLAUDE.md rule 2).")
 
 
-# The commands check (PreToolUse, Bash and PowerShell): blocks forbidden flags, disk writes, breaks of the branch flow
-# and QEMU shown or unnamed; asks before slow runs; reminds of the docs before a commit.
+# The commands check (PreToolUse, Bash and PowerShell): blocks forbidden flags, disk writes, QEMU shown or unnamed, a
+# heredoc with a backslash, breaks of the branch flow and code committed without the roadmap; asks before slow runs;
+# reminds of the docs before a commit.
 def check_commands(event):
     command_line = event.get("tool_input", {}).get("command", "")
-    problem = forbidden_flags(command_line) or disk_write(command_line) or qemu_problem(command_line)
-    if problem is None and any(name in ("commit", "merge") for name, _ in git_subcommands(command_line)):
+    problem = (forbidden_flags(command_line) or disk_write(command_line) or qemu_problem(command_line)
+               or heredoc_backslash(command_line))
+    subcommands = [name for name, _ in git_subcommands(command_line)]
+    if problem is None and ("commit" in subcommands or "merge" in subcommands):
         branch = git("rev-parse", "--abbrev-ref", "HEAD")
         merging = git("rev-parse", "-q", "--verify", "MERGE_HEAD") != ""
         problem = main_branch_problem(command_line, branch, merging)
+        if problem is None and "commit" in subcommands:
+            problem = roadmap_problem(changed_paths(), commit_branch(command_line, branch), merging)
     if problem is not None:
         block(problem)
     question = slow_run(command_line)
     if question is not None:
         ask(question)
-    elif any(name == "commit" for name, _ in git_subcommands(command_line)):
+    elif "commit" in subcommands:
         reminder = commit_reminders()
         if reminder is not None:
             remind(reminder)
