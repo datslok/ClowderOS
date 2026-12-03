@@ -45,8 +45,9 @@ MEMORY = "256M"
 # needs more than its 16 MiB of video memory.
 SCREEN = (1280, 800)
 SCREEN_SIZE = re.compile(r"(\d{3,4})x(\d{3,4})")
-# --progress's place in a list of boots, "5/27"; its bar as wide as tests.exe's (tests/runner.c, PROGRESS_BAR_WIDTH).
-PLACE = re.compile(r"(\d+)/(\d+)")
+# --progress's list of boots, run several at once (make -j): each boot that ends claims the next place, "5/27", as a
+# file in PLACES, which make's boot-tests empties first (its BOOT_PLACES). Its bar as wide as tests.exe's (tests/runner.c).
+PLACES = Path("build/boot-places")
 BAR_WIDTH = 30
 
 # isa-debug-exit's port: QEMU's default (0x501, two bytes). A value v the kernel writes there ends QEMU with status
@@ -275,11 +276,23 @@ def judged(outcome, log, expected, want="passed", rejected=()):
     return outcome
 
 
-def place(text):
-    match = PLACE.fullmatch(text)
-    if match is None or not 1 <= int(match.group(1)) <= int(match.group(2)):
-        raise argparse.ArgumentTypeError(f"not a place like 5/27: {text!r}")
-    return int(match.group(1)), int(match.group(2))
+def total(text):
+    if not text.isdigit() or int(text) < 1:
+        raise argparse.ArgumentTypeError(f"not a count of boots like 27: {text!r}")
+    return int(text)
+
+
+# The first free place in the folder, as (place, total), or None when all are taken. Creating a file is atomic, so
+# boots ending at once never share a place, without a lock.
+def claim_place(folder, count):
+    folder.mkdir(parents=True, exist_ok=True)
+    for number in range(1, count + 1):
+        try:
+            (folder / str(number)).open("x").close()
+            return number, count
+        except FileExistsError:
+            continue
+    return None
 
 
 # A boot's line in the visible runner's window, in the look of tests.exe's bar (tests/progress.c).
@@ -322,8 +335,9 @@ def main(arguments):
                         help="once the serial log holds TEXT, QEMU's monitor runs COMMAND (repeatable, in order)")
     parser.add_argument("--expect-screen", action="append", default=[], metavar="TEXT",
                         help="a text the screen must show, '#rrggbb text' in that colour (repeatable)")
-    parser.add_argument("--progress", type=place, metavar="N/TOTAL",
-                        help="this boot's place in a list: its line goes to the window's screen (tools/window.py)")
+    parser.add_argument("--progress", type=total, metavar="TOTAL",
+                        help="this boot is one of a list of TOTAL: its line goes to the window's screen "
+                             "(tools/window.py), at the next free place")
     options = parser.parse_args(arguments)
     started = time.monotonic()
     qemu = msys.program("qemu-system-x86_64")
@@ -361,7 +375,11 @@ def main(arguments):
         outcome = Outcome("screen text missing") if missing else outcome
     print(f"qemu: {outcome}; serial log {log.as_posix()}" + (f"; screen {screendump}" if screendump else ""))
     if options.progress is not None:
-        window.write(progress_line(options.progress, options.name, outcome, time.monotonic() - started))
+        position = claim_place(PLACES, options.progress)
+        if position is None:
+            print(f"qemu: every place in {PLACES.as_posix()}/ is taken: the list's total is too small")
+        else:
+            window.write(progress_line(position, options.name, outcome, time.monotonic() - started))
     return outcome.exit_code()
 
 

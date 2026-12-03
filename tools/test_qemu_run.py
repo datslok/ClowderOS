@@ -372,25 +372,52 @@ class Progress(unittest.TestCase):
         line = qemu_run.progress_line((27, 27), "boot-test", qemu_run.Outcome("timed out"), 10.0)
         self.assertEqual(line, "[##############################] 100%  27/27  boot-test  timed out in 10.0 s")
 
-    def test_the_place_is_checked(self):
-        self.assertEqual(qemu_run.place("5/27"), (5, 27))
-        for text in ["0/27", "28/27", "5", "a/b", "5/0"]:
+    def test_the_total_is_checked(self):
+        self.assertEqual(qemu_run.total("27"), 27)
+        for text in ["0", "-1", "5/27", "a", ""]:
             with self.assertRaises(qemu_run.argparse.ArgumentTypeError):
-                qemu_run.place(text)
+                qemu_run.total(text)
 
-    def main(self, *arguments):
+    # Boots finishing at once each get their own place, in the order they finish: the first free number, taken by
+    # creating its file, which only one can do. Places taken before are skipped; past the total there is none.
+    def test_places_are_claimed_once_each(self):
+        with tempfile.TemporaryDirectory() as folder:
+            places = Path(folder) / "places"
+            self.assertEqual(qemu_run.claim_place(places, 3), (1, 3))
+            (places / "2").touch()
+            self.assertEqual(qemu_run.claim_place(places, 3), (3, 3))
+            self.assertIsNone(qemu_run.claim_place(places, 3))
+
+    def test_places_claimed_by_threads_at_once_are_all_different(self):
+        with tempfile.TemporaryDirectory() as folder:
+            places, claimed = Path(folder) / "places", []
+            threads = [threading.Thread(target=lambda: claimed.append(qemu_run.claim_place(places, 8)))
+                       for _ in range(8)]
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join()
+            self.assertEqual(sorted(claimed), [(n, 8) for n in range(1, 9)])
+
+    def main(self, *arguments, places=None):
         with unittest.mock.patch.object(qemu_run.msys, "program", lambda name: "qemu"), \
                 unittest.mock.patch.object(qemu_run, "run", return_value=qemu_run.Outcome("passed")), \
                 unittest.mock.patch.object(qemu_run.window, "write") as write, \
+                unittest.mock.patch.object(qemu_run, "PLACES", places or Path("unused")), \
                 unittest.mock.patch.object(qemu_run.time, "monotonic", side_effect=[100.0, 103.5]), \
                 unittest.mock.patch("sys.stdout"):
             return qemu_run.main(list(arguments)), write
 
-    # The window hears of a boot only when the run is one of a numbered list; the time is from start to end.
+    # The window hears of a boot only when the run is one of a list; its place is the next free one when it ends,
+    # and the time is from start to end.
     def test_the_window_gets_a_line_with_a_place(self):
-        code, write = self.main("check", "--progress", "2/3")
-        self.assertEqual(code, 0)
-        write.assert_called_once_with("[####################----------]  66%  2/3  check  passed in 3.5 s")
+        with tempfile.TemporaryDirectory() as folder:
+            places = Path(folder) / "places"
+            places.mkdir()
+            (places / "1").touch()
+            code, write = self.main("check", "--progress", "3", places=places)
+            self.assertEqual(code, 0)
+            write.assert_called_once_with("[####################----------]  66%  2/3  check  passed in 3.5 s")
         _, write = self.main("check")
         write.assert_not_called()
 

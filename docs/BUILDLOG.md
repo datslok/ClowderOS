@@ -166,3 +166,11 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 - Now: Linux's limit in one function for both the TSC's calibration and the APIC timer's, the APIC timer's measurement tried three times, and the panic, with no other timer to fall back on yet, names its reason.
 - Checked: 160 boots, 16 at once, none failed (before, 4 of 160).
 - 6 unit tests; 4 planted bugs caught. Not planted: the refinement's known rate (kernel glue, not reachable from the Windows tests).
+
+### `parallel-boot-tests`: the boot tests several at once (Dec 3, 2026)
+
+- Each boot test was already independent (its own folder, serial log and QMP port; the firmware read-only), so `make boot-tests` became one make target a test under `-j -O`; the `&&` chain and its fixed `--progress 5/40` numbering went.
+- The window's bar counts boots as they end: each claims the first free place by creating `build/boot-places/<n>` exclusively, atomic in the file system, so no lock and no shared number.
+- Measured, 40 tests, 16 hardware threads: 106 s one at a time, 54 s at 2, 31-37 s at 4, 24 s at 6, 21 s at 8. The default is half the hardware threads (`nproc`), so a smaller machine runs fewer.
+- The first runs at 4 failed 2 of 12: the APIC timer's measurement, not the tests; fixed first on `apic-timer-retry`. After it, 14 runs at 4, 6 and 8 passed.
+- 4 runner tests; 3 planted bugs caught (a place claimed without the exclusive create, every place handed out past the total, a total of 0 accepted).
