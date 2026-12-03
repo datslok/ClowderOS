@@ -20,7 +20,7 @@ A `struct SpinLock` is one 32-bit word, Linux's layout for fewer than 16K cores:
 
 ## The interrupt flag
 
-`arch/interrupt_flag.h` holds `cli`, `sti`, the save and restore, apart from `arch/cpu.h` (the idle wait lives in `arch/idle.h`, its own section, `docs/architecture/stop.md`), so the Windows tests, which cannot run `cli`, put `tests/fake/arch/interrupt_flag.h` in its place: a flag a thread, which tests read to check a lock turned interrupts off.
+`arch/interrupt_flag.h` holds `cli`, `sti`, the save and restore, and whether interrupts are on (`cpuInterruptsEnabled`, Linux's `!irqs_disabled()`, which the call across cores checks), apart from `arch/cpu.h` (the idle wait lives in `arch/idle.h`, its own section, `docs/architecture/stop.md`), so the Windows tests, which cannot run `cli`, put `tests/fake/arch/interrupt_flag.h` in its place: a flag a thread, which tests read to check a lock turned interrupts off.
 
 ## What each structure holds
 
