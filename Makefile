@@ -71,7 +71,7 @@ BOOT_TESTS := boot-test boot-panic-test boot-nested-panic-test boot-panic-screen
     boot-screen-large-test boot-settings-test boot-cpu-max-test boot-double-free-test boot-double-kfree-test \
     boot-no-random-test boot-corrupt-link-test boot-bad-vfree-test boot-stress-test boot-invalid-opcode-test \
     boot-null-read-test boot-stack-overflow-test boot-idt-write-test boot-write-kern-test boot-write-ro-test \
-    boot-exec-rodata-test boot-exec-stack-test boot-exec-kmalloc-test boot-exec-vmalloc-test     boot-write-per-core-test boot-smp-test boot-nr-cpus-test boot-nosmp-test \
+    boot-exec-rodata-test boot-exec-stack-test boot-exec-kmalloc-test boot-exec-vmalloc-test     boot-write-per-core-test boot-smp-test boot-mtrr-test boot-nr-cpus-test boot-nosmp-test \
     boot-nohpet-test boot-xapic-test boot-hpet-clock-test boot-pm-clock-test boot-nmi-test boot-nmi-panic-test boot-nested-nmi-test \
     boot-mce-poll-test boot-mce-panic-test boot-mce-twice-test boot-mce-intel-test
 boot-test_COMMAND_LINE := test-exit test-idle
@@ -94,7 +94,7 @@ boot-test_RUN := --expect "[    0.000000] ClowderOS, kernel Whisker $(VERSION) (
     --expect "] boot: IST: \#DF, NMI, \#DB, \#MC each on its own 8 KiB stack, a guard page below it" \
     --expect "] boot: NMI: Linux's nested-NMI entry; an NMI let in by an IRET in the handler runs after it" \
     --expect "] mce: CPU 0: 10 banks, polled every 300 s" --reject "Machine Check" \
-    --expect "] boot: read-only after init: 8 KiB write-protected" \
+    --expect "] boot: read-only after init: 12 KiB write-protected" \
     --expect "] ACPI: RSDP 0x" --expect " (v02 BOCHS )" --expect "] ACPI: XSDT 0x" --expect "] ACPI: FACP 0x" \
     --expect "] ACPI: DSDT 0x" --expect "] ACPI: FACS 0x" --expect "] ACPI: APIC 0x" \
     --expect "] ACPI: PM-Timer IO Port: 0x608" --reject "ACPI BIOS Warning" --reject "] ACPI: no " \
@@ -142,7 +142,7 @@ boot-smp-test_RUN := --cpu Skylake-Client,+x2apic,-pcid,-tsc-deadline,-hle,-invp
     --expect "] setup_percpu: NR_CPUS:8192 nr_cpumask_bits:4 nr_cpu_ids:4 nr_node_ids:1" \
     --expect "] CPU topo: Max. logical packages:   2" --expect "] CPU topo: Max. threads per core:   2" \
     --expect "] CPU topo: Num. cores per package:     1" --expect "] CPU topo: Num. threads per package:   2" \
-    --reject "Firmware Bug" \
+    --reject "Firmware Bug" --reject "MTRRs disabled" \
     --expect "] smp: trampoline: code at 0x" --expect "] smp: 3 cores woken through the trampoline in " \
     --expect " us, each through its own GS; 0 left asleep" \
     --expect "] boot: loader memory: " --expect " at a time; over 4 cores" \
@@ -155,6 +155,19 @@ boot-smp-test_RUN := --cpu Skylake-Client,+x2apic,-pcid,-tsc-deadline,-hle,-invp
     --expect "] TSC synchronization [CPU\#0 -> CPU\#1]: passed" --expect "] TSC synchronization [CPU\#0 -> CPU\#2]: passed" \
     --expect "] TSC synchronization [CPU\#0 -> CPU\#3]: passed" --reject "TSC warp" --reject "never answered" \
     --reject "APIC: Stale" --reject "Spurious" --reject "APIC error"
+# Linux's mtrr=debug prints the boot core's MTRRs as OVMF set them. QEMU's INIT zeroes a core's MTRRs (its
+# x86_cpu_reset_hold; the SDM says INIT keeps them), so every woken core differs in all three kinds: each copy mends
+# it, a second copy finds nothing left, and Linux's warning follows once all are up.
+boot-mtrr-test_COMMAND_LINE := test-exit mtrr=debug test-mtrr-check
+boot-mtrr-test_RUN := --smp 3 --expect "] MTRR default type: write-back" --expect "] MTRR fixed ranges enabled:" \
+    --expect "]   00000-9FFFF write-back" --expect "] MTRR variable ranges enabled:" \
+    --expect "] mtrr: test-mtrr-check: CPU\#1 matches the boot core's" \
+    --expect "] mtrr: test-mtrr-check: CPU\#2 matches the boot core's" --reject "still differs" \
+    --expect "] mtrr: your CPUs had inconsistent fixed MTRR settings" \
+    --expect "] mtrr: your CPUs had inconsistent variable MTRR settings" \
+    --expect "] mtrr: your CPUs had inconsistent MTRRdefType settings" \
+    --expect "] mtrr: probably your BIOS does not setup all CPUs." --expect "] mtrr: corrected configuration." \
+    --reject "MTRRs disabled" --reject "SYSCFG" --expect "] smp: Brought up 1 node, 3 CPUs"
 # nr_cpus=2 on 4 cores: room for 2, the others ignored, as Linux, and sent INIT.
 boot-nr-cpus-test_COMMAND_LINE := test-exit nr_cpus=2
 boot-nr-cpus-test_RUN := --smp 4 --expect "] CPU topo: CPU limit of 2 reached. Ignoring further CPUs" \

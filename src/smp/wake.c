@@ -15,6 +15,7 @@
 #include "lib/errno.h"
 #include "log/log.h"
 #include "log/panic.h"
+#include "mm/kernel_mtrr.h"
 #include "mm/layout.h"
 #include "mm/slab.h"
 #include "mm/vmalloc.h"
@@ -90,8 +91,9 @@ static void waitForGo(struct SmpCoreStart *start) {
 }
 
 // On the core's own stack and the kernel's tables: the boot core's protections, its own GDT, TSS and GS, the one
-// interrupt table; its TSC_ADJUST read; then it says it arrived and waits for go, doing the boot core's orders. Then
-// its systems, online, and idle: halted, woken only by what it armed or an interrupt sent to it.
+// interrupt table; the boot core's MTRRs, before it writes anything shared; its TSC_ADJUST read; then it says it
+// arrived and waits for go, doing the boot core's orders. Then its systems, online, and idle: halted, woken only by
+// what it armed or an interrupt sent to it.
 [[noreturn]] static void coreArrive(struct SmpCoreStart *start) {
     cpuWriteCr0(cpuReadCr0() | CR0_WRITE_PROTECT);
     cpuWriteCr4(cpuReadCr4() | kernelCr4);
@@ -99,6 +101,7 @@ static void waitForGo(struct SmpCoreStart *start) {
     perCoreUse(start->perCoreOffset);
     exceptionsStartCore(start->tables);
     exceptionsWatchStack("TASK", start->stackBottom, start->stackTop);
+    mtrrKernelSyncThisCore(start->number);
     if (hasTscAdjust) {
         start->tscAdjust = readTscAdjust();
     }

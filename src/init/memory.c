@@ -14,6 +14,7 @@
 #include "mm/early.h"
 #include "mm/io_map.h"
 #include "mm/kernel_image.h"
+#include "mm/kernel_mtrr.h"
 #include "mm/layout.h"
 #include "mm/memory_stats.h"
 #include "mm/page_array.h"
@@ -220,6 +221,8 @@ void memorySwitch(struct BootInfo *info, struct KernelMemory *memory) {
         panic("the CPU lacks no-execute or PAT, which the kernel's page tables need");
     }
     cpuWriteMsr(MSR_EFER, cpuReadMsr(MSR_EFER) | EFER_NO_EXECUTE);
+    // Linux's cache_bp_init: the MTRRs read, then the PAT loaded.
+    mtrrKernelStart();
     cpuLoadPat(PAT_LAYOUT);
     cpuWriteCr3(memory->pageTable);
     cpuWriteCr0(cpuReadCr0() | CR0_WRITE_PROTECT);
