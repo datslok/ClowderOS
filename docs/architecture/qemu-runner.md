@@ -20,7 +20,7 @@ One script boots the kernel in QEMU the way CLAUDE.md rule 2 asks: hidden, named
 | `... --screen-when <text>` | Once the serial log holds the text, the screen in `build/<name>.ppm` and QEMU closed: `screen taken`, the ending wanted then, for a kernel that waits so its screen can be checked |
 | `... --monitor-when <text> <command>` | Once the serial log holds the text, the command goes to QEMU's monitor (QMP's `human-monitor-command`): `nmi`, later `mce`, for a kernel waiting for it; repeatable, sent in order, one whose text never comes holding back the rest |
 | `... --expect-screen <text>` | A pass needs the screen to show the text too, read back by `tools/screen_check.py`; `#rrggbb <text>` wants its every cell in that colour; repeatable, each missing one printed |
-| `... --progress <n>/<total>` | The boot's place in a list (`make boot-tests` gives each its own): once it ends, a line in the progress bar's look goes to the window's screen, `[#####----]  19%  5/26  boot-xapic-test  passed in 3.1 s` (`docs/architecture/tests.md`) |
+| `... --progress <total>` | The boot is one of a list of that many (`make boot-tests`, several at once): once it ends, it claims the first free place by creating `build/boot-places/<n>`, which only one boot can do, so boots ending together never share one (make empties the folder first), and a line in the progress bar's look goes to the window's screen, `[#####----]  19%  5/26  boot-xapic-test  passed in 3.1 s` (`docs/architecture/tests.md`) |
 | `python -I tools/test_qemu_run.py` | Its tests, also run by `make test`; no real QEMU starts |
 
 A name is lowercase letters, digits and dashes, since it goes into QEMU's arguments and file names.
