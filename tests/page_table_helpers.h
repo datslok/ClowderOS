@@ -14,6 +14,8 @@ static constexpr uint64_t FAKE_PHYSICAL_BASE = 0x100000000;
 
 struct FakePhysical {
     alignas(PAGE_SIZE) unsigned char pages[FAKE_PHYSICAL_PAGES][PAGE_SIZE];
+    // The first page's made-up physical address: FAKE_PHYSICAL_BASE, lowered by a test needing tables below 4 GiB.
+    uint64_t base;
     size_t used;
     size_t most;
     // Pages given back through free and not yet handed out again; reaching one fails the test.
@@ -21,7 +23,7 @@ struct FakePhysical {
     size_t freedCount;
 };
 
-// Empty, handing out at most most pages, none freed (at most FAKE_PHYSICAL_PAGES).
+// Empty, handing out at most most pages, none freed (at most FAKE_PHYSICAL_PAGES), from FAKE_PHYSICAL_BASE.
 void fakePhysicalInit(struct FakePhysical *fake, size_t most);
 struct PageTableMemory fakePhysicalMemory(struct FakePhysical *fake);
 // The raw entry at index of the table at physical.

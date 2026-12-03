@@ -161,7 +161,7 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
   - [x] 2. One counter interface: the TSC calibrated and refined against the HPET first, then the PM timer (`hpet-clock`)
   - [x] 3. The clock on the HPET or PM timer, narrow counters stretched, the APIC timer against it, settings, boot tests (`hpet-clock`)
 - [ ] Our own trampoline starts every core at boot (INIT-SIPI-SIPI, as Linux's), not Limine ([plan](docs/research/TRAMPOLINE.md))
-  - [ ] 1. Its two pages below 1 MiB, the code copied once and read-only; its page table, a 1:1 map of only those pages
+  - [x] 1. Its two pages below 1 MiB, the code page read-only; its page table, a 1:1 map of only those pages (`own-trampoline`)
   - [ ] 2. The climb as Linux's trampoline_64.S, with no stack; in the kernel, the core finds its record by APIC ID
   - [ ] 3. The sender as Linux's: INIT, two SIPIs, its delays by vendor, `cpu_init_udelay=`, ESR checks, messages
   - [ ] 4. The cores from the MADT before memory's sizes; Limine's MP request and the loader-memory move dropped

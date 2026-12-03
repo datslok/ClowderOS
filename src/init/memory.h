@@ -27,8 +27,9 @@ struct KernelMemory {
     // Physical memory once the per-page array is up (memoryStartPages), kmalloc's slab on it, and the vmalloc
     // area's addresses, records from kmalloc.
     struct Buddy buddy;
-    // Table pages from the buddy, once it is up.
+    // Table pages from the buddy, once it is up; lowTables' below 4 GiB.
     struct PageTableMemory tables;
+    struct PageTableMemory lowTables;
     struct Slab slab;
     struct VmallocArea vmallocArea;
     // vmalloc over the area, the tables and the buddy.
@@ -48,6 +49,9 @@ void memorySwitch(struct BootInfo *info, struct KernelMemory *memory);
 // Once nothing more is written there: the data read-only after init (RO_AFTER_INIT, arch/sections.h) loses its write
 // right, the TLB flushed, read back and logged, as Linux's mark_rodata_ro. Panics on failure.
 void memoryProtectAfterInit(const struct BootInfo *info, struct KernelMemory *memory);
+
+// The kernel's pages in [start, start + size) lose their write right, the TLB flushed; a panic naming what on failure.
+void memoryWriteProtect(struct KernelMemory *memory, uintptr_t start, uint64_t size, const char *what);
 
 // The CR4 protections the switch turned on (global pages, SMEP, SMAP, UMIP), which every other core turns on too.
 uint64_t memoryProtections(const struct KernelMemory *memory);

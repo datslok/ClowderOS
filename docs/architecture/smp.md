@@ -73,7 +73,17 @@ Linux's check that every core's TSC agrees with the boot core's (`src/smp/tsc_sy
 - **Kept right** (`tscAdjustVerify`, Linux's `tsc_verify_tsc_adjust`): each core, before it halts, at most once a second, reads its TSC_ADJUST and puts it back if firmware moved it, `[Firmware Bug]: TSC ADJUST differs: CPU2 -7 --> 40. Restoring` the first time. Linux's 10-minute timer visiting each core is left out while every core idles: it comes with the scheduler, when a busy core may not.
 - **In QEMU:** its software CPU has no TSC_ADJUST, so only the runs are seen there: about 2 ms for CPU#1 and CPU#3, 20 ms for CPU#2, the first of the second package. With a warp of 5,000,000 cycles planted in CPU#2's reads, it was parked and CPU#3 ran its own 20 ms and passed; 3 CPUs came up.
 
+## Our trampoline
+
+Being built, to replace Limine's start of the cores (`docs/research/TRAMPOLINE.md`, the roadmap's stages). So far its memory:
+
+- **Two pages below 1 MiB** (`trampolinePickPages`, `src/smp/trampoline.c`): the highest two touching usable pages, as Linux's memblock takes from the top, never page 0. The code page is the one the STARTUP IPI names, its vector the page's number; the data page follows it. The buddy never hands out the first 1 MiB, so they stay the trampoline's.
+- **Its page table** (`trampolineBuildTable`): a top table below 4 GiB, from the buddy's low pool, as the climb loads CR3 in 32-bit mode; low half only those two pages 1:1, the code read and executed, the data read alone, neither global. `trampolineCopyKernelHalf` copies the kernel's half in before each wake.
+- **At boot** (`src/smp/kernel_trampoline.c`, before the cores are released): the code page filled with `int3` (OpenBSD's choice) and its direct-map alias made read-only (`memoryWriteProtect`; below 640 KiB the direct map is in 4 KiB pages, as the VGA hole ends RAM's run there); `smp: trampoline: code at 0x9e000 (STARTUP vector 0x9e), data at 0x9f000, page table at 0xd5bb000` in QEMU. Without two pages, Linux's `No memory below 1 MiB for the real-mode trampoline`.
+
 ## Tests
+
+- `tests/trampoline_test.c`: the pages' choice (the highest, cut at 1 MiB and to whole pages, usable only, never page 0, two touching or none); the table's two pages and their rights, nothing else, a top table above 4 GiB refused, running out of tables, the kernel's half copied; fourteen planted bugs caught.
 
 - `tests/tsc_sync_test.c`: both halves of a run on Windows threads reading one counter, a planted offset making the new core behind, ahead, or both in turn; the verdicts and their moves, the last try; who runs or copies, with and without TSC_ADJUST and with `tsc=reliable`; the idle check; ten planted bugs caught.
 - `tests/topology_test.c`: each leaf's shifts on Intel, AMD and another vendor, the order leaves are tried, the counts' rounding, the fix-up and firmware-bug lines, a core compared, Linux's lines; fourteen planted bugs caught.

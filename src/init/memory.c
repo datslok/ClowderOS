@@ -490,6 +490,13 @@ static int allocateTablePage(void *context, uint64_t *physical) {
     return error;
 }
 
+// Below 4 GiB, for a table a 32-bit CR3 names (smp/trampoline.h).
+static int allocateLowTablePage(void *context, uint64_t *physical) {
+    int error = buddyAllocate(context, 0, BUDDY_LOW | BUDDY_ZERO, physical);
+    tablePagesHeld += error == 0;
+    return error;
+}
+
 // An early table handed over as new RAM was never counted.
 static void freeTablePage(void *context, uint64_t physical) {
     if (!buddyFreeTablePage(context, physical)) {
@@ -662,6 +669,8 @@ void memoryStartPages(const struct BootInfo *info, struct KernelMemory *memory) 
     logMemoryStats(&memory->buddy, ramPages);
     memory->tables = (struct PageTableMemory){
         .allocate = allocateTablePage, .reach = reachPhysical, .free = freeTablePage, .context = &memory->buddy};
+    memory->lowTables = memory->tables;
+    memory->lowTables.allocate = allocateLowTablePage;
     startKmalloc(memory);
     startVmallocArea(memory);
     checkTlbFlush(memory);
@@ -675,14 +684,18 @@ void memoryProtectAfterInit(const struct BootInfo *info, struct KernelMemory *me
     if (size == 0) {
         return;
     }
-    int error = pageTableChange(&memory->tables, memory->pageTable, start, size, 0, PAGE_WRITE);
-    if (error != 0) {
-        panic("data read-only after init not protected (error %d)", error);
-    }
-    tlbFlushKernelRange(&kernelTlb, start, size);
+    memoryWriteProtect(memory, start, size, "data read-only after init");
     expectMapped(&memory->tables, memory->pageTable, start, imagePhysical(info, start), PAGE_WRITE | PAGE_NO_EXECUTE,
                  PAGE_NO_EXECUTE, "the data read-only after init");
     logInfo("read-only after init: %llu KiB write-protected", (unsigned long long)(size / BYTES_PER_KIB));
+}
+
+void memoryWriteProtect(struct KernelMemory *memory, uintptr_t start, uint64_t size, const char *what) {
+    int error = pageTableChange(&memory->tables, memory->pageTable, start, size, 0, PAGE_WRITE);
+    if (error != 0) {
+        panic("%s not write-protected (error %d)", what, error);
+    }
+    tlbFlushKernelRange(&kernelTlb, start, size);
 }
 
 void memoryLogSwitch(const struct KernelMemory *memory) {

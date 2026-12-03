@@ -37,6 +37,7 @@
 #include "random/kernel_random.h"
 #include "settings/settings.h"
 #include "smp/cores.h"
+#include "smp/kernel_trampoline.h"
 #include "smp/release.h"
 #include "time/kernel_clock.h"
 #include "time/kernel_hpet.h"
@@ -540,7 +541,17 @@ static void startClock(void) {
 // Once the clock and the APIC run; then the clock's refinement, which needs a timer.
 // Once the clock runs, for the wait's timeout: every other core moved off the loader's memory onto the kernel's, so
 // that memory goes to the buddy; kept, and logged, while a core is still in it.
+static void writeProtectKernel(uintptr_t start, uint64_t size, const char *what) {
+    memoryWriteProtect(&kernelMemory, start, size, what);
+}
+
 static void releaseCores(void) {
+    kernelTrampolineStart(&(struct KernelTrampolineSetup){
+        .info = &bootInfo,
+        .lowTables = &kernelMemory.lowTables,
+        .kernelPageTable = kernelMemory.pageTable,
+        .writeProtect = writeProtectKernel,
+    });
     const struct SmpReleaseSetup setup = {
         .pageTable = kernelMemory.pageTable,
         .cr4 = memoryProtections(&kernelMemory),
