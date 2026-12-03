@@ -17,3 +17,6 @@ int valueParseUnsigned(const char *text, size_t length, uint64_t *value);
 
 // memparse: an unsigned number, then perhaps one of K M G T P E (any case), each 1024 times the one before.
 int valueParseSize(const char *text, size_t length, uint64_t *value);
+
+// The text is exactly word (a handler's word, as Linux's strcmp on one of mce='s or hpet='s comma-separated words).
+bool valueIs(const char *text, size_t length, const char *word);

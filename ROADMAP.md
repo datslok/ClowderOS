@@ -146,7 +146,6 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
   - [x] 1. Intel's CMCI: banks claimed as Linux's, the LVT on 0xf9, owned banks read on it; no timer with nothing to poll (`mce-interrupts`)
   - [x] 2. Linux's storms: 5 errors in 64 s and the bank is polled each second; 30 quiet polls end it (`mce-interrupts`)
   - [x] 3. AMD's threshold and deferred interrupts: the extended LVT, SMCA's bits, MISC counters at 1 (`mce-interrupts`)
-- [ ] FRED's entry where the CPU has it: NMI unblocked only by its own return, no nested-NMI frames
 - [x] All cores started, per-core data, locks (IOAPIC's too), vectors a core; no idle ticks; slab sizes by core count ([plan](docs/research/SMP.md))
   - [x] 1. Linux's qspinlock, interrupt-saving forms; the log, IOAPIC, allocators, vmalloc and vectors under locks (`smp-locks`)
   - [x] 2. Per-core data as Linux's section, read through GS; each core's copy of today's boot-core state (`per-core-data`)
@@ -157,7 +156,10 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
   - [x] 7. A vector map a core: an edge line to the online core with the most free, a level line free on all (`smp-spread`)
   - [x] 8. Linux's TSC warp test with TSC_ADJUST, a package's first core only; a warp left parks the core (`smp-spread`)
   - [x] 9. The page caches' high mark: Linux's low watermark over the cores, at least 4 batches (`smp-spread`)
-- [ ] The HPET as a second clock, for machines whose TSC cannot be the clock (Linux's fallback; a slower read)
+- [x] The HPET as a second clock, for machines whose TSC cannot be the clock (Linux's fallback; a slower read) ([plan](docs/research/HPET.md))
+  - [x] 1. The HPET's ACPI table read and checked, its registers mapped; Linux's checks and lines (`hpet-clock`)
+  - [x] 2. One counter interface: the TSC calibrated and refined against the HPET first, then the PM timer (`hpet-clock`)
+  - [x] 3. The clock on the HPET or PM timer, narrow counters stretched, the APIC timer against it, settings, boot tests (`hpet-clock`)
 - [ ] Our own trampoline (INIT-SIPI-SIPI): cores back online (CMCI's banks re-claimed), resume from sleep, our own loader
 - [ ] NMIs across cores (stop on panic, backtraces of all), the #MC rendezvous of Intel's broadcast ([plan](docs/research/NMI_MCE.md))
 - [ ] Each core drains its own slab magazines when memory runs out, as FreeBSD's `sched_bind`; before cores allocate
@@ -171,6 +173,7 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
 
 - [ ] Threads, context switches, the scheduler (EEVDF-style)
 - [ ] User mode, the `syscall` entry, Linux's numbers and error codes; unknown calls logged
+- [ ] FRED's entry where the CPU has it, kernel and user halves (no nested-NMI frames); tested in Bochs 3.1, not QEMU
 - [ ] ELF loading, the initial stack Linux builds (arguments, environment, auxiliary vector)
 - [ ] `write`, `exit_group`, `brk`, `mmap` (anonymous), `arch_prctl`
 - [ ] PCID per address space; separate slab caches for sizes user space picks ([plan](docs/research/MEMORY.md))

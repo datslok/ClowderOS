@@ -6,18 +6,30 @@
 #include "log/log.h"
 #include "log/panic.h"
 #include "time/clock.h"
+#include "time/clock_choice.h"
+#include "time/counter.h"
 #include "time/kernel_timer.h"
+#include "time/pm_timer.h"
 #include "time/tsc.h"
 
-static const char *const TSC_CHOICES[] = {"auto", "reliable"};
-enum { TSC_AUTO, TSC_RELIABLE };
+static const char *const TSC_CHOICES[] = {"auto", "reliable", "unstable"};
+enum { TSC_AUTO, TSC_RELIABLE, TSC_UNSTABLE };
 static int tscChoice;
+// Linux's clocksource= names; auto, the default, is ours: the best rated.
+static const char *const CLOCKSOURCE_CHOICES[] = {"auto", "tsc", "hpet", "acpi_pm"};
+static const enum ClockSource CLOCKSOURCES[] = {CLOCK_NONE, CLOCK_TSC, CLOCK_HPET, CLOCK_PM_TIMER};
+static int clocksourceChoice;
 static const struct Setting CLOCK_SETTINGS[] = {
     {.name = "tsc",
      .type = SETTING_CHOICE,
      .variable = &tscChoice,
      .choices = TSC_CHOICES,
      .choiceCount = sizeof(TSC_CHOICES) / sizeof(TSC_CHOICES[0])},
+    {.name = "clocksource",
+     .type = SETTING_CHOICE,
+     .variable = &clocksourceChoice,
+     .choices = CLOCKSOURCE_CHOICES,
+     .choiceCount = sizeof(CLOCKSOURCE_CHOICES) / sizeof(CLOCKSOURCE_CHOICES[0])},
 };
 const struct SettingsTable clockSettings = SETTINGS_TABLE(CLOCK_SETTINGS);
 
@@ -35,13 +47,29 @@ static constexpr uint64_t DE_CFG_LFENCE_SERIALIZE = 1ull << 1;
 static constexpr uint32_t MSR_AMD_HWCR = 0xc0010015;
 static constexpr uint64_t HWCR_TSC_FREQ_SEL = 1ull << 24;
 
+static uint64_t readTsc(void *) {
+    return cpuReadTsc();
+}
+
+static uint64_t readPmTimer(void *context) {
+    return portReadLong((uint16_t)(uintptr_t)context);
+}
+
 static struct Clock kernelClock;
 static uint64_t bootCycles;
+// The clock's counter: the TSC, read straight by rdtsc (no call through a pointer on the common path), else the HPET
+// or the PM timer, read and stretched to 64 bits. Set once by clockStart, before any other core runs.
+static struct ClockCounter tscCounter = {.name = "tsc", .title = "the TSC", .read = readTsc, .mask = UINT64_MAX};
+static const struct ClockCounter *clockCounter = &tscCounter;
+static bool onTsc = true;
+static struct CounterStretch stretch;
 // What CPUID said and where the rate came from, for the timer and the refinement.
 static struct TscCpuid bootCpuid;
 static enum TscRateSource rateSource;
-// The PM timer's reads, for the refinement: readPmTimer unset without one.
-static struct TscCalibration pmTimer;
+// The measure's reference and windows, for the refinement: reference nullptr without one.
+static struct TscCalibration calibration;
+// The PM timer once it passed Linux's check; hz 0 without one.
+static struct ClockCounter pmTimer;
 
 // Linux's tsc_refine_calibration_work: a second after its first reference, the rate measured over that second.
 static constexpr uint64_t REFINE_AFTER_NS = NS_PER_SECOND;
@@ -61,15 +89,28 @@ void clockMarkBoot(void) {
     bootCycles = cpuReadTsc();
 }
 
+// The warp test checks the cores' TSCs agree as a clock; off the TSC there is nothing for it to protect.
 bool clockTscReliable(void) {
-    return tscChoice == TSC_RELIABLE;
+    return tscChoice == TSC_RELIABLE || !onTsc;
+}
+
+bool clockOnTsc(void) {
+    return onTsc;
+}
+
+const char *clockTitle(void) {
+    return clockCounter->title;
+}
+
+uint64_t clockCyclesNow(void) {
+    return onTsc ? cpuReadTsc() : counterRead(&stretch, clockCounter);
 }
 
 uint64_t clockNow(void) {
-    return clockRead(&kernelClock, cpuReadTsc());
+    return clockRead(&kernelClock, clockCyclesNow());
 }
 
-uint64_t clockTscAt(uint64_t ns) {
+uint64_t clockCyclesAt(uint64_t ns) {
     return clockCycles(&kernelClock, ns);
 }
 
@@ -115,45 +156,60 @@ static void checkAmd(bool invariant) {
     }
 }
 
-static uint64_t readTsc(void *) {
-    return cpuReadTsc();
-}
-
-static uint32_t readPmTimer(void *context) {
-    return portReadLong((uint16_t)(uintptr_t)context);
-}
-
-// The PM timer's reads kept for the refinement, its windows for the boot's measure.
-static uint64_t measure(const struct ClockStartup *startup, uint32_t window_ms) {
+// The FADT's PM timer, used only once it passes Linux's check, as Linux registers acpi_pm only then. The FADT's
+// 32-bit flag gives 32 bits where Linux masks every PM timer to 24: a wrap every 20 minutes rather than 4.7 s, so a
+// clock on it wakes the machine every 10 minutes, not every 2.3 s.
+static const struct ClockCounter *startPmTimer(const struct ClockStartup *startup) {
     if (startup->pmTimerPort == 0 || startup->pmTimerPort > UINT16_MAX) {
-        return 0;
+        return nullptr;
     }
-    pmTimer = (struct TscCalibration){
-        .readTsc = readTsc,
-        .readPmTimer = readPmTimer,
+    pmTimer = (struct ClockCounter){
+        .name = "acpi_pm",
+        .title = "the PM timer",
+        .read = readPmTimer,
         .context = (void *)(uintptr_t)startup->pmTimerPort,
-        .pmTimerMask = startup->pmTimer32 ? UINT32_MAX : PM_TIMER_MASK_24,
-        .windowTicks = PM_TIMER_HZ / 1000 * window_ms,
+        .mask = startup->pmTimer32 ? UINT32_MAX : PM_TIMER_MASK_24,
+        .hz = PM_TIMER_HZ,
+    };
+    if (pmTimerCheck(&pmTimer) != 0) {
+        pmTimer = (struct ClockCounter){};
+        return nullptr;
+    }
+    return &pmTimer;
+}
+
+// The reference kept for the refinement, its windows for the boot's measure.
+static uint64_t measure(const struct ClockCounter *reference, uint32_t window_ms) {
+    calibration = (struct TscCalibration){
+        .readTsc = readTsc,
+        .reference = reference,
+        .windowTicks = reference->hz * window_ms / 1000,
         .windows = CALIBRATION_WINDOWS,
     };
-    return tscCalibrate(&pmTimer);
+    return tscCalibrate(&calibration);
 }
 
 static uint32_t windowLength_ms(void) {
     return cpuHas(CPU_HYPERVISOR) ? CALIBRATION_WINDOW_MS_VIRTUAL : CALIBRATION_WINDOW_MS;
 }
 
-// The most exact rate the machine gives, then the PM timer's, then the base clock's.
-static struct TscRate findRate(const struct ClockStartup *startup, const struct TscCpuid *cpuid) {
+// The most exact rate the machine gives, then a measure against the reference (Linux's pit_hpet_ptimer_calibrate_cpu:
+// the HPET, else the PM timer), then the base clock's.
+static struct TscRate findRate(const struct ClockCounter *hpet, const struct ClockCounter *pm,
+                               const struct TscCpuid *cpuid) {
     struct TscRate rate = tscExactRate(cpuid);
-    if (rate.source == TSC_RATE_NONE) {
-        rate = (struct TscRate){.hz = measure(startup, windowLength_ms()), .source = TSC_RATE_PM_TIMER};
+    const struct ClockCounter *reference = hpet != nullptr ? hpet : pm;
+    if (rate.source == TSC_RATE_NONE && reference != nullptr) {
+        rate = (struct TscRate){
+            .hz = measure(reference, windowLength_ms()),
+            .source = reference == hpet ? TSC_RATE_HPET : TSC_RATE_PM_TIMER,
+        };
     }
     if (rate.hz == 0) {
         rate = tscBaseClockRate(cpuid);
     }
     if (rate.hz == 0) {
-        panic("no way to know the TSC's rate: no CPUID leaf gives it and no PM timer measures it");
+        panic("no way to know the TSC's rate: no CPUID leaf gives it and no HPET or PM timer measures it");
     }
     return rate;
 }
@@ -161,6 +217,7 @@ static struct TscRate findRate(const struct ClockStartup *startup, const struct 
 static const char *const RATE_SOURCES[] = {
     [TSC_RATE_HYPERVISOR] = "the hypervisor's CPUID leaf 0x40000010",
     [TSC_RATE_CRYSTAL] = "CPUID 0x15's crystal",
+    [TSC_RATE_HPET] = "the HPET",
     [TSC_RATE_PM_TIMER] = "the PM timer",
     [TSC_RATE_BASE_CLOCK] = "CPUID 0x16's base clock, nominal",
 };
@@ -169,7 +226,7 @@ static const char *const RATE_SOURCES[] = {
 static void logRate(struct TscRate rate, const struct TscCpuid *cpuid) {
     logInfo("Detected %llu.%03llu MHz TSC, from %s", (unsigned long long)(rate.hz / 1'000'000),
             (unsigned long long)(rate.hz / 1000 % 1000), RATE_SOURCES[rate.source]);
-    if (rate.source == TSC_RATE_PM_TIMER) {
+    if (rate.source == TSC_RATE_HPET || rate.source == TSC_RATE_PM_TIMER) {
         logInfo("calibrated over the lowest of %u windows of %u ms", CALIBRATION_WINDOWS, (unsigned)windowLength_ms());
     }
     uint64_t base = cpuid->baseMhz * 1'000'000ull;
@@ -179,25 +236,78 @@ static void logRate(struct TscRate rate, const struct TscCpuid *cpuid) {
     }
 }
 
-// The clock goes to the log before the rate's lines, so they carry the time too.
-void clockStart(const struct ClockStartup *startup) {
-    bootCpuid = readCpuid();
-    if (!bootCpuid.invariant && tscChoice != TSC_RELIABLE) {
-        panic("the TSC is not invariant, so it cannot be the clock (tsc=reliable trusts it)");
-    }
-    checkAmd(bootCpuid.invariant);
-    struct TscRate rate = findRate(startup, &bootCpuid);
+// The TSC as the clock: time 0 at the kernel's entry.
+static void startOnTsc(const struct ClockCounter *hpet, const struct ClockCounter *pm) {
+    struct TscRate rate = findRate(hpet, pm, &bootCpuid);
     rateSource = rate.source;
+    tscCounter.hz = rate.hz;
     clockSetRate(&kernelClock, bootCycles, rate.hz);
     kernelLog.clock_ns = clockNow;
     if (!bootCpuid.invariant) {
         logWarning("not invariant; trusted, as tsc=reliable says");
     }
+    logRate(rate, &bootCpuid);
+}
+
+// Another counter as the clock: time 0 at its first read, as its count from the kernel's entry is not known.
+static void startOnCounter(const struct ClockCounter *counter) {
+    onTsc = false;
+    clockCounter = counter;
+    clockSetRate(&kernelClock, counterRead(&stretch, counter), counter->hz);
+    kernelLog.clock_ns = clockNow;
+}
+
+// Linux's words for an untrusted TSC asked for; ours for a counter the machine lacks, where Linux says nothing.
+static void logAskedRefused(enum ClockSource asked) {
+    const char *name = CLOCKSOURCE_CHOICES[clocksourceChoice];
+    if (asked == CLOCK_TSC) {
+        // clang-format off
+        logWriteTo(&kernelLog, LOG_WARNING,
+                   "clocksource: Override clocksource %s is unstable and not HRT compatible - cannot switch while "
+                   "in HRT/NOHZ mode", name);
+        // clang-format on
+        return;
+    }
+    logWriteTo(&kernelLog, LOG_WARNING, "clocksource: Override clocksource %s is not available", name);
+}
+
+// The clock goes to the log before the rate's lines, so they carry the time too.
+void clockStart(const struct ClockStartup *startup) {
+    bootCpuid = readCpuid();
+    checkAmd(bootCpuid.invariant);
+    bool tscTrusted = (bootCpuid.invariant || tscChoice == TSC_RELIABLE) && tscChoice != TSC_UNSTABLE;
+    const struct ClockCounter *pm = startPmTimer(startup);
+    const struct ClockChoiceFacts facts = {
+        .tscTrusted = tscTrusted,
+        .hpet = startup->hpet != nullptr,
+        .pmTimer = pm != nullptr,
+        .asked = CLOCKSOURCES[clocksourceChoice],
+    };
+    struct ClockChoice choice = clockChoose(&facts);
+    if (choice.source == CLOCK_NONE) {
+        // clang-format off
+        panic("no clock: the TSC is not invariant (tsc=reliable trusts it) or tsc=unstable, and there is no HPET "
+              "or PM timer");
+        // clang-format on
+    }
+    if (choice.source == CLOCK_TSC) {
+        startOnTsc(startup->hpet, pm);
+    } else {
+        startOnCounter(choice.source == CLOCK_HPET ? startup->hpet : pm);
+    }
+    if (tscChoice == TSC_UNSTABLE) {
+        logWarning("not the clock: tsc=unstable");
+    } else if (!tscTrusted) {
+        logWarning("not invariant, so not the clock (tsc=reliable trusts it)");
+    }
+    if (choice.askedRefused) {
+        logAskedRefused(facts.asked);
+    }
+    logWriteTo(&kernelLog, LOG_INFO, "clocksource: Switched to clocksource %s", clockCounter->name);
     if (firmwareTscAdjust != 0) {
         logWriteTo(&kernelLog, LOG_WARNING, "[Firmware Bug]: TSC ADJUST: CPU0: %lld force to 0",
                    (long long)firmwareTscAdjust);
     }
-    logRate(rate, &bootCpuid);
 }
 
 static struct TimerEvent refineEvent;
@@ -207,17 +317,17 @@ static bool refineStarted;
 // The first run takes the start reference and comes back a second later, as Linux's; a stalled end starts over.
 static void refine(struct TimerEvent *event, uint64_t nowNs) {
     if (!refineStarted) {
-        refineStarted = tscReadReference(&pmTimer, &refineStart);
+        refineStarted = tscReadReference(&calibration, &refineStart);
         timerArm(event, nowNs + REFINE_AFTER_NS);
         return;
     }
     struct TscReference end;
-    if (!tscReadReference(&pmTimer, &end)) {
+    if (!tscReadReference(&calibration, &end)) {
         refineStarted = false;
         timerArm(event, nowNs);
         return;
     }
-    uint64_t hz = tscRateBetween(&refineStart, &end, pmTimer.pmTimerMask);
+    uint64_t hz = tscRateBetween(&refineStart, &end, calibration.reference);
     uint64_t oldHz = clockHz();
     // Linux keeps the boot's rate without a word; we say so, as the boot's rate was then wrong by over 1%.
     if (!tscRefinementAccepted(oldHz, hz)) {
@@ -226,13 +336,26 @@ static void refine(struct TimerEvent *event, uint64_t nowNs) {
                    (unsigned long long)(oldHz / 1'000'000), (unsigned long long)(oldHz / 1000 % 1000));
         return;
     }
+    tscCounter.hz = hz;
     clockSetRate(&kernelClock, end.tsc, hz);
     logInfo("Refined TSC clocksource calibration: %llu.%03llu MHz", (unsigned long long)(hz / 1'000'000),
             (unsigned long long)(hz / 1000 % 1000));
 }
 
-void clockStartRefinement(void) {
-    if (rateSource != TSC_RATE_PM_TIMER) {
+static struct TimerEvent stretchEvent;
+
+// A narrow counter read each half wrap, so the stretch's last value is never a whole wrap old, even when idle.
+static void keepStretch(struct TimerEvent *event, uint64_t nowNs) {
+    counterRead(&stretch, clockCounter);
+    timerArm(event, nowNs + counterHalfWrap_ns(clockCounter));
+}
+
+void clockStartTimers(void) {
+    if (!onTsc && counterHalfWrap_ns(clockCounter) != 0) {
+        stretchEvent = (struct TimerEvent){.expire = keepStretch};
+        timerArm(&stretchEvent, clockNow() + counterHalfWrap_ns(clockCounter));
+    }
+    if (rateSource != TSC_RATE_HPET && rateSource != TSC_RATE_PM_TIMER) {
         return;
     }
     refineEvent = (struct TimerEvent){.expire = refine};

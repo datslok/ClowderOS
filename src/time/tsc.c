@@ -26,7 +26,7 @@ struct TscRate tscBaseClockRate(const struct TscCpuid *cpuid) {
 bool tscReadReference(const struct TscCalibration *calibration, struct TscReference *reference) {
     for (unsigned attempt = 0; attempt < TSC_REFERENCE_TRIES; attempt++) {
         uint64_t before = calibration->readTsc(calibration->context);
-        reference->ticks = calibration->readPmTimer(calibration->context);
+        reference->ticks = calibration->reference->read(calibration->reference->context);
         reference->tsc = calibration->readTsc(calibration->context);
         if (reference->tsc - before < TSC_REFERENCE_MAX_CYCLES) {
             return true;
@@ -35,12 +35,13 @@ bool tscReadReference(const struct TscCalibration *calibration, struct TscRefere
     return false;
 }
 
-uint64_t tscRateBetween(const struct TscReference *start, const struct TscReference *end, uint32_t pmTimerMask) {
-    uint32_t ticks = (end->ticks - start->ticks) & pmTimerMask;
+uint64_t tscRateBetween(const struct TscReference *start, const struct TscReference *end,
+                        const struct ClockCounter *counter) {
+    uint64_t ticks = (end->ticks - start->ticks) & counter->mask;
     if (ticks == 0) {
         return 0;
     }
-    return wideDivide((unsigned __int128)(end->tsc - start->tsc) * PM_TIMER_HZ, ticks);
+    return wideDivide((unsigned __int128)(end->tsc - start->tsc) * counter->hz, ticks);
 }
 
 bool tscRefinementAccepted(uint64_t oldHz, uint64_t newHz) {
@@ -48,18 +49,19 @@ bool tscRefinementAccepted(uint64_t oldHz, uint64_t newHz) {
     return newHz != 0 && difference <= oldHz / TSC_REFINE_TOLERANCE;
 }
 
-static uint32_t ticksSince(const struct TscCalibration *calibration, uint32_t start) {
-    return (calibration->readPmTimer(calibration->context) - start) & calibration->pmTimerMask;
+static uint64_t ticksSince(const struct ClockCounter *reference, uint64_t start) {
+    return (reference->read(reference->context) - start) & reference->mask;
 }
 
-// One window's rate, or 0: the first reference, a spin until the PM timer has counted the window, the second.
+// One window's rate, or 0: the first reference, a spin until the reference has counted the window, the second.
 static uint64_t measureWindow(const struct TscCalibration *calibration) {
     struct TscReference start;
     if (!tscReadReference(calibration, &start)) {
         return 0;
     }
-    uint64_t giveUp = wideDivide((unsigned __int128)TSC_MAX_HZ * calibration->windowTicks, PM_TIMER_HZ);
-    while (ticksSince(calibration, start.ticks) < calibration->windowTicks) {
+    const struct ClockCounter *reference = calibration->reference;
+    uint64_t giveUp = wideDivide((unsigned __int128)TSC_MAX_HZ * calibration->windowTicks, reference->hz);
+    while (ticksSince(reference, start.ticks) < calibration->windowTicks) {
         if (calibration->readTsc(calibration->context) - start.tsc > giveUp) {
             return 0;
         }
@@ -68,7 +70,7 @@ static uint64_t measureWindow(const struct TscCalibration *calibration) {
     if (!tscReadReference(calibration, &end)) {
         return 0;
     }
-    return tscRateBetween(&start, &end, calibration->pmTimerMask);
+    return tscRateBetween(&start, &end, reference);
 }
 
 uint64_t tscCalibrate(const struct TscCalibration *calibration) {

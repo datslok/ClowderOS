@@ -1,8 +1,8 @@
 # ACPI's tables
 
-Covers: `src/acpi/tables.c`, `src/acpi/tables.h`, `src/acpi/madt.c`, `src/acpi/madt.h`, `src/acpi/fadt.c`, `src/acpi/fadt.h`, `src/acpi/acpi.c`, `src/acpi/acpi.h`, `src/lib/bytes.h`
+Covers: `src/acpi/tables.c`, `src/acpi/tables.h`, `src/acpi/madt.c`, `src/acpi/madt.h`, `src/acpi/fadt.c`, `src/acpi/fadt.h`, `src/acpi/acpi.c`, `src/acpi/acpi.h`, `src/acpi/hpet.c`, `src/acpi/hpet.h`, `src/lib/bytes.h`
 
-How the kernel finds and reads the firmware's description of the machine: the RSDP the loader hands over, the root table, and each table's header, read by our own code and logged as Linux logs them. Why this design, and how Linux, FreeBSD, Managarm, Asterinas and SerenityOS do it: `docs/research/ACPI.md`. uACPI, which runs the tables' bytecode, comes in phase 6. Tests: `tests/acpi_tables_test.c`, `tests/acpi_madt_test.c`, `tests/acpi_fadt_test.c`; the boot tests in `docs/architecture/boot-tests.md`.
+How the kernel finds and reads the firmware's description of the machine: the RSDP the loader hands over, the root table, and each table's header, read by our own code and logged as Linux logs them. Why this design, and how Linux, FreeBSD, Managarm, Asterinas and SerenityOS do it: `docs/research/ACPI.md`. uACPI, which runs the tables' bytecode, comes in phase 6. Tests: `tests/acpi_tables_test.c`, `tests/acpi_madt_test.c`, `tests/acpi_fadt_test.c`, `tests/acpi_hpet_test.c`; the boot tests in `docs/architecture/boot-tests.md`.
 
 ## Reading the tables
 
@@ -65,6 +65,10 @@ The FADT describes the fixed hardware: where the DSDT and FACS are, the SCI's in
 - **The PM timer:** its 32-bit port fills a zero 64-bit field, a mismatch or a width other than 32 bits warns in ACPICA's words; a hardware-reduced FADT has no fixed hardware and is not converted. The port is x86 Linux's: from revision 3 the 64-bit field if it is in I/O space, else none; before, the 32-bit port. The other register blocks (PM1, GPE) are uACPI's, phase 6.
 - **What it logs:** after the tables, before the MADT, as Linux's `acpi_boot_init`: the legacy hardware missing at the debug level (`no legacy devices present`, `i8042 controller is absent` from revision 3, `not registering RTC platform device`, `probing for VGA not safe`), then `ACPI: PM-Timer IO Port: 0x608` (QEMU's q35).
 - **Its version:** `fadtAtLeast` reads the revision and the minor version; the MADT's Online Capable bit holds from 6.3.
+
+## The HPET's table
+
+`hpetTableRead` (`acpi/hpet.h`), Linux's `acpi_parse_hpet`, pure: the block's ID, the base (a generic address, read by `acpiAddressAt`, which the FADT shares), the number, the minimum tick, the page protection. Refused, each in Linux's words: a table shorter than its 56 bytes, registers outside memory space (`HPET timers must be located in memory.`), a base of 0 (`HPET id: %#x base: %#lx is invalid`), and 0xfed0000000000000, which some firmware writes shifted, mended to 0xfed00000 only with `hpet=force`. Then `ACPI: HPET id: 0x8086a201 base: 0xfed00000` (QEMU's). The time system reads it, as its `hpet=` decides (`docs/architecture/time.md`).
 
 ## In the kernel
 

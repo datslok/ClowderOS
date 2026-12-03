@@ -39,6 +39,7 @@
 #include "smp/cores.h"
 #include "smp/release.h"
 #include "time/kernel_clock.h"
+#include "time/kernel_hpet.h"
 #include "time/kernel_timer.h"
 
 // The boot tests' switches (the Makefile's BOOT_TESTS), as settings. test-exit ends QEMU with a code the runner reads
@@ -184,9 +185,17 @@ static int applySettings(const struct BootInfo *info) {
     if (info->commandLineCut) {
         logWarning("command line cut at %zu bytes, Linux's limit", COMMAND_LINE_SIZE - 1);
     }
-    const struct SettingsTable tables[] = {
-        logSettings,   fontSettings, buddySettings, acpiSettings, apicSettings,
-        clockSettings, nmiSettings,  mceSettings,   smpSettings,  SETTINGS_TABLE(TEST_SETTINGS)};
+    const struct SettingsTable tables[] = {logSettings,
+                                           fontSettings,
+                                           buddySettings,
+                                           acpiSettings,
+                                           apicSettings,
+                                           clockSettings,
+                                           hpetSettings,
+                                           nmiSettings,
+                                           mceSettings,
+                                           smpSettings,
+                                           SETTINGS_TABLE(TEST_SETTINGS)};
     size_t tableCount = sizeof(tables) / sizeof(tables[0]);
     if (settingsCheckTables(tables, tableCount) != 0) {
         panic("a setting's name is declared twice");
@@ -513,7 +522,8 @@ static void startInterrupts(void) {
     irqLinesStart(&lines);
 }
 
-// Once ACPI's tables are read, for the PM timer's port: from here on the log's lines carry the time since boot.
+// Once ACPI's tables are read, for the HPET and the PM timer's port: from here on the log's lines carry the time since
+// boot.
 static void startClock(void) {
     const struct Fadt *fadt = acpiKernelFadt();
     struct ClockStartup startup = {};
@@ -523,6 +533,7 @@ static void startClock(void) {
             .pmTimer32 = (fadt->flags & FADT_32BIT_TIMER) != 0,
         };
     }
+    startup.hpet = hpetKernelStart(&(struct HpetMapping){.map = memoryMapRegisters, .unmap = memoryUnmap});
     clockStart(&startup);
 }
 
@@ -561,7 +572,7 @@ static void startCoreSystems(void) {
 
 static void startTimers(void) {
     timerStart();
-    clockStartRefinement();
+    clockStartTimers();
 }
 
 // Interrupts on for a moment, so work an NMI queued (its lines) runs.
@@ -731,7 +742,7 @@ static bool screenStarted;
         .now = clockNow,
         .tscHz = clockHz(),
         .tscReliable = clockTscReliable(),
-        .tscTest = testTscSync,
+        .tscTest = testTscSync && clockOnTsc(),
     });
     irqLinesCheckSerial(&com1);
     runNmiWaitTest();

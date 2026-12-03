@@ -15,14 +15,6 @@
 
 struct MceConfig mceConfig = MCE_CONFIG_DEFAULT;
 
-static bool wordIs(const char *value, size_t length, const char *word) {
-    size_t index = 0;
-    while (index < length && word[index] != '\0' && value[index] == word[index]) {
-        index++;
-    }
-    return index == length && word[index] == '\0';
-}
-
 // Linux's mcheck_enable, one word each mce=. A bare mce turns on the 32-bit Pentium's machine checks: nothing on
 // x86-64. Where we differ: Linux passes a word it does not know to init after "mce argument %s ignored. Please use
 // /sys"; here it is refused as any setting's bad value is.
@@ -41,14 +33,14 @@ static int setOption(void *variable, const char *value, size_t length) {
         {"recovery", &config->recovery},
     };
     for (size_t index = 0; index < sizeof(flags) / sizeof(flags[0]); index++) {
-        if (wordIs(value, length, flags[index].word)) {
+        if (valueIs(value, length, flags[index].word)) {
             *flags[index].flag = true;
             return 0;
         }
     }
-    if (wordIs(value, length, "off")) {
+    if (valueIs(value, length, "off")) {
         config->disabled = 1;
-    } else if (wordIs(value, length, "bootlog") || wordIs(value, length, "nobootlog")) {
+    } else if (valueIs(value, length, "bootlog") || valueIs(value, length, "nobootlog")) {
         config->bootlog = value[0] == 'b';
     } else if (length > 0 && value[0] >= '0' && value[0] <= '9') {
         int64_t timeout_us;

@@ -149,3 +149,11 @@ TEST(malformedSizesAreRefused) {
     CHECK_EQUAL(sizeOf("15E", &value), 0);
     CHECK_EQUAL(value, 15ull << 60);
 }
+
+TEST(valueIsTheWholeWordOnly) {
+    CHECK(valueIs("force,verbose", 5, "force"));
+    CHECK(!valueIs("forced", 6, "force"));
+    CHECK(!valueIs("forc", 4, "force"));
+    CHECK(!valueIs("", 0, "force"));
+    CHECK(valueIs("", 0, ""));
+}

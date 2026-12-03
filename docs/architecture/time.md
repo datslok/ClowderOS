@@ -2,7 +2,7 @@
 
 Covers: `src/time/`, `src/lib/wide.h`
 
-The kernel's clock: the invariant TSC, its rate found at boot and refined a second later, read as nanoseconds since the kernel started. The kernel reads time only through it (CLAUDE.md rule 8). Its timers: one queue of events a core, on the TSC deadline or the APIC timer one-shot, with no tick. The research, sources and numbers: `docs/research/TIME.md`. Tests: `tests/clock_test.c`, `tests/tsc_test.c`, `tests/timer_test.c`, `tests/wide_test.c`, the APIC timer's in `tests/apic_test.c`, `boot-test`'s lines and `boot-untrusted-tsc-test`.
+The kernel's clock: the invariant TSC, its rate found at boot and refined a second later, read as nanoseconds since the kernel started; where the TSC cannot be trusted, the HPET, else the ACPI PM timer. The kernel reads time only through it (CLAUDE.md rule 8). Its timers: one queue of events a core, on the TSC deadline or the APIC timer one-shot, with no tick. The research, sources and numbers: `docs/research/TIME.md`, the HPET's `docs/research/HPET.md`. Tests: `tests/clock_test.c`, `tests/tsc_test.c`, `tests/hpet_test.c`, `tests/counter_test.c`, `tests/clock_choice_test.c`, `tests/pm_timer_test.c`, `tests/timer_test.c`, `tests/wide_test.c`, the APIC timer's in `tests/apic_test.c`, `boot-test`'s lines, `boot-nohpet-test`, `boot-hpet-clock-test` and `boot-pm-clock-test`.
 
 ## The arithmetic
 
@@ -16,11 +16,11 @@ The kernel's clock: the invariant TSC, its rate found at boot and refined a seco
 
 ## The rate
 
-`src/time/tsc.c` is pure: CPUID's values and the two counters come from the caller.
+`src/time/tsc.c` is pure: CPUID's values and the counters come from the caller, each counter a `struct ClockCounter` (`src/time/counter.h`, Linux's clocksource: a name, a read, a mask, a rate).
 
 - **Exact sources first:** a hypervisor's leaf 0x40000010 (kHz, VMware's convention), then CPUID 0x15 when ECX gives the crystal (TSC = crystal × EBX / EAX). Skylake and Kaby Lake leave the crystal 0, so they are measured.
-- **Measured against the ACPI PM timer** (3,579,545 Hz, 24 or 32 bits): a reference read is the PM timer between two TSC reads, kept only when they are under 50,000 cycles apart (Linux's `SMI_TRESHOLD`), up to 5 tries, so an SMI or an emulation stall is thrown away. A window runs from one reference until the PM timer has counted its ticks, to the next; three windows, the lowest rate kept, as Linux's `tsc_ref_min`. 10 ms windows, 50 ms under a hypervisor, as Linux.
-- **A dead PM timer** (all ones at the port) gives up once 10 GHz would have counted the window, so the boot goes on to the next source.
+- **Measured against a reference,** as Linux's `pit_hpet_ptimer_calibrate_cpu`: the HPET when there is one (below), else the ACPI PM timer (3,579,545 Hz, 24 or 32 bits). A reference read is its count between two TSC reads, kept only when they are under 50,000 cycles apart (Linux's `SMI_TRESHOLD`), up to 5 tries, so an SMI or an emulation stall is thrown away. A window runs from one reference until the reference has counted its ticks, to the next, differences masked to its width so a wrap counts; three windows, the lowest rate kept, as Linux's `tsc_ref_min`. 10 ms windows, 50 ms under a hypervisor, as Linux.
+- **A dead reference** (a PM timer reading all ones at the port) gives up once 10 GHz would have counted the window at the reference's own rate, so the boot goes on to the next source.
 - **CPUID 0x16's base clock** is the last resort, nominal. Without any source the kernel panics.
 
 ## At boot
@@ -28,16 +28,35 @@ The kernel's clock: the invariant TSC, its rate found at boot and refined a seco
 `src/time/kernel_clock.c`, the kernel's glue:
 
 - **`clockMarkBoot`**, the first thing `kernelMain` does, reads the TSC: time counts from there. Lines logged before the clock starts show 0, as Linux's first lines. First, as Linux's `tsc_sanitize_first_cpu`, a boot core whose TSC_ADJUST firmware left non-zero has it forced to 0, so every read counts from the same TSC; `clockStart` then logs `[Firmware Bug]: TSC ADJUST: CPU0: <value> force to 0`. The other cores are checked against the boot core as they start (`docs/architecture/smp.md`).
-- **`clockStart`**, once ACPI's tables are read (the FADT gives the PM timer's port and width), before the interrupts:
-  - **the invariant bit** (CPUID 0x80000007 EDX bit 8) is required; without it the kernel panics, `the TSC is not invariant, so it cannot be the clock (tsc=reliable trusts it)`. `tsc=reliable` (Linux's name) trusts it with a warning: QEMU's software CPU never sets the bit, so every boot test but `boot-untrusted-tsc-test` passes it.
+- **`clockStart`**, once ACPI's tables are read and the HPET started (the FADT gives the PM timer's port and width), before the interrupts:
   - **AMD**, family 10h on and not under a hypervisor: DE_CFG's bit making `lfence` dispatch-serializing is set, and HWCR's TscFreqSel checked, Linux's `[Firmware Bug]: TSC doesn't count with P0 frequency!` without it.
-  - **the rate** as above, then the clock goes to the log (`kernelLog.clock_ns`), so its own lines carry the time: `tsc: Detected 2399.987 MHz TSC, from the PM timer` and the windows used; CPUID 0x16's base clock too when it is more than 1% off.
-- **`clockNow`** is `lfence; rdtsc` (`cpuReadTsc`, Linux's `rdtsc_ordered`), a multiply and a few loads; 0 before `clockStart`.
+  - **the PM timer checked** (below), then **the clock's counter chosen** (below);
+  - **on the TSC, the rate** as above, then the clock goes to the log (`kernelLog.clock_ns`), so its own lines carry the time: `tsc: Detected 2399.987 MHz TSC, from the HPET` (or `the PM timer`) and the windows used; CPUID 0x16's base clock too when it is more than 1% off. `tsc=reliable` (Linux's name) trusts a TSC without the invariant bit, with a warning, `not invariant; trusted, as tsc=reliable says`: QEMU's software CPU never sets the bit, so every boot test but `boot-hpet-clock-test` passes it.
+  - then Linux's `clocksource: Switched to clocksource tsc` (or `hpet`, `acpi_pm`).
+- **`clockNow`** on the TSC is `lfence; rdtsc` (`cpuReadTsc`, Linux's `rdtsc_ordered`) straight, no call through a pointer, a multiply and a few loads; 0 before `clockStart`.
 - **Cost:** reading only; idle costs nothing. Boot: three windows, 30 ms on hardware, 150 ms in QEMU.
+
+## Which counter is the clock
+
+`clockChoose` (`src/time/clock_choice.c`, pure), once at boot, Linux's ratings (tsc 300, hpet 250, acpi_pm 200):
+
+- **The TSC** when trusted: invariant (CPUID 0x80000007 EDX bit 8) or `tsc=reliable`, and not `tsc=unstable`. Else `tsc: not invariant, so not the clock (tsc=reliable trusts it)` or `tsc: not the clock: tsc=unstable`.
+- **Else the HPET** (below), **else the PM timer**; with none, a panic: `no clock: the TSC is not invariant (tsc=reliable trusts it) or tsc=unstable, and there is no HPET or PM timer`.
+- **`clocksource=`** (Linux's `tsc`, `hpet`, `acpi_pm`) picks one when it can be used; else the best, with Linux's `clocksource: Override clocksource tsc is unstable and not HRT compatible - cannot switch while in HRT/NOHZ mode`, or our `Override clocksource %s is not available` where Linux says nothing.
+- **Never switched later,** unlike Linux's watchdog: an invariant TSC is required to be the clock and a core whose TSC warps is parked (`docs/architecture/smp.md`), so the TSC never fails after boot.
+- **The PM timer is checked first,** Linux's `init_acpi_pm_clocksource` (`src/time/pm_timer.c`, pure): ten rounds, each reading until the value changes, at most 10,000 reads; a step back (not a wrap below 0xfff) is `PM-Timer had inconsistent results: %#llx, %#llx - aborting.`, a still timer `PM-Timer failed consistency check  (%#llx) - aborting.`; either way it is neither clock nor yardstick. Linux waits 100 µs times the round before each; no delay can be timed before the clock, so the rounds follow each other. Its width is the FADT's, 32 bits when flagged, where Linux masks every PM timer to 24: a wrap each 20 minutes rather than 4.7 s.
+
+## A clock on another counter
+
+- **`clockNow`** reads the HPET or PM timer through its `struct ClockCounter` and stretches it to 64 bits (`counterRead`, `src/time/counter.c`): the last value seen plus how far the counter moved since, under its mask. The clock's arithmetic is unchanged, counting the counter's ticks; time 0 is the counter's first read, as its count since the kernel's entry is unknown.
+- **The stretch, lock-free:** `last` is loaded before the counter is read and never again, so the value is never older than it; another core may move `last` past this read meanwhile, and the stretch from the older one is still right. A reader moves `last` forward by compare-exchange once it is a quarter wrap behind, so the shared line is written rarely. Right while less than a wrap passes between moves.
+- **The timer's read** (`clockStartTimers`): on a counter narrower than 64 bits, an event each half wrap reads it, so an idle machine never loses a wrap: each 2.3 s on a 24-bit PM timer, 10 minutes on a 32-bit one, 150 s on a 32-bit HPET at 14.318 MHz; never on a 64-bit HPET (QEMU's).
+- **Cost:** a read is the counter's, about a microsecond on the HPET (`docs/research/HPET.md`), plus a load; the wake-ups above only on narrow counters.
+- **The other cores** run no warp test: their TSCs are not the clock (`clockTscReliable` says so, `docs/architecture/smp.md`).
 
 ## The refinement
 
-Linux's `tsc_refine_calibration_work`, when the rate came from the PM timer (`clockStartRefinement`): a timer event takes a reference (the PM timer between two TSC reads, the boot's bracket rule), comes back a second later for another, and measures the rate between them (`tscRateBetween`, wraps masked). Within 1 part in 100 of the boot's rate it is taken, from the end reference's cycle on, so time stays continuous: `tsc: Refined TSC clocksource calibration: <MHz>`. Further off, the boot's rate is kept and, unlike Linux, a warning says so. A stalled end reference starts over; a PM timer that did not move gives no rate. One PM tick in a second is about 0.3 ppm.
+Linux's `tsc_refine_calibration_work`, when the TSC is the clock and its rate was measured (`clockStartTimers`): a timer event takes a reference (the boot's reference between two TSC reads, the boot's bracket rule), comes back a second later for another, and measures the rate between them (`tscRateBetween`, wraps masked). Within 1 part in 100 of the boot's rate it is taken, from the end reference's cycle on, so time stays continuous: `tsc: Refined TSC clocksource calibration: <MHz>`. Further off, the boot's rate is kept and, unlike Linux, a warning says so. A stalled end reference starts over; a reference that did not move gives no rate. One PM tick in a second is about 0.3 ppm, one of QEMU's HPET 0.01 ppm.
 
 ## The timers
 
@@ -49,9 +68,9 @@ Linux's `tsc_refine_calibration_work`, when the rate came from the PM timer (`cl
 
 `timerChoose` (`src/time/timer_device.c`), Linux's `apic_validate_deadline_timer`, logged once:
 
-- **The TSC deadline** when CPUID 1 ECX bit 24 is set: under a hypervisor trusted; on the Intel family 6 models of Linux's `deadline_match` (Haswell to Kaby Lake, 19 entries by stepping) only from the microcode revision it names, read from IA32_BIOS_SIGN_ID; else Linux's `[Firmware Bug]: TSC_DEADLINE disabled due to Errata; please update microcode to version: 0x52 (or later)` and the APIC timer. `TSC deadline timer available`. The deadline goes to MSR 0x6e0 in cycles from `clockCycles`; 0 disarms.
+- **The TSC deadline** when CPUID 1 ECX bit 24 is set and the TSC is the clock, as its cycles map to time only then: under a hypervisor trusted; on the Intel family 6 models of Linux's `deadline_match` (Haswell to Kaby Lake, 19 entries by stepping) only from the microcode revision it names, read from IA32_BIOS_SIGN_ID; else Linux's `[Firmware Bug]: TSC_DEADLINE disabled due to Errata; please update microcode to version: 0x52 (or later)` and the APIC timer. `TSC deadline timer available`. The deadline goes to MSR 0x6e0 in cycles from `clockCyclesAt`; 0 disarms.
 - **Not required, unlike the research's plan:** an invariant TSC or an exact rate. The clock already requires invariance (or `tsc=reliable`), and Linux uses the deadline with a measured rate; requiring an exact one would take it from Kaby Lake, whose crystal CPUID leaves 0.
-- **Else the APIC timer one-shot,** divide by 1 (Haiku's; Linux divides by 16): one count is the finest wait, and 2^31 counts are still 2 s at 1 GHz. Its rate is kept as counts per TSC cycle (32.32 fixed point), so a refined TSC rate carries over with nothing to redo. From CPUID's hypervisor leaf 0x40000010 EBX, else CPUID 0x15's crystal (which drives it on Intel), else measured: masked, counting down from 2^32 − 1 over 30 ms of the TSC, each end a count between two TSC reads under 50,000 cycles apart, placed at their middle. A count is the wait times the rate, rounded up, clamped to Linux's 0xf to 0x7fffffff; a longer wait fires early and is set again. `APIC: timer: one-shot, divide by 1, <MHz>, <source>`. Disarmed by an initial count of 0.
+- **Else the APIC timer one-shot,** divide by 1 (Haiku's; Linux divides by 16): one count is the finest wait, and 2^31 counts are still 2 s at 1 GHz. Its rate is kept as counts per tick of the clock's counter (32.32 fixed point), so a refined TSC rate carries over with nothing to redo. From CPUID's hypervisor leaf 0x40000010 EBX, else CPUID 0x15's crystal (which drives it on Intel), else measured: masked, counting down from 2^32 − 1 over 30 ms of the clock's counter, each end a count between two of its reads, placed at their middle, kept when under 50,000 TSC cycles apart or 50 µs of a slower counter's ticks (Linux's `WATCHDOG_READOUT_MAX_NS`), as 50,000 ticks would be 14 ms of the PM timer. `measured against the TSC` (`the HPET`, `the PM timer`). A count is the wait times the rate, rounded up, clamped to Linux's 0xf to 0x7fffffff; a longer wait fires early and is set again. `APIC: timer: one-shot, divide by 1, <MHz>, <source>`. Disarmed by an initial count of 0.
 - **Not masked to disarm:** Linux also masks the LVT (AMD erratum 411, some Intel CPUs firing anyway); a stray interrupt here finds nothing due, so the mask's extra writes are saved.
 - **The boot's check:** an event 1 ms ahead, waited for with interrupts on, given 100 ms more; `timer: lapic on vector 0xec; an event 1 ms ahead fired <µs> after its time`, else a panic, `timer: <name>: an event 1 ms ahead never fired`, as nothing could wake an idle core.
 - **Every other core** (`timerStartCore`): the boot core's choice and APIC timer rate, as Linux's other cores reuse the boot CPU's `lapic_timer_period`; its own queue; no check, nothing armed, nothing logged.
@@ -61,7 +80,17 @@ Linux's `tsc_refine_calibration_work`, when the rate came from the PM timer (`cl
 
 With nothing to run, each core halts with interrupts on (`cpuWaitForInterrupt`: `sti; hlt; cli`, as `sti` holds interrupts off one more instruction, so none is lost between the check and the halt). No tick: only a due event or a device wakes it. `test-idle` (`boot-test`) arms an event 1.5 s on and exits when it wakes the core.
 
+## The HPET
+
+A counter in the chipset, at least 10 MHz, read through memory: about a microsecond a read, against the TSC's 20 ns (`docs/research/HPET.md`). Found and started once at boot, before the clock.
+
+- **Found** (`src/time/kernel_hpet.c`): ACPI's HPET table (`docs/architecture/acpi.md`), unless `hpet=disable` or `nohpet`; nothing said without one, as Linux.
+- **Intel's PC10:** where MWAIT offers PC10's substates and the package C-state limit allows PC10, the HPET stops in deep sleep, so it is not used: `hpet: HPET dysfunctional in PC10. Force disabled.`, Linux's `hpet_is_pc10_damaged`; with `hpet=force` only a warning. Not under a hypervisor, whose HPET is emulated and whose MSR 0xe2 may fault, which nothing catches before `rdmsr_safe`.
+- **Mapped** uncached, its 1 KiB, by the caller's `memoryMapRegisters`; taken back if refused.
+- **Started** (`hpetStart`, `src/time/hpet.c`, Linux's `hpet_enable`, pure): the configuration register read up to 1000 times until it is not all ones (AMD's SB700 emulates the HPET in SMM); the period within 0.1 ns to 100 ns, else `hpet: period %u fs, outside 100000-100000000: HPET disabled` (Linux says nothing); counting and legacy routing off, each channel's enable, level and FSB bits off, bits Linux does not know warned of (`Global config: Unknown bits %#x`, `Channel #%u config: Unknown bits %#x`); the counter stopped, zeroed, started, and given 200,000 TSC cycles to move (`Counter not counting. HPET disabled`). Its rate is 10^15 over the period, truncated as Linux's.
+- **Read** through its counter, `hpet` (`time/counter.h`), as one 64-bit load when it has 64 bits, which cannot tear as two halves can; else its 32, stretched as above.
+- **At boot:** `hpet0: 3 comparators, 64-bit 100.000000 MHz counter` (QEMU's), Linux's `/dev/hpet` line without its interrupts, which go unused; checked by `boot-test`.
+
 ## Not yet
 
-- **A second clock:** a TSC that fails across cores parks the core rather than moving every core to the HPET, which is a roadmap step of its own.
 - **Deep sleep:** only `hlt` (C1) is used; deeper C-states on CPUs without ARAT would need a broadcast timer.

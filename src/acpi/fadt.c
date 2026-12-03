@@ -33,7 +33,7 @@ static constexpr uint8_t FADT_REVISION_X = 3;
 // ACPICA's ACPI_PM_TIMER_WIDTH, the width a PM timer block has.
 static constexpr uint8_t PM_TIMER_BITS = 32;
 
-static struct AcpiAddress addressAt(const uint8_t *bytes) {
+struct AcpiAddress acpiAddressAt(const uint8_t *bytes) {
     return (struct AcpiAddress){
         .space = bytes[0],
         .bitWidth = bytes[1],
@@ -62,7 +62,7 @@ static struct AcpiAddress convertPmTimer(const uint8_t *fadt) {
     uint32_t address32 = load32(fadt + PM_TMR_BLK);
     uint8_t length = fadt[PM_TMR_LEN];
     unsigned bits = length * 8u;
-    struct AcpiAddress block = addressAt(fadt + X_PM_TMR_BLK);
+    struct AcpiAddress block = acpiAddressAt(fadt + X_PM_TMR_BLK);
     if (address32 != 0 && block.address != 0) {
         if (block.address != address32) {
             logBiosWarning("32/64X address mismatch in FADT/PmTimerBlock: 0x%08X/0x%016llX, using 64-bit address",
@@ -124,14 +124,14 @@ void fadtRead(struct Fadt *fadt, const uint8_t *bytes, size_t length) {
         .sciInterrupt = load16(copy + SCI_INT),
         .bootFlags = length <= FADT_V2_SIZE ? 0 : load16(copy + IAPC_BOOT_ARCH),
         .flags = load32(copy + FLAGS),
-        .resetRegister = addressAt(copy + RESET_REG),
+        .resetRegister = acpiAddressAt(copy + RESET_REG),
         .resetValue = copy[RESET_VALUE],
     };
     fadt->facs = fadt->facs32 != 0 ? fadt->facs32 : fadt->xFacs;
     fadt->dsdt = selectAddress("DSDT", load32(copy + DSDT), load64(copy + X_DSDT));
     // ACPICA converts no register block of a hardware-reduced FADT, as it has none.
     struct AcpiAddress timer =
-        (fadt->flags & FADT_HW_REDUCED) != 0 ? addressAt(copy + X_PM_TMR_BLK) : convertPmTimer(copy);
+        (fadt->flags & FADT_HW_REDUCED) != 0 ? acpiAddressAt(copy + X_PM_TMR_BLK) : convertPmTimer(copy);
     defaultPmTimerWidth(&timer);
     fadt->pmTimerPort = pmTimerPort(fadt->revision, &timer, load32(copy + PM_TMR_BLK));
 }

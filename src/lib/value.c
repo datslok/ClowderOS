@@ -173,3 +173,11 @@ int valueParseSize(const char *text, size_t length, uint64_t *value) {
     *value = number << shift;
     return 0;
 }
+
+bool valueIs(const char *text, size_t length, const char *word) {
+    size_t index = 0;
+    while (index < length && word[index] != '\0' && text[index] == word[index]) {
+        index++;
+    }
+    return index == length && word[index] == '\0';
+}

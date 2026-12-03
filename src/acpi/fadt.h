@@ -32,6 +32,10 @@ struct AcpiAddress {
 };
 static constexpr uint8_t ACPI_SPACE_MEMORY = 0;
 static constexpr uint8_t ACPI_SPACE_IO = 1;
+static constexpr size_t ACPI_ADDRESS_SIZE = 12;
+
+// The generic address structure at bytes, as a table lays it out.
+struct AcpiAddress acpiAddressAt(const uint8_t *bytes);
 
 struct Fadt {
     uint8_t revision;

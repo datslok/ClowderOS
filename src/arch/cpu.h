@@ -53,6 +53,9 @@ static constexpr struct CpuFeature CPU_SMCA = {.leaf = 0x80000007, .reg = CPUID_
 static constexpr struct CpuFeature CPU_MCA_OVERFLOW_RECOVERY = {.leaf = 0x80000007, .reg = CPUID_EBX, .bit = 0};
 static constexpr struct CpuFeature CPU_SUCCOR = {.leaf = 0x80000007, .reg = CPUID_EBX, .bit = 1};
 
+// MONITOR and MWAIT; leaf 5 then names MWAIT's C-states (the HPET's PC10 check, time/hpet.h).
+static constexpr struct CpuFeature CPU_MWAIT = {.leaf = 1, .reg = CPUID_ECX, .bit = 3};
+
 // The TSC ticks at one rate whatever the core's speed or sleep state (docs/research/TIME.md).
 static constexpr struct CpuFeature CPU_INVARIANT_TSC = {.leaf = 0x80000007, .reg = CPUID_EDX, .bit = 8};
 // The APIC timer's TSC-deadline mode: Intel since Sandy Bridge; not Zen 4 nor QEMU's software CPU.
