@@ -270,14 +270,17 @@ TEST(aCountIsClampedToLinuxsLimits) {
     CHECK_EQUAL(apicTimerCount(UINT64_MAX, UINT64_MAX), APIC_TIMER_MAX_COUNT);
 }
 
-// A simulated APIC timer counting down from 2^32 - 1 at apicHz while a TSC runs at tscHz, each read costing cycles;
-// a stall may land after the count's read numbered stallAt.
+// A simulated APIC timer counting down from 2^32 - 1 at apicHz while the clock's counter (a TSC, or an HPET) runs at
+// tscHz, each read costing cycles; a stall of stallCycles (a million if 0) may land after the count's read numbered
+// stallAt.
 struct FakeTimer {
     uint64_t tscHz;
     uint64_t apicHz;
     uint64_t tsc;
     unsigned reads;
     unsigned stallAt;
+    uint64_t stallCycles;
+    uint64_t bracketMost;
     bool stallEvery;
     bool stopped;
 };
@@ -294,7 +297,7 @@ static uint32_t fakeReadCount(void *context) {
     uint64_t counted = (uint64_t)((unsigned __int128)timer->tsc * timer->apicHz / timer->tscHz);
     uint32_t count = timer->stopped || counted >= UINT32_MAX ? 0 : (uint32_t)(UINT32_MAX - counted);
     if (timer->stallEvery || timer->reads == timer->stallAt) {
-        timer->tsc += 1'000'000;
+        timer->tsc += timer->stallCycles != 0 ? timer->stallCycles : 1'000'000;
     }
     timer->reads++;
     return count;
@@ -302,7 +305,12 @@ static uint32_t fakeReadCount(void *context) {
 
 static uint64_t measure(struct FakeTimer *timer) {
     const struct ApicTimerCalibration calibration = {
-        .readTsc = fakeReadTsc, .readCount = fakeReadCount, .context = timer, .windowCycles = timer->tscHz / 1000 * 30};
+        .readCycles = fakeReadTsc,
+        .readCount = fakeReadCount,
+        .context = timer,
+        .windowCycles = timer->tscHz / 1000 * 30,
+        .bracketMost = timer->bracketMost != 0 ? timer->bracketMost : TSC_REFERENCE_MAX_CYCLES,
+    };
     return apicTimerMeasure(&calibration);
 }
 
@@ -311,6 +319,14 @@ static bool closeTo(uint64_t measured, uint64_t apicHz, uint64_t tscHz) {
     uint64_t truth = (uint64_t)(((unsigned __int128)apicHz << APIC_TIMER_SHIFT) / tscHz);
     uint64_t difference = measured > truth ? measured - truth : truth - measured;
     return difference <= truth / 100'000;
+}
+
+// Against QEMU's 100 MHz HPET, the bracket 50 µs of its ticks: a 100 µs stall in the first count's reads is thrown
+// away. Taken, as 50,000 ticks (500 µs) would take it, the window would read 0.3% short.
+TEST(theApicTimerIsMeasuredAgainstASlowerCounterWithItsOwnBracket) {
+    struct FakeTimer timer = {
+        .tscHz = 100 * MHZ, .apicHz = 1000 * MHZ, .stallAt = 0, .stallCycles = 10'000, .bracketMost = 5'000};
+    CHECK(closeTo(measure(&timer), 1000 * MHZ, 100 * MHZ));
 }
 
 TEST(theApicTimerIsMeasuredAgainstTheTsc) {

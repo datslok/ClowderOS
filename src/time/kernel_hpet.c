@@ -148,6 +148,7 @@ const struct ClockCounter *hpetKernelStart(const struct HpetMapping *mapping) {
     logCounter();
     hpetCounter = (struct ClockCounter){
         .name = "hpet",
+        .title = "the HPET",
         .read = kernelHpet.wide ? readWide : readNarrow,
         .mask = kernelHpet.wide ? UINT64_MAX : UINT32_MAX,
         .hz = kernelHpet.hz,

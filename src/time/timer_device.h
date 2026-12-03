@@ -1,6 +1,7 @@
 // Which hardware wakes a core, and the APIC timer's arithmetic (docs/research/TIME.md): the TSC deadline when the CPU
 // has it and its microcode passes Linux's errata list, else the APIC timer one-shot, whose rate is kept as counts per
-// TSC cycle so a refined TSC rate carries over to it. Pure: CPUID's values and the counters come from the caller.
+// TSC cycle so a refined TSC rate carries over to it; on another clock, counts per tick of its counter. Pure: CPUID's
+// values and the counters come from the caller.
 #pragma once
 
 #include "time/tsc.h"
@@ -59,15 +60,20 @@ static constexpr uint32_t APIC_TIMER_MAX_COUNT = 0x7fffffff;
 // The initial count for a wait of cycles, rounded up and clamped to Linux's limits.
 uint32_t apicTimerCount(uint64_t cycles, uint64_t countsPerCycle);
 
-// Measuring the APIC timer against the TSC: the timer counting down from its largest count, masked.
+// Measuring the APIC timer against the clock's counter (the TSC, else the HPET or the PM timer, stretched to 64 bits:
+// time/counter.h): the timer counting down from its largest count, masked.
 struct ApicTimerCalibration {
-    uint64_t (*readTsc)(void *context);
+    uint64_t (*readCycles)(void *context);
     uint32_t (*readCount)(void *context);
     void *context;
     uint64_t windowCycles;
+    // How far apart the two reads around a count may be: TSC_REFERENCE_MAX_CYCLES on the TSC (Linux's tsc_read_refs),
+    // APIC_BRACKET_MOST_NS of a slower counter's ticks, where 50,000 would be 14 ms of the PM timer.
+    uint64_t bracketMost;
 };
+// Linux's WATCHDOG_READOUT_MAX_NS, the most it lets a clocksource read take (kernel/time/clocksource.c).
+static constexpr uint64_t APIC_BRACKET_MOST_NS = 50'000;
 
-// The counts over a window of windowCycles, each end a count between two TSC reads kept only when they are closer
-// than TSC_REFERENCE_MAX_CYCLES (Linux's tsc_read_refs) and placed at their middle; 0 when every try stalled, or the
-// timer stopped or never moved.
+// The counts over a window of windowCycles, each end a count between two reads kept only when they are closer than
+// bracketMost and placed at their middle; 0 when every try stalled, or the timer stopped or never moved.
 uint64_t apicTimerMeasure(const struct ApicTimerCalibration *calibration);

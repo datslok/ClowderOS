@@ -72,7 +72,8 @@ settingsApply(line, tables, tableCount, &report, &unknown);
 | | `pcp_batch=`, `pcp_high=` | The per-core caches' batch (0 to 1024 pages) and high mark (0 to 65536); 0, the default, for Linux's sizes from each pool and the cores (`docs/architecture/memory.md`); Linux's names inside, not on its command line |
 | `acpiSettings` (`src/acpi/acpi.c`) | `acpi=` | Linux's `force` (the default: there is no list of machines to keep from), `off` (no tables read), `rsdt` (the RSDT, not the XSDT) (`docs/architecture/acpi.md`) |
 | `apicSettings` (`src/irq/apic.c`) | `nox2apic` | The xAPIC's page, not x2APIC's MSRs, unless firmware locked x2APIC on (`docs/architecture/apic.md`) |
-| `clockSettings` (`src/time/kernel_clock.c`) | `tsc=` | `auto` (the default: the TSC must say it is invariant) or Linux's `reliable` (trusted without it, as QEMU's software CPU needs) (`docs/architecture/time.md`) |
+| `clockSettings` (`src/time/kernel_clock.c`) | `tsc=` | `auto` (the default: the TSC must say it is invariant to be the clock), or Linux's `reliable` (trusted without it, as QEMU's software CPU needs) or `unstable` (never the clock) (`docs/architecture/time.md`) |
+| | `clocksource=` | Linux's `tsc`, `hpet` or `acpi_pm`: that counter is the clock when it can be; `auto`, the default, the best (`docs/architecture/time.md`) |
 | `hpetSettings` (`src/time/kernel_hpet.c`) | `hpet=`, `nohpet` | Linux's `disable` (the HPET not used) and `force` (its bogus base mended, used despite PC10), comma-separated; `nohpet` is `hpet=disable` (`docs/architecture/time.md`) |
 | `mceSettings` (`src/mce/mce.c`) | `mce=`, `nomce`, `mce.check_interval=` | Linux's machine-check words, each `mce=` adding one; the poll's interval in seconds (`docs/architecture/mce.md`) |
 | `TEST_SETTINGS` (`src/init/main.c`) | `test-exit`, `test-panic`, `test-panic-in-panic`, `test-double-free`, `test-double-kfree`, `test-screen`, `test-idle`, ... | The boot tests' switches (`docs/architecture/boot-tests.md`) |

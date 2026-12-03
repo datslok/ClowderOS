@@ -572,7 +572,7 @@ static void startCoreSystems(void) {
 
 static void startTimers(void) {
     timerStart();
-    clockStartRefinement();
+    clockStartTimers();
 }
 
 // Interrupts on for a moment, so work an NMI queued (its lines) runs.
@@ -742,7 +742,7 @@ static bool screenStarted;
         .now = clockNow,
         .tscHz = clockHz(),
         .tscReliable = clockTscReliable(),
-        .tscTest = testTscSync,
+        .tscTest = testTscSync && clockOnTsc(),
     });
     irqLinesCheckSerial(&com1);
     runNmiWaitTest();

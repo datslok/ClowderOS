@@ -94,7 +94,7 @@ uint32_t apicTimerCount(uint64_t cycles, uint64_t countsPerCycle) {
     return counts > APIC_TIMER_MAX_COUNT ? APIC_TIMER_MAX_COUNT : (uint32_t)counts;
 }
 
-// The count with the TSC at the middle of the two reads around it.
+// The count with the clock's cycles at the middle of the two reads around it.
 struct CountReference {
     uint32_t count;
     uint64_t tsc;
@@ -102,10 +102,10 @@ struct CountReference {
 
 static bool readCountReference(const struct ApicTimerCalibration *calibration, struct CountReference *reference) {
     for (unsigned attempt = 0; attempt < TSC_REFERENCE_TRIES; attempt++) {
-        uint64_t before = calibration->readTsc(calibration->context);
+        uint64_t before = calibration->readCycles(calibration->context);
         reference->count = calibration->readCount(calibration->context);
-        uint64_t after = calibration->readTsc(calibration->context);
-        if (after - before < TSC_REFERENCE_MAX_CYCLES) {
+        uint64_t after = calibration->readCycles(calibration->context);
+        if (after - before < calibration->bracketMost) {
             reference->tsc = before + (after - before) / 2;
             return true;
         }
@@ -118,7 +118,7 @@ uint64_t apicTimerMeasure(const struct ApicTimerCalibration *calibration) {
     if (!readCountReference(calibration, &start)) {
         return 0;
     }
-    while (calibration->readTsc(calibration->context) - start.tsc < calibration->windowCycles) {
+    while (calibration->readCycles(calibration->context) - start.tsc < calibration->windowCycles) {
     }
     struct CountReference end;
     if (!readCountReference(calibration, &end)) {

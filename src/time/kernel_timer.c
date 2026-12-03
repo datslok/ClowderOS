@@ -8,11 +8,13 @@
 #include "irq/vectors.h"
 #include "log/log.h"
 #include "log/panic.h"
+#include "time/clock.h"
 #include "time/kernel_clock.h"
 #include "time/timer_device.h"
 
-// The APIC timer is measured over 30 ms of the TSC, the boot's three PM timer windows: a bracket of up to 50,000
-// cycles at each end is then at most 0.17% of it, and in practice a few hundred cycles, parts per million.
+// The APIC timer is measured over 30 ms of the clock's counter, the boot's three calibration windows: a bracket of up
+// to 50,000 TSC cycles (or 50 µs of a slower counter) at each end is then at most 0.17% of it, and in practice a few
+// hundred cycles, parts per million.
 static constexpr uint64_t APIC_MEASURE_MS = 30;
 // The boot's check: an event this far ahead, given this long past its time to fire.
 static constexpr uint64_t CHECK_AHEAD_NS = 1'000'000;
@@ -23,9 +25,9 @@ static constexpr uint64_t NS_PER_US = 1000;
 PER_CORE static struct TimerQueue thisCoreQueue;
 static uint64_t apicCountsPerCycle;
 
-// The deadline in TSC cycles, rounded up so the interrupt never comes before the clock reads it.
+// The deadline in TSC cycles, rounded up so the interrupt never comes before the clock reads it. Only on the TSC clock.
 static void programDeadline(void *, uint64_t deadlineNs) {
-    cpuWriteMsr(MSR_TSC_DEADLINE, clockTscAt(deadlineNs));
+    cpuWriteMsr(MSR_TSC_DEADLINE, clockCyclesAt(deadlineNs));
 }
 
 // Writing 0 disarms. Linux also masks the LVT (AMD erratum 411 and some Intel CPUs firing anyway); a stray interrupt
@@ -35,8 +37,8 @@ static void stopDeadline(void *) {
 }
 
 static void programOneShot(void *, uint64_t deadlineNs) {
-    uint64_t target = clockTscAt(deadlineNs);
-    uint64_t now = cpuReadTsc();
+    uint64_t target = clockCyclesAt(deadlineNs);
+    uint64_t now = clockCyclesNow();
     uint32_t count = apicTimerCount(target > now ? target - now : 0, apicCountsPerCycle);
     apicWrite(apicThisCore(), APIC_TIMER_INITIAL, count);
 }
@@ -63,9 +65,10 @@ void timerDisarm(struct TimerEvent *event) {
     cpuInterruptsRestore(flags);
 }
 
+// The TSC deadline counts in TSC cycles, which map to time only when the TSC is the clock.
 static struct TimerFacts readFacts(void) {
     struct TimerFacts facts = {
-        .tscDeadline = cpuHas(CPU_TSC_DEADLINE),
+        .tscDeadline = cpuHas(CPU_TSC_DEADLINE) && clockOnTsc(),
         .hypervisor = cpuHas(CPU_HYPERVISOR),
         .intel = cpuIsIntel(),
         .family = cpuFamily(),
@@ -78,23 +81,24 @@ static struct TimerFacts readFacts(void) {
     return facts;
 }
 
-static uint64_t readTsc(void *) {
-    return cpuReadTsc();
+static uint64_t readCycles(void *) {
+    return clockCyclesNow();
 }
 
 static uint32_t readCount(void *) {
     return apicRead(apicThisCore(), APIC_TIMER_CURRENT);
 }
 
-// Masked, counting down from its largest count, against the TSC.
+// Masked, counting down from its largest count, against the clock's counter.
 static uint64_t measureApicTimer(void) {
     const struct Apic *apic = apicThisCore();
     apicTimerSetUp(apic, APIC_TIMER_ONE_SHOT, true);
     apicWrite(apic, APIC_TIMER_INITIAL, UINT32_MAX);
     const struct ApicTimerCalibration calibration = {
-        .readTsc = readTsc,
+        .readCycles = readCycles,
         .readCount = readCount,
         .windowCycles = clockHz() / 1000 * APIC_MEASURE_MS,
+        .bracketMost = clockOnTsc() ? TSC_REFERENCE_MAX_CYCLES : clockHz() * APIC_BRACKET_MOST_NS / NS_PER_SECOND,
     };
     uint64_t rate = apicTimerMeasure(&calibration);
     apicWrite(apic, APIC_TIMER_INITIAL, 0);
@@ -104,7 +108,7 @@ static uint64_t measureApicTimer(void) {
 static const char *const APIC_TIMER_SOURCES[] = {
     [APIC_TIMER_HYPERVISOR] = "the hypervisor's CPUID leaf 0x40000010",
     [APIC_TIMER_CRYSTAL] = "CPUID 0x15's crystal",
-    [APIC_TIMER_MEASURED] = "measured against the TSC",
+    [APIC_TIMER_MEASURED] = "measured against ",
 };
 
 // The boot core's choice, which every other core takes.
@@ -122,12 +126,13 @@ static void startOneShot(void) {
         rate = (struct ApicTimerRate){.countsPerCycle = measureApicTimer(), .source = APIC_TIMER_MEASURED};
     }
     if (rate.countsPerCycle == 0) {
-        panic("APIC: timer: its rate could not be measured against the TSC");
+        panic("APIC: timer: its rate could not be measured against %s", clockTitle());
     }
     apicCountsPerCycle = rate.countsPerCycle;
     uint64_t hz = (uint64_t)((unsigned __int128)rate.countsPerCycle * clockHz() >> APIC_TIMER_SHIFT);
-    logInfo("APIC: timer: one-shot, divide by 1, %llu.%03llu MHz, %s", (unsigned long long)(hz / 1'000'000),
-            (unsigned long long)(hz / 1000 % 1000), APIC_TIMER_SOURCES[rate.source]);
+    logInfo("APIC: timer: one-shot, divide by 1, %llu.%03llu MHz, %s%s", (unsigned long long)(hz / 1'000'000),
+            (unsigned long long)(hz / 1000 % 1000), APIC_TIMER_SOURCES[rate.source],
+            rate.source == APIC_TIMER_MEASURED ? clockTitle() : "");
     apicTimerSetUp(apicThisCore(), APIC_TIMER_ONE_SHOT, false);
     timerQueueInit(THIS_CORE_POINTER(thisCoreQueue),
                    (struct TimerDevice){.program = programOneShot, .stop = stopOneShot});

@@ -72,7 +72,7 @@ BOOT_TESTS := boot-test boot-panic-test boot-nested-panic-test boot-panic-screen
     boot-no-random-test boot-corrupt-link-test boot-bad-vfree-test boot-stress-test boot-invalid-opcode-test \
     boot-null-read-test boot-stack-overflow-test boot-idt-write-test boot-write-kern-test boot-write-ro-test \
     boot-exec-rodata-test boot-exec-stack-test boot-exec-kmalloc-test boot-exec-vmalloc-test     boot-write-per-core-test boot-smp-test boot-nr-cpus-test boot-nosmp-test \
-    boot-nohpet-test boot-xapic-test boot-untrusted-tsc-test boot-nmi-test boot-nmi-panic-test boot-nested-nmi-test \
+    boot-nohpet-test boot-xapic-test boot-hpet-clock-test boot-pm-clock-test boot-nmi-test boot-nmi-panic-test boot-nested-nmi-test \
     boot-mce-poll-test boot-mce-panic-test boot-mce-twice-test boot-mce-intel-test
 boot-test_COMMAND_LINE := test-exit test-idle
 boot-test_RUN := --expect "[    0.000000] ClowderOS, kernel Whisker $(VERSION) (clang " --expect "] Hello!" \
@@ -100,7 +100,7 @@ boot-test_RUN := --expect "[    0.000000] ClowderOS, kernel Whisker $(VERSION) (
     --expect "] ACPI: PM-Timer IO Port: 0x608" --reject "ACPI BIOS Warning" --reject "] ACPI: no " \
     --expect "] ACPI: HPET id: 0x8086a201 base: 0xfed00000" --expect "] hpet0: 3 comparators, 64-bit 100.000000 MHz counter" \
     --expect "] tsc: not invariant; trusted, as tsc=reliable says" \
-    --expect "] tsc: Detected " --expect " MHz TSC, from the HPET" \
+    --expect "] tsc: Detected " --expect " MHz TSC, from the HPET" --expect "] clocksource: Switched to clocksource tsc" \
     --expect "] tsc: calibrated over the lowest of 3 windows of 50 ms" --reject "] tsc: CPUID 0x16 names" \
     --expect "] ACPI: Using ACPI (MADT) for SMP configuration information" \
     --expect "] CPU topo: Allowing 1 present CPUs plus 0 hotplug CPUs" --reject "MADT refused" \
@@ -346,11 +346,21 @@ boot-stress-test_COMMAND_LINE := test-exit test-stress init_on_alloc=0
 boot-stress-test_RUN := --expect "] boot: test-stress: order 10: " --expect "] boot: test-stress: order  0: " \
     --expect " pages free before, " --expect " vmalloc blocks patterned, checked, freed" \
     --expect "] boot: test-stress: passed"
-# Without tsc=reliable, QEMU's TSC, never invariant, is refused as the clock.
-BOOT_TESTS_UNTRUSTED_TSC := boot-untrusted-tsc-test
-boot-untrusted-tsc-test_COMMAND_LINE := test-exit
-boot-untrusted-tsc-test_RUN := --want panicked \
-    --expect "] Kernel panic - not syncing: the TSC is not invariant, so it cannot be the clock (tsc=reliable trusts it)"
+# Without tsc=reliable, QEMU's TSC, never invariant, is refused as the clock: the HPET is the clock, on two cores
+# (no warp test), its 1 ms event and the idle wake on the APIC timer measured against it.
+BOOT_TESTS_UNTRUSTED_TSC := boot-hpet-clock-test
+boot-hpet-clock-test_COMMAND_LINE := test-exit test-idle
+boot-hpet-clock-test_RUN := --smp 2 --expect "] tsc: not invariant, so not the clock (tsc=reliable trusts it)" \
+    --expect "] clocksource: Switched to clocksource hpet" --reject "] tsc: Detected " \
+    --expect "] APIC: timer: one-shot, divide by 1, " --expect " MHz, measured against the HPET" \
+    --expect "] timer: lapic on vector 0xec; an event 1 ms ahead fired " --reject "TSC deadline timer available" \
+    --reject "Refined TSC" --reject "TSC synchronization" --expect "] smp: Brought up 1 node, 2 CPUs" \
+    --expect "] boot: test-idle: woken from halt by the timer after 15"
+# Linux's clocksource=acpi_pm, the TSC trusted: the PM timer is the clock, its 32 bits stretched, after Linux's check.
+boot-pm-clock-test_COMMAND_LINE := test-exit test-idle clocksource=acpi_pm
+boot-pm-clock-test_RUN := --expect "] clocksource: Switched to clocksource acpi_pm" --reject "PM-Timer had" --reject "PM-Timer failed" \
+    --expect " MHz, measured against the PM timer" --expect "] timer: lapic on vector 0xec; an event 1 ms ahead fired " \
+    --expect "] boot: test-idle: woken from halt by the timer after 15" --reject "Override clocksource"
 # QEMU's plain CPU, with neither RDSEED nor RDRAND: the kernel refuses a guessable seed and panics.
 boot-no-random-test_COMMAND_LINE := test-exit
 boot-no-random-test_RUN := --cpu qemu64 --want panicked \
