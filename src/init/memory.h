@@ -90,3 +90,8 @@ int memoryMapRegisters(uint64_t physical, uint64_t size, void **address);
 // (mm/tlb.h), checked by a page remapped; vmalloc (mm/vmalloc.h), checked with a huge page and a small one;
 // and ioUnmap (mm/io_map.h), checked with a second mapping of the screen's first page.
 void memoryStartPages(const struct BootInfo *info, struct KernelMemory *memory);
+
+// Once every core runs, with interrupts on: each other core fills its own magazines, asked by the call-function
+// interrupt; then this core's slabDrain asks each to empty them, and none may be left. Panics when a core cannot be
+// asked or keeps slots.
+void memoryCheckCoresDrain(struct KernelMemory *memory);

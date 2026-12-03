@@ -678,6 +678,13 @@ static void startTimers(void) {
     clockStartTimers();
 }
 
+// The boot core runs with interrupts off until it idles; the call across cores needs them on, as Linux's boot has.
+static void checkCoresDrain(void) {
+    cpuInterruptsOn();
+    memoryCheckCoresDrain(&kernelMemory);
+    cpuInterruptsOff();
+}
+
 // Interrupts on for a moment, so work an NMI queued (its lines) runs.
 static void takeQueuedInterrupts(void) {
     cpuInterruptsOn();
@@ -855,6 +862,7 @@ static bool screenStarted;
         .tscTest = testTscSync && clockOnTsc(),
     });
     mtrrKernelWarn();
+    checkCoresDrain();
     irqLinesCheckSerial(&com1);
     runNmiWaitTest();
     runMceWaitTest();

@@ -152,7 +152,9 @@ boot-smp-test_RUN := --cpu Skylake-Client,+x2apic,-pcid,-tsc-deadline,-hle,-invp
     --expect "] smp: Bringing up secondary CPUs ..." \
     --expect "] mce: CPU 1: 10 banks" --expect "] mce: CPU 2: 10 banks" --expect "] mce: CPU 3: 10 banks" \
     --expect "] smpboot: x86: Booting SMP configuration:" --expect "] .... node  \#0, CPUs:      \#1 \#2 \#3" \
-    --expect "] smp: Brought up 1 node, 4 CPUs" --reject "failed to report alive" --reject "never came" \
+    --expect "] smp: Brought up 1 node, 4 CPUs" \
+    --expect "] boot: slab: 3 other cores filled their magazines and emptied them when asked, none left" \
+    --reject "failed to report alive" --reject "never came" \
     --reject "do_boot_cpu failed" --reject "APIC never delivered" --reject "APIC delivery error" \
     --expect "] IOAPIC: COM1's IRQ 4 on GSI 4, vector 0x20 on CPU\#1, taken" \
     --expect "] TSC synchronization [CPU\#0 -> CPU\#1]: passed" --expect "] TSC synchronization [CPU\#0 -> CPU\#2]: passed" \
