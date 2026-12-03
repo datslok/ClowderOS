@@ -177,7 +177,7 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
   - [x] 3. Intel's broadcast #MC rendezvous: Linux's Monarch, counters, timeouts; stopped cores stay out (`nmi-cores`)
 - [ ] Each core drains its own slab magazines when memory runs out, as FreeBSD's `sched_bind`; before cores allocate
   - [x] 1. Linux's call-function interrupt (0xfc): a function run on the other cores, waited for (`slab-own-drain`)
-  - [ ] 2. The slab asks each core to empty its own magazines, with interrupts on; tests where cores run out (`slab-own-drain`)
+  - [x] 2. The slab asks each core to empty its own magazines, with interrupts on; tests where cores run out (`slab-own-drain`)
   - [ ] 3. A boot check: every core fills its magazines by the call, the boot core drains, none left (`slab-own-drain`)
 - [ ] TLB shootdowns across cores, AMD's `invlpgb` when present; freed pages reused only after every flush
 - [ ] KASLR from RDSEED: the kernel and the direct map, vmalloc and page array at random places

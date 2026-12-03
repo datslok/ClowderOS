@@ -706,17 +706,28 @@ static void storeDrain(struct Slab *slab, struct SlabCache *cache, struct SlabSh
     }
 }
 
-// Other cores' magazines too: see slab.h on when that stops being safe.
+// Interrupts off, so an interrupt on this core cannot use its magazines halfway through.
+void slabDrainThisCore(struct Slab *slab) {
+    if (slab->setup.magazineCount == 0) {
+        return;
+    }
+    uint64_t flags = cpuInterruptsSave();
+    struct SlabMagazines *magazines = magazinesNow(slab);
+    for (unsigned class = 0; class < SLAB_CLASSES; class++) {
+        sheafRelease(slab, &slab->caches[class], magazines->main[class]);
+        sheafRelease(slab, &slab->caches[class], magazines->spare[class]);
+        magazines->main[class] = nullptr;
+        magazines->spare[class] = nullptr;
+    }
+    cpuInterruptsRestore(flags);
+}
+
+// Every core's own first, as their slots leave slabs empty for the last step.
 uint64_t slabDrain(struct Slab *slab) {
     uint64_t pagesBefore = slabPages(slab);
-    for (unsigned core = 0; core < slab->setup.magazineCount; core++) {
-        struct SlabMagazines *magazines = &slab->setup.magazines[core];
-        for (unsigned class = 0; class < SLAB_CLASSES; class++) {
-            sheafRelease(slab, &slab->caches[class], magazines->main[class]);
-            sheafRelease(slab, &slab->caches[class], magazines->spare[class]);
-            magazines->main[class] = nullptr;
-            magazines->spare[class] = nullptr;
-        }
+    slabDrainThisCore(slab);
+    if (slab->setup.drainOthers != nullptr && slab->setup.magazineCount != 0) {
+        slab->setup.drainOthers(slab->setup.context);
     }
     for (unsigned class = 0; class < SLAB_CLASSES; class++) {
         struct SlabCache *cache = &slab->caches[class];

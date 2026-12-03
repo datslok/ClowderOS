@@ -1,8 +1,10 @@
 // The slab with many cores at once (mm/slab.h), on real Windows threads standing in for them: each core with its
 // magazines and its buddy cache, the classes' slabs and stores under their locks, a slot's bit set and cleared
-// atomically.
+// atomically; running out, each core asked to empty its own magazines through smp/call.h.
 #include "arch/spinlock.h"
+#include "lib/bitmap.h"
 #include "mm/slab.h"
+#include "smp/call.h"
 #include "test.h"
 #include "thread_helpers.h"
 
@@ -11,11 +13,10 @@
 static constexpr unsigned CORES = 8;
 static constexpr uint64_t MIB = 1024 * 1024;
 
-// RAM [RAM_BASE, + 32 MiB), its bytes at ram, aligned as an 8-page slab, as slab_test.c's. More than every core's
-// blocks, magazines and stores together: running out drains every core's magazines, which only the core itself may do
-// once others run (the roadmap's step for it), so this test never runs out.
+// RAM [RAM_BASE, + 2 MiB), its bytes at ram, aligned as an 8-page slab, as slab_test.c's. Less than the cores' blocks,
+// magazines and stores at their most, so the cores run out and drain while the others run: about 19,000 drains a run.
 static constexpr uint64_t RAM_BASE = 4 * MIB;
-static constexpr uint64_t RAM_SIZE = 32 * MIB;
+static constexpr uint64_t RAM_SIZE = 2 * MIB;
 static constexpr uint64_t RAM_ALIGNMENT = PAGE_SIZE << SLAB_MAX_ORDER;
 static unsigned char ramBuffer[RAM_SIZE + RAM_ALIGNMENT];
 static unsigned char *ram;
@@ -70,6 +71,70 @@ static struct Random *generatorNow(void *) {
     return &generators[threadCore];
 }
 
+// The call-function interrupt between cores: a send marks the core's flag, which the core answers between steps and
+// while it waits, as a core with interrupts on would. Once the threads have ended, the test's own thread asks each core
+// in turn, as the core itself.
+static struct SmpCalls calls;
+static struct SmpCallRequest requests[CORES];
+static constexpr size_t CORE_WORDS = (CORES + BITMAP_WORD_BITS - 1) / BITMAP_WORD_BITS;
+static uint64_t callWords[2 * CORES * CORE_WORDS];
+static uint64_t online[CORE_WORDS];
+static uint32_t apicIds[CORES];
+static bool asked[CORES];
+static bool coresRunning;
+static unsigned drains;
+
+static void answerIfAsked(void) {
+    if (__atomic_exchange_n(&asked[threadCore], false, __ATOMIC_ACQUIRE)) {
+        smpCallAnswer(&calls, threadCore);
+    }
+}
+
+static void sendCall(uint32_t apicId) {
+    __atomic_store_n(&asked[apicId], true, __ATOMIC_RELEASE);
+}
+
+static void relaxAnswering(void) {
+    answerIfAsked();
+    testThreadYield();
+}
+
+static const struct SmpCallOps CALL_OPS = {.send = sendCall, .relax = relaxAnswering};
+
+static void drainCall(void *) {
+    slabDrainThisCore(&slab);
+}
+
+static void drainOthers(void *) {
+    if (__atomic_load_n(&coresRunning, __ATOMIC_ACQUIRE)) {
+        __atomic_add_fetch(&drains, 1, __ATOMIC_RELAXED);
+        smpCallMany(&calls, threadCore, online, drainCall, nullptr);
+        return;
+    }
+    unsigned caller = threadCore;
+    for (unsigned core = 0; core < CORES; core++) {
+        threadCore = core;
+        if (core != caller) {
+            slabDrainThisCore(&slab);
+        }
+    }
+    threadCore = caller;
+}
+
+static void startCalls(void) {
+    memset(callWords, 0, sizeof(callWords));
+    memset(online, 0, sizeof(online));
+    memset(asked, 0, sizeof(asked));
+    for (unsigned core = 0; core < CORES; core++) {
+        bitmapSet(online, core);
+        apicIds[core] = core;
+    }
+    calls = (struct SmpCalls){.ops = &CALL_OPS, .online = online, .apicIds = apicIds, .possible = CORES};
+    smpCallInit(&calls, requests, callWords);
+    coresRunning = false;
+    drains = 0;
+}
+
 static void start(void) {
     spinLockUseCores(&(struct SpinCores){.nodes = nodes, .count = CORES, .thisCore = currentCore});
     ram = ramBuffer + (RAM_ALIGNMENT - (uintptr_t)ramBuffer % RAM_ALIGNMENT) % RAM_ALIGNMENT;
@@ -102,8 +167,10 @@ static void start(void) {
                                         .cores = CORES,
                                         .magazines = magazines,
                                         .magazineCount = CORES,
-                                        .core = coreOf};
+                                        .core = coreOf,
+                                        .drainOthers = drainOthers};
     slabInit(&slab, &slabSetup);
+    startCalls();
     buddyBadFrees = 0;
     badFrees = 0;
     corruptLinks = 0;
@@ -123,6 +190,7 @@ static constexpr unsigned STEPS_A_CORE = 200'000;
 static constexpr unsigned HELD_MOST = 64;
 static constexpr size_t SIZES[] = {8, 24, 64, 96, 150, 256, 700, 1024, 3000, 8192, 20000};
 static unsigned brokenBlocks;
+static unsigned finished;
 
 struct Held {
     uint64_t *block;
@@ -163,6 +231,7 @@ static void churn(void *argument) {
             continue;
         }
         size_t size = SIZES[(choice >> 8) % (sizeof(SIZES) / sizeof(SIZES[0]))];
+        answerIfAsked();
         uint64_t *block = slabAllocate(&slab, size, GFP_KERNEL);
         if (block != nullptr) {
             held[count] = (struct Held){.block = block, .size = size, .mark = (uint64_t)threadCore << 32 | step};
@@ -173,12 +242,18 @@ static void churn(void *argument) {
     while (count > 0) {
         checkAndFree(&held[--count]);
     }
+    __atomic_add_fetch(&finished, 1, __ATOMIC_RELEASE);
+    while (__atomic_load_n(&finished, __ATOMIC_ACQUIRE) < CORES) {
+        relaxAnswering();
+    }
 }
 
 // Every core churning at once: every block whole, no good free refused, no link broken; after all is freed and drained,
 // every page the buddy's.
 static void churnOnEveryCore(void) {
     brokenBlocks = 0;
+    finished = 0;
+    coresRunning = true;
     struct TestThread *threads[CORES];
     for (unsigned core = 0; core < CORES; core++) {
         REQUIRE((threads[core] = testThreadStart(churn, (void *)(uintptr_t)core)) != nullptr);
@@ -186,6 +261,7 @@ static void churnOnEveryCore(void) {
     for (unsigned core = 0; core < CORES; core++) {
         REQUIRE(testThreadJoin(threads[core]));
     }
+    coresRunning = false;
     CHECK_EQUAL(brokenBlocks, 0u);
     CHECK_EQUAL(badFrees, 0u);
     CHECK_EQUAL(buddyBadFrees, 0u);
@@ -199,9 +275,11 @@ static void churnOnEveryCore(void) {
     CHECK_EQUAL(buddyFreePages(&buddy), RAM_SIZE / PAGE_SIZE);
 }
 
-TEST(theSlabServesEveryCoreAtOnce) {
+// The cores run out, and each drain asks the others to empty their own magazines while they churn.
+TEST(theSlabServesEveryCoreAtOnceRunningOut) {
     start();
     churnOnEveryCore();
+    CHECK(drains > 0);
 }
 
 // Without magazines every request and free goes to the class's slabs under its lock.

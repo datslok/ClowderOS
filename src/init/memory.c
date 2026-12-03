@@ -21,6 +21,7 @@
 #include "mm/tlb.h"
 #include "random/kernel_random.h"
 #include "smp/cores.h"
+#include "smp/kernel_call.h"
 
 static constexpr uint64_t BYTES_PER_KIB = 1024;
 static constexpr uint64_t BYTES_PER_MIB = 1024 * 1024;
@@ -402,6 +403,17 @@ static void checkKmalloc(struct Slab *slab) {
     }
 }
 
+// Each other core empties its own magazines, asked by the call-function interrupt (smp/kernel_call.h): without it,
+// as with interrupts off, they keep them.
+static void drainCall(void *slab) {
+    slabDrainThisCore(slab);
+}
+
+static void drainOtherCores(void *context) {
+    struct KernelMemory *memory = context;
+    smpCallOthers(drainCall, &memory->slab);
+}
+
 // kmalloc on the buddy, its slabs sized by the cores counted, as SLUB by num_present_cpus.
 static void startKmalloc(struct KernelMemory *memory) {
     const struct SlabSetup setup = {
@@ -416,6 +428,8 @@ static void startKmalloc(struct KernelMemory *memory) {
         .magazines = slabMagazines,
         .magazineCount = smpCores.possible,
         .core = runningCore,
+        .drainOthers = drainOtherCores,
+        .context = memory,
     };
     slabInit(&memory->slab, &setup);
     kmallocUse(&memory->slab);

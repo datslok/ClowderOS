@@ -27,7 +27,7 @@ NMIs across cores. A panic stops every other core before it writes a line, as Li
 
 ## Calls
 
-- **What for:** the slab's drain asks each core to empty its own magazines, so the fast path keeps no lock (the user's choice, Dec 3, 2026; `docs/research/MEMORY.md`, "Draining across cores"); TLB shootdowns will ask each core to flush.
+- **What for:** the slab's drain asks each core to empty its own magazines, so the fast path keeps no lock (`docs/architecture/slab.md`); TLB shootdowns will ask each core to flush.
 - **The request:** one a core (Linux's per-CPU `csd_data`): the function, its argument, and a bitmap of the cores yet to run it. `smpCallMany` fills it, then sets its own bit in each target's inbox, a bitmap of senders (Linux's `call_single_queue`), with release ordering, so a target that finds the bit finds the request whole.
 - **The send:** `VECTOR_CALL_FUNCTION` (0xfc, Linux's `CALL_FUNCTION_VECTOR`), only when the target's inbox word was empty, as Linux sends only when the queue was: a word already holding a bit has its interrupt coming.
 - **The answer** (Linux's `sysvec_call_function`): the EOI first, then each inbox word taken whole (an atomic exchange with 0), every sender's function run, the core's bit cleared in each sender's waiting bitmap. A sender setting its bit after the take finds the word empty and sends again; a call run before its send wakes an interrupt with nothing to run, which costs only the interrupt.

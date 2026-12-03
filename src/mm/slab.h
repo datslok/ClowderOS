@@ -12,7 +12,7 @@
 //
 // A class keeps Linux's min_partial of empty slabs for the next burst; past them an empty slab goes back to the buddy.
 // Idle costs nothing, as nothing drains on a timer: running out, the slab or the buddy (whose reclaimer it is) drains
-// every magazine and kept slab, and tries once more.
+// every magazine and kept slab, and tries once more; each core empties its own magazines, asked by the others.
 #pragma once
 
 #include "lib/random.h"
@@ -70,7 +70,7 @@ struct SlabSheaf {
 
 // One core's magazines, Linux's slub_percpu_sheaves: a main and a spare a class, nullptr until first used, the spare
 // empty, full or nullptr. Touched by its own core only, with interrupts off, so no lock, as Linux's local lock and
-// FreeBSD's and Haiku's; slabDrain's reach into other cores' is the exception (slabDrain). With the slots this core
+// FreeBSD's and Haiku's: other cores are asked to empty theirs (slabDrain). With the slots this core
 // handed out less those it took back, by class (negative when it frees more than it hands out): a count on every core
 // would bounce one cache line between them on every request. 312 bytes.
 // Cache-line aligned, as the buddy's caches, so neighbouring cores share no line.
@@ -140,6 +140,9 @@ struct SlabSetup {
     struct SlabMagazines *magazines;
     unsigned magazineCount;
     unsigned (*core)(void *context);
+    // Every other core runs slabDrainThisCore, waited for: the kernel's call-function interrupt (smp/kernel_call.h),
+    // which runs nowhere when interrupts are off here. nullptr while one core runs.
+    void (*drainOthers)(void *context);
 };
 
 struct Slab {
@@ -168,11 +171,14 @@ void slabFree(struct Slab *slab, const void *address);
 // What a bad free was, for a panic's message.
 const char *slabBadFreeName(enum SlabBadFree why);
 
-// Every core's magazines and every store back to the slabs, and the magazines freed; then every empty slab, the kept
-// ones too, back to the buddy: returns the pages given back. Another core's magazines are reached into without their
-// core: safe while the other cores only halt, as until the scheduler; before then each core drains its own (ROADMAP.md,
-// "Each core drains its own ... magazines").
+// This core's magazines, then every other core's, each by its own core (drainOthers), and every store back to the
+// slabs, the magazines freed; then every empty slab, the kept ones too, back to the buddy: returns the pages given
+// back. No core reaches into another's magazines, so their fast path keeps no lock, as FreeBSD's DRAIN_CPU binding
+// itself to each core in turn. Cores that cannot be asked, as this one's interrupts are off, keep theirs.
 uint64_t slabDrain(struct Slab *slab);
+
+// This core's magazines back to their slabs and freed, with interrupts off: what drainOthers runs on each core.
+void slabDrainThisCore(struct Slab *slab);
 
 // The pages held in slabs and kmalloc blocks.
 uint64_t slabPages(const struct Slab *slab);
