@@ -15,7 +15,7 @@ The kernel's folders under `src/`, lowest layer first. A folder includes only fr
 | 6 | `irq/` | Exceptions, the interrupt table, x2APIC, IOAPIC |
 | 7 | `time/` | The TSC, the timers, the clock interface (real and fake) |
 | 7 | `smp/` | Starting the other cores |
-| 8 | `mce/` | The machine-check banks: set up a core, polled on the kernel's timer for corrected errors, the #MC's grades |
+| 8 | `mce/` | The machine-check banks: set up a core, corrected errors by interrupt or polled on the kernel's timer, the #MC's grades |
 | 8 | `sched/` | Threads, the scheduler, wait queues |
 | 9 | `bus/` | PCI (ECAM, MSI-X), the USB core |
 | 10 | `block/` | Block devices as plug-ins; the disk allow list, enforced here |

@@ -56,7 +56,7 @@ How each core's interrupt controller is brought up, how vectors 32-255 reach the
 
 ## Vectors 32-255
 
-`irq/vectors.h` holds Linux's numbers (0x20 the first device vector, 0x30 the 8259s' first, 0xec the local timer, 0xf6 irq_work, 0xfe errors, 0xff spurious) and a handler a vector, set by `irqSetHandler`. `interruptDispatch` (`irq/exceptions.c`) sends vectors from 32 to `irqDispatch`: its handler, else the unexpected handler, else the fault report and panic, as before the APIC existed.
+`irq/vectors.h` holds Linux's numbers (0x20 the first device vector, 0x30 the 8259s' first, 0xec the local timer, 0xf4 AMD's deferred machine-check errors, 0xf6 irq_work, 0xf9 corrected machine-check errors past a threshold, 0xfe errors, 0xff spurious; the two machine-check ones `docs/architecture/mce.md`) and a handler a vector, set by `irqSetHandler`. `interruptDispatch` (`irq/exceptions.c`) sends vectors from 32 to `irqDispatch`: its handler, else the unexpected handler, else the fault report and panic, as before the APIC existed.
 
 - **0xff, spurious:** no EOI, `Spurious APIC interrupt (vector 0xFF) on CPU#0, should never happen.`
 - **0xfe, errors:** the ESR written then read, the EOI, `APIC error on CPU0: 40 : Received illegal vector` (`apicErrorText`, Linux's names); at warning level, where Linux's is debug, as nothing else shows it.

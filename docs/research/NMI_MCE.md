@@ -85,7 +85,7 @@ Linux lets NMI handlers fault (perf reads a user call stack, kprobes, breakpoint
 - **STATUS:** 63 VAL, 62 OVER, 61 UC, 60 EN, 59 MISCV, 58 ADDRV, 57 PCC (context corrupt), 56 S and 55 AR (with SER), 52:38 corrected count, 31:16 model code, 15:0 MCA code; AMD: 44 DEFERRED, 43 POISON. Cleared only by writing 0 (a 1 is #GP), and undefined after power-up until first written.
 - **Init (SDM example 18-1, APM 9.4):** MCG_CTL all ones; each bank's CTL all ones (Intel family 6 below model 0x1a: bank 0 left alone; AMD family 0xf: bit 10 of bank 4 off, a GART erratum); log what is valid, write STATUS 0; the #MC gate in place; CR4.MCE (bit 6) last.
 - **AMD's SMCA** (Zen): banks at 0xc0002000 + 0x10n: CTL, STATUS, ADDR, MISC0, CONFIG (+4), IPID (+5), SYND (+6), DESTAT (+8), DEADDR (+9). **MCA_CONFIG bit 32 (McaX) must be set by the OS, or uncorrectable errors panic the system** (Linux's `smca_configure`). IPID names the bank's unit (memory controller, L3...); deferred errors sit in DESTAT/DEADDR.
-- **Interrupts for corrected errors:** Intel's CMCI (LVT 0x2f0; Linux vector 0xf9, threshold 1); AMD's threshold (MISC counter, vector 0xf9) and deferred-error interrupts (vector 0xf4) through the extended LVT. Without them: polling.
+- **Interrupts for corrected errors:** Intel's CMCI (LVT 0x2f0; Linux vector 0xf9, threshold 1); AMD's threshold (MISC counter, vector 0xf9) and deferred-error interrupts (vector 0xf4) through the extended LVT. Without them: polling. In full: `docs/research/MCE_INTERRUPTS.md`.
 
 ### Linux [read, `mce/core.c`, `severity.c`]
 
@@ -128,7 +128,7 @@ Linux lets NMI handlers fault (perf reads a user call stack, kprobes, breakpoint
 
 - **Init per core:** Linux's order, SMCA's addresses and McaX on AMD, the old-CPU quirks (the SDM's pre-Nehalem bank 0, AMD's GART bit), leftovers logged. Built in `mca-poll`: `docs/architecture/mce.md`.
 - **#MC:** banks read and graded by Linux's tables (Intel's and AMD's) with no user mode yet, so an uncorrected error in the kernel panics; corrected and deferred ones logged; banks and MCIP cleared; Linux's "[Hardware Error]" lines. The Monarch rendezvous comes with the SMP step.
-- **Polling:** every 5 minutes, adaptive as Linux's, on the kernel's timer. **Cost:** one wake a core every 5 minutes, a few dozen MSR reads (microseconds): idle is not quite free. CMCI and AMD's interrupts remove it where present; they can be tested only on the real machines, so they go on the roadmap for then, polling staying as the fallback (QEMU).
+- **Polling:** every 5 minutes, adaptive as Linux's, on the kernel's timer. **Cost:** one wake a core every 5 minutes, a few dozen MSR reads (microseconds): idle is not quite free. CMCI and AMD's interrupts remove it where present, polling staying as the fallback (QEMU): built in `mce-interrupts` (`docs/research/MCE_INTERRUPTS.md`).
 - **Settings:** `mce=off`, `nomce`, `mce=nobootlog`, `mce=dont_log_ce`, `mce=ignore_ce`, `mce=print_all`.
 
 ### Tests

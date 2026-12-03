@@ -3,6 +3,8 @@
 
 #include <limits.h>
 
+#include "mce/internal.h"
+
 #include "arch/gdt.h"
 #include "lib/errno.h"
 #include "lib/format.h"
@@ -71,27 +73,7 @@ static const struct Setting MCE_SETTINGS[] = {
 };
 const struct SettingsTable mceSettings = SETTINGS_TABLE(MCE_SETTINGS);
 
-// Linux's mca_msr_reg: SMCA's banks 0x10 apart from 0xc0002000, the others 4 apart from 0x400.
-static uint32_t bankRegister(const struct MceCore *core, unsigned bank, enum MceRegister reg) {
-    if (core->cpu.smca) {
-        return MSR_SMCA_MC0_CTL + 0x10 * bank + reg;
-    }
-    return MSR_MC0_CTL + 4 * bank + reg;
-}
-
-static uint64_t readMsr(const struct MceCore *core, uint32_t msr) {
-    return core->ops->read(core->context, msr);
-}
-
-static void writeMsr(const struct MceCore *core, uint32_t msr, uint64_t value) {
-    core->ops->write(core->context, msr, value);
-}
-
-static uint64_t now(const struct MceCore *core) {
-    return core->clock_ns != nullptr ? core->clock_ns() : 0;
-}
-
-// Linux's __mcheck_cpu_cap_init: the banks counted, at most 64, each to be written all ones.
+// Linux's __mcheck_cpu_cap_init: the banks counted, at most 64, each to be written all ones and polled.
 static void countBanks(struct MceCore *core) {
     uint64_t cap = readMsr(core, MSR_MCG_CAP);
     unsigned count = cap & MCG_CAP_COUNT;
@@ -105,6 +87,7 @@ static void countBanks(struct MceCore *core) {
     for (unsigned bank = 0; bank < count; bank++) {
         core->banks[bank] = (struct MceBank){.ctl = ~0ull, .init = true};
     }
+    core->pollBanks = allBanks(core);
     if ((cap & MCG_CAP_CTL_PRESENT) != 0) {
         writeMsr(core, MSR_MCG_CTL, ~0ull);
     }
@@ -126,7 +109,8 @@ static bool bootlogWanted(const struct MceCore *core) {
     return true;
 }
 
-// Linux's smca_configure, the interrupt bits left for CMCI's step: McaX set, so uncorrected errors are the OS's.
+// Linux's smca_configure, its interrupt bits set once the APIC runs (amd_threshold.c): McaX set, so uncorrected errors
+// are the OS's.
 static void configureSmca(struct MceCore *core, unsigned bank) {
     uint32_t msr = bankRegister(core, bank, MCE_CONFIG);
     uint64_t config = readMsr(core, msr);
@@ -137,7 +121,8 @@ static void configureSmca(struct MceCore *core, unsigned bank) {
 
 // Linux's __mcheck_cpu_init_vendor, so far: Intel's P6 family before Nehalem (model 0x1a), whose bank 0 CTL is
 // reserved (SDM 18.3.2.1; FreeBSD's mca.c, Linux's older intel quirk: bank 0 not initialised); AMD's K8 GART erratum,
-// bank 4's bit 10 (amd_apply_cpu_quirks; its K7 bank 0 quirk is for a 32-bit CPU); SMCA. CMCI comes with its step.
+// bank 4's bit 10 (amd_apply_cpu_quirks; its K7 bank 0 quirk is for a 32-bit CPU); SMCA. The interrupts come once
+// the APIC runs (mceStartInterrupts).
 static void startVendor(struct MceCore *core) {
     if (core->cpu.vendor == MCE_VENDOR_INTEL && core->cpu.family == 6 && core->cpu.model < 0x1a &&
         core->bankCount > 0) {
@@ -167,6 +152,27 @@ static void prepareBanks(struct MceCore *core) {
     }
 }
 
+// Ours, Linux says nothing here: the banks, how many interrupt (no poll needed), how the rest are polled.
+static void logStarted(const struct MceCore *core) {
+    char line[LOG_LINE_MAX];
+    size_t length = formatText(line, sizeof(line), LOG_PREFIX "CPU %u: %u banks%s", core->cpu.cpu, core->bankCount,
+                               core->cpu.smca ? " (SMCA)" : "");
+    unsigned byInterrupt = (unsigned)__builtin_popcountll(allBanks(core) & ~core->pollBanks);
+    unsigned polled = core->bankCount - byInterrupt;
+    if (byInterrupt > 0) {
+        length += formatText(line + length, sizeof(line) - length, ", %u by interrupt", byInterrupt);
+    }
+    if (polled > 0 && (core->config->ignoreCe || core->config->checkInterval_s == 0)) {
+        formatText(line + length, sizeof(line) - length, ", not polled");
+    } else if (polled > 0 && byInterrupt > 0) {
+        formatText(line + length, sizeof(line) - length, ", %u polled every %d s", polled,
+                   core->config->checkInterval_s);
+    } else if (polled > 0) {
+        formatText(line + length, sizeof(line) - length, ", polled every %d s", core->config->checkInterval_s);
+    }
+    logWriteTo(core->log, LOG_INFO, "%s", line);
+}
+
 bool mceStartCore(struct MceCore *core) {
     if (core->config->disabled != 0 || !core->cpu.available) {
         return false;
@@ -178,20 +184,17 @@ bool mceStartCore(struct MceCore *core) {
     core->interval_ns = (uint64_t)core->config->checkInterval_s * 1'000'000'000;
     startVendor(core);
     if (core->bootlog) {
-        mcePoll(core, MCE_POLL_UC | MCE_POLL_QUEUE_LOG);
+        mcePollBanks(core, MCE_POLL_UC | MCE_POLL_QUEUE_LOG, allBanks(core));
     }
     prepareBanks(core);
     core->ops->enable(core->context);
-    // Ours: Linux says nothing here.
-    const char *smca = core->cpu.smca ? " (SMCA)" : "";
-    if (core->config->ignoreCe || core->config->checkInterval_s == 0) {
-        logWriteTo(core->log, LOG_INFO, LOG_PREFIX "CPU %u: %u banks%s, not polled", core->cpu.cpu, core->bankCount,
-                   smca);
-    } else {
-        logWriteTo(core->log, LOG_INFO, LOG_PREFIX "CPU %u: %u banks%s, polled every %d s", core->cpu.cpu,
-                   core->bankCount, smca, core->config->checkInterval_s);
-    }
     return true;
+}
+
+void mceStartInterrupts(struct MceCore *core) {
+    cmciStart(core, readMsr(core, MSR_MCG_CAP));
+    amdInterruptsStart(core);
+    logStarted(core);
 }
 
 // Linux's ser_should_log_poll_error: an error not enabled, or an uncorrected one needing no action (UCNA: no PCC, no
@@ -285,9 +288,12 @@ static bool usableAddress(const struct MceCore *core, const struct MceRecord *re
     return (status & MCI_STATUS_POISON) != 0;
 }
 
-// Linux's clear_bank and amd_clear_bank: an SMCA deferred error's DESTAT cleared; STATUS too, unless the error was
-// read from DESTAT.
+// Linux's clear_bank and amd_clear_bank: AMD's counters set to interrupt again; an SMCA deferred error's DESTAT
+// cleared; STATUS too, unless the error was read from DESTAT.
 static void clearBank(struct MceCore *core, const struct MceRecord *record) {
+    if (core->cpu.vendor == MCE_VENDOR_AMD) {
+        amdRearmBank(core, record->bank);
+    }
     if (core->cpu.smca && (record->status & MCI_STATUS_DEFERRED) != 0) {
         writeMsr(core, bankRegister(core, record->bank, MCE_DESTAT), 0);
     }
@@ -361,18 +367,24 @@ static void logRecord(struct MceCore *core, const struct MceRecord *record, bool
     printRecord(core, core->log, record);
 }
 
-unsigned mcePoll(struct MceCore *core, unsigned flags) {
+unsigned mcePollBanks(struct MceCore *core, unsigned flags, uint64_t banks) {
     uint64_t mcgStatus = readMsr(core, MSR_MCG_STATUS);
+    uint64_t tsc = (flags & MCE_POLL_TIMESTAMP) != 0 ? core->ops->readTsc(core->context) : 0;
     unsigned count = 0;
     for (unsigned bank = 0; bank < core->bankCount; bank++) {
-        if (core->banks[bank].ctl == 0) {
+        if (core->banks[bank].ctl == 0 || (banks >> bank & 1) == 0) {
             continue;
         }
         struct MceRecord record = {
             .bank = bank,
             .mcgStatus = mcgStatus,
             .status = readMsr(core, bankRegister(core, bank, MCE_STATUS)),
+            .tsc = tsc,
         };
+        // Every bank read counts, an empty one towards ending a storm, as Linux's.
+        if (!core->config->cmciDisabled) {
+            stormTrack(core, bank, record.status);
+        }
         if (!shouldLog(core, flags, &record)) {
             continue;
         }
@@ -384,6 +396,35 @@ unsigned mcePoll(struct MceCore *core, unsigned flags) {
         clearBank(core, &record);
     }
     return count;
+}
+
+unsigned mcePoll(struct MceCore *core, unsigned flags) {
+    return mcePollBanks(core, flags, core->pollBanks);
+}
+
+unsigned mceThresholdInterrupt(struct MceCore *core) {
+    return mcePollBanks(core, MCE_POLL_TIMESTAMP, core->thresholdBanks);
+}
+
+unsigned mceDeferredInterrupt(struct MceCore *core) {
+    return mcePollBanks(core, MCE_POLL_TIMESTAMP, core->deferredBanks);
+}
+
+uint64_t mcePollDelay(const struct MceCore *core) {
+    if (core->stormyBanks > 0) {
+        return MCE_STORM_POLL_NS;
+    }
+    if (core->pollBanks == 0 || core->config->ignoreCe) {
+        return 0;
+    }
+    return core->interval_ns;
+}
+
+void mcePolled(struct MceCore *core, bool logged) {
+    if (core->stormyBanks == 0) {
+        core->interval_ns =
+            mceNextInterval(core->interval_ns, logged, (uint64_t)core->config->checkInterval_s * 1'000'000'000);
+    }
 }
 
 // Linux's mce_gather_info: MCG_STATUS, and RIP and CS when it says they mean something; the TSC.

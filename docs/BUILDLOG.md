@@ -110,3 +110,15 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 - `pcp_batch=` and `pcp_high=` default to 0 for Linux's sizes, as Linux's `percpu_pagelist_high_fraction=0`; a set value still wins.
 - The cores are those that run (`started`), as Linux splits over the online CPUs; a core parked later by the TSC test is still counted, a one-core error, until hotplug recomputes them.
 - Six unit tests; twelve planted bugs caught. Three first slipped through: a clamp tested at its exact edge, a value far past the other clamp, a plant too weak to change the result; the tests now sit between the edges.
+
+### `mce-interrupts`: corrected errors by interrupt (Dec 3, 2026)
+
+- Intel's CMCI, AMD's threshold counters and deferred-error interrupts, and Linux's storm tracking, read from Linux master (`intel.c`, `amd.c`, `threshold.c`, `core.c`, `apic.c`), FreeBSD's `mca.c` and AMD's BKDGs and OSRR: `docs/research/MCE_INTERRUPTS.md`.
+- The user agreed to two differences from Linux, both so idle costs nothing: AMD's counters count to 1, not 4095 (AMD's documents: a counter counts every error its bank logs, so the bank needs no poll), and no poll timer while every bank interrupts (Linux's runs every 5 minutes polling nothing).
+- Our boot starts the banks before the APIC, whose bring-up masks every LVT entry, so the interrupts are set up once the APIC runs (`mceStartInterrupts`, from `mceStartPolling`); the CMCI recheck now follows the bootlog.
+- Linux's storm path writes CTL2 for any bank, which a CPU without CMCI does not have; ours writes only banks the core owns. A bank inherited mid-storm keeps threshold 1 as its own, not the storm's 32749.
+- Pre-Zen AMD uses MISC0 alone: its next blocks' addresses come from firmware and need MSR reads that may fault, a new phase 4 line. Re-claiming CMCI banks on a core brought back went on the trampoline's line.
+- The tests' fake APIC first held 0 in the extended LVT: Linux's check treats only a masked entry as free, so every set-up failed as firmware's bug. Real APICs hold masked entries after a reset; the fake now does too.
+- clang-format cut long expected lines and Linux's `FW_BUG` line into many literals; they sit between `clang-format off` and `on` now, the two `FW_BUG` lines one helper with `%s`.
+- QEMU has neither CMCI nor AMD's counters: its boots fall back to the poll (`10 banks, polled every 300 s` on each of 4 cores). The interrupts run first on the laptop (CMCI) or the dev PC (AMD's), when the user wants.
+- Thirty unit tests (7 CMCI, 9 storms, 14 AMD) on fake MSRs and two fake APICs; 58 planted bugs caught. Four first slipped through: storms' errors 16 s apart (Linux's shift of the gap plus one second was not pinned down; now 15 s), no gap past 64 s, no firmware-routed deferred errors, nothing where a pre-Zen walk would wrongly reach. Tests added for each.

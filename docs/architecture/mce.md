@@ -2,12 +2,12 @@
 
 Covers: `src/mce/`
 
-The CPU's own error reports, its machine-check banks: set up on each core, the errors left from before the reset logged, polled for corrected errors, and the machine-check exception (#MC) handled, as Linux's machine-check code (its arch/x86/kernel/cpu/mce folder). Why it is built so, with Linux's functions and the manuals' sections: `docs/research/NMI_MCE.md`; its tests are `tests/mce_test.c` and the `boot-mce-*-test`s.
+The CPU's own error reports, its machine-check banks: set up on each core, the errors left from before the reset logged, corrected errors taken by interrupt where the CPU has one and polled where not, and the machine-check exception (#MC) handled, as Linux's machine-check code (its arch/x86/kernel/cpu/mce folder). Why it is built so, with Linux's functions and the manuals' sections: `docs/research/NMI_MCE.md` and `docs/research/MCE_INTERRUPTS.md`; its tests are `tests/mce_test.c`, `tests/mce_interrupts_test.c` and the `boot-mce-*-test`s.
 
 ## Two halves
 
-- **`src/mce/mce.h`, pure:** the set-up, the poll, the grades (`severity.c`), the #MC's decisions, the records and their lines, the settings, the poll's interval. It reaches the hardware only through `struct MceOps` (an MSR read, an MSR write, CR4.MCE set), so the tests run it on a table of fake MSRs.
-- **`src/mce/kernel_mce.h`, the kernel's:** each core's `struct MceCore` in its per-core data (`docs/architecture/per-core.md`) on the real MSRs, its CPU read from CPUID, its poll on the kernel's timer, the #MC's entry. `mceStart` runs once the #MC's IST stack exists and sets the #MC's handler, sealed read-only after init; each other core runs `mceStartThisCore` for its own banks (`docs/architecture/smp.md`); `mceStartPolling` runs on each core once its timer runs.
+- **`src/mce/mce.h`, pure:** the set-up, the interrupts (`cmci.c`, `amd_threshold.c`), storms (`storm.c`), the poll, the grades (`severity.c`), the #MC's decisions, the records and their lines, the settings, the poll's interval. It reaches the hardware only through `struct MceOps` (MSRs, CR4.MCE, the local APIC's registers, the TSC), so the tests run it on fake MSRs and APICs; `src/mce/internal.h` holds what its files share.
+- **`src/mce/kernel_mce.h`, the kernel's:** each core's `struct MceCore` in its per-core data (`docs/architecture/per-core.md`) on the real MSRs and APIC, its CPU read from CPUID, the interrupts' handlers (vectors 0xf9 and 0xf4), its poll on the kernel's timer, the #MC's entry. `mceStart` runs once the #MC's IST stack exists and sets the handlers, sealed read-only after init; each other core runs `mceStartThisCore` for its own banks (`docs/architecture/smp.md`); `mceStartPolling` runs on each core once its APIC and timer run: the interrupts set up (`mceStartInterrupts`), then the poll armed if any bank needs one.
 - **Layer 8,** above `time/`, as the poll needs the timer (`docs/LAYOUT.md`).
 
 ## Setting up a core
@@ -20,11 +20,31 @@ The CPU's own error reports, its machine-check banks: set up on each core, the e
 - **The bootlog:** every bank's error left from before the reset logged, uncorrected ones too, and cleared. On by default but on AMD before family 0x11 and Intel before the Core Yonah (family 6 model 0xe), whose banks may hold junk; `mce=bootlog` and `mce=nobootlog` decide instead. QEMU's `qemu64` is AMD family 15: off.
 - **Each bank** written CTL, STATUS cleared, CTL read back: 0 is a bank that is not there.
 - **The #MC's handler first** (`exceptionsSetMachineCheck`, read-only once the boot seals its data), **CR4.MCE last:** from then a machine check is an #MC, handled below, instead of shutting the core down.
-- **One line,** ours: `mce: CPU 0: 10 banks, polled every 300 s` (`(SMCA)` after the count on Zen; `not polled` with `mce=ignore_ce`).
+- **The interrupts come later,** once the core's APIC runs (`mceStartInterrupts`, below): the APIC's bring-up masks every LVT entry, and Linux's APIC is up before its banks too.
+
+## Interrupts for corrected errors
+
+`mceStartInterrupts`, Linux's CMCI and AMD halves of `mce_intel_feature_init` and `mce_amd_feature_init`. Each bank is in up to three sets a core: `pollBanks` (the timer's), `thresholdBanks` (vector 0xf9's handler reads them), `deferredBanks` (0xf4's).
+
+- **Intel's CMCI** (`cmci.c`, Linux's `cmci_discover`): with MCG_CAP's CMCI and the APIC's CMCI entry, not with `mce=no_cmci` or `mce=ignore_ce`. Under one lock all cores share, each bank's CTL2 gets CMCI on (bit 30) and threshold 1 (firmware's with `mce=bios_cmci_threshold`). A bank whose CMCI is already on is another core's: neither claimed nor polled here. One where the bit does not stick stays polled and never storms. Then LVT 0x2f0 takes vector 0xf9, and the claimed banks are read once for what came before.
+- **AMD's** (`amd_threshold.c`): on Zen with SUCCOR, the two extended LVT entries firmware names in MSR 0xc0000410 take 0xf9 and 0xf4; each bank's MCA_CONFIG asks for the threshold interrupt (IntEn) and deferred errors to the APIC, unless firmware sent them elsewhere. Each free counter in MISC0 and SMCA's MISC1-4 (not firmware's, LOCKED) is set to interrupt at its next error and counts on. Before Zen, MISC0 alone: the entry it names, set up by the first block and checked against the others with Linux's `FW_BUG` lines; the next blocks wait for MSR reads that may fault (the roadmap's phase 4). Linux's two quirks turn off bad counters: family 15h's bank 4, family 17h models 10h-2Fh's IF bank.
+- **Where we differ:** AMD's counters count to 1, not Linux's 4095. A counter counts every error its bank logs, so a bank whose MISC0 interrupts leaves the poll, which Linux keeps for every AMD bank.
+- **The extended LVT entries** are shared: each offset carries one vector on every core (`struct MceShared`, Linux's `eilvt_offsets`); another vector there, on another core or this one, is firmware's bug, logged as Linux's, and that interrupt stays off.
+- **After an error is cleared** AMD's counters of that bank start again, overflow cleared (Linux's `amd_clear_bank`).
+- **One line,** ours: `mce: CPU 0: 10 banks, 9 by interrupt, 1 polled every 300 s`; `10 banks, polled every 300 s` without interrupts (QEMU), `10 banks, 10 by interrupt` with no poll, `(SMCA)` after the count on Zen, `not polled` with `mce=ignore_ce`.
+
+## Storms
+
+`storm.c`, Linux's `mce_track_storm`, on every read of a bank but those whose CMCI would not turn on, unless `mce=no_cmci`:
+
+- **A history a bank:** a bit a second since its last read, 1 for a corrected error (not AMD's deferred); a read 64 s or more after the last clears it.
+- **5 errors in it begin a storm** (`CPU0 BANK2 CMCI storm detected`, without `mce: `, as Linux's `printk_deferred`): CMCI's threshold raised to 32749, or AMD's counter interrupts turned off; the bank polled each second.
+- **30 quiet polls end it** (`... CMCI storm subsided`): the threshold or interrupt back, the bank off the poll if its interrupt covers it, the interval back to its longest. A polled bank storms too, polled each second meanwhile.
+- **A bank left storming by its last owner** (CTL2 at 32749) storms on (`mce: CPU0 BANK3 CMCI inherited storm`), its history full.
 
 ## The poll
 
-`mcePoll`, Linux's `machine_check_poll`, over each bank whose CTL is not 0:
+`mcePollBanks`, Linux's `machine_check_poll`, over each bank of a set whose CTL is not 0: the timer's `pollBanks` (`mcePoll`), the interrupts' sets with the TSC read (`mceThresholdInterrupt`, `mceDeferredInterrupt`), every bank for the bootlog. Each bank read is tracked for storms first:
 
 | Bank's STATUS | Logged |
 |---|---|
@@ -90,7 +110,8 @@ Linux's `mce_timer_fn`, on the kernel's timer (`docs/architecture/time.md`):
 
 - **5 minutes** (`MCE_CHECK_INTERVAL_S`) at first; halved after a poll that logged something, down to 10 ms; doubled after one that did not, back up to 5 minutes.
 - **Rounded to a whole second,** Linux's `round_jiffies`: down when under a quarter past it, else up, each core 3 ms apart; unrounded when that would not be in the future. A core's wakes bunch; the boot test's poll lands at 2.000 s.
-- **None** with `mce=ignore_ce` or `mce.check_interval=0`.
+- **Each second while a bank storms,** the interval kept meanwhile; an interrupt that starts a storm moves the timer sooner, never later, as Linux's `__start_timer`.
+- **None** with `mce=ignore_ce` or `mce.check_interval=0`, and none while every bank interrupts (`mcePollDelay` 0). Where we differ: Linux's timer runs each interval even then, polling nothing.
 
 ## Settings
 
@@ -99,13 +120,17 @@ Linux's `mce_timer_fn`, on the kernel's timer (`docs/architecture/time.md`):
 | `mce=off`, `nomce` | No banks set up, CR4.MCE left clear |
 | `mce=bootlog`, `mce=nobootlog` | The leftovers logged or not, whatever the CPU |
 | `mce=dont_log_ce` | Errors without a usable address cleared, not logged |
-| `mce=ignore_ce` | No poll |
+| `mce=ignore_ce` | No poll, no CMCI (AMD's interrupts stay, as Linux's) |
 | `mce=print_all` | Every record printed: already so |
-| `mce=no_cmci`, `mce=no_lmce`, `mce=bios_cmci_threshold`, `mce=recovery`, `mce=<µs>` | Kept for the steps they belong to: CMCI, local machine checks, the #MC's recovery, the Monarch's timeout |
+| `mce=no_cmci` | No CMCI and no storm tracking; the banks polled |
+| `mce=bios_cmci_threshold` | Firmware's CMCI threshold kept, 1 where it set none |
+| `mce=no_lmce`, `mce=recovery`, `mce=<µs>` | Kept for the steps they belong to: local machine checks, the #MC's recovery, the Monarch's timeout |
 | `mce.check_interval=` | Ours, seconds: Linux sets it in sysfs; its dot makes Linux ignore it as a module's |
 
 - **Each `mce=` word adds,** as Linux's `mcheck_enable` runs once a word: `mce=dont_log_ce mce=nobootlog` sets both. A bare `mce` (the 32-bit Pentium's switch) does nothing; an unknown word is refused as any bad value, where Linux passes it to init (`docs/architecture/settings.md`).
 
 ## Cost
 
-One timer wake a core each interval, 5 minutes while nothing is found, and one MSR read an empty bank (two on SMCA: STATUS, then DESTAT): microseconds. A bank holding an error adds up to six more. Nothing with `mce=off` or `mce=ignore_ce`. Intel's CMCI and AMD's threshold interrupts will report corrected errors without waiting, on the real machines (the roadmap's step); the poll stays for QEMU and for banks they do not cover. The #MC costs nothing until one comes; the pool is 64 records of about 100 bytes a core.
+- **Where every bank interrupts** (CMCI, or AMD's counters): nothing while no error comes, not even a timer wake; an interrupt, a few MSR reads and the lines for each error; a poll a second for a storming bank.
+- **Where banks are polled** (QEMU, CPUs without the interrupts, banks firmware keeps): one timer wake a core each interval, 5 minutes while nothing is found, and one MSR read an empty bank (two on SMCA: STATUS, then DESTAT): microseconds. A bank holding an error adds up to six more.
+- **Nothing** with `mce=off`; no poll with `mce=ignore_ce`. The #MC costs nothing until one comes; the pool is 64 records of about 100 bytes a core, the storm history 18 bytes a bank.

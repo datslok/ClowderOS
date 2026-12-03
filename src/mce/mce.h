@@ -1,14 +1,16 @@
-// The machine-check banks (docs/research/NMI_MCE.md), Linux's arch/x86/kernel/cpu/mce: set up on each core in
-// Linux's order (mcheck_cpu_init), AMD's SMCA told the OS handles uncorrected errors (McaX), the errors left from
-// before the reset logged (its bootlog), then polled for corrected ones on the kernel's timer, the interval adapting as
-// Linux's mce_timer_fn. Pure over MceOps, so the tests run it on fake MSRs. Cost: one timer wake a core each interval
-// (5 minutes while nothing is found) and one MSR read an empty bank (two on SMCA); nothing with mce=off or
-// mce=ignore_ce.
+// The machine-check banks (docs/research/NMI_MCE.md, MCE_INTERRUPTS.md), Linux's arch/x86/kernel/cpu/mce: set up on
+// each core in Linux's order (mcheck_cpu_init), AMD's SMCA told the OS handles uncorrected errors (McaX), the errors
+// left from before the reset logged (its bootlog); corrected ones by interrupt where the CPU has one (Intel's CMCI,
+// AMD's counters), storms damped as Linux's, the other banks polled on the kernel's timer, the interval adapting as
+// Linux's mce_timer_fn. Pure over MceOps, so the tests run it on fake MSRs and APICs. Cost: nothing while no error
+// comes where every bank interrupts; else one timer wake a core each interval (5 minutes while nothing is found) and
+// one MSR read an empty polled bank (two on SMCA); nothing with mce=off.
 #pragma once
 
 #include <stddef.h>
 #include <stdint.h>
 
+#include "arch/spinlock.h"
 #include "lib/ratelimit.h"
 #include "lib/symbols.h"
 #include "log/log.h"
@@ -32,14 +34,34 @@ enum MceRegister : uint8_t {
     MCE_SYND = 6,
     MCE_DESTAT = 8,
     MCE_DEADDR = 9,
+    MCE_MISC1 = 0xa,
     MCE_SYND1 = 0xe,
     MCE_SYND2 = 0xf,
 };
 
-// MCG_CAP: the bank count, MCG_CTL present, software error recovery.
+// MCG_CAP: the bank count, MCG_CTL present, CMCI, software error recovery.
 static constexpr uint64_t MCG_CAP_COUNT = 0xff;
 static constexpr uint64_t MCG_CAP_CTL_PRESENT = 1ull << 8;
+static constexpr uint64_t MCG_CAP_CMCI = 1ull << 10;
 static constexpr uint64_t MCG_CAP_SER = 1ull << 24;
+
+// Intel's CTL2, bank i's at 0x280 + i: CMCI on (bit 30) and its threshold, the corrected errors counted before it
+// fires (14:0; SDM vol. 3 section 18.5).
+static constexpr uint32_t MSR_MC0_CTL2 = 0x280;
+static constexpr uint64_t MCI_CTL2_CMCI_EN = 1ull << 30;
+static constexpr uint64_t MCI_CTL2_THRESHOLD = 0x7fff;
+// Linux's CMCI_THRESHOLD, every error at once; CMCI_STORM_THRESHOLD, a little under the field's most, so a storming
+// bank barely interrupts (mce/intel.c).
+static constexpr uint64_t CMCI_THRESHOLD = 1;
+static constexpr uint64_t CMCI_STORM_THRESHOLD = 32749;
+
+// The local APIC's CMCI entry (its sixth LVT, there when the highest index is 6 or more) and AMD's extended LVT, four
+// entries from 0x500 whose use firmware picks (Linux's APIC_EILVTn, APIC_EILVT_NR_MAX); an entry's mask bit.
+static constexpr uint32_t MCE_APIC_LVT_CMCI = 0x2f0;
+static constexpr unsigned MCE_APIC_LVT_CMCI_INDEX = 6;
+static constexpr uint32_t MCE_APIC_EILVT0 = 0x500;
+static constexpr unsigned MCE_EILVT_COUNT = 4;
+static constexpr uint32_t MCE_APIC_LVT_MASKED = 1u << 16;
 // MCG_STATUS: restart at RIP possible, RIP the culprit, a machine check in progress.
 static constexpr uint64_t MCG_STATUS_RIPV = 1ull << 0;
 static constexpr uint64_t MCG_STATUS_EIPV = 1ull << 1;
@@ -76,6 +98,41 @@ static constexpr uint64_t MCACOD_INSTR = 0x0150;
 static constexpr uint64_t MCA_CONFIG_MCAX = 1ull << 32;
 static constexpr uint64_t MCA_CONFIG_LSB_IN_STATUS = 1ull << 8;
 static constexpr uint64_t MCA_CONFIG_PADDRV = 1ull << 11;
+// Its interrupts (Linux's smca_configure): deferred errors can interrupt (5), how (38:37, 1 the APIC); the threshold
+// interrupt there (10), on (40).
+static constexpr uint64_t MCA_CONFIG_DEFERRED_INT_SUPPORTED = 1ull << 5;
+static constexpr uint64_t MCA_CONFIG_DEFERRED_INT_TYPE = 3ull << 37;
+static constexpr uint64_t MCA_CONFIG_DEFERRED_INT_APIC = 1ull << 37;
+static constexpr uint64_t MCA_CONFIG_INT_PRESENT = 1ull << 10;
+static constexpr uint64_t MCA_CONFIG_INT_EN = 1ull << 40;
+
+// AMD's threshold counters, in a bank's MISC registers (Linux's amd.c, AMD's BKDGs and PPRs): the block is there
+// (63), has a counter (62), is firmware's (61), can interrupt (60), the extended LVT entry firmware picked (55:52), the
+// counter on (51), how it interrupts (50:49, 1 the APIC), it overflowed (48), the counter (43:32). The low word's top
+// byte points to the next blocks; SMCA's are MISC1-4 at 0xa-0xd, older CPUs' from 0xc0000400.
+static constexpr uint64_t MCI_MISC_VALID = 1ull << 63;
+static constexpr uint64_t MCI_MISC_CNTP = 1ull << 62;
+static constexpr uint64_t MCI_MISC_LOCKED = 1ull << 61;
+static constexpr uint64_t MCI_MISC_INTP = 1ull << 60;
+static constexpr uint64_t MCI_MISC_LVT_OFFSET = 0xfull << 52;
+static constexpr uint64_t MCI_MISC_COUNT_EN = 1ull << 51;
+static constexpr uint64_t MCI_MISC_INT_TYPE = 3ull << 49;
+static constexpr uint64_t MCI_MISC_INT_APIC = 1ull << 49;
+static constexpr uint64_t MCI_MISC_OVERFLOW = 1ull << 48;
+static constexpr uint64_t MCI_MISC_ERR_COUNT = 0xfffull << 32;
+static constexpr uint64_t MCI_MISC_BLKPTR = 0xffull << 24;
+static constexpr uint32_t MSR_MCG_XBLK_ADDR = 0xc0000400;
+// Linux's THRESHOLD_MAX and NR_BLOCKS; the errors a counter takes to interrupt: ours, every one, where Linux's is
+// THRESHOLD_MAX (mce/amd_threshold.c says why).
+static constexpr uint64_t MCE_THRESHOLD_MAX = 0xfff;
+static constexpr unsigned MCE_THRESHOLD_BLOCKS = 5;
+static constexpr uint64_t MCE_AMD_THRESHOLD = 1;
+// Where firmware put SMCA's two interrupts in the extended LVT: the threshold's (15:12), deferred errors' (7:4).
+static constexpr uint32_t MSR_CU_DEF_ERR = 0xc0000410;
+// HWCR's McStatusWrEn (18): MCA registers writable, needed to clear a counter's CNTP (Linux's
+// disable_err_thresholding).
+static constexpr uint32_t MSR_K7_HWCR = 0xc0010015;
+static constexpr uint64_t HWCR_MC_STATUS_WR_EN = 1ull << 18;
 
 // Linux's MAX_NR_BANKS: MCG_CAP's count is 8 bits, Linux keeps 64.
 static constexpr unsigned MCE_BANKS_MOST = 64;
@@ -106,20 +163,49 @@ struct MceCpu {
     unsigned cpu;
     uint32_t apicId;
     uint32_t microcode;
+    // The local APIC's highest LVT index (Linux's lapic_get_maxlvt); 0 without one.
+    unsigned apicMaxLvt;
 };
 
-// How the registers are reached: the CPU's MSRs and CR4 in the kernel, fakes in the tests.
+// How the registers are reached: the CPU's MSRs, CR4, local APIC and TSC in the kernel, fakes in the tests.
 struct MceOps {
     uint64_t (*read)(void *context, uint32_t msr);
     void (*write)(void *context, uint32_t msr, uint64_t value);
     // CR4.MCE set: from now on a machine check is an #MC, not a shutdown.
     void (*enable)(void *context);
+    uint32_t (*apicRead)(void *context, uint32_t reg);
+    void (*apicWrite)(void *context, uint32_t reg, uint32_t value);
+    uint64_t (*readTsc)(void *context);
 };
+
+// What every core shares: the lock over claiming CMCI banks (Linux's cmci_discover_lock), as a bank two cores see is
+// claimed by one; which vector each extended LVT entry carries on every core (Linux's eilvt_offsets); Linux's
+// pr_info_once of a BIOS threshold of 0.
+struct MceShared {
+    struct SpinLock lock;
+    uint32_t eilvt[MCE_EILVT_COUNT];
+    bool biosZeroThresholdSaid;
+};
+
+// A bank's storm tracking, Linux's storm_bank (mce/internal.h): a bit a second, 1 where a corrected error was seen.
+struct MceStormBank {
+    uint64_t history;
+    uint64_t timestamp_ns;
+    bool inStorm;
+    // CMCI would not turn on: polled, never in a storm.
+    bool pollOnly;
+};
+
+// Linux's storm thresholds: a storm when 5 of the last 64 s saw an error; over after 30 polls (a second apart) saw
+// none.
+static constexpr unsigned MCE_STORM_BEGIN = 5;
+static constexpr unsigned MCE_STORM_END_POLLS = 30;
+static constexpr uint64_t MCE_STORM_POLL_NS = 1'000'000'000;
 
 // Linux's mca_config, from the command line: mce= (each word adds, as Linux's mcheck_enable), nomce, and
 // mce.check_interval=, ours: Linux sets check_interval in sysfs, which comes later; its dot makes Linux ignore it as a
-// module's. Words for later steps are kept for them: no_cmci, no_lmce and bios_cmci_threshold (CMCI's step), recovery
-// (the #MC's copy from user memory, phase 4), a number (the Monarch's timeout in µs, the SMP step).
+// module's. Words for later steps are kept for them: no_lmce (local machine checks), recovery (the #MC's copy from user
+// memory, phase 4), a number (the Monarch's timeout in µs, the SMP step).
 struct MceConfig {
     int disabled;
     // -1 until the CPU decides (Linux's default: on but for old CPUs), else 0 or 1.
@@ -200,12 +286,14 @@ enum MceContext : uint8_t {
     MCE_IN_KERNEL_RECOV = 3,
 };
 
-// A core's banks: Linux's per-cpu mce_banks_array, mce_num_banks and mce_next_interval.
+// A core's banks: Linux's per-cpu mce_banks_array, mce_num_banks and mce_next_interval; its interrupts' banks and
+// storms.
 struct MceCore {
     const struct MceOps *ops;
     void *context;
     struct MceCpu cpu;
     const struct MceConfig *config;
+    struct MceShared *shared;
     // Where records are printed, and the time for the rate limits.
     struct Log *log;
     uint64_t (*clock_ns)(void);
@@ -230,10 +318,31 @@ struct MceCore {
     unsigned pendingHead;
     unsigned pendingTail;
     unsigned lost;
+    // A bit a bank. The timer polls pollBanks (Linux's mce_poll_banks); the threshold interrupt (CMCI, AMD's counters)
+    // reads thresholdBanks (Linux's mce_banks_owned, thr_intr_banks), AMD's deferred interrupt deferredBanks
+    // (dfr_intr_banks). coveredBanks need no poll: every error they can hold interrupts.
+    uint64_t pollBanks;
+    uint64_t thresholdBanks;
+    uint64_t deferredBanks;
+    uint64_t coveredBanks;
+    bool cmci;
+    // AMD's threshold interrupt has its extended LVT entry, as has the deferred one (Linux's thr_intr_en, dfr_intr_en).
+    bool amdThresholdInterrupt;
+    bool amdDeferredInterrupt;
+    // Each owned CMCI bank's threshold outside a storm (Linux's cmci_threshold).
+    uint16_t cmciThreshold[MCE_BANKS_MOST];
+    // AMD's counter blocks set up, a bit a block, and those of them that can interrupt (Linux's threshold_block's
+    // interrupt_capable), so a bank's counters are set again once it is cleared, and quietened in a storm.
+    uint8_t amdBlocks[MCE_BANKS_MOST];
+    uint8_t amdInterruptBlocks[MCE_BANKS_MOST];
+    struct MceStormBank storms[MCE_BANKS_MOST];
+    unsigned stormyBanks;
 };
 
-// Linux's mce_poll flags (MCP_*): uncorrected errors logged too, as at boot; records queued, without mce_log's line.
+// Linux's mce_poll flags (MCP_*): the TSC read, as an interrupt's poll does; uncorrected errors logged too, as at
+// boot; records queued, without mce_log's line.
 enum : unsigned {
+    MCE_POLL_TIMESTAMP = 1u << 0,
     MCE_POLL_UC = 1u << 1,
     MCE_POLL_QUEUE_LOG = 1u << 2,
 };
@@ -243,9 +352,32 @@ enum : unsigned {
 // set. core's ops, context, cpu, config, log and clock filled by the caller.
 bool mceStartCore(struct MceCore *core);
 
-// Linux's machine_check_poll over every bank: what is to be logged printed with Linux's lines, then cleared. How many
-// were logged.
+// Once mceStartCore has started core and its local APIC runs (as Linux's comes up before its banks): Linux's
+// mce_intel_feature_init's CMCI and mce_amd_feature_init's interrupts, the banks they cover taken off the poll; then
+// our line, the banks, how many interrupt, how the others are polled.
+void mceStartInterrupts(struct MceCore *core);
+
+// Linux's machine_check_poll over the banks set in banks: each bank's storm tracked; what is to be logged printed with
+// Linux's lines, then cleared. How many were logged.
+unsigned mcePollBanks(struct MceCore *core, unsigned flags, uint64_t banks);
+
+// The timer's poll: pollBanks.
 unsigned mcePoll(struct MceCore *core, unsigned flags);
+
+// Linux's intel_threshold_interrupt and amd_threshold_interrupt: thresholdBanks polled, the TSC read.
+unsigned mceThresholdInterrupt(struct MceCore *core);
+
+// Linux's amd_deferred_error_interrupt: deferredBanks polled, the TSC read.
+unsigned mceDeferredInterrupt(struct MceCore *core);
+
+// How long after now the timer's next poll is due: each second while a bank storms, else the interval; never (0) when
+// no bank needs polling, or with mce=ignore_ce. Where we differ: Linux's timer runs every check interval even when
+// every bank interrupts, polling nothing; ours stops, so an idle core is not woken.
+uint64_t mcePollDelay(const struct MceCore *core);
+
+// After the timer's poll, Linux's mce_timer_fn: the interval halved when it logged something, else doubled (as
+// mceNextInterval); kept while a bank storms.
+void mcePolled(struct MceCore *core, bool logged);
 
 // The poll's next interval, Linux's mce_timer_fn: halved down to 10 ms after it logged something, else doubled up to
 // mce.check_interval.
