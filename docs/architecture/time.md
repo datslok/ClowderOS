@@ -27,7 +27,7 @@ The kernel's clock: the invariant TSC, its rate found at boot and refined a seco
 
 `src/time/kernel_clock.c`, the kernel's glue:
 
-- **`clockMarkBoot`**, the first thing `kernelMain` does, reads the TSC: time counts from there. Lines logged before the clock starts show 0, as Linux's first lines.
+- **`clockMarkBoot`**, the first thing `kernelMain` does, reads the TSC: time counts from there. Lines logged before the clock starts show 0, as Linux's first lines. First, as Linux's `tsc_sanitize_first_cpu`, a boot core whose TSC_ADJUST firmware left non-zero has it forced to 0, so every read counts from the same TSC; `clockStart` then logs `[Firmware Bug]: TSC ADJUST: CPU0: <value> force to 0`. The other cores are checked against the boot core as they start (`docs/architecture/smp.md`).
 - **`clockStart`**, once ACPI's tables are read (the FADT gives the PM timer's port and width), before the interrupts:
   - **the invariant bit** (CPUID 0x80000007 EDX bit 8) is required; without it the kernel panics, `the TSC is not invariant, so it cannot be the clock (tsc=reliable trusts it)`. `tsc=reliable` (Linux's name) trusts it with a warning: QEMU's software CPU never sets the bit, so every boot test but `boot-untrusted-tsc-test` passes it.
   - **AMD**, family 10h on and not under a hypervisor: DE_CFG's bit making `lfence` dispatch-serializing is set, and HWCR's TscFreqSel checked, Linux's `[Firmware Bug]: TSC doesn't count with P0 frequency!` without it.
@@ -63,5 +63,5 @@ With nothing to run, each core halts with interrupts on (`cpuWaitForInterrupt`: 
 
 ## Not yet
 
-- **Across cores:** TSC_ADJUST and the warp test, the roadmap's next stage.
+- **A second clock:** a TSC that fails across cores parks the core rather than moving every core to the HPET, which is a roadmap step of its own.
 - **Deep sleep:** only `hlt` (C1) is used; deeper C-states on CPUs without ARAT would need a broadcast timer.

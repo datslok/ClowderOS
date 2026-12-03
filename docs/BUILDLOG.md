@@ -91,3 +91,13 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 - COM1's check moved after the other cores start, so on 4 cores its interrupt crosses to CPU 1; the handler records the core it ran on, and the line names that core, so a wrong destination shows (`routed to CPU#1 but taken on CPU#0`, seen with the destination planted wrong).
 - `#` in the new expectations is `\#`: sed wrote it bare once, and the Makefile read the rest of the line as a comment.
 - Eight unit tests; six planted bugs caught on Windows, two in the 4-core boot test (the wrong destination, cores never marked online).
+
+### `smp-spread`, stage 8: the TSC across cores (Dec 3, 2026)
+
+- Linux's tsc_sync.c's choices, with the user's for a warp left: the core is parked (INIT) instead of moving every core to a slower clock. The HPET clock is a roadmap step of its own.
+- Run in the waiting room, before go: the boot core is Linux's source and gives each waiting core orders through its start (run a half, write TSC_ADJUST), so no IPI or call-function machinery is needed yet. Cores are checked one at a time, as Linux's; with TSC_ADJUST only a package's first runs, so a one-package desktop or laptop runs none.
+- The boot core's TSC_ADJUST is forced to 0 in `clockMarkBoot`, before the clock's first read, so the clock never jumps; Linux does it at tsc_init.
+- QEMU's software CPU has no invariant TSC (`+invtsc` is refused under TCG) and no TSC_ADJUST, so its boots run `tsc=reliable`, which skips the test. `test-tsc-sync` runs it anyway: CPU#1 and CPU#3 took about 2 ms beside a core of their package, CPU#2 20 ms as its package's first, Linux's lengths without TSC_ADJUST.
+- A warp of 5,000,000 cycles planted in CPU#2's reads: measured 4,999,914, CPU#2 parked, CPU#3 then ran its own 20 ms (its package had no passed core) and passed; 3 CPUs up.
+- The threaded unit tests read one shared counter as the TSC, the new core's view offset: deterministic warps on real threads. 60 repeated runs, no flake.
+- Ten unit tests; ten planted bugs caught on Windows (two plants first failed to build and were replanted), and the failure path in QEMU.

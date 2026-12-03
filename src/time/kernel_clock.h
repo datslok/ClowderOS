@@ -10,8 +10,12 @@
 // Linux's tsc=reliable: trust a TSC whose CPU does not say it is invariant (QEMU's software CPU never does).
 extern const struct SettingsTable clockSettings;
 
-// The TSC at the kernel's entry, which the clock's time counts from.
+// The TSC at the kernel's entry, which the clock's time counts from; the boot core's TSC_ADJUST forced to 0 first,
+// as Linux's, logged by clockStart.
 void clockMarkBoot(void);
+
+// tsc=reliable: the TSC trusted across cores too, so no core runs Linux's warp test (smp/tsc_sync.h).
+bool clockTscReliable(void);
 
 // The ACPI PM timer, the boot's yardstick when CPUID gives no exact rate: its I/O port (0 for none) and whether it
 // counts 32 bits rather than 24 (the FADT's TMR_VAL_EXT).

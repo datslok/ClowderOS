@@ -46,8 +46,23 @@ static struct TscCalibration pmTimer;
 // Linux's tsc_refine_calibration_work: a second after its first reference, the rate measured over that second.
 static constexpr uint64_t REFINE_AFTER_NS = NS_PER_SECOND;
 
+// The boot core's TSC_ADJUST as firmware left it, before it was forced to 0; logged once the log has a clock.
+static int64_t firmwareTscAdjust;
+
+// Linux's tsc_sanitize_first_cpu: the boot core's TSC_ADJUST forced to 0, before the TSC is first read, so the
+// clock's start and every later read count from the same TSC.
 void clockMarkBoot(void) {
+    if (cpuHas(CPU_TSC_ADJUST)) {
+        firmwareTscAdjust = (int64_t)cpuReadMsr(MSR_TSC_ADJUST);
+        if (firmwareTscAdjust != 0) {
+            cpuWriteMsr(MSR_TSC_ADJUST, 0);
+        }
+    }
     bootCycles = cpuReadTsc();
+}
+
+bool clockTscReliable(void) {
+    return tscChoice == TSC_RELIABLE;
 }
 
 uint64_t clockNow(void) {
@@ -177,6 +192,10 @@ void clockStart(const struct ClockStartup *startup) {
     kernelLog.clock_ns = clockNow;
     if (!bootCpuid.invariant) {
         logWarning("not invariant; trusted, as tsc=reliable says");
+    }
+    if (firmwareTscAdjust != 0) {
+        logWriteTo(&kernelLog, LOG_WARNING, "[Firmware Bug]: TSC ADJUST: CPU0: %lld force to 0",
+                   (long long)firmwareTscAdjust);
     }
     logRate(rate, &bootCpuid);
 }

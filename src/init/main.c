@@ -85,6 +85,10 @@ static bool testMceTwice;
 static bool testIdle;
 static constexpr uint64_t TEST_IDLE_NS = 1'500'000'000;
 
+// test-tsc-sync: Linux's TSC warp test run on each core although tsc=reliable says to trust the TSC: QEMU's software
+// CPU is never invariant, so its boots always run reliable, and the test would never run there.
+static bool testTscSync;
+
 // Linux's lkdtm cases (drivers/misc/lkdtm/perms.c) by its names, as its lkdtm.cpoint_type= takes them; "none" first.
 // Each must end in a page fault. The boot stack lies in the image's data, so EXEC_STACK covers lkdtm's EXEC_DATA; the
 // data read-only after init is boot-idt-write-test's.
@@ -111,6 +115,7 @@ static const struct Setting TEST_SETTINGS[] = {
     {.name = "test-bad-vfree", .type = SETTING_BOOL, .variable = &testBadVfree},
     {.name = "test-screen", .type = SETTING_BOOL, .variable = &testScreen},
     {.name = "test-idle", .type = SETTING_BOOL, .variable = &testIdle},
+    {.name = "test-tsc-sync", .type = SETTING_BOOL, .variable = &testTscSync},
     {.name = "test-stress", .type = SETTING_BOOL, .variable = &testStress},
     {.name = "test-invalid-opcode", .type = SETTING_BOOL, .variable = &testInvalidOpcode},
     {.name = "test-null-read", .type = SETTING_BOOL, .variable = &testNullRead},
@@ -671,6 +676,7 @@ static void idleTestExpire(struct TimerEvent *, uint64_t) {
             }
             idleTestWoke = false;
         }
+        smpIdleCheck();
         cpuWaitForInterrupt();
     }
 }
@@ -719,7 +725,13 @@ static bool screenStarted;
     startInterrupts();
     startTimers();
     mceStartPolling();
-    smpStartCores(startCoreSystems, clockNow);
+    smpStartCores(&(struct SmpStartSetup){
+        .systems = startCoreSystems,
+        .now = clockNow,
+        .tscHz = clockHz(),
+        .tscReliable = clockTscReliable(),
+        .tscTest = testTscSync,
+    });
     irqLinesCheckSerial(&com1);
     runNmiWaitTest();
     runMceWaitTest();

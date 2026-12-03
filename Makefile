@@ -120,7 +120,7 @@ boot-xapic-test_RUN := --expect "] APIC: Switched APIC routing to: physical flat
 # QEMU's MADT with 4 CPUs and 4 hotplug slots, which QEMU lists disabled; debug shows Linux's debug lines too. Four
 # packages of one core and two threads: the 4 present CPUs are 2 packages' threads, from Intel's leaf 0xb (QEMU's AMD
 # CPUs warn of threads without topoext).
-boot-smp-test_COMMAND_LINE := test-exit debug
+boot-smp-test_COMMAND_LINE := test-exit debug test-tsc-sync
 boot-smp-test_RUN := --cpu Skylake-Client,+x2apic,-pcid,-tsc-deadline,-hle,-invpcid,-rtm,-xsavec \
     --smp 4,maxcpus=8,sockets=4,cores=1,threads=2 --expect "] ACPI: no legacy devices present" \
     --expect "] ACPI: LAPIC (acpi_id[0x03] lapic_id[0x03] enabled)" \
@@ -140,6 +140,8 @@ boot-smp-test_RUN := --cpu Skylake-Client,+x2apic,-pcid,-tsc-deadline,-hle,-invp
     --expect "] smpboot: x86: Booting SMP configuration:" --expect "] .... node  \#0, CPUs:      \#1 \#2 \#3" \
     --expect "] smp: Brought up 1 node, 4 CPUs" --reject "never left" --reject "kept" --reject "never came" \
     --expect "] IOAPIC: COM1's IRQ 4 on GSI 4, vector 0x20 on CPU\#1, taken" \
+    --expect "] TSC synchronization [CPU\#0 -> CPU\#1]: passed" --expect "] TSC synchronization [CPU\#0 -> CPU\#2]: passed" \
+    --expect "] TSC synchronization [CPU\#0 -> CPU\#3]: passed" --reject "TSC warp" --reject "never answered" \
     --reject "in the MADT" --reject "APIC: Stale" --reject "Spurious" --reject "APIC error"
 # nr_cpus=2 on 4 cores: room for 2, the others ignored, as Linux, parked off the loader's memory and sent INIT.
 boot-nr-cpus-test_COMMAND_LINE := test-exit nr_cpus=2

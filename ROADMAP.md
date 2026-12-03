@@ -152,7 +152,7 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
   - [x] 5. Each core started: APIC, timer, banks, random, NMI, then idle; parked ones sent INIT; MADT checked (`smp-release`)
   - [x] 6. The topology from CPUID as Linux's (0x1F, 0xB, AMD's leaves): package, die, core, thread; `CPU topo:` lines (`smp-spread`)
   - [x] 7. A vector map a core: an edge line to the online core with the most free, a level line free on all (`smp-spread`)
-  - [ ] 8. Linux's TSC warp test with TSC_ADJUST, a package's first core only; a warp left parks the core (the user's choice)
+  - [x] 8. Linux's TSC warp test with TSC_ADJUST, a package's first core only; a warp left parks the core (`smp-spread`)
   - [ ] 9. The page caches' high mark: Linux's low watermark over the cores, at least 4 batches
 - [ ] The HPET as a second clock, for machines whose TSC cannot be the clock (Linux's fallback; a slower read)
 - [ ] Our own trampoline (INIT-SIPI-SIPI) for cores brought back online, resume from sleep and our own loader

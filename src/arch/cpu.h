@@ -57,6 +57,9 @@ static constexpr struct CpuFeature CPU_SUCCOR = {.leaf = 0x80000007, .reg = CPUI
 static constexpr struct CpuFeature CPU_INVARIANT_TSC = {.leaf = 0x80000007, .reg = CPUID_EDX, .bit = 8};
 // The APIC timer's TSC-deadline mode: Intel since Sandy Bridge; not Zen 4 nor QEMU's software CPU.
 static constexpr struct CpuFeature CPU_TSC_DEADLINE = {.leaf = 1, .reg = CPUID_ECX, .bit = 24};
+// IA32_TSC_ADJUST: a signed amount the core's TSC is moved by, written to move it; not QEMU's software CPU.
+static constexpr struct CpuFeature CPU_TSC_ADJUST = {.leaf = 7, .reg = CPUID_EBX, .bit = 1};
+static constexpr uint32_t MSR_TSC_ADJUST = 0x3b;
 
 // Whether the CPU has the feature; a leaf past the highest the CPU answers (leaf 0's, or 0x80000000's for the
 // extended leaves) means no.
