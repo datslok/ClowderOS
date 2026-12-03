@@ -9,6 +9,7 @@
 #include "acpi/fadt.h"
 #include "arch/cpu.h"
 #include "arch/gdt.h"
+#include "arch/idle.h"
 #include "arch/idt.h"
 #include "arch/interrupt_flag.h"
 #include "arch/page.h"
@@ -39,6 +40,7 @@
 #include "random/kernel_random.h"
 #include "settings/settings.h"
 #include "smp/cores.h"
+#include "smp/kernel_backtrace.h"
 #include "smp/kernel_stop.h"
 #include "smp/kernel_trampoline.h"
 #include "smp/wake.h"
@@ -104,6 +106,9 @@ static bool testStop;
 static bool testStopDeaf;
 static constexpr uint64_t TEST_STOP_DEAF_NS = 20'000'000;
 
+// test-backtrace: once every core runs, the boot core asks every core for its NMI backtrace, as Linux's sysrq 'l'.
+static bool testBacktrace;
+
 // Linux's lkdtm cases (drivers/misc/lkdtm/perms.c) by its names, as its lkdtm.cpoint_type= takes them; "none" first.
 // Each must end in a page fault. The boot stack lies in the image's data, so EXEC_STACK covers lkdtm's EXEC_DATA; the
 // data read-only after init is boot-idt-write-test's.
@@ -134,6 +139,7 @@ static const struct Setting TEST_SETTINGS[] = {
     {.name = "test-mtrr-check", .type = SETTING_BOOL, .variable = &testMtrrCheck},
     {.name = "test-stop", .type = SETTING_BOOL, .variable = &testStop},
     {.name = "test-stop-deaf", .type = SETTING_BOOL, .variable = &testStopDeaf},
+    {.name = "test-backtrace", .type = SETTING_BOOL, .variable = &testBacktrace},
     {.name = "test-stress", .type = SETTING_BOOL, .variable = &testStress},
     {.name = "test-invalid-opcode", .type = SETTING_BOOL, .variable = &testInvalidOpcode},
     {.name = "test-null-read", .type = SETTING_BOOL, .variable = &testNullRead},
@@ -154,6 +160,12 @@ static constexpr uint64_t BYTES_PER_MIB = 1024 * 1024;
 
 // The panic's settings, kept for the second half of the boot; the tests read its QEMU switch.
 static struct PanicSetup panicSettings;
+
+// A boot test's pass, every line out first: another core may still be printing lines this one left it.
+static void qemuPass(void) {
+    logSync(&kernelLog);
+    qemuExit(QEMU_EXIT_PASSED);
+}
 
 // Static, not on the stack: about 94 KB, mostly the symbols' room, and Limine's stack is only promised 64 KB.
 static struct BootInfo bootInfo;
@@ -205,9 +217,13 @@ static int applySettings(const struct BootInfo *info) {
     if (info->commandLineCut) {
         logWarning("command line cut at %zu bytes, Linux's limit", COMMAND_LINE_SIZE - 1);
     }
-    const struct SettingsTable tables[] = {logSettings,  fontSettings,  buddySettings, acpiSettings,
-                                           apicSettings, clockSettings, hpetSettings,  nmiSettings,
-                                           mceSettings,  smpSettings,   mtrrSettings,  SETTINGS_TABLE(TEST_SETTINGS)};
+    const struct SettingsTable tables[] = {logSettings,   panicInfoSettings,
+                                           fontSettings,  buddySettings,
+                                           acpiSettings,  apicSettings,
+                                           clockSettings, hpetSettings,
+                                           nmiSettings,   mceSettings,
+                                           smpSettings,   smpBacktraceSettings,
+                                           mtrrSettings,  SETTINGS_TABLE(TEST_SETTINGS)};
     size_t tableCount = sizeof(tables) / sizeof(tables[0]);
     if (settingsCheckTables(tables, tableCount) != 0) {
         panic("a setting's name is declared twice");
@@ -623,15 +639,26 @@ static void startCoreSystems(void) {
     }
 }
 
-// test-stop-deaf waits for CPU 1 to be stuck; test-stop then stops the other cores and says what is left.
-static void runStopTest(void) {
-    if (testStopDeaf) {
-        uint64_t end = clockNow() + 1'000'000'000;
-        while (!stopDeafSpinning && clockNow() < end) {
-            cpuRelax();
-        }
-        logInfo("test-stop-deaf: CPU 1 %s with interrupts off", stopDeafSpinning ? "spins" : "never spun");
+// test-stop-deaf waits for CPU 1 to be stuck, for the backtrace, the stop and the panic after it.
+static void waitStopDeaf(void) {
+    if (!testStopDeaf) {
+        return;
     }
+    uint64_t end = clockNow() + 1'000'000'000;
+    while (!stopDeafSpinning && clockNow() < end) {
+        cpuRelax();
+    }
+    logInfo("test-stop-deaf: CPU 1 %s with interrupts off", stopDeafSpinning ? "spins" : "never spun");
+}
+
+static void runBacktraceTest(void) {
+    if (testBacktrace) {
+        logInfo("test-backtrace: %s", smpBacktraceAll() ? "every core asked" : "refused");
+    }
+}
+
+// test-stop stops the other cores and says what is left.
+static void runStopTest(void) {
     if (!testStop) {
         return;
     }
@@ -640,7 +667,7 @@ static void runStopTest(void) {
     logInfo("test-stop: %u of %u cores online after the stop, %s", smpOnlineCount(), before,
             byNmi ? "some by NMI" : "no NMI needed");
     if (panicSettings.exitsQemu) {
-        qemuExit(QEMU_EXIT_PASSED);
+        qemuPass();
     }
     cpuHaltForever();
 }
@@ -760,7 +787,7 @@ static void idleTestExpire(struct TimerEvent *, uint64_t) {
             logInfo("test-idle: woken from halt by the timer after %llu ms",
                     (unsigned long long)((clockNow() - start) / 1'000'000));
             if (exitAfterTest) {
-                qemuExit(QEMU_EXIT_PASSED);
+                qemuPass();
             }
             idleTestWoke = false;
         }
@@ -790,9 +817,9 @@ static bool screenStarted;
 // test passes when the serial and screen consoles started, so the hand-over passed its checks and kept its screen: QEMU
 // always has both, so a lost one there is a check refusing a good one.
 [[noreturn]] static void kernelMainOnOwnStack(void) {
-    panicSettings.stackTop = kernelMemory.bootStackTop;
-    panicSetup(&panicSettings);
     exceptionsWatchStack("TASK", kernelMemory.bootStackBottom, kernelMemory.bootStackTop);
+    panicSettings.stackTopOf = exceptionsStackTop;
+    panicSetup(&panicSettings);
     ptrdiff_t screenOffset = (char *)kernelMemory.framebuffer - (char *)bootInfo.framebuffer.address;
     memorySwitch(&bootInfo, &kernelMemory);
     if (screenStarted) {
@@ -817,6 +844,8 @@ static bool screenStarted;
     startTimers();
     mceStartPolling();
     panicSettings.stopOtherCores = smpStopOtherCores;
+    panicSettings.backtraceOthers = smpBacktraceOthersForPanic;
+    panicSettings.reportBacktraces = smpBacktraceReportForPanic;
     panicSetup(&panicSettings);
     smpStartCores(&(struct SmpStartSetup){
         .systems = startCoreSystems,
@@ -831,13 +860,15 @@ static bool screenStarted;
     runMceWaitTest();
     runMceTwiceTest();
     runNestedNmiTest();
+    waitStopDeaf();
+    runBacktraceTest();
     runStopTest();
     runPanicTests();
     runFaultTest();
     runStressTest();
     bool passed = serialStarted && screenStarted && panicSettings.exitsQemu;
     if (passed && !testIdle) {
-        qemuExit(QEMU_EXIT_PASSED);
+        qemuPass();
     }
     idleForever(passed);
 }

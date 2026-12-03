@@ -33,6 +33,9 @@ struct GuardedStack {
 // The stack of count whose guard page holds address; nullptr for none.
 const struct GuardedStack *exceptionGuardHit(const struct GuardedStack *stacks, size_t count, uint64_t address);
 
+// The stack of count holding address, from its bottom to below its top; nullptr for none.
+const struct GuardedStack *exceptionStackOf(const struct GuardedStack *stacks, size_t count, uint64_t address);
+
 // What the report shows of a fault: the stubs' frame and what the CPU held when it came.
 struct ExceptionState {
     const struct InterruptFrame *frame;
@@ -59,8 +62,8 @@ struct ExceptionState {
 // from symbols, the code around it, the registers and control registers.
 void exceptionReport(struct Log *log, const struct ExceptionState *state, const struct SymbolTable *symbols);
 
-// Linux's show_regs for an interrupted context that goes on (an NMI's IOCHK): the RIP line, the code and the
-// registers, as the oops shows them, read now on this core.
+// Linux's show_regs for an interrupted context that goes on (an NMI's IOCHK, an NMI backtrace): the RIP line, the code
+// and the registers, as the oops shows them, read now on this core, then its call trace, walked from its frame.
 void exceptionShowRegisters(struct Log *log, const struct InterruptFrame *frame);
 
 // What an #MC runs from now on (mce/kernel_mce.h, a layer above): set before CR4.MCE and before the data read-only
@@ -76,6 +79,9 @@ static constexpr size_t EXCEPTION_STACKS_WATCHED = 8;
 // Adds a stack of this core's whose guard page a #DF or #PF on it is checked against; past EXCEPTION_STACKS_WATCHED
 // it is not watched.
 void exceptionsWatchStack(const char *name, uintptr_t bottom, uintptr_t top);
+
+// The top of this core's watched stack holding address, 0 for none: the panic's walk's bound (log/panic.h).
+uintptr_t exceptionsStackTop(uintptr_t address);
 
 struct CpuTables;
 

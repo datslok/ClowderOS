@@ -3,6 +3,7 @@
 #include "lib/symbols.h"
 #include "log/panic.h"
 #include "log_helpers.h"
+#include "settings/settings.h"
 #include "test.h"
 
 // What a panic prints, in Linux's order (kernel/panic.c): the message as Linux words it, the call stack, the end
@@ -145,4 +146,66 @@ TEST(aFrameNoSymbolHoldsHasNoName) {
     const char *text = report(FRAMES, 2, &symbols);
     CHECK(strstr(text, "]  #0 ffffffff80001234\n") != nullptr);
     CHECK(strstr(text, "]  #1 ffffffff80000100\n") != nullptr);
+}
+
+// The other cores' lines, their NMI backtraces and anything their NMIs left, after the call stack and before
+// Linux's "Shutting down cpus with NMI": Linux's panic_other_cpus_shutdown takes the backtraces before it stops them.
+static void othersReport(struct Log *target) {
+    logWriteTo(target, LOG_WARNING, "NMI backtrace for cpu 1");
+}
+
+TEST(theOtherCoresLinesComeAfterTheCallStack) {
+    const char *text = reportWith(&(struct PanicReport){.message = "boom",
+                                                        .returnAddresses = FRAMES,
+                                                        .frameCount = 2,
+                                                        .coresStoppedByNmi = true,
+                                                        .others = othersReport});
+    const char *others = strstr(text, "] NMI backtrace for cpu 1\n");
+    REQUIRE(others != nullptr);
+    CHECK(strstr(text, " #1 ") < others);
+    CHECK(others < strstr(text, "] Shutting down cpus with NMI\n"));
+}
+
+static void ignore(void *, const char *, va_list) {}
+static const struct SettingsReport QUIET = {.error = ignore, .notice = ignore};
+
+static void apply(const char *line) {
+    struct SettingsUnknown unknown;
+    settingsApply(line, &panicInfoSettings, 1, &QUIET, &unknown);
+}
+
+// Linux's panic_print, a number (0x40 is SYS_INFO_ALL_BT), deprecated with an info line once, however often set.
+TEST(panicPrintTakesLinuxsNumberAndSaysItIsDeprecated) {
+    struct Collected said = {};
+    struct LogConsole listener = {};
+    collectFromNow(&kernelLog, &listener, &said);
+    apply("panic_print=0x40");
+    CHECK_EQUAL(panicSysInfo(), 0x40ul);
+    apply("sysctl.kernel.panic_print=3");
+    CHECK_EQUAL(panicSysInfo(), 3ul);
+    logRemoveConsole(&kernelLog, &listener);
+    // clang-format off
+    const char *line = "] Kernel: The 'panic_print' parameter is now deprecated. Please use 'panic_sys_info' and "
+                       "'panic_console_replay' instead.\n";
+    // clang-format on
+    const char *first = strstr(said.text, line);
+    REQUIRE(first != nullptr);
+    CHECK(strstr(first + 1, line) == nullptr);
+    apply("panic_print=0");
+}
+
+// Linux's sys_info_parse_param: names, comma-separated, replacing what was set; unknown names ignored, and the list
+// ends at the first empty name.
+TEST(panicSysInfoTakesLinuxsNames) {
+    apply("panic_print=0x1");
+    apply("panic_sys_info=all_bt,mem");
+    CHECK_EQUAL(panicSysInfo(), 0x42ul);
+    apply("panic_sys_info=tasks,nonsense,blocked_tasks");
+    CHECK_EQUAL(panicSysInfo(), 0x81ul);
+    apply("panic_sys_info=timers,,locks");
+    CHECK_EQUAL(panicSysInfo(), 0x4ul);
+    apply("sysctl.kernel.panic_sys_info=ftrace");
+    CHECK_EQUAL(panicSysInfo(), 0x10ul);
+    apply("panic_sys_info=");
+    CHECK_EQUAL(panicSysInfo(), 0ul);
 }

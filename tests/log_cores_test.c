@@ -76,6 +76,43 @@ TEST(aLineLoggedWhileAnotherCorePrintsIsPrintedByThatCore) {
     CHECK_EQUAL(held.text, "[    0.000000] first\n[    0.000000] second\n");
 }
 
+// logSync returns only once every line is printed, even one left to another core still printing: before the kernel
+// ends QEMU, or that core's last lines are lost with it.
+static bool syncReturned;
+// Whether "second" was printed by the time the sync returned.
+static bool synced;
+
+static void syncLog(void *argument) {
+    (void)argument;
+    threadCore = 2;
+    logSync(&log);
+    __atomic_store_n(&synced, strstr(held.text, "] second\n") != nullptr, __ATOMIC_RELEASE);
+    __atomic_store_n(&syncReturned, true, __ATOMIC_RELEASE);
+}
+
+TEST(aSyncWaitsForTheLinesAnotherCoreIsPrinting) {
+    startLog(holdingWrite, &held);
+    held = (struct Collected){};
+    syncReturned = false;
+    synced = false;
+    letGo = false;
+    __atomic_store_n(&holding, true, __ATOMIC_RELEASE);
+    struct TestThread *printer = testThreadStart(writeFirst, nullptr);
+    REQUIRE(printer != nullptr);
+    TEST_WAIT_FOR(!__atomic_load_n(&holding, __ATOMIC_ACQUIRE));
+    logWriteTo(&log, LOG_INFO, "second");
+    struct TestThread *syncer = testThreadStart(syncLog, nullptr);
+    REQUIRE(syncer != nullptr);
+    for (unsigned turn = 0; turn < 1000; turn++) {
+        testThreadYield();
+    }
+    CHECK(!__atomic_load_n(&syncReturned, __ATOMIC_ACQUIRE));
+    __atomic_store_n(&letGo, true, __ATOMIC_RELEASE);
+    REQUIRE(testThreadJoin(printer));
+    REQUIRE(testThreadJoin(syncer));
+    CHECK(__atomic_load_n(&synced, __ATOMIC_ACQUIRE));
+}
+
 // Every core logs many lines at once: each prints whole, once, and each core's in the order it wrote them.
 // All of them fit the ring (about 36 bytes a record), so none is dropped however far the printing core falls behind.
 static constexpr unsigned LINES_A_CORE = 800;

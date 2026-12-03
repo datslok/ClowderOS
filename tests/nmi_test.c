@@ -56,7 +56,7 @@ static void start(void) {
                             .dazed = RATE_LIMIT_DEFAULT,
                             .tooLong = RATE_LIMIT_DEFAULT,
                             .showRegisters = showRegisters};
-    deferredLogInit(&core.log, deferredStorage, sizeof(deferredStorage), &log);
+    deferredLogInit(&core.log, deferredStorage, sizeof(deferredStorage), 0, &log);
     frame = (struct InterruptFrame){.rip = 0xffffffff80001000, .vector = 2};
     fakeSystemPortReset();
     apply("sysctl.kernel.unknown_nmi_panic=0 sysctl.kernel.panic_on_unrecovered_nmi=0 sysctl.kernel.panic_on_io_nmi=0");

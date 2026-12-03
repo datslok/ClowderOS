@@ -29,8 +29,3 @@ static inline void cpuInterruptsRestore(uint64_t flags) {
         fakeInterruptsOn = true;
     }
 }
-
-// No interrupt comes in the tests: the flag is left off, as the kernel's returns.
-static inline void cpuWaitForInterrupt(void) {
-    fakeInterruptsOn = false;
-}

@@ -85,6 +85,11 @@ void smpStopCoreOnline(unsigned number) {
     }
 }
 
+struct SmpCoresKnown smpCoresKnown(void) {
+    unsigned possible = __atomic_load_n(&stop.possible, __ATOMIC_ACQUIRE);
+    return (struct SmpCoresKnown){.online = stop.online, .apicIds = apicIds, .possible = possible};
+}
+
 unsigned smpOnlineCount(void) {
     unsigned possible = __atomic_load_n(&stop.possible, __ATOMIC_ACQUIRE);
     if (possible == 0) {

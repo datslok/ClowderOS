@@ -6,6 +6,7 @@
 #include "arch/apic.h"
 #include "arch/cpu.h"
 #include "arch/gdt.h"
+#include "arch/idle.h"
 #include "arch/interrupt_flag.h"
 #include "arch/page.h"
 #include "arch/per_core.h"
@@ -20,6 +21,7 @@
 #include "mm/slab.h"
 #include "mm/vmalloc.h"
 #include "smp/cores.h"
+#include "smp/kernel_backtrace.h"
 #include "smp/kernel_stop.h"
 #include "smp/kernel_trampoline.h"
 #include "smp/start.h"
@@ -468,6 +470,7 @@ void smpStartCores(const struct SmpStartSetup *setup) {
     *THIS_CORE_POINTER(tscKeep) = (struct TscAdjustKeep){.adjusted = bootTscAdjust};
     syncTscs(setup);
     smpStopStart(smpCores.possible, bootApicId, setup->now);
+    smpBacktraceStart(setup->now);
     size_t toStart = 0;
     for (size_t index = 0; index < released; index++) {
         struct SmpCoreStart *start = starts[index];

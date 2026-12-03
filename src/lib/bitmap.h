@@ -56,3 +56,7 @@ static inline bool bitmapEmpty(const uint64_t *map, size_t bits) {
 
 #define BITMAP_FOR_EACH(bit, map, bits)                                                                                \
     for (size_t bit = bitmapNext((map), (bits), 0); bit < (bits); bit = bitmapNext((map), (bits), bit + 1))
+
+// The set bits among the first bits as Linux's %*pbl writes a CPU list, "0-3,5": runs as first-last, joined by
+// commas. As formatText: at most size bytes, ending in '\0', and the length the whole list needs.
+size_t bitmapFormatList(char *text, size_t size, const uint64_t *map, size_t bits);

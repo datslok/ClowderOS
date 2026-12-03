@@ -51,11 +51,12 @@ KERNEL_OBJECTS := $(KERNEL_SOURCES:%.c=$(BUILD)/kernel/%.o) $(KERNEL_ASSEMBLY:%.
 # The tests build the kernel's lib/, arch/, boot/, settings/, log/, mm/, irq/, acpi/, time/, smp/ and mce/ too: their C needs
 # no hardware, or reaches it through the fake ports (tests/fake), so it is tested on Windows. arch/'s assembly too, never run: the
 # tests read the stubs' bytes. Not boot/limine.c: it holds the requests a real Limine answers; nor arch/per_core.c: it
-# reads the linker script's per-core section and writes GS, which Windows keeps its thread data in (tests/fake).
-TEST_SOURCES := $(call findFiles,tests,*.c) $(call findFiles,src/lib,*.c)     $(filter-out src/arch/per_core.c,$(call findFiles,src/arch,*.c)) \
+# reads the linker script's per-core section and writes GS, which Windows keeps its thread data in (tests/fake); nor
+# arch/idle.c: it reads the idle section's bounds.
+TEST_SOURCES := $(call findFiles,tests,*.c) $(call findFiles,src/lib,*.c)     $(filter-out src/arch/per_core.c src/arch/idle.c,$(call findFiles,src/arch,*.c)) \
     $(call findFiles,src/settings,*.c) $(call findFiles,src/log,*.c) $(call findFiles,src/mm,*.c) \
     $(call findFiles,src/irq,*.c) $(call findFiles,src/acpi,*.c) $(call findFiles,src/time,*.c) \
-    $(call findFiles,src/mce,*.c) $(filter-out src/smp/wake.c src/smp/kernel_trampoline.c src/smp/kernel_stop.c,$(call findFiles,src/smp,*.c)) $(GENERATED_SOURCES) \
+    $(call findFiles,src/mce,*.c) $(filter-out src/smp/wake.c src/smp/kernel_trampoline.c src/smp/kernel_stop.c src/smp/kernel_backtrace.c,$(call findFiles,src/smp,*.c)) $(GENERATED_SOURCES) \
     $(filter-out src/boot/limine.c,$(call findFiles,src/boot,*.c))
 TEST_ASSEMBLY := $(call findFiles,src/arch,*.S)
 TEST_OBJECTS := $(TEST_SOURCES:%.c=$(BUILD)/tests/%.o) $(TEST_ASSEMBLY:%.S=$(BUILD)/tests/%.o)
@@ -73,7 +74,8 @@ BOOT_TESTS := boot-test boot-panic-test boot-nested-panic-test boot-panic-screen
     boot-null-read-test boot-stack-overflow-test boot-idt-write-test boot-write-kern-test boot-write-ro-test \
     boot-exec-rodata-test boot-exec-stack-test boot-exec-kmalloc-test boot-exec-vmalloc-test     boot-write-per-core-test boot-smp-test boot-mtrr-test boot-nr-cpus-test boot-nosmp-test \
     boot-nohpet-test boot-xapic-test boot-hpet-clock-test boot-pm-clock-test boot-nmi-test boot-nmi-panic-test boot-nested-nmi-test \
-    boot-stop-test boot-stop-nmi-test boot-panic-stop-test boot-mce-poll-test boot-mce-panic-test boot-mce-twice-test boot-mce-intel-test
+    boot-stop-test boot-stop-nmi-test boot-panic-stop-test boot-backtrace-test boot-panic-backtrace-test \
+    boot-mce-poll-test boot-mce-panic-test boot-mce-twice-test boot-mce-intel-test
 boot-test_COMMAND_LINE := test-exit test-idle
 boot-test_RUN := --expect "[    0.000000] ClowderOS, kernel Whisker $(VERSION) (clang " --expect "] Hello!" \
     --expect "[    0.000000] boot: serial console on COM1 at 115200 baud" \
@@ -262,6 +264,27 @@ boot-panic-stop-test_COMMAND_LINE := test-exit test-panic test-stop-deaf
 boot-panic-stop-test_RUN := $(STOP_DEAF_RUN) --want panicked --expect "]  \#1 " \
     --expect "] Shutting down cpus with NMI" \
     --expect "] ---[ end Kernel panic - not syncing: test-panic on the command line ]---"
+# NMI backtraces of every core (src/smp/backtrace.h), in Linux's order: the asking core's own, the line naming the
+# others, theirs. CPU 1, stuck with interrupts off, never copies its own: the asking core does. The other two idle,
+# skipped unless halted elsewhere, so only their first line is expected, in any order after the line naming them.
+BACKTRACE_NAMED := "] Sending NMI from CPU 0 to CPUs 1-3:"
+BACKTRACE_RUN := $(STOP_DEAF_RUN) --expect-before $(BACKTRACE_NAMED) "] NMI backtrace for cpu 2" \
+    --expect-before $(BACKTRACE_NAMED) "] NMI backtrace for cpu 3" --expect "skipped: idling at cpuWaitForInterrupt+" \
+    --reject "After 10 seconds" --reject "log lines dropped"
+boot-backtrace-test_COMMAND_LINE := test-exit test-stop-deaf test-backtrace
+boot-backtrace-test_RUN := $(BACKTRACE_RUN) --expect-in-order "] NMI backtrace for cpu 0" \
+    --expect-in-order "] Call trace:" --expect-in-order "] Sending NMI from CPU 0 to CPUs 1-3:" \
+    --expect-in-order "] NMI backtrace for cpu 1" --expect-in-order "] RIP: 0010:stopDeafExpire+" \
+    --expect-in-order "]  \#0 " --expect-in-order "] boot: test-backtrace: every core asked"
+# The same in a panic with panic_sys_info=all_bt: Linux's order, the other cores' backtraces after the call trace and
+# before the stop's NMI line, though taken before the stop.
+boot-panic-backtrace-test_COMMAND_LINE := test-exit test-panic test-stop-deaf panic_sys_info=all_bt
+boot-panic-backtrace-test_RUN := $(BACKTRACE_RUN) --want panicked \
+    --expect-in-order "] Kernel panic - not syncing: test-panic on the command line" \
+    --expect-in-order "] Call trace:" --expect-in-order "]  \#1 " \
+    --expect-in-order "] Sending NMI from CPU 0 to CPUs 1-3:" --expect-in-order "] NMI backtrace for cpu 1" \
+    --expect-in-order "] RIP: 0010:stopDeafExpire+" --expect-in-order "] Shutting down cpus with NMI" \
+    --expect-in-order "] ---[ end Kernel panic - not syncing: test-panic on the command line ]---"
 # A corrected error QEMU's monitor writes into bank 1 (VAL and EN) once the boot waits: no interrupt, so the poll,
 # every second here, finds it and prints Linux's lines (qemu64 is AMD: no mcelog hint).
 boot-mce-poll-test_COMMAND_LINE := test-exit test-mce-wait mce.check_interval=1

@@ -209,3 +209,18 @@ TEST(aDoubleFaultElsewhereSaysSo) {
     CHECK(has(text, "] PANIC: double fault, error_code: 0x0\n"));
     CHECK(has(text, "] Oops: double fault: 0000 [#1]\n"));
 }
+
+// A walk's bound on any core: the stack of the core's own that holds the frame pointer, from its bottom up to below
+// its top; none for an address in no stack (a panic then walks nothing rather than reading past one).
+TEST(theStackHoldingAnAddressIsFound) {
+    static const struct GuardedStack stacks[] = {
+        {.name = "TASK", .bottom = 0xffffffff80101000, .top = 0xffffffff80105000},
+        {.name = "NMI", .bottom = 0xffffc90000011000, .top = 0xffffc90000013000},
+    };
+    CHECK_EQUAL(exceptionStackOf(stacks, 2, 0xffffffff80101000), &stacks[0]);
+    CHECK_EQUAL(exceptionStackOf(stacks, 2, 0xffffffff80104ff8), &stacks[0]);
+    CHECK_EQUAL(exceptionStackOf(stacks, 2, 0xffffc90000012000), &stacks[1]);
+    CHECK(exceptionStackOf(stacks, 2, 0xffffffff80105000) == nullptr);
+    CHECK(exceptionStackOf(stacks, 2, 0xffffffff80100ff8) == nullptr);
+    CHECK(exceptionStackOf(stacks, 1, 0xffffc90000012000) == nullptr);
+}

@@ -18,6 +18,14 @@ void smpStopCoreOnline(unsigned number);
 // The cores online now, as Linux's num_online_cpus.
 unsigned smpOnlineCount(void);
 
+// The online cores' bitmap and each core's APIC ID, possible of each; possible 0 before smpStopStart, or without room.
+struct SmpCoresKnown {
+    const uint64_t *online;
+    const uint32_t *apicIds;
+    unsigned possible;
+};
+struct SmpCoresKnown smpCoresKnown(void);
+
 // The panic's hook (log/panic.h): every other core stopped as Linux's; true when some needed an NMI. Then this core's
 // APIC is turned off too, as Linux's native_stop_other_cpus ends.
 bool smpStopOtherCores(void);

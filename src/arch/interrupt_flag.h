@@ -27,9 +27,3 @@ static inline void cpuInterruptsRestore(uint64_t flags) {
         cpuInterruptsOn();
     }
 }
-
-// Idle until an interrupt: sti holds interrupts off for one more instruction, so none comes between a check made with
-// them off and the hlt, and none is missed. Interrupts are off again on return.
-static inline void cpuWaitForInterrupt(void) {
-    __asm__ volatile("sti; hlt; cli" : : : "memory");
-}

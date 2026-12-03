@@ -150,6 +150,31 @@ class SerialLog(unittest.TestCase):
         self.assertEqual(qemu_run.missing_texts(self.log, ["Whisker", "Kernel panic", "none"]),
                          ["Kernel panic", "none"])
 
+    # --expect-in-order: each text after the one before it; one out of order is missing from there on, and so fails
+    # the run as a missing one does.
+    def test_texts_in_order_must_come_in_that_order(self):
+        self.log.write_bytes(b"panic\r\ntrace\r\nbacktrace\r\nend\r\n")
+        self.assertEqual(qemu_run.missing_in_order(self.log, ["panic", "trace", "end"]), [])
+        self.assertEqual(qemu_run.missing_in_order(self.log, ["trace", "panic", "end"]), ["panic"])
+        self.assertEqual(qemu_run.missing_in_order(self.log, ["backtrace", "trace"]), ["trace"])
+        self.assertEqual(qemu_run.missing_in_order(self.log, ["end", "absent"]), ["absent"])
+        passed = qemu_run.Outcome("passed")
+        self.assertEqual(qemu_run.judged(passed, self.log, [], ordered=["panic", "end"]), passed)
+        self.assertEqual(qemu_run.judged(passed, self.log, [], ordered=["end", "panic"]),
+                         qemu_run.Outcome("serial text missing"))
+
+    # --expect-before: pairs, for texts whose order among themselves is not fixed (cores answering in any order); a
+    # pair out of order, or with a text missing, fails the run as a missing text does.
+    def test_each_pair_must_come_in_its_order(self):
+        self.log.write_bytes(b"panic\r\ncpu 2\r\ncpu 1\r\n")
+        self.assertEqual(qemu_run.pairs_out_of_order(self.log, [("panic", "cpu 1"), ("panic", "cpu 2")]), [])
+        self.assertEqual(qemu_run.pairs_out_of_order(self.log, [("cpu 1", "cpu 2"), ("panic", "cpu 3")]),
+                         [("cpu 1", "cpu 2"), ("panic", "cpu 3")])
+        passed = qemu_run.Outcome("passed")
+        self.assertEqual(qemu_run.judged(passed, self.log, [], pairs=[("panic", "cpu 2")]), passed)
+        self.assertEqual(qemu_run.judged(passed, self.log, [], pairs=[("cpu 2", "panic")]),
+                         qemu_run.Outcome("serial text missing"))
+
     # Bytes that are not UTF-8 (firmware's escapes) do not stop the search.
     def test_any_bytes_are_searched(self):
         self.log.write_bytes(b"\x1b[2J\xff\xfeWhisker\r\n")

@@ -15,101 +15,12 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 | [docs/buildlog/phase-2-part-2.md](buildlog/phase-2-part-2.md) | Phase 2 from the slab on: the slab, random numbers, vmalloc, the stats, the stress tests, the review |
 | [docs/buildlog/phase-3-part-1.md](buildlog/phase-3-part-1.md) | Phase 3 to the faults on purpose: the USB stick, the first real boot, the GDT and TSS, the interrupt table, the fault report, the IST stacks |
 | [docs/buildlog/phase-3-part-2.md](buildlog/phase-3-part-2.md) | Phase 3 from ACPI's tables to the machine checks: the MADT and FADT, the APIC and IOAPICs, the TSC clock, the one-shot timer, the NMI's entry, the machine checks |
-| This file | Phase 3 from the cores on: the locks, per-core data, the cores started |
+| [docs/buildlog/phase-3-part-3.md](buildlog/phase-3-part-3.md) | Phase 3's cores to the page caches: the locks, per-core data, the cores started, the topology, the vectors, the TSC across cores |
+| This file | Phase 3 from the corrected errors' interrupts on: the HPET clock, the kernel's own trampoline, the MTRRs, the boot tests at once, NMIs across cores |
 
 ---
 
 ## Phase 3: Interrupts, time, cores
-
-### `smp-locks` (Dec 2, 2026)
-
-- Linux's qspinlock in `src/arch/spinlock.c`, checked line by line against Linux master's `kernel/locking/qspinlock.c` and its headers: 512 pending tries on x86, the 8-bit pending byte, `lock bts` for pending, nodes for four nested contexts, a store-release unlock. Linux swaps the tail relaxed after a write barrier; ours is acquire-release, the same `xchg` on x86.
-- The interrupt flag moved from `arch/cpu.h` to `arch/interrupt_flag.h`, so the Windows tests put a fake in its place: they cannot run `cli`, and the code taking locks is now tested on real threads standing in for cores.
-- The log differs from its plan (`docs/research/LOGGING.md`): one lock across the port's output would make every core wait on the slowest console, so the ring has a short lock and one core prints for all, as Linux's console lock. Its look after letting go guards a race a few instructions wide that no test can open on demand; its other two locks were each caught 10 of 10 planted out.
-- The buddy's caches each got a lock, as Linux's since 5.19, so draining another core's cache as memory runs out is safe; the roadmap's later step now covers the slab's magazines only. A free claims its block by compare-exchange, so two cores freeing one block at once are caught.
-- The slab's magazines stay lock-free with interrupts off, as Linux's sheaves; a class's lists and store share one lock. A slot's bit is set atomically, and the used count moved to each core, as one count would bounce a cache line between cores on every `kmalloc`.
-- The kernel's page tables need no lock: a missing table is hooked in by compare-exchange, the loser's given back. The vmalloc area has one lock, and `vfree` and `ioUnmap` claim their range first, as Linux's `find_unlink_vmap_area`.
-- The IOAPIC has a lock a chip, the vectors Linux's `vector_lock`, port 0x61 Linux's `nmi_reason_lock` by trylock in a loop (Linux's own loop, not a skip); the handler table only atomic pointers.
-- A slab test crashed 1 run in 40: gdb showed two threads sharing one random generator, which the kernel gives each core. The test's fault; each test core now has its own.
-- Twenty-two new tests (nine spinlock, two log, two buddy, three slab, two vmalloc area, one page table, one vector, one NMI, one IOAPIC), all but two on threads, seen failing: thirty-one planted bugs, twenty-eight caught every time, three races most of the time or never (4 of 5, 3 of 5, the log's retry). Every threaded test ran 50 times together without a failure.
-
-### `per-core-data` (Dec 2, 2026)
-
-- Linux's per-CPU section rather than FreeBSD's `struct pcpu`: each system marks its own `static` variable `PER_CORE`, so `arch/` names no higher layer's types. Clang's `__seg_gs` makes a read or `++` one `%gs:var(%rip)` instruction, checked in its assembly before building.
-- One step past Linux: the section is a template in the read-only segment, never written, and the boot core runs on a copy in `.bss` from `kernelMain`'s fourth line. Linux's boot CPU writes its section early and the other cores' copies inherit those writes; ours start clean, and a plain access (a forgotten `THIS_CORE`) faults. The program headers now state their permissions, as the compiler marks the section writable.
-- `perCoreStartBoot` runs after the GDT is loaded, because loading GS's null selector clears its base on Intel; `KERNEL_GS_BASE` is zeroed for `swapgs` later, as FreeBSD.
-- Per core now: the NMI's state and log rings, the irq work list and its started flag, the APIC, the timer queue, the machine-check banks with their poll and drain work, the random generator, and the core number that the spinlock, page caches and magazines index by. 16 KiB a core: the NMI's rings 8.4 KiB, the banks 7.3 KiB.
-- Left for stages 3 and 4, as other cores reach them: the vector map, the arrays one per core (nodes, caches, magazines), the GDT, TSS and IST stacks.
-- The Windows tests cannot use GS (Windows' thread data), so a fake header makes per-core variables plain ones there, and `arch/per_core.c` stays out of the test build.
-- Two boot checks, both seen failing: `boot-test`'s per-core line (GS never written: the check's write faulted on the template) and `boot-write-per-core-test` (the template moved into `.data`: the write survived). The first plant also showed a check placed before the settings hangs instead of exiting QEMU, so it moved after them.
-- `docs/architecture/boot.md` was at its 20 KB budget, so its boot tests moved to `docs/architecture/boot-tests.md`, with QEMU's exit device; the hand-over stays.
-
-### `smp-release`, stage 3: the cores counted (Dec 2, 2026)
-
-- Limine's MP request with x2APIC: without it Limine skips any core with an APIC ID past 0xfe. Limine now turns x2APIC on itself, so `boot-test` expects Linux's `x2apic: enabled by BIOS, switching to x2apic ops`; our own enabling stays covered by the APIC's unit tests.
-- The list stays in Limine's memory (no roof on its size but the machine's); the hand-over keeps the count and where the boot core is, so our numbers (the boot core 0) map to Limine's in one step. A list without the boot core, or empty, leaves the boot core alone.
-- `nosmp`, `maxcpus=`, `nr_cpus=` read from Linux's `kernel/smp.c` through `gh` (the raw host refused the fetch): `nosmp` is `maxcpus=0`, `nr_cpus` taken only below the cores found. Linux's x86 `nosmp` also turns the IOAPIC off; ours keeps it.
-- Room for every core counted: the lock nodes, page caches and magazines as arrays from the early allocator (768 bytes a core), each core's on its own cache lines; the slab sized by the count.
-- The loader's memory is kept while cores are parked in it, until stage 4 moves them out first: reclaiming it under spinning cores would hand their code, stack and page tables to the buddy.
-- Seven unit tests, five planted bugs each caught (one only once the test filter named the right test); `boot-nr-cpus-test` new.
-
-### `smp-release`, stage 4: every core off the loader's memory (Dec 2, 2026)
-
-- Released once the clock runs, not right after memory as first planned: the wait for the cores has Linux's 10 s timeout, and time comes only through the clock. The loader's memory is reclaimed right after, at 0.215 s in QEMU instead of 0.000.
-- A released core cannot read the kernel's direct map on Limine's tables, so its start record is read only after one piece of assembly has loaded the kernel's tables and then the stack top from the record, touching no stack in between. No-execute and Linux's PAT go first, as the kernel's tables use both.
-- Parked cores (`maxcpus=`, `nr_cpus=`, `nosmp`) leave Limine's memory too, onto the kernel's tables on no stack, spinning until stage 5's INIT; reclaiming under them would hand their code and tables to the buddy.
-- Each started core's GDT and TSS live in its per-core copy, as Linux's; the guard-page watch list became per-core, as an overflow faults on its own core and the old list of 8 was the boot core's.
-- 3 cores off Limine's memory in 3.6 ms on QEMU's 4, each checked to reach its own copy through GS, on the first boot.
-- Six unit tests (the release through Limine's mailbox, the wait on a fake clock), `boot-nosmp-test` new; five planted bugs caught. A parked core never saying it arrived made `boot-nr-cpus-test` time out, since the kernel's 10 s wait equals the runner's limit; run again with 20 s, the boot named both cores lost and kept the loader's memory.
-- Seen on the way: with GS never set, two cores panicking at once interleave their lines into one garbled line. Stopping the other cores on a panic is the roadmap's NMI step.
-
-### `smp-release`, stage 5: each core started (Dec 2, 2026)
-
-- Each core runs its own systems on go, in the boot core's order as Linux's `start_secondary`: NMI state, generator, banks, APIC, irq work, timer, the banks' poll; then it halts with interrupts on, nothing armed but the 5-minute poll. QEMU's 3 cores are online within 4 ms of go, on the first boot.
-- Other cores take the boot core's choices rather than make their own: its APIC mode (a core that cannot take it panics), its xAPIC page, its timer choice and measured rate (Linux's `lapic_timer_period`). The one-time parts split out: the #MC's handler, sealed read-only after init, is set once, so a second core's `mceStart` would have faulted on it; the random seed's line is the boot core's only.
-- Parked cores get Linux's INIT, assert then deassert. QEMU's monitor showed them at the reset vector (`CS=f000`, `EIP=fff0`), halted, and the started core halted in the kernel with interrupts on. The runner keeps no monitor answers, so this look is not a boot test yet.
-- The MADT's check needs both lists sorted: `lib/sort.c`, Linux's heapsort (no recursion, no memory taken), so 8192 cores cost n log n rather than n².
-- Linux's bring-up lines from its source: `announce_cpu`'s widths, `smpboot: ` before the configuration line, a bare `.... node` line, `smp: Brought up 1 node, 4 CPUs`. No BogoMIPS line: no delay loop to measure.
-- With three cores spinning in QEMU's software CPU while they wait for go, the boot core's 1 ms timer check fired 1.9 ms late, against 0.6-1.7 ms alone.
-- `#` in a Makefile expectation starts a comment: the bring-up line's `\#0` and `\#1` are escaped, as the IST line's.
-- Thirteen unit tests; six planted bugs caught (sort, the columns' width, the MADT's sort, INIT's deassert, the wait's step, a core's APIC never started).
-
-### `smp-spread`, stage 6: the topology (Dec 3, 2026)
-
-- Explained with the rest of the step's stages; reading Linux for them showed two things missing: the topology (needed so only a package's first core runs the TSC test, as Linux's) and watermarks (the page caches' high mark). The topology became this stage; the watermarks' tuning went to phase 5 with reclaim. The research's page-cache line was wrong (`managed / 8 / cores` is Linux's ceiling, not its mark) and is corrected.
-- The user chose, for a TSC warp that `TSC_ADJUST` cannot remove, to park that core rather than move every core to a slower clock (Linux's); the HPET as a second clock went on the roadmap.
-- Linux's shifts rather than a table a core: any core's package is one shift of its APIC ID, so nothing is stored per core and the TSC stage can ask for any core's package before it runs.
-- QEMU's AMD CPU models warn of threads without `topoext`, so the boot test runs Skylake-Client with `sockets=4,cores=1,threads=2`: the 4 present CPUs are 2 packages of 2 threads. Its log showed the wiring planted wrong at once: 4 packages and a `Firmware Bug` line a core.
-- Three planted bugs first slipped through: the counts in the tests were powers of two, so an off-by-one rounded to the same bits. The tests now use 5 cores and 4 threads + 1.
-- Sixteen unit tests; fourteen planted bugs caught, and the wiring's in the boot test.
-
-### `smp-spread`, stage 7: a vector map a core (Dec 3, 2026)
-
-- Linux's `irq_matrix` choice: an edge line goes to the online core with the most free device vectors, the lowest-numbered on a tie, and takes that core's lowest free vector; a level line still takes a vector free on every core. A walk of every map: lines are taken when a driver starts, never on a hot path.
-- The boot core keeps 0x30-0x3f reserved, where the masked 8259s still might send a spurious IRQ 7 or 15; with 16 fewer free, new lines go to the other cores first.
-- A core takes lines only after its own systems run, and only with an APIC ID up to 0xfe: without interrupt remapping an IOAPIC entry names its core in 8 bits.
-- COM1's check moved after the other cores start, so on 4 cores its interrupt crosses to CPU 1; the handler records the core it ran on, and the line names that core, so a wrong destination shows (`routed to CPU#1 but taken on CPU#0`, seen with the destination planted wrong).
-- `#` in the new expectations is `\#`: sed wrote it bare once, and the Makefile read the rest of the line as a comment.
-- Eight unit tests; six planted bugs caught on Windows, two in the 4-core boot test (the wrong destination, cores never marked online).
-
-### `smp-spread`, stage 8: the TSC across cores (Dec 3, 2026)
-
-- Linux's tsc_sync.c's choices, with the user's for a warp left: the core is parked (INIT) instead of moving every core to a slower clock. The HPET clock is a roadmap step of its own.
-- Run in the waiting room, before go: the boot core is Linux's source and gives each waiting core orders through its start (run a half, write TSC_ADJUST), so no IPI or call-function machinery is needed yet. Cores are checked one at a time, as Linux's; with TSC_ADJUST only a package's first runs, so a one-package desktop or laptop runs none.
-- The boot core's TSC_ADJUST is forced to 0 in `clockMarkBoot`, before the clock's first read, so the clock never jumps; Linux does it at tsc_init.
-- QEMU's software CPU has no invariant TSC (`+invtsc` is refused under TCG) and no TSC_ADJUST, so its boots run `tsc=reliable`, which skips the test. `test-tsc-sync` runs it anyway: CPU#1 and CPU#3 took about 2 ms beside a core of their package, CPU#2 20 ms as its package's first, Linux's lengths without TSC_ADJUST.
-- A warp of 5,000,000 cycles planted in CPU#2's reads: measured 4,999,914, CPU#2 parked, CPU#3 then ran its own 20 ms (its package had no passed core) and passed; 3 CPUs up.
-- The threaded unit tests read one shared counter as the TSC, the new core's view offset: deterministic warps on real threads. 60 repeated runs, no flake.
-- Ten unit tests; ten planted bugs caught on Windows (two plants first failed to build and were replanted), and the failure path in QEMU.
-
-### `smp-spread`, stage 9: the page caches sized by core count (Dec 3, 2026)
-
-- Linux's sizes for each pool as a zone, read word for word from `mm/page_alloc.c`: batch `zone_batchsize`; high `zone_highsize`'s `high_min`, the low watermark over the cores, at least 4 batches; the watermark from `calculate_min_free_kbytes` and `__setup_per_zone_wmarks`. The research had taken Linux's ceiling (`managed / 8`) for its mark; corrected in stage 6.
-- Linux tunes each core's mark between the low watermark's share and an eighth of the pool as the core frees and allocates; that needs the watermarks reclaim uses, so it went to phase 5 with reclaim.
-- Set again at every `buddyAdd`, so the loader's reclaimed memory counts; logged once that is in. QEMU's 256 MiB: batch 15, high 620 pages on 1 core, 155 on 4. The empty pool above 4 GiB gets the floor: batch 1, high 4.
-- `pcp_batch=` and `pcp_high=` default to 0 for Linux's sizes, as Linux's `percpu_pagelist_high_fraction=0`; a set value still wins.
-- The cores are those that run (`started`), as Linux splits over the online CPUs; a core parked later by the TSC test is still counted, a one-core error, until hotplug recomputes them.
-- Six unit tests; twelve planted bugs caught. Three first slipped through: a clamp tested at its exact edge, a value far past the other clamp, a plant too weak to change the result; the tests now sit between the edges.
 
 ### `mce-interrupts`: corrected errors by interrupt (Dec 3, 2026)
 
@@ -182,3 +93,9 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 - Stage 1, the stop: before it, two cores panicking at once shared one depth count, so the second's panic printed as a panic in the panic. The first core now owns it (Linux's `panic_cpu`), and stops the others before writing a line: Linux's lines wait in a lockless ring until the stop, ours print as written, so the order moved, not the lines. `Shutting down cpus with NMI` is written after the call trace, where Linux's ring has it.
 - The test needed a core deaf to the stop vector: a one-shot timer event on CPU 1 that never returns. The NMI took it after the full second, as Linux's; the three halted cores stop at once.
 - 16 unit tests, 10 planted bugs caught (two plants first failed to build, one test could not tell a bit past the map's end from the end itself); 4 kernel plants caught by the three boot tests.
+- Stage 2, the backtraces, with two fixes to the plan (the user's go, Dec 3): a stuck core never copies its own deferred lines, so the asking core copies them, after waiting for the writer's marked batch to end; and in a panic the other cores' lines come after the call trace, Linux's order, though taken before the stop. Linux's `printk_trigger_flush` only nudges other cores; ours copies, as a core with interrupts off never runs its irq work.
+- `boot-backtrace-test` found a race older than this stage: cores readying their deferred logs at once pushed onto the list without a lock, and CPU 1's was lost, so its trace never printed. Now one compare-exchange. The suite then lost its last line once: an idle core was still printing its own backtrace when the boot core ended QEMU. A pass now syncs the log first (`logSync`, Linux's `pr_flush`); 8 runs in a row passed.
+- The panic's walk took the boot core's stack top on every core, so a panic elsewhere walked nothing; now the stack of the core's own holding the frame (`exceptionsStackTop`), which the backtrace's walk uses too.
+- Linux's `panic_print` is deprecated for `panic_sys_info` (read Dec 3: `sys_info_parse_param` replaces, skips unknown names, stops at the first empty one); both taken.
+- The runner learned `--expect-in-order` and `--expect-before`, as the order is the point of these tests and idle cores answer in any order.
+- 26 unit tests and 2 runner tests new; 25 unit, 5 kernel and 3 runner plants caught, five after a rewrite or a stronger test (`docs/architecture/stop.md`). A backtrace NMI takes 1 to 1.6 ms in QEMU, so Linux's `took too long` line follows each.

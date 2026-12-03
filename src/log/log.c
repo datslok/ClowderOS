@@ -239,6 +239,14 @@ void logReplay(const struct Log *log, struct LogConsole *console, uint64_t skipF
     tellFlush(console);
 }
 
+void logSync(struct Log *log) {
+    waitToPrint(log);
+    for (struct LogConsole *console = log->consoles; console != nullptr; console = console->next) {
+        flushConsole(log, console);
+    }
+    stopPrinting(log);
+}
+
 void logPanicMode(struct Log *log) {
     if (log->consoleLevel != 0) {
         log->consoleLevel = LOG_CONSOLE_LEVEL_EVERYTHING;
