@@ -1,6 +1,6 @@
 # The other cores
 
-Covers: `src/smp/`
+Covers: `src/smp/`, `src/arch/trampoline.c`, `src/arch/trampoline.h`, `src/arch/trampoline_climb.S`
 
 How the kernel counts the cores and makes room for them. The research, Limine's way and Linux's, and the plan for the rest of the roadmap's step: `docs/research/SMP.md`. Per-core data: `docs/architecture/per-core.md`; locks: `docs/architecture/locks.md`.
 
@@ -75,14 +75,17 @@ Linux's check that every core's TSC agrees with the boot core's (`src/smp/tsc_sy
 
 ## Our trampoline
 
-Being built, to replace Limine's start of the cores (`docs/research/TRAMPOLINE.md`, the roadmap's stages). So far its memory:
+Being built, to replace Limine's start of the cores (`docs/research/TRAMPOLINE.md`, the roadmap's stages). So far its memory and its climb:
 
 - **Two pages below 1 MiB** (`trampolinePickPages`, `src/smp/trampoline.c`): the highest two touching usable pages, as Linux's memblock takes from the top, never page 0. The code page is the one the STARTUP IPI names, its vector the page's number; the data page follows it. The buddy never hands out the first 1 MiB, so they stay the trampoline's.
 - **Its page table** (`trampolineBuildTable`): a top table below 4 GiB, from the buddy's low pool, as the climb loads CR3 in 32-bit mode; low half only those two pages 1:1, the code read and executed, the data read alone, neither global. `trampolineCopyKernelHalf` copies the kernel's half in before each wake.
-- **At boot** (`src/smp/kernel_trampoline.c`, before the cores are released): the code page filled with `int3` (OpenBSD's choice) and its direct-map alias made read-only (`memoryWriteProtect`; below 640 KiB the direct map is in 4 KiB pages, as the VGA hole ends RAM's run there); `smp: trampoline: code at 0x9e000 (STARTUP vector 0x9e), data at 0x9f000, page table at 0xd5bb000` in QEMU. Without two pages, Linux's `No memory below 1 MiB for the real-mode trampoline`.
+- **The climb** (`src/arch/trampoline_climb.S`, 205 bytes, no relocations), as Linux's trampoline_64.S: in real mode `cli`, `wbinvd`, DS from CS, the code page's address into EBX, an empty IDT (a fault shuts the core down), Linux's GDT (`0x08` 32-bit code, `0x10` 64-bit code, `0x18` data), CR0's PE, a far jump; in 32-bit mode the segments, Linux's PAT, the boot core's CR4 (PCIDE off), the trampoline's CR3, the boot core's EFER (LMA off), CR0 with paging (Linux's `CR0_STATE`), a far jump; in 64-bit mode its APIC ID from CPUID (leaf 0xb's x2APIC ID, else leaf 1's top byte; Linux reads the APIC instead), searched for in the kernel's list of `{APIC ID, stack top, argument}`, then `entry(argument)` on that stack, still on the trampoline's table. Not on the list: `cli; hlt` for good, as Linux's. No stack before its own, so no lock: every core climbs at once.
+- **Its data page** (`trampolineFillData`, `src/arch/trampoline.c`, pure): everything that depends on an address, so the code is copied as is: the jumps' targets, the GDT's base, CR3, CR4, EFER, PAT, the list, the entry, the CPUID leaf. `kernelTrampolineArm` fills it from the boot core's registers and copies the kernel's half in before each wake.
+- **At boot** (`src/smp/kernel_trampoline.c`, before the cores are released): the code page filled with `int3` (OpenBSD's choice) past the climb, copied in, and its direct-map alias made read-only (`memoryWriteProtect`; below 640 KiB the direct map is in 4 KiB pages, as the VGA hole ends RAM's run there); `smp: trampoline: code at 0x9e000 (STARTUP vector 0x9e), data at 0x9f000, page table at 0xd5bb000` in QEMU. Without two pages, Linux's `No memory below 1 MiB for the real-mode trampoline`.
 
 ## Tests
 
+- `tests/trampoline_data_test.c`: the climb fits a page and starts with `cli; wbinvd`; the jumps land at the code page's labels through Linux's selectors; Linux's GDT, its register, the empty IDT; CR4, EFER masked, PAT, CR3, the list and entry passed on; the CPUID leaf; eighteen planted bugs caught. The bytes were checked by disassembling each mode.
 - `tests/trampoline_test.c`: the pages' choice (the highest, cut at 1 MiB and to whole pages, usable only, never page 0, two touching or none); the table's two pages and their rights, nothing else, a top table above 4 GiB refused, running out of tables, the kernel's half copied; fourteen planted bugs caught.
 
 - `tests/tsc_sync_test.c`: both halves of a run on Windows threads reading one counter, a planted offset making the new core behind, ahead, or both in turn; the verdicts and their moves, the last try; who runs or copies, with and without TSC_ADJUST and with `tsc=reliable`; the idle check; ten planted bugs caught.
