@@ -21,6 +21,8 @@ Tags: **[read]** is stated in a source, **[inf]** is our inference, **[unverifie
 - **IST:** the gate's IST loads RSP from the TSS every time (SDM 7.14.5). So a second NMI let in early by a nested IRET writes its frame over the first one's, at the same top of the same stack (Linux's comment: "the nested NMI will corrupt the stack of the previous NMI").
 - **Self-NMI:** the ICR's Self and All-Including-Self shorthands are invalid with NMI delivery (SDM tables 13-3, 13-4); no shorthand with the core's own APIC ID is valid, and All-Excluding-Self is. x2APIC's SELF IPI MSR (0x83f) sends only fixed vectors.
 - **FRED** (CPUID 7.1 EAX bit 17, CR4 bit 32): an NMI's frame carries a bit (18 of the saved SS) and only ERETS/ERETU with that bit unblocks, so a nested #PF's return no longer does; stack levels put a nested event below the current frame instead of over it (SDM chapter 8). First in Intel's Panther Lake; Linux 7.1 turns it on by default; AMD says Zen 6 [unverified, press].
+  - **Linux's setup** (`fred.c`, `fred.h`) [read]: `FRED_CONFIG` holds the entry point (ring-3 events at it, ring-0 at +256, Xen's notes), a 64-byte red zone, interrupts at level 0; `STKLVLS` two bits a vector: #DB 1, NMI 2, #MC 2, #DF 3; RSP1-3 the old IST stacks of #DB, NMI, #DF. Then CR4.FRED and the IDT invalidated. Frames 64-byte aligned; the event data word holds CR2 or DR6. `swapgs` and `sysret` fault under FRED, so its user half goes with the `syscall` entry (phase 4).
+  - **Where it runs** (Dec 3, 2026) [read]: QEMU 11.1's TCG refuses it (`TCG doesn't support requested feature ... fred [bit 17]`), its FRED is for KVM only; Bochs 3.1 emulates it. Neither the test laptop nor the dev PC has it.
 
 ### Linux's nested-NMI entry [read, `entry_64.S`]
 

@@ -5,6 +5,7 @@
 #include "settings/settings.h"
 #include "test.h"
 #include "time/kernel_clock.h"
+#include "time/kernel_hpet.h"
 
 #include <string.h>
 
@@ -89,6 +90,30 @@ TEST(theCachesNumbersCanBeSet) {
 }
 
 TEST(theKernelsTablesNameEachSettingOnce) {
-    const struct SettingsTable tables[] = {logSettings, fontSettings, buddySettings, clockSettings};
-    CHECK_EQUAL(settingsCheckTables(tables, 4), 0);
+    const struct SettingsTable tables[] = {logSettings, fontSettings, buddySettings, clockSettings, hpetSettings};
+    CHECK_EQUAL(settingsCheckTables(tables, 5), 0);
+}
+
+static int errorCount;
+
+static void countError(void *, const char *, va_list) {
+    errorCount++;
+}
+
+// Linux's hpet_setup: disable and force, comma-separated; here a word it does not know is refused (verbose too).
+TEST(hpetTakesLinuxsWords) {
+    const struct SettingsReport counting = {.error = countError, .notice = ignore};
+    struct SettingsUnknown unknown;
+    const char *const taken[] = {"hpet=disable", "hpet=force", "hpet=disable,force", "nohpet"};
+    for (size_t i = 0; i < sizeof(taken) / sizeof(taken[0]); i++) {
+        errorCount = 0;
+        settingsApply(taken[i], &hpetSettings, 1, &counting, &unknown);
+        CHECK_EQUAL(errorCount, 0);
+    }
+    const char *const refused[] = {"hpet=verbose", "hpet=forced", "hpet=force,off"};
+    for (size_t i = 0; i < sizeof(refused) / sizeof(refused[0]); i++) {
+        errorCount = 0;
+        settingsApply(refused[i], &hpetSettings, 1, &counting, &unknown);
+        CHECK_EQUAL(errorCount, 1);
+    }
 }

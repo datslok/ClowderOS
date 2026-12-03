@@ -2,7 +2,7 @@
 
 Covers: `src/time/`, `src/lib/wide.h`
 
-The kernel's clock: the invariant TSC, its rate found at boot and refined a second later, read as nanoseconds since the kernel started. The kernel reads time only through it (CLAUDE.md rule 8). Its timers: one queue of events a core, on the TSC deadline or the APIC timer one-shot, with no tick. The research, sources and numbers: `docs/research/TIME.md`. Tests: `tests/clock_test.c`, `tests/tsc_test.c`, `tests/timer_test.c`, `tests/wide_test.c`, the APIC timer's in `tests/apic_test.c`, `boot-test`'s lines and `boot-untrusted-tsc-test`.
+The kernel's clock: the invariant TSC, its rate found at boot and refined a second later, read as nanoseconds since the kernel started. The kernel reads time only through it (CLAUDE.md rule 8). Its timers: one queue of events a core, on the TSC deadline or the APIC timer one-shot, with no tick. The research, sources and numbers: `docs/research/TIME.md`, the HPET's `docs/research/HPET.md`. Tests: `tests/clock_test.c`, `tests/tsc_test.c`, `tests/hpet_test.c`, `tests/timer_test.c`, `tests/wide_test.c`, the APIC timer's in `tests/apic_test.c`, `boot-test`'s lines and `boot-untrusted-tsc-test`.
 
 ## The arithmetic
 
@@ -60,6 +60,17 @@ Linux's `tsc_refine_calibration_work`, when the rate came from the PM timer (`cl
 ## Idle
 
 With nothing to run, each core halts with interrupts on (`cpuWaitForInterrupt`: `sti; hlt; cli`, as `sti` holds interrupts off one more instruction, so none is lost between the check and the halt). No tick: only a due event or a device wakes it. `test-idle` (`boot-test`) arms an event 1.5 s on and exits when it wakes the core.
+
+## The HPET
+
+A counter in the chipset, at least 10 MHz, read through memory: about a microsecond a read, against the TSC's 20 ns (`docs/research/HPET.md`). Found and started once at boot, before the clock.
+
+- **Found** (`src/time/kernel_hpet.c`): ACPI's HPET table (`docs/architecture/acpi.md`), unless `hpet=disable` or `nohpet`; nothing said without one, as Linux.
+- **Intel's PC10:** where MWAIT offers PC10's substates and the package C-state limit allows PC10, the HPET stops in deep sleep, so it is not used: `hpet: HPET dysfunctional in PC10. Force disabled.`, Linux's `hpet_is_pc10_damaged`; with `hpet=force` only a warning. Not under a hypervisor, whose HPET is emulated and whose MSR 0xe2 may fault, which nothing catches before `rdmsr_safe`.
+- **Mapped** uncached, its 1 KiB, by the caller's `memoryMapRegisters`; taken back if refused.
+- **Started** (`hpetStart`, `src/time/hpet.c`, Linux's `hpet_enable`, pure): the configuration register read up to 1000 times until it is not all ones (AMD's SB700 emulates the HPET in SMM); the period within 0.1 ns to 100 ns, else `hpet: period %u fs, outside 100000-100000000: HPET disabled` (Linux says nothing); counting and legacy routing off, each channel's enable, level and FSB bits off, bits Linux does not know warned of (`Global config: Unknown bits %#x`, `Channel #%u config: Unknown bits %#x`); the counter stopped, zeroed, started, and given 200,000 TSC cycles to move (`Counter not counting. HPET disabled`). Its rate is 10^15 over the period, truncated as Linux's.
+- **Read** (`hpetKernelRead`) as one 64-bit load when the counter has 64 bits, which cannot tear as two halves can; else its 32.
+- **At boot:** `hpet0: 3 comparators, 64-bit 100.000000 MHz counter` (QEMU's), Linux's `/dev/hpet` line without its interrupts, which go unused; checked by `boot-test`.
 
 ## Not yet
 

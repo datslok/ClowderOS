@@ -98,6 +98,7 @@ boot-test_RUN := --expect "[    0.000000] ClowderOS, kernel Whisker $(VERSION) (
     --expect "] ACPI: RSDP 0x" --expect " (v02 BOCHS )" --expect "] ACPI: XSDT 0x" --expect "] ACPI: FACP 0x" \
     --expect "] ACPI: DSDT 0x" --expect "] ACPI: FACS 0x" --expect "] ACPI: APIC 0x" \
     --expect "] ACPI: PM-Timer IO Port: 0x608" --reject "ACPI BIOS Warning" --reject "] ACPI: no " \
+    --expect "] ACPI: HPET id: 0x8086a201 base: 0xfed00000" --expect "] hpet0: 3 comparators, 64-bit 100.000000 MHz counter" \
     --expect "] tsc: not invariant; trusted, as tsc=reliable says" \
     --expect "] tsc: Detected " --expect " MHz TSC, from the PM timer" \
     --expect "] tsc: calibrated over the lowest of 3 windows of 50 ms" --reject "] tsc: CPUID 0x16 names" \
