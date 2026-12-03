@@ -1,3 +1,4 @@
+#include "arch/interrupt_flag.h"
 #include "mm/slab.h"
 #include "stress_helpers.h"
 #include "test.h"
@@ -561,13 +562,41 @@ static unsigned coreNow(void *) {
     return runningCore;
 }
 
+// The kernel's call to the other cores, one by one on this thread: each empties its own as the running core. Cores
+// in deaf do not answer, as a core whose call cannot come.
+static unsigned drainCalls;
+static bool deaf[COUNT(magazines)];
+
+static void drainEachOther(void *) {
+    drainCalls++;
+    unsigned caller = runningCore;
+    for (unsigned core = 0; core < COUNT(magazines); core++) {
+        if (core != caller && !deaf[core]) {
+            runningCore = core;
+            slabDrainThisCore(&slab);
+        }
+    }
+    runningCore = caller;
+}
+
 static void startWithMagazines(void) {
     start();
     memset(magazines, 0, sizeof(magazines));
+    memset(deaf, 0, sizeof(deaf));
     runningCore = 0;
+    drainCalls = 0;
     slab.setup.magazines = magazines;
     slab.setup.magazineCount = COUNT(magazines);
     slab.setup.core = coreNow;
+    slab.setup.drainOthers = drainEachOther;
+}
+
+// A slot of 64 B taken and freed on core, which keeps it in its magazine.
+static void fillMagazineOn(unsigned core) {
+    unsigned caller = runningCore;
+    runningCore = core;
+    slabFree(&slab, allocate(64));
+    runningCore = caller;
 }
 
 // Linux's calculate_sheaf_capacity: 60 slots below 256 B, 26 below 1 KiB, 12 below a page, else 4; rounded up so a
@@ -707,6 +736,68 @@ TEST(drainingGivesEverySlabBack) {
     CHECK_EQUAL(slabPages(&slab), 0u);
     CHECK_EQUAL(badFrees, 0u);
     allocate(64);
+}
+
+// A drain asks the other cores once; each empties its own, and the slabs they emptied go back in the same drain.
+TEST(aDrainAsksTheOtherCoresAndGivesBackTheSlabsTheyEmptied) {
+    startWithMagazines();
+    fillMagazineOn(2);
+    CHECK(magazines[2].main[3] != nullptr);
+    CHECK(slabDrain(&slab) > 0);
+    CHECK_EQUAL(drainCalls, 1u);
+    CHECK(magazines[2].main[3] == nullptr);
+    CHECK_EQUAL(slabPages(&slab), 0u);
+}
+
+// No core's magazines are reached into from another: a core that does not answer keeps its own, whole.
+TEST(aCoreThatDoesNotAnswerKeepsItsMagazines) {
+    startWithMagazines();
+    fillMagazineOn(0);
+    fillMagazineOn(1);
+    deaf[1] = true;
+    struct SlabSheaf *kept = magazines[1].main[3];
+    uint32_t count = kept->count;
+    slabDrain(&slab);
+    CHECK(magazines[0].main[3] == nullptr);
+    CHECK(magazines[1].main[3] == kept);
+    CHECK_EQUAL(kept->count, count);
+    CHECK_EQUAL(slabCachedSlots(&slab), (uint64_t)count);
+    CHECK_EQUAL(badFrees, 0u);
+}
+
+// A core's own drain empties its magazines only, with interrupts off while it does, and gives no slab back: that is
+// the asking core's, once every core has answered.
+static bool interruptsOnInDrain;
+
+static bool physicalOfNotingInterrupts(void *context, const void *address, uint64_t *physical) {
+    interruptsOnInDrain |= fakeInterruptsOn;
+    return physicalOf(context, address, physical);
+}
+
+TEST(aCoreDrainsOnlyItsOwnMagazinesWithInterruptsOff) {
+    startWithMagazines();
+    fillMagazineOn(0);
+    fillMagazineOn(3);
+    uint64_t pages = slabPages(&slab);
+    runningCore = 3;
+    interruptsOnInDrain = false;
+    slab.setup.physicalOf = physicalOfNotingInterrupts;
+    slabDrainThisCore(&slab);
+    slab.setup.physicalOf = physicalOf;
+    CHECK(!interruptsOnInDrain);
+    CHECK(fakeInterruptsOn);
+    CHECK(magazines[3].main[3] == nullptr);
+    CHECK(magazines[0].main[3] != nullptr);
+    CHECK_EQUAL(slabPages(&slab), pages);
+}
+
+// Without anyone to ask (one core, or before the others start), a drain empties its own core's.
+TEST(aDrainWithNobodyToAskEmptiesItsOwn) {
+    startWithMagazines();
+    slab.setup.drainOthers = nullptr;
+    fillMagazineOn(0);
+    slabDrain(&slab);
+    CHECK_EQUAL(slabPages(&slab), 0u);
 }
 
 // With the buddy out of pages, a request drains the magazines, whose slabs go back, and tries once more.

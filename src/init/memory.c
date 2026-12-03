@@ -21,6 +21,8 @@
 #include "mm/tlb.h"
 #include "random/kernel_random.h"
 #include "smp/cores.h"
+#include "smp/kernel_call.h"
+#include "smp/kernel_stop.h"
 
 static constexpr uint64_t BYTES_PER_KIB = 1024;
 static constexpr uint64_t BYTES_PER_MIB = 1024 * 1024;
@@ -402,6 +404,48 @@ static void checkKmalloc(struct Slab *slab) {
     }
 }
 
+// Each other core empties its own magazines, asked by the call-function interrupt (smp/kernel_call.h): without it,
+// as with interrupts off, they keep them.
+static void drainCall(void *slab) {
+    slabDrainThisCore(slab);
+}
+
+static void drainOtherCores(void *context) {
+    struct KernelMemory *memory = context;
+    smpCallOthers(drainCall, &memory->slab);
+}
+
+// A slot taken and freed on the core running it, so its own magazine holds the rest of the fill; counted when it did.
+static unsigned coresFilled;
+
+static void fillOwnMagazine(void *) {
+    void *slot = kmalloc(8, GFP_KERNEL);
+    if (slot != nullptr) {
+        kfree(slot);
+        __atomic_add_fetch(&coresFilled, 1, __ATOMIC_RELAXED);
+    }
+}
+
+void memoryCheckCoresDrain(struct KernelMemory *memory) {
+    unsigned others = smpOnlineCount() - 1;
+    coresFilled = 0;
+    if (!smpCallOthers(fillOwnMagazine, nullptr)) {
+        panic("slab: the other cores could not be asked to fill their magazines");
+    }
+    unsigned filled = __atomic_load_n(&coresFilled, __ATOMIC_RELAXED);
+    uint64_t cached = slabCachedSlots(&memory->slab);
+    if (filled != others || (others != 0 && cached == 0)) {
+        panic("slab: %u of %u other cores filled their magazines, %llu slots cached", filled, others,
+              (unsigned long long)cached);
+    }
+    slabDrain(&memory->slab);
+    uint64_t left = slabCachedSlots(&memory->slab);
+    if (left != 0) {
+        panic("slab: %llu slots left in magazines after every core emptied its own", (unsigned long long)left);
+    }
+    logInfo("slab: %u other cores filled their magazines and emptied them when asked, none left", others);
+}
+
 // kmalloc on the buddy, its slabs sized by the cores counted, as SLUB by num_present_cpus.
 static void startKmalloc(struct KernelMemory *memory) {
     const struct SlabSetup setup = {
@@ -416,6 +460,8 @@ static void startKmalloc(struct KernelMemory *memory) {
         .magazines = slabMagazines,
         .magazineCount = smpCores.possible,
         .core = runningCore,
+        .drainOthers = drainOtherCores,
+        .context = memory,
     };
     slabInit(&memory->slab, &setup);
     kmallocUse(&memory->slab);
