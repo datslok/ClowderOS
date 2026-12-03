@@ -44,7 +44,7 @@ Every doc, one line each.
 | `docs/architecture/text-format.md` | The kernel's own printf in `src/lib/`: conversions, flags, widths, lengths, bounds |
 | `docs/architecture/log.md` | The log in `src/log/`: writing a line, Linux's levels, the ring, consoles, the serial port, deferred lines (an NMI's), the panic and its call stack |
 | `docs/architecture/nmi.md` | The NMI: Linux's nested-NMI entry, the latch, the handlers, port 0x61's reasons, the unknown NMI and its settings; irq work and the rate limit |
-| `docs/architecture/mce.md` | Machine checks: the banks set up a core (SMCA's McaX, the quirks), the bootlog, the poll and its interval, Linux's record lines, `mce=` |
+| `docs/architecture/mce.md` | Machine checks: the banks set up a core (SMCA's McaX, the quirks), the bootlog, CMCI and AMD's interrupts, storms, the poll and its interval, Linux's record lines, `mce=` |
 | `docs/architecture/console.md` | The screen console in `src/log/`: fonts drawn as text, the script turning them into C, the glyph lookup, both fonts and Linux's rule picking one, the cell grid, the panic screen |
 | `docs/architecture/settings.md` | The command line read as Linux reads it: words, quotes, `=`, `--`, names; booleans, numbers and sizes by Linux's rules; the settings tables in `src/settings/` |
 | `docs/architecture/symbols.md` | Naming addresses: the kernel ELF's symbol table read as untrusted input, the sorted table and its search, names in the panic's call stack |
@@ -64,6 +64,7 @@ Every doc, one line each.
 | `docs/research/APIC.md` | The local APIC and x2APIC, the IOAPIC and the old PICs: who turns x2APIC on, bring-up order, vectors, routing, level EOI, the machines, from Linux, FreeBSD, Managarm, Haiku, Asterinas, SerenityOS and QEMU; the plan |
 | `docs/research/TIME.md` | The clock and timers: the invariant TSC, its frequency and calibration, cycles to ns, the TSC deadline and APIC timer, which machine gets which, no ticks at idle; the plan |
 | `docs/research/NMI_MCE.md` | NMI and machine checks: NMI blocking and the IST, Linux's nested-NMI entry, port 0x61, the MCA banks and SMCA, Linux's grades and polling, QEMU's injection, from Linux, the BSDs, Managarm, Asterinas, Haiku and the manuals; the plan |
+| `docs/research/MCE_INTERRUPTS.md` | Corrected errors by interrupt: Intel's CMCI, AMD's threshold counters and deferred errors, the extended LVT, Linux's storms, from Linux, FreeBSD and the manuals; the plan |
 | `docs/research/SMP.md` | All cores started: Limine's MP feature and INIT-SIPI-SIPI, per-core data (Linux's section, FreeBSD's struct), qspinlock, vectors a core, the TSC across cores, sizes from the core count; the plan |
 | `docs/research/APPS.md` | Apps in Caracal, the user's language: why it fits, Wayland spoken directly, calling C for the GPU |
 | `docs/research/STEAM.md` | What Steam, Proton and Overwatch's anti-cheat need from the kernel |

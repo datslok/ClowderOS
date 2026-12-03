@@ -1,8 +1,11 @@
 #include "mce/kernel_mce.h"
 
 #include "arch/cpu.h"
+#include "arch/interrupt_flag.h"
 #include "arch/per_core.h"
+#include "irq/apic.h"
 #include "irq/exceptions.h"
+#include "irq/vectors.h"
 #include "irq/work.h"
 #include "log/log.h"
 #include "log/panic.h"
@@ -22,7 +25,27 @@ static void enable(void *) {
     cpuWriteCr4(cpuReadCr4() | CR4_MCE);
 }
 
-static const struct MceOps CPU_OPS = {.read = readMsr, .write = writeMsr, .enable = enable};
+// This core's APIC: by MSR in x2APIC mode (AMD's extended LVT too, MSRs 0x850-0x853: AMD's APM vol. 2, table 16-6),
+// else its page.
+static uint32_t apicReadOp(void *, uint32_t reg) {
+    return apicRead(apicThisCore(), (enum ApicRegister)reg);
+}
+
+static void apicWriteOp(void *, uint32_t reg, uint32_t value) {
+    apicWrite(apicThisCore(), (enum ApicRegister)reg, value);
+}
+
+static uint64_t readTsc(void *) {
+    return cpuReadTsc();
+}
+
+static const struct MceOps CPU_OPS = {.read = readMsr,
+                                      .write = writeMsr,
+                                      .enable = enable,
+                                      .apicRead = apicReadOp,
+                                      .apicWrite = apicWriteOp,
+                                      .readTsc = readTsc};
+static struct MceShared shared;
 
 // The core's initial APIC ID, Linux's topo.initial_apicid: x2APIC's 32 bits from CPUID 0xb, else CPUID 1's 8.
 static uint32_t initialApicId(void) {
@@ -75,20 +98,44 @@ static struct MceThisCore *mine(void) {
     return THIS_CORE_POINTER(thisCore);
 }
 
-static uint64_t longestInterval(void) {
-    return (uint64_t)mceConfig.checkInterval_s * 1'000'000'000;
-}
-
+// The poll's timer armed for its next poll, when there is one; only ever earlier, as Linux's __start_timer, so a
+// storm's second-long polls start at once.
 static void armPoll(struct MceThisCore *core, uint64_t now_ns) {
-    timerArm(&core->poll, mceRoundDeadline(now_ns + core->core.interval_ns, now_ns, core->core.cpu.cpu));
+    uint64_t delay = mcePollDelay(&core->core);
+    if (delay == 0) {
+        return;
+    }
+    uint64_t deadline = mceRoundDeadline(now_ns + delay, now_ns, core->core.cpu.cpu);
+    if (!core->poll.queued || deadline < core->poll.deadlineNs) {
+        timerArm(&core->poll, deadline);
+    }
 }
 
 // Linux's mce_timer_fn: the banks polled, the next interval halved after an error, else doubled.
 static void poll(struct TimerEvent *, uint64_t now_ns) {
     struct MceThisCore *core = mine();
-    unsigned logged = mcePoll(&core->core, 0);
-    core->core.interval_ns = mceNextInterval(core->core.interval_ns, logged != 0, longestInterval());
+    mcePolled(&core->core, mcePoll(&core->core, 0) != 0);
     armPoll(core, now_ns);
+}
+
+// Linux's sysvec_threshold and sysvec_deferred_error: the banks the interrupt covers read; a storm it found starts
+// the timer's polls.
+static void thresholdInterrupt(struct InterruptFrame *) {
+    struct MceThisCore *core = mine();
+    if (core->started) {
+        mceThresholdInterrupt(&core->core);
+        armPoll(core, clockNow());
+    }
+    apicEoi();
+}
+
+static void deferredInterrupt(struct InterruptFrame *) {
+    struct MceThisCore *core = mine();
+    if (core->started) {
+        mceDeferredInterrupt(&core->core);
+        armPoll(core, clockNow());
+    }
+    apicEoi();
 }
 
 static void drain(struct IrqWork *) {
@@ -114,6 +161,8 @@ static void machineCheck(struct InterruptFrame *frame) {
 
 void mceStart(void) {
     exceptionsSetMachineCheck(machineCheck);
+    irqSetHandler(VECTOR_THRESHOLD, thresholdInterrupt);
+    irqSetHandler(VECTOR_DEFERRED_ERROR, deferredInterrupt);
     mceStartThisCore();
 }
 
@@ -123,6 +172,7 @@ void mceStartThisCore(void) {
         .ops = &CPU_OPS,
         .cpu = readCpu(),
         .config = &mceConfig,
+        .shared = &shared,
         .log = &kernelLog,
         .clock_ns = now,
         .symbols = panicCurrentSetup()->symbols,
@@ -133,11 +183,15 @@ void mceStartThisCore(void) {
 
 void mceStartPolling(void) {
     struct MceThisCore *core = mine();
-    if (!core->started || mceConfig.ignoreCe || mceConfig.checkInterval_s == 0) {
+    if (!core->started) {
         return;
     }
+    core->core.cpu.apicMaxLvt = apicMaxLvt(apicRead(apicThisCore(), APIC_VERSION));
     core->poll = (struct TimerEvent){.expire = poll};
+    uint64_t flags = cpuInterruptsSave();
+    mceStartInterrupts(&core->core);
     armPoll(core, clockNow());
+    cpuInterruptsRestore(flags);
 }
 
 uint64_t mceExceptions(void) {

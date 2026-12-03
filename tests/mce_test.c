@@ -3,150 +3,8 @@
 #include <string.h>
 
 #include "lib/errno.h"
-#include "log/log.h"
-#include "log_helpers.h"
-#include "mce/mce.h"
-#include "settings/settings.h"
+#include "mce_helpers.h"
 #include "test.h"
-
-// MSRs as a small table, unknown ones reading 0; every write and the CR4.MCE switch kept in order.
-static constexpr unsigned FAKE_MSRS_MOST = 1024;
-static struct {
-    uint32_t msr;
-    uint64_t value;
-} msrs[FAKE_MSRS_MOST];
-static unsigned msrCount;
-static uint32_t written[FAKE_MSRS_MOST];
-static uint64_t writtenValues[FAKE_MSRS_MOST];
-static unsigned writeCount;
-// The writes before CR4.MCE was set, or -1 while it is not.
-static int enabledAfter;
-
-static uint64_t *slot(uint32_t msr) {
-    for (unsigned index = 0; index < msrCount; index++) {
-        if (msrs[index].msr == msr) {
-            return &msrs[index].value;
-        }
-    }
-    msrs[msrCount].msr = msr;
-    msrs[msrCount].value = 0;
-    return &msrs[msrCount++].value;
-}
-
-static uint64_t fakeRead(void *, uint32_t msr) {
-    return *slot(msr);
-}
-
-// A bank that is not there: its CTL keeps reading 0 whatever is written.
-static uint32_t absentCtl;
-
-static void fakeWrite(void *, uint32_t msr, uint64_t value) {
-    *slot(msr) = msr == absentCtl ? 0 : value;
-    written[writeCount] = msr;
-    writtenValues[writeCount++] = value;
-}
-
-static void fakeEnable(void *) {
-    enabledAfter = (int)writeCount;
-}
-
-static const struct MceOps FAKE_OPS = {.read = fakeRead, .write = fakeWrite, .enable = fakeEnable};
-
-// The addresses as the manuals give them, not through the code's own arithmetic.
-static uint32_t legacy(unsigned bank, unsigned reg) {
-    return 0x400 + 4 * bank + reg;
-}
-static uint32_t smca(unsigned bank, unsigned reg) {
-    return 0xc0002000 + 0x10 * bank + reg;
-}
-
-// Where the write to msr came in order; -1 when it never did.
-static int writeIndex(uint32_t msr) {
-    for (unsigned index = 0; index < writeCount; index++) {
-        if (written[index] == msr) {
-            return (int)index;
-        }
-    }
-    return -1;
-}
-
-static char logStorage[16384];
-static struct Log log;
-static struct Collected seen;
-static struct LogConsole console;
-static struct MceCore core;
-static uint64_t now_ns;
-
-static uint64_t clock(void) {
-    return now_ns;
-}
-
-static void ignore(void *, const char *, va_list) {}
-static unsigned refused;
-static void countRefused(void *, const char *, va_list) {
-    refused++;
-}
-
-static void apply(const char *line) {
-    struct SettingsUnknown unknown;
-    const struct SettingsReport report = {.error = countRefused, .notice = ignore};
-    settingsApply(line, &mceSettings, 1, &report, &unknown);
-}
-
-// Zen 3 (family 0x19 model 0x21), SMCA, 16 banks. Each test changes what it needs before mceStartCore.
-static const struct MceCpu ZEN = {.available = true,
-                                  .smca = true,
-                                  .vendor = MCE_VENDOR_AMD,
-                                  .family = 0x19,
-                                  .model = 0x21,
-                                  .signature = 0xa20f10,
-                                  .apicId = 0,
-                                  .microcode = 0xa201016};
-// QEMU's qemu64: AMD family 15, no SMCA, 10 banks, MCG_CTL and SER.
-static const struct MceCpu QEMU64 = {.available = true,
-                                     .vendor = MCE_VENDOR_AMD,
-                                     .family = 0xf,
-                                     .model = 0x6b,
-                                     .signature = 0x60fb1,
-                                     .microcode = 0x1000065};
-// Skylake: Intel family 6 model 0x5e.
-static const struct MceCpu SKYLAKE = {
-    .available = true, .vendor = MCE_VENDOR_INTEL, .family = 6, .model = 0x5e, .signature = 0x506e3, .microcode = 0xf0};
-
-static void reset(const char *settings, struct MceCpu cpu, uint64_t cap) {
-    msrCount = 0;
-    writeCount = 0;
-    enabledAfter = -1;
-    absentCtl = 0;
-    refused = 0;
-    now_ns = 0;
-    mceConfig = MCE_CONFIG_DEFAULT;
-    apply(settings);
-    *slot(0x179) = cap;
-    log = (struct Log){.buffer = {.storage = logStorage, .size = sizeof(logStorage)},
-                       .clock_ns = clock,
-                       .consoleLevel = LOG_CONSOLE_LEVEL_DEBUG};
-    seen = (struct Collected){};
-    console = (struct LogConsole){.write = collectWrite, .context = &seen};
-    logAddConsole(&log, &console);
-    core = (struct MceCore){.ops = &FAKE_OPS, .cpu = cpu, .config = &mceConfig, .log = &log, .clock_ns = clock};
-}
-
-static bool logged(const char *text) {
-    return strstr(seen.text, text) != nullptr;
-}
-
-static unsigned timesLogged(const char *text) {
-    unsigned count = 0;
-    for (const char *at = strstr(seen.text, text); at != nullptr; at = strstr(at + 1, text)) {
-        count++;
-    }
-    return count;
-}
-
-static constexpr uint64_t CAP_10_BANKS = 10 | 1ull << 8 | 1ull << 24;
-static constexpr uint64_t CORRECTED = 1ull << 63 | 1ull << 60;
-static constexpr uint64_t UNCORRECTED = 1ull << 63 | 1ull << 61 | 1ull << 60;
 
 // --- The settings ---
 
@@ -222,6 +80,8 @@ TEST(mceStartsInLinuxsOrder) {
         CHECK(core.banks[bank].init);
     }
     CHECK_EQUAL(enabledAfter, (int)writeCount);
+    CHECK(!logged("] mce: CPU 0:"));
+    mceStartInterrupts(&core);
     CHECK(logged("] mce: CPU 0: 10 banks, polled every 300 s\n"));
 }
 
@@ -286,6 +146,7 @@ TEST(mceSetsSmcasMcaX) {
     CHECK_EQUAL(*slot(smca(2, 4)), 1ull << 32 | 1ull << 8 | 1ull << 11 | 1ull << 5);
     CHECK(core.banks[2].lsbInStatus && core.banks[2].paddrv);
     CHECK(!core.banks[1].lsbInStatus && !core.banks[1].paddrv);
+    mceStartInterrupts(&core);
     CHECK(logged("] mce: CPU 0: 16 banks (SMCA), polled every 300 s\n"));
 }
 
@@ -334,13 +195,6 @@ TEST(mceLogsLeftoversWithBootlog) {
 }
 
 // --- The poll ---
-
-static void started(const char *settings, struct MceCpu cpu, uint64_t cap) {
-    reset(settings, cpu, cap);
-    mceStartCore(&core);
-    seen = (struct Collected){};
-    writeCount = 0;
-}
 
 // A corrected error: Linux's lines, "events logged" first, then the record; the bank cleared.
 TEST(mcePollLogsACorrectedError) {

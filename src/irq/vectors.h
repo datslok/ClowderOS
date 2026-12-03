@@ -17,8 +17,13 @@ enum : uint8_t {
     // Linux's FIRST_SYSTEM_VECTOR: devices take the vectors below it.
     VECTOR_FIRST_SYSTEM = 0xeb,
     VECTOR_LOCAL_TIMER = 0xec,
+    // AMD's deferred machine-check errors, Linux's DEFERRED_ERROR_VECTOR.
+    VECTOR_DEFERRED_ERROR = 0xf4,
     // A core's interrupt to itself, Linux's IRQ_WORK_VECTOR; the boot's first self-IPI uses it.
     VECTOR_IRQ_WORK = 0xf6,
+    // Corrected machine-check errors past a bank's threshold, Intel's CMCI and AMD's counters, Linux's
+    // THRESHOLD_APIC_VECTOR.
+    VECTOR_THRESHOLD = 0xf9,
     VECTOR_ERROR = 0xfe,
     // The APIC's spurious interrupt: its low four bits must be 1 on old CPUs, and it never takes an EOI.
     VECTOR_SPURIOUS = 0xff,

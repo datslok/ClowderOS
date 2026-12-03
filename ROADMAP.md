@@ -142,7 +142,10 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
   - [x] 1. An NMI-safe log queue a core; Linux's nested-NMI entry, latch, port 0x61, its messages and settings (`nmi-entry`)
   - [x] 2. The banks set up a core (SMCA's McaX on AMD), leftovers from before the reset logged, a 5-min poll (`mca-poll`)
   - [x] 3. The #MC handler: Linux's grades, the banks logged and cleared, MCIP cleared, a panic when it must (`mce-handler`)
-- [ ] Corrected errors by interrupt where the CPU has one (Intel's CMCI, AMD's threshold and deferred), on real machines
+- [x] Corrected errors by interrupt on real machines that have one: Intel's CMCI, AMD's threshold and deferred ([plan](docs/research/MCE_INTERRUPTS.md))
+  - [x] 1. Intel's CMCI: banks claimed as Linux's, the LVT on 0xf9, owned banks read on it; no timer with nothing to poll (`mce-interrupts`)
+  - [x] 2. Linux's storms: 5 errors in 64 s and the bank is polled each second; 30 quiet polls end it (`mce-interrupts`)
+  - [x] 3. AMD's threshold and deferred interrupts: the extended LVT, SMCA's bits, MISC counters at 1 (`mce-interrupts`)
 - [ ] FRED's entry where the CPU has it: NMI unblocked only by its own return, no nested-NMI frames
 - [x] All cores started, per-core data, locks (IOAPIC's too), vectors a core; no idle ticks; slab sizes by core count ([plan](docs/research/SMP.md))
   - [x] 1. Linux's qspinlock, interrupt-saving forms; the log, IOAPIC, allocators, vmalloc and vectors under locks (`smp-locks`)
@@ -155,7 +158,7 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
   - [x] 8. Linux's TSC warp test with TSC_ADJUST, a package's first core only; a warp left parks the core (`smp-spread`)
   - [x] 9. The page caches' high mark: Linux's low watermark over the cores, at least 4 batches (`smp-spread`)
 - [ ] The HPET as a second clock, for machines whose TSC cannot be the clock (Linux's fallback; a slower read)
-- [ ] Our own trampoline (INIT-SIPI-SIPI) for cores brought back online, resume from sleep and our own loader
+- [ ] Our own trampoline (INIT-SIPI-SIPI): cores back online (CMCI's banks re-claimed), resume from sleep, our own loader
 - [ ] NMIs across cores (stop on panic, backtraces of all), the #MC rendezvous of Intel's broadcast ([plan](docs/research/NMI_MCE.md))
 - [ ] Each core drains its own slab magazines when memory runs out, as FreeBSD's `sched_bind`; before cores allocate
 - [ ] TLB shootdowns across cores, AMD's `invlpgb` when present; freed pages reused only after every flush
@@ -172,6 +175,7 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
 - [ ] `write`, `exit_group`, `brk`, `mmap` (anonymous), `arch_prctl`
 - [ ] PCID per address space; separate slab caches for sizes user space picks ([plan](docs/research/MEMORY.md))
 - [ ] Machine checks in user code and in copies from it: Linux's SIGBUS, the page taken off (`kill_me_maybe`, `copy_mc`)
+- [ ] MSR reads that may fault, by the exception table (`rdmsr_safe`): AMD's pre-Zen threshold blocks past MISC0
 - [ ] CR4's SMEP, SMAP and UMIP pinned, as Linux's `cr4_pinned_bits`, once user code could reach a write to CR4
 - [ ] The `add-syscall` skill: Linux's number, its man page's behaviour, an LTP test, the expected-failures list
 
