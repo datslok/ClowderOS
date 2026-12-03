@@ -7,7 +7,7 @@ description: Use when a finished feature branch is to be merged into main (the u
 
 CLAUDE.md rule 12 in short: one branch a feature, merged into `main` with `--no-ff`, pushed, then deleted. Commits are the user's only.
 
-1. **Ask first:** a finished branch is merged only after the user's yes; once given, every step below runs without asking again.
+1. **No need to ask** (the user's rule, Dec 3, 2026): a finished roadmap item is merged as soon as it is finished, every step below without asking. Work that is not a roadmap item still waits for the user's yes.
 2. **Finished means:** its suite run passed after its last change, every file committed, and its `ROADMAP.md` line and `docs/BUILDLOG.md` entry in.
 3. **Merge:** `git checkout main` as its own call (why: `.claude/rules/tooling.md`, hooks), then `git merge --no-ff <branch> -m "Merge <branch>: <what it brings, one line>"`.
 4. **Test on `main` only if it moved:** `git diff --quiet <branch> main` succeeding means the merge holds the branch's files exactly, so a run would repeat the branch's; skip it. Otherwise `make test` in the foreground, as a background suite's QEMU blocks the turn's end; a failure is fixed on a new branch, never by a commit on `main`.
