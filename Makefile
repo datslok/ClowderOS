@@ -396,17 +396,19 @@ kernel: $(KERNEL)
 
 boot: $(BOOT_FILES)
 
-# 1 2 ... n for a list of n words, in make alone: the next number is the count so far plus one.
-countTo = $(if $(word $(words $(2) x),$(1)),$(call countTo,$(1),$(2) $(words $(2) x)),$(2))
-BOOT_TEST_NUMBERS := $(call countTo,$(BOOT_TESTS))
+# How many boot tests run at once (make test BOOT_TEST_JOBS=1 for one after another); measured in
+# docs/architecture/boot-tests.md.
+BOOT_TEST_JOBS := 4
+# The places boots claim as they end, for the window's progress line ("5/27"): tools/qemu_run.py's PLACES.
+BOOT_PLACES := $(BUILD)/boot-places
 
-# Every boot test, one after another, each with its place for the visible runner's window ("5/27").
+# Every boot test, BOOT_TEST_JOBS at once, each one's output kept whole (-O). A failure starts no more, as before.
 boot-tests: $(ALL_BOOT_TEST_FILES)
-	$(foreach number,$(BOOT_TEST_NUMBERS),$(call bootTestRun,$(word $(number),$(BOOT_TESTS))) \
-	    --progress $(number)/$(words $(BOOT_TESTS)) &&) true
+	rm -rf $(BOOT_PLACES)
+	$(MAKE) --no-print-directory -j$(BOOT_TEST_JOBS) -O $(BOOT_TESTS) BOOT_TEST_LIST="--progress $(words $(BOOT_TESTS))"
 
-# A boot test's run, the same alone (make boot-test) and in the list.
-bootTestRun = python -I tools/qemu_run.py $(1) --boot $(BUILD)/$(1) $($(1)_RUN)
+# A boot test's run, the same alone (make boot-test) and in the list, where BOOT_TEST_LIST adds --progress.
+bootTestRun = python -I tools/qemu_run.py $(1) --boot $(BUILD)/$(1) $($(1)_RUN) $(BOOT_TEST_LIST)
 
 # Each boot test's folder and its target. The entry is limine.conf's last block, so a line added at the end belongs
 # to it; the Makefile is a prerequisite, as the command line lives here. QEMU's software CPU never says its TSC is
