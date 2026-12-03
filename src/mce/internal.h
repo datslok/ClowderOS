@@ -24,6 +24,12 @@ static inline uint64_t now(const struct MceCore *core) {
     return core->clock_ns != nullptr ? core->clock_ns() : 0;
 }
 
+// Linux's x86_vfm >= INTEL_CORE_YONAH: Intel from family 6 model 0xe on, whose banks are clean after a reset and whose
+// #MC is broadcast.
+static inline bool intelFromYonah(const struct MceCpu *cpu) {
+    return cpu->vendor == MCE_VENDOR_INTEL && (cpu->family > 6 || (cpu->family == 6 && cpu->model >= 0xe));
+}
+
 // Every bank's bit.
 static inline uint64_t allBanks(const struct MceCore *core) {
     return core->bankCount == 64 ? ~0ull : (1ull << core->bankCount) - 1;
@@ -50,3 +56,22 @@ void stormTrack(struct MceCore *core, unsigned bank, uint64_t status);
 
 // Linux's mce_inherit_storm and cmci_storm_begin: a bank whose last owner left it storming.
 void stormInherit(struct MceCore *core, unsigned bank);
+
+// The broadcast #MC's meeting (rendezvous.c). Linux's mce_start's order: 1 the Monarch, more a Subject; or alone (no
+// rendezvous: each core decides for itself), or panic (*verdict filled).
+static constexpr int MCE_ORDER_ALONE = -1;
+static constexpr int MCE_ORDER_PANIC = 0;
+
+// Linux's mce_start on core: its no_way_out added to every core's, then every online core waited for, then its turn
+// to scan; *noWayOut becomes whether any core must panic.
+int mceRendezvousStart(struct MceCore *core, bool *noWayOut, struct McePanic *verdict);
+
+// Linux's mce_end once core has scanned, its worst error in core->seen: the next core's turn; the Monarch waits for
+// every core, then grades them all (Linux's mce_reign). order when it may go on, MCE_ORDER_ALONE when core decides for
+// itself, MCE_ORDER_PANIC with *verdict filled.
+int mceRendezvousEnd(struct MceCore *core, int order, struct McePanic *verdict);
+
+// Linux's mce_panic's verdict, false: message, the error final that decided it (found by finalCore), its reason; only
+// the first core to panic panics, the others wait for its panic (Linux's mce_panicked).
+bool mcePanicVerdict(struct MceCore *core, struct McePanic *verdict, const char *message, struct MceCore *finalCore,
+                     const struct MceRecord *final, const char *reason);

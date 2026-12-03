@@ -579,22 +579,9 @@ TEST(mceRipLineNamesTheSymbol) {
     CHECK(logged("] mce: [Hardware Error]: RIP !INEXACT! 10:<ffffffff80001234> {copyPage+0x34/0x100}\n"));
 }
 
-// Intel's broadcast #MC, decided as Linux's Monarch with one core: a fatal error panics after the scan; nothing found
-// is an unknown source. AMD's local #MC with nothing found goes on.
-TEST(mceBroadcastMachineCheckReigns) {
-    started("", SKYLAKE, CAP_10_BANKS);
-    *slot(legacy(1, 1)) = UNCORRECTED | MCI_STATUS_S | MCI_STATUS_PCC;
-    CHECK(!handled(MCG_GOOD, 0x10));
-    CHECK_EQUAL(verdict.message, "Fatal machine check");
-    CHECK_EQUAL(verdict.reason, "Processor context corrupt");
-    CHECK_EQUAL(verdict.final.bank, 1u);
-    CHECK_EQUAL(*slot(legacy(1, 1)), UNCORRECTED | MCI_STATUS_S | MCI_STATUS_PCC);
-
-    started("", SKYLAKE, CAP_10_BANKS);
-    CHECK(!handled(MCG_GOOD, 0x10));
-    CHECK_EQUAL(verdict.message, "Fatal machine check from unknown source");
-    CHECK(!verdict.hasFinal);
-
+// A local #MC (Intel's LMCE_S, AMD's always) skips the broadcast's rendezvous (mce_rendezvous_test.c): a fatal error
+// panics at the first look; nothing found goes on.
+TEST(mceLocalMachineCheckSkipsTheRendezvous) {
     started("", SKYLAKE, CAP_10_BANKS);
     *slot(legacy(1, 1)) = UNCORRECTED | MCI_STATUS_S | MCI_STATUS_PCC;
     CHECK(!handled(MCG_GOOD | MCG_STATUS_LMCES, 0x10));

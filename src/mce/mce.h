@@ -204,8 +204,8 @@ static constexpr uint64_t MCE_STORM_POLL_NS = 1'000'000'000;
 
 // Linux's mca_config, from the command line: mce= (each word adds, as Linux's mcheck_enable), nomce, and
 // mce.check_interval=, ours: Linux sets check_interval in sysfs, which comes later; its dot makes Linux ignore it as a
-// module's. Words for later steps are kept for them: no_lmce (local machine checks), recovery (the #MC's copy from user
-// memory, phase 4), a number (the Monarch's timeout in µs, the SMP step).
+// module's. A number is the Monarch's timeout in µs (mce/rendezvous.c). Words for later steps are kept for them:
+// no_lmce (local machine checks), recovery (the #MC's copy from user memory, phase 4).
 struct MceConfig {
     int disabled;
     // -1 until the CPU decides (Linux's default: on but for old CPUs), else 0 or 1.
@@ -337,7 +337,47 @@ struct MceCore {
     uint8_t amdInterruptBlocks[MCE_BANKS_MOST];
     struct MceStormBank storms[MCE_BANKS_MOST];
     unsigned stormyBanks;
+    // Intel's broadcast #MC's meeting, shared by every core; nullptr for none, each core then deciding alone.
+    struct MceRendezvous *rendezvous;
+    // Linux's per-cpu hw_errs_seen: the worst error this core's last broadcast #MC found, which the Monarch grades.
+    enum MceSeverity seenSeverity;
+    struct MceRecord seen;
 };
+
+// How the rendezvous reaches the cores: core number's banks (nullptr for a core without), whether it is online and
+// how many are (Linux's cpu_online_mask, num_online_cpus: a stopped core is offline), the kernel's clock, and the
+// pause between looks (Linux's ndelay(SPINUNIT)).
+struct MceRendezvousOps {
+    struct MceCore *(*core)(unsigned number);
+    bool (*online)(unsigned number);
+    unsigned (*onlineCount)(void);
+    uint64_t (*now)(void);
+    void (*relax)(void);
+};
+
+// Intel's broadcast #MC reaches every core at once; they meet as Linux's mce_start and mce_end, the first to arrive
+// (the Monarch) grading every core's worst error for one verdict (docs/research/NMI_CORES.md). Shared by every core.
+// Cost: nothing until a broadcast #MC; a bit a possible core.
+struct MceRendezvous {
+    const struct MceRendezvousOps *ops;
+    unsigned possible;
+    // possible bits, Linux's mce_missing_cpus: the cores not yet arrived, all set between #MCs (mceRendezvousInit).
+    uint64_t *missing;
+    // Linux's mce_callin (the cores arrived, each one's order its count: 1 is the Monarch), mce_executing (whose
+    // turn to scan; past the online count, the Monarch's to reign), global_nwo (cores that must panic) and
+    // mce_panicked (cores that reached the #MC's panic).
+    int callin;
+    int executing;
+    int globalNwo;
+    int panicked;
+};
+
+// Sets missing's possible bits, as Linux's CPU_MASK_ALL: before any core takes an #MC.
+void mceRendezvousInit(struct MceRendezvous *rendezvous);
+
+// Linux's monarch_timeout in ns: mce=<µs> when given; else 1 s on Intel from the Core Yonah (family 6 model 0xe),
+// whose #MC is broadcast, 0 (no rendezvous) on other CPUs.
+uint64_t mceMonarchTimeout_ns(const struct MceCore *core);
 
 // Linux's mce_poll flags (MCP_*): the TSC read, as an interrupt's poll does; uncorrected errors logged too, as at
 // boot; records queued, without mce_log's line.
@@ -404,19 +444,29 @@ struct MceRegisters {
 };
 
 // Why an #MC must panic: Linux's mce_panic(msg, final, exp). final is the error that decided it, absent for an
-// unknown source; reason is its grade's message.
+// unknown source, found by finalCore (another core's, when the Monarch grades); reason is its grade's message.
+// waitForPanic: another core's #MC already panics, so this core waits 5 s for it before its own panic (Linux's
+// wait_for_panic), printing no records. notResponding: a rendezvous timed out with cores missing, whom Linux names
+// first.
 struct McePanic {
     const char *message;
     const char *reason;
     struct MceRecord final;
+    struct MceCore *finalCore;
     bool hasFinal;
+    bool waitForPanic;
+    bool notResponding;
 };
 
-// Linux's do_machine_check on core, one core: banks graded; with a fatal one, false and *verdict filled, the banks
-// left as found for the firmware and the next boot's bootlog. Else the signalled errors queued for mceDrain, their
-// banks cleared, MCG_STATUS written 0 (clearing MCIP, so the next #MC does not shut the core down), and true.
-// Intel's broadcast #MC is decided as Linux's Monarch decides it with one core; the rendezvous of all cores comes with
-// the SMP step.
+// Linux's PANIC_TIMEOUT: a core whose #MC finds another's already panicking waits this long, interrupts on (so the
+// panic's stop vector reaches it), before panicking itself.
+static constexpr uint64_t MCE_PANIC_WAIT_NS = 5'000'000'000;
+
+// Linux's do_machine_check on core: banks graded; with a fatal one, false and *verdict filled, the banks left as found
+// for the firmware and the next boot's bootlog. Else the signalled errors queued for mceDrain, their banks cleared,
+// MCG_STATUS written 0 (clearing MCIP, so the next #MC does not shut the core down), and true. Intel's broadcast #MC
+// first meets every online core (MceRendezvous), the banks scanned one core at a time, the Monarch's verdict for all;
+// an offline core leaves it at once when it can go on (RIPV), as Linux's mce_check_crashing_cpu.
 bool mceHandle(struct MceCore *core, const struct MceRegisters *registers, struct McePanic *verdict);
 
 // Whether records wait for mceDrain.
@@ -425,8 +475,9 @@ bool mcePending(const struct MceCore *core);
 // The records the #MC queued, printed in Linux's lines (its mce_gen_pool_process), from outside the #MC.
 void mceDrain(struct MceCore *core);
 
-// Linux's mce_panic before its panic(), on log: the records not yet printed, corrected ones first, then uncorrected
-// ones but the final, then the final, then "Machine check: <reason>".
+// Linux's mce_panic before its panic(), on log: the cores missing from a timed-out rendezvous; then, unless waiting
+// for another core's panic, the records not yet printed (every core's, with a rendezvous), corrected ones first, then
+// uncorrected ones but the final, then the final, then "Machine check: <reason>".
 void mcePanicReport(struct MceCore *core, const struct McePanic *verdict, struct Log *log);
 
 // Linux's round_jiffies for a poll due at deadline_ns: to a whole second, down when less than a quarter past it, else

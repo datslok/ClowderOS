@@ -128,7 +128,7 @@ Linux lets NMI handlers fault (perf reads a user call stack, kprobes, breakpoint
 ### Machine checks
 
 - **Init per core:** Linux's order, SMCA's addresses and McaX on AMD, the old-CPU quirks (the SDM's pre-Nehalem bank 0, AMD's GART bit), leftovers logged. Built in `mca-poll`: `docs/architecture/mce.md`.
-- **#MC:** banks read and graded by Linux's tables (Intel's and AMD's) with no user mode yet, so an uncorrected error in the kernel panics; corrected and deferred ones logged; banks and MCIP cleared; Linux's "[Hardware Error]" lines. The Monarch rendezvous comes with the SMP step.
+- **#MC:** banks read and graded by Linux's tables (Intel's and AMD's) with no user mode yet, so an uncorrected error in the kernel panics; corrected and deferred ones logged; banks and MCIP cleared; Linux's "[Hardware Error]" lines. The Monarch rendezvous: `NMI_CORES.md`.
 - **Polling:** every 5 minutes, adaptive as Linux's, on the kernel's timer. **Cost:** one wake a core every 5 minutes, a few dozen MSR reads (microseconds): idle is not quite free. CMCI and AMD's interrupts remove it where present, polling staying as the fallback (QEMU): built in `mce-interrupts` (`docs/research/MCE_INTERRUPTS.md`).
 - **Settings:** `mce=off`, `nomce`, `mce=nobootlog`, `mce=dont_log_ce`, `mce=ignore_ce`, `mce=print_all`.
 

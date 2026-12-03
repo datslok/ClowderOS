@@ -4,7 +4,8 @@
 
 #include <stdint.h>
 
-// Once the #MC's IST stack is in place: the #MC's handler set, then the boot core's banks (mceStartThisCore).
+// Once the #MC's IST stack is in place and the cores are counted: the #MC's handler set, room for the broadcast's
+// rendezvous (every possible core's banks and bit), then the boot core's banks (mceStartThisCore).
 void mceStart(void);
 
 // Another core's, the handler already set (sealed read-only after init): its banks set up, the leftovers logged,
