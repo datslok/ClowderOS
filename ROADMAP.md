@@ -160,7 +160,11 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
   - [x] 1. The HPET's ACPI table read and checked, its registers mapped; Linux's checks and lines (`hpet-clock`)
   - [x] 2. One counter interface: the TSC calibrated and refined against the HPET first, then the PM timer (`hpet-clock`)
   - [x] 3. The clock on the HPET or PM timer, narrow counters stretched, the APIC timer against it, settings, boot tests (`hpet-clock`)
-- [ ] Our own trampoline (INIT-SIPI-SIPI): cores back online (CMCI's banks re-claimed), resume from sleep, our own loader
+- [ ] Our own trampoline starts every core at boot (INIT-SIPI-SIPI, as Linux's), not Limine ([plan](docs/research/TRAMPOLINE.md))
+  - [ ] 1. Its two pages below 1 MiB, the code copied once and read-only; its page table, a 1:1 map of only those pages
+  - [ ] 2. The climb as Linux's trampoline_64.S, with no stack; in the kernel, the core finds its record by APIC ID
+  - [ ] 3. The sender as Linux's: INIT, two SIPIs, its delays by vendor, `cpu_init_udelay=`, ESR checks, messages
+  - [ ] 4. The cores from the MADT before memory's sizes; Limine's MP request and the loader-memory move dropped
 - [ ] NMIs across cores (stop on panic, backtraces of all), the #MC rendezvous of Intel's broadcast ([plan](docs/research/NMI_MCE.md))
 - [ ] Each core drains its own slab magazines when memory runs out, as FreeBSD's `sched_bind`; before cores allocate
 - [ ] TLB shootdowns across cores, AMD's `invlpgb` when present; freed pages reused only after every flush
@@ -189,6 +193,7 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
 - [ ] Linux's watermarks and background reclaim (kswapd); each core's page cache tuned between its low and an eighth
 - [ ] The VFS: paths, mounts, open files; an initramfs (cpio), tmpfs
 - [ ] `/dev` (console, null, zero), `/proc` basics
+- [ ] Cores offline and back online (`/sys`'s `online`): Linux's play_dead, our trampoline again, CMCI's banks re-claimed
 - [ ] Pipes, `fork`, `execve`, `wait4`, signals at their simplest
 
 **Milestone:** a static busybox shell.
@@ -283,7 +288,7 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
 
 - [ ] Game mode: the foreground game's threads favoured, background work held back
 - [ ] VRR, HDR, 240 Hz modes
-- [ ] Sleep and wake; updates
+- [ ] Sleep and wake (the boot core back through our trampoline, the others as cores back online); updates
 
 **Milestone:** games feel at home.
 
