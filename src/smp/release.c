@@ -19,6 +19,7 @@
 #include "mm/vmalloc.h"
 #include "smp/cores.h"
 #include "smp/start.h"
+#include "smp/topology.h"
 
 #include <stddef.h>
 
@@ -37,6 +38,13 @@ static_assert(offsetof(struct SmpCoreStart, stackTop) == 0);
 // Each core's systems, set before any go: the boot core's order (init/main.c), from a layer above.
 static void (*startSystems)(void);
 
+// The boot core's topology: every core's place follows from its APIC ID by these shifts, as Linux's.
+static struct Topology bootTopology;
+
+static struct CpuidResult readCpuid(void *, uint32_t leaf, uint32_t subleaf) {
+    return cpuid(leaf, subleaf);
+}
+
 // On the core's own stack and the kernel's tables: the boot core's protections, its own GDT, TSS and GS, the one
 // interrupt table; then it says it arrived and spins until go (Linux's cpuhp_ap_sync_alive, in a cpu_relax loop).
 // Then its systems, online, and idle: halted, woken only by what it armed or an interrupt sent to it.
@@ -53,6 +61,9 @@ static void (*startSystems)(void);
     while (__atomic_load_n(&start->go, __ATOMIC_ACQUIRE) == 0) {
         cpuRelax();
     }
+    // Linux's cpu_parse_topology: the core's own CPUID against the boot core's shifts.
+    struct Topology own = topologyRead(readCpuid, nullptr, &kernelLog);
+    topologyCompare(&kernelLog, start->number, &own, &bootTopology);
     startSystems();
     __atomic_store_n(&start->step, SMP_STEP_ONLINE, __ATOMIC_RELEASE);
     while (true) {
@@ -137,31 +148,36 @@ static size_t checkArrivals(void) {
     return moved;
 }
 
-// The MADT's enabled cores against the boot core and those released, by APIC ID, each one on a list only logged.
-static void compareWithMadt(const struct Madt *madt, uint32_t bootApicId) {
-    if (madt == nullptr) {
-        return;
-    }
-    uint32_t *madtIds = kmalloc((madt->cpuCount + 1) * sizeof(uint32_t), GFP_KERNEL);
+// The MADT's enabled cores against the boot core and those released, by APIC ID, each one on a list only logged; then
+// Linux's topology lines over the MADT's cores (as Linux counts them), else the loader's.
+static void compareAndLogTopology(const struct Madt *madt, uint32_t bootApicId) {
+    uint32_t *madtIds = madt != nullptr ? kmalloc((madt->cpuCount + 1) * sizeof(uint32_t), GFP_KERNEL) : nullptr;
     uint32_t *loaderIds = kmalloc((released + 1) * sizeof(uint32_t), GFP_KERNEL);
-    if (madtIds != nullptr && loaderIds != nullptr) {
-        size_t madtCount = 0;
-        for (size_t index = 0; index < madt->cpuCount; index++) {
-            if (madt->cpus[index].enabled) {
-                madtIds[madtCount++] = madt->cpus[index].apicId;
-            }
-        }
+    if (loaderIds == nullptr || (madt != nullptr && madtIds == nullptr)) {
+        logError("no room to compare the cores with the MADT");
+    } else {
         loaderIds[0] = bootApicId;
         for (size_t index = 0; index < released; index++) {
             loaderIds[index + 1] = starts[index]->apicId;
         }
-        smpCompareCores(&kernelLog, madtIds, madtCount, loaderIds, released + 1);
+        size_t madtCount = 0;
+        for (size_t index = 0; madt != nullptr && index < madt->cpuCount; index++) {
+            if (madt->cpus[index].enabled) {
+                madtIds[madtCount++] = madt->cpus[index].apicId;
+            }
+        }
+        if (madt != nullptr) {
+            smpCompareCores(&kernelLog, madtIds, madtCount, loaderIds, released + 1);
+        }
+        bool fromMadt = madt != nullptr && madtCount > 0;
+        topologyLog(&kernelLog, &bootTopology, fromMadt ? madtIds : loaderIds, fromMadt ? madtCount : released + 1);
     }
     kfree(madtIds);
     kfree(loaderIds);
 }
 
 size_t smpReleaseCores(const struct BootInfo *info, const struct SmpReleaseSetup *setup) {
+    bootTopology = topologyRead(readCpuid, nullptr, &kernelLog);
     size_t others = info->coreCount - 1;
     struct BootCore boot = {};
     if (bootCoreAt(info, 0, &boot) && others > 0) {
@@ -180,9 +196,7 @@ size_t smpReleaseCores(const struct BootInfo *info, const struct SmpReleaseSetup
     }
     smpWaitForStep(starts, released, SMP_STEP_ARRIVED, setup->now, CORE_TIMEOUT_NS);
     size_t arrived = released > 0 ? checkArrivals() : 0;
-    if (info->loaderCores != nullptr) {
-        compareWithMadt(setup->madt, boot.apicId);
-    }
+    compareAndLogTopology(info->loaderCores != nullptr ? setup->madt : nullptr, boot.apicId);
     return others - arrived;
 }
 

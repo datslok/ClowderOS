@@ -117,9 +117,12 @@ boot-xapic-test_COMMAND_LINE := test-exit nox2apic
 boot-xapic-test_RUN := --expect "] APIC: Switched APIC routing to: physical flat" \
     --expect "] APIC: self-IPI on vector 0xf6 taken and ended" --reject "x2apic enabled" --reject "Spurious" \
     --expect "] IOAPIC: COM1's IRQ 4 on GSI 4, vector 0x20, taken"
-# QEMU's MADT with 4 CPUs and 4 hotplug slots, which QEMU lists disabled; debug shows Linux's debug lines too.
+# QEMU's MADT with 4 CPUs and 4 hotplug slots, which QEMU lists disabled; debug shows Linux's debug lines too. Four
+# packages of one core and two threads: the 4 present CPUs are 2 packages' threads, from Intel's leaf 0xb (QEMU's AMD
+# CPUs warn of threads without topoext).
 boot-smp-test_COMMAND_LINE := test-exit debug
-boot-smp-test_RUN := --smp 4,maxcpus=8 --expect "] ACPI: no legacy devices present" \
+boot-smp-test_RUN := --cpu Skylake-Client,+x2apic,-pcid,-tsc-deadline,-hle,-invpcid,-rtm,-xsavec \
+    --smp 4,maxcpus=8,sockets=4,cores=1,threads=2 --expect "] ACPI: no legacy devices present" \
     --expect "] ACPI: LAPIC (acpi_id[0x03] lapic_id[0x03] enabled)" \
     --expect "] ACPI: LAPIC (acpi_id[0x07] lapic_id[0x07] disabled)" \
     --expect "] ACPI: LAPIC_NMI (acpi_id[0xff] dfl dfl lint[0x1])" \
@@ -128,6 +131,9 @@ boot-smp-test_RUN := --smp 4,maxcpus=8 --expect "] ACPI: no legacy devices prese
     --expect "] ACPI: INT_SRC_OVR (bus 0 bus_irq 9 global_irq 9 high level)" \
     --expect "] CPU topo: Allowing 4 present CPUs plus 4 hotplug CPUs" \
     --expect "] setup_percpu: NR_CPUS:8192 nr_cpumask_bits:4 nr_cpu_ids:4 nr_node_ids:1" \
+    --expect "] CPU topo: Max. logical packages:   2" --expect "] CPU topo: Max. threads per core:   2" \
+    --expect "] CPU topo: Num. cores per package:     1" --expect "] CPU topo: Num. threads per package:   2" \
+    --reject "Firmware Bug" \
     --expect "] smp: 3 cores moved off the loader's memory: 3 to start, each through its own GS; 0 parked" \
     --expect "] boot: loader memory: " --expect "] smp: Bringing up secondary CPUs ..." \
     --expect "] mce: CPU 1: 10 banks" --expect "] mce: CPU 2: 10 banks" --expect "] mce: CPU 3: 10 banks" \

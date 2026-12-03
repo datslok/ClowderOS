@@ -73,3 +73,12 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 - With three cores spinning in QEMU's software CPU while they wait for go, the boot core's 1 ms timer check fired 1.9 ms late, against 0.6-1.7 ms alone.
 - `#` in a Makefile expectation starts a comment: the bring-up line's `\#0` and `\#1` are escaped, as the IST line's.
 - Thirteen unit tests; six planted bugs caught (sort, the columns' width, the MADT's sort, INIT's deassert, the wait's step, a core's APIC never started).
+
+### `smp-spread`, stage 6: the topology (Dec 3, 2026)
+
+- Explained with the rest of the step's stages; reading Linux for them showed two things missing: the topology (needed so only a package's first core runs the TSC test, as Linux's) and watermarks (the page caches' high mark). The topology became this stage; the watermarks' tuning went to phase 5 with reclaim. The research's page-cache line was wrong (`managed / 8 / cores` is Linux's ceiling, not its mark) and is corrected.
+- The user chose, for a TSC warp that `TSC_ADJUST` cannot remove, to park that core rather than move every core to a slower clock (Linux's); the HPET as a second clock went on the roadmap.
+- Linux's shifts rather than a table a core: any core's package is one shift of its APIC ID, so nothing is stored per core and the TSC stage can ask for any core's package before it runs.
+- QEMU's AMD CPU models warn of threads without `topoext`, so the boot test runs Skylake-Client with `sockets=4,cores=1,threads=2`: the 4 present CPUs are 2 packages of 2 threads. Its log showed the wiring planted wrong at once: 4 packages and a `Firmware Bug` line a core.
+- Three planted bugs first slipped through: the counts in the tests were powers of two, so an off-by-one rounded to the same bits. The tests now use 5 cores and 4 threads + 1.
+- Sixteen unit tests; fourteen planted bugs caught, and the wiring's in the boot test.

@@ -42,6 +42,15 @@ Limine parks each core in its own memory: its code, stack, GDT and page tables. 
 - **The line:** how many moved, to start and parked (the wording: `docs/architecture/boot-tests.md`), 3.6 ms after the clock in QEMU with 4 cores; then `boot: loader memory: 50696 KiB reclaimed` (`memoryReclaimLoader`).
 - **The MADT's check:** the MADT's enabled cores and the loader's, by APIC ID, both sorted (`lib/sort.h`, Linux's heapsort) and walked together (`smpCompareCores`); each on one list only is a warning, `smp: APIC ID 0x6 is in the MADT, but the loader did not start it`, or `... was started by the loader, but is not in the MADT`. Cores the MADT lists disabled (hotplug, or Online Capable, which Limine ignores) are not compared.
 
+## Topology
+
+Which cores share a core (threads), a die or a package, as Linux's `arch/x86/kernel/cpu/topology*.c` (`src/smp/topology.c`, pure; the research: `docs/research/SMP.md`).
+
+- **Shifts, not a table:** each level owns a field of the APIC ID; `struct Topology` holds Linux's `dom_shifts`, the bits below each level's parent, for thread, core, module, tile, die, die group and package. Any core's package is `topologyUnit(&t, TOPOLOGY_PACKAGE, apicId)`, one shift: nothing is stored a core.
+- **From the boot core's CPUID** (`topologyRead`), by vendor as Linux's `parse_topology`: Intel's leaf 0x1f, else 0xb, else CPUID 1's logical count (with HTT) over CPUID 4's cores; AMD's and Hygon's 0x1f, 0x80000026 (its CCD as Linux's tile, its socket as the die), 0xb, else 0x80000008's core bits, then 0x8000001e's threads a core on family 0x17 and later; other vendors the counts. CPUID comes through a callback, so the tests give simulated CPUs.
+- **Linux's checks and lines:** an unknown level type is the next level up (`Topology: leaf 0xb:2 Unknown domain type 5`); a thread level of shift 0 with CPUs is fixed; a subleaf naming another APIC ID is `[Firmware Bug]: CPUID leaf 0x1f subleaf 1 APIC ID mismatch 3 != 2`. Each started core reads its own CPUID before its systems and compares (`[Firmware Bug]: CPU3: Topology domain 1 shift 4 != 6`).
+- **Logged** once the cores have arrived, over the MADT's enabled cores (else the loader's): `CPU topo: Max. logical packages:   1`, dies, dies a package, threads a core, the first package's cores and threads, in Linux's widths. Linux's node lines are left out: one node until NUMA.
+
 ## Started
 
 `smpStartCores` runs once the boot core's APIC, timers and banks' poll run, logging Linux's `smp: Bringing up secondary CPUs ...` first:
@@ -55,6 +64,7 @@ Limine parks each core in its own memory: its code, stack, GDT and page tables. 
 
 ## Tests
 
+- `tests/topology_test.c`: each leaf's shifts on Intel, AMD and another vendor, the order leaves are tried, the counts' rounding, the fix-up and firmware-bug lines, a core compared, Linux's lines; fourteen planted bugs caught.
 - `tests/smp_count_test.c`: the counts under each setting and the limit; `tests/boot_copy_test.c`: the list's copy, the boot core found anywhere on it, broken lists refused, a release running the entry with its argument, only another listed core released; `tests/smp_arrival_test.c`: the wait on a fake clock, a core reaching its step during it, one given up after the timeout; `tests/smp_lines_test.c`: Linux's bring-up lines and their widths, the wrap, the boot core alone, the MADT's check; `tests/sort_test.c`; `tests/apic_test.c`: INIT asserted, then deasserted. Sixteen planted bugs, each caught.
 - `boot-test`: the `setup_percpu` line and `Brought up 1 node, 1 CPU`. `boot-smp-test` (`--smp 4,maxcpus=8`): `nr_cpu_ids:4`, 3 to start, the loader's memory reclaimed, each core's banks, the bring-up lines, no core lost, no MADT warning. `boot-nr-cpus-test` (`--smp 4`, `nr_cpus=2`): the limit line, `nr_cpu_ids:2`, 1 to start and 2 parked, 2 CPUs up. `boot-nosmp-test` (`--smp 2`, `nosmp`): `nr_cpu_ids:2`, 0 to start, 1 parked, 1 CPU.
 - Seen failing: GS never pointed at the core's copy (its first per-core write faulted on the template); a parked core never saying it arrived (with QEMU given 20 s, the boot logged it lost and kept the loader's memory; in `boot-nr-cpus-test` the boot outlasts the runner's 10 s); a core's APIC never started (its timer panicked). INIT's effect is seen only by the look above: the runner keeps no monitor answers.
