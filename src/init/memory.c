@@ -282,6 +282,7 @@ static void startBuddy(const struct BootInfo *info, struct Buddy *buddy, struct 
         .core = runningCore,
         .cacheBatch = buddyCacheBatch(),
         .cacheHigh = buddyCacheHigh(),
+        .cores = smpCores.started,
     };
     buddyInit(buddy, &setup);
     struct PhysicalRange range = {};
@@ -308,6 +309,13 @@ static uint64_t reclaimLoaderMemory(const struct BootInfo *info, struct Buddy *b
 void memoryReclaimLoader(const struct BootInfo *info, struct KernelMemory *memory) {
     uint64_t reclaimed = reclaimLoaderMemory(info, &memory->buddy);
     logInfo("loader memory: %llu KiB reclaimed", (unsigned long long)(reclaimed / BYTES_PER_KIB));
+}
+
+void memoryLogCaches(const struct KernelMemory *memory) {
+    const struct Buddy *buddy = &memory->buddy;
+    logInfo("page caches: a core holds up to %u pages below 4 GiB, %u above, moved %u and %u at a time; over %u core%s",
+            buddy->cacheHigh[BUDDY_POOL_LOW], buddy->cacheHigh[BUDDY_POOL_HIGH], buddy->cacheBatch[BUDDY_POOL_LOW],
+            buddy->cacheBatch[BUDDY_POOL_HIGH], buddy->setup.cores, buddy->setup.cores == 1 ? "" : "s");
 }
 
 // Read back: a page from the buddy holds what is written to it through the direct map, and its return restores the

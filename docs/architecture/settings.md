@@ -69,7 +69,7 @@ settingsApply(line, tables, tableCount, &report, &unknown);
 | | `ignore_loglevel` | Every line prints, whatever the level |
 | `fontSettings` (`src/log/font.c`) | `console.font=` | `auto`, `8x16` or `16x32` (`docs/architecture/console.md`) |
 | `buddySettings` (`src/mm/buddy.c`) | `init_on_alloc` | Every block zeroed as the buddy hands it out; on by default, `init_on_alloc=0` off (`docs/architecture/memory.md`) |
-| | `pcp_batch=`, `pcp_high=` | The per-core caches' batch (63 pages, 1 to 1024) and high mark (252, 0 to 65536); Linux's names inside, not on its command line |
+| | `pcp_batch=`, `pcp_high=` | The per-core caches' batch (0 to 1024 pages) and high mark (0 to 65536); 0, the default, for Linux's sizes from each pool and the cores (`docs/architecture/memory.md`); Linux's names inside, not on its command line |
 | `acpiSettings` (`src/acpi/acpi.c`) | `acpi=` | Linux's `force` (the default: there is no list of machines to keep from), `off` (no tables read), `rsdt` (the RSDT, not the XSDT) (`docs/architecture/acpi.md`) |
 | `apicSettings` (`src/irq/apic.c`) | `nox2apic` | The xAPIC's page, not x2APIC's MSRs, unless firmware locked x2APIC on (`docs/architecture/apic.md`) |
 | `clockSettings` (`src/time/kernel_clock.c`) | `tsc=` | `auto` (the default: the TSC must say it is invariant) or Linux's `reliable` (trusted without it, as QEMU's software CPU needs) (`docs/architecture/time.md`) |
@@ -80,5 +80,5 @@ settingsApply(line, tables, tableCount, &report, &unknown);
 
 - `tests/command_line_test.c`: white space, `=` (first, empty, none, a leading one), quotes (around a value, a word, inside a word, never closed, a lone one), `--` (bare, with a value, at the end), names (dashes, case, prefixes).
 - `tests/settings_test.c`: each type's value, a bare boolean, the last value winning, a preset ignoring its value, a handler seeing each word, dashes, strings with quotes and at their room; each refused value and its message, ranges, a string too large; unknown words to init's arguments and environment, a repeated environment name, modules' and boot loaders' words dropped, `--`, init's two limits; names declared twice.
-- `tests/kernel_settings_test.c`: the log's levels by `loglevel=`, `quiet` and `debug`, any number, a refused one; `ignore_loglevel` printing a debug line at level 0; `console.font=` against the screen's rule and back to `auto`; `init_on_alloc` on, off and on; `pcp_batch` and `pcp_high` by default, set, a 0 batch refused; the kernel's tables naming each setting once.
+- `tests/kernel_settings_test.c`: the log's levels by `loglevel=`, `quiet` and `debug`, any number, a refused one; `ignore_loglevel` printing a debug line at level 0; `console.font=` against the screen's rule and back to `auto`; `init_on_alloc` on, off and on; `pcp_batch` and `pcp_high` 0 by default, set, a batch past a block refused, 0 again; the kernel's tables naming each setting once.
 - `tests/value_test.c`: every boolean Linux takes and some it refuses, the length respected; each base, signs, the newline, malformed numbers, the exact 64-bit edges; each size suffix, malformed sizes, sizes past 64 bits.

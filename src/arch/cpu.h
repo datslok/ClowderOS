@@ -57,6 +57,9 @@ static constexpr struct CpuFeature CPU_SUCCOR = {.leaf = 0x80000007, .reg = CPUI
 static constexpr struct CpuFeature CPU_INVARIANT_TSC = {.leaf = 0x80000007, .reg = CPUID_EDX, .bit = 8};
 // The APIC timer's TSC-deadline mode: Intel since Sandy Bridge; not Zen 4 nor QEMU's software CPU.
 static constexpr struct CpuFeature CPU_TSC_DEADLINE = {.leaf = 1, .reg = CPUID_ECX, .bit = 24};
+// IA32_TSC_ADJUST: a signed amount the core's TSC is moved by, written to move it; not QEMU's software CPU.
+static constexpr struct CpuFeature CPU_TSC_ADJUST = {.leaf = 7, .reg = CPUID_EBX, .bit = 1};
+static constexpr uint32_t MSR_TSC_ADJUST = 0x3b;
 
 // Whether the CPU has the feature; a leaf past the highest the CPU answers (leaf 0's, or 0x80000000's for the
 // extended leaves) means no.
@@ -221,17 +224,34 @@ static inline uint64_t cpuReadTsc(void) {
     return (uint64_t)high << 32 | low;
 }
 
-// CPUID 0's vendor string "AuthenticAMD", in EBX, EDX, ECX.
+enum CpuVendor : uint8_t { CPU_VENDOR_OTHER, CPU_VENDOR_INTEL, CPU_VENDOR_AMD, CPU_VENDOR_HYGON };
+
+// CPUID 0's vendor string in EBX, EDX, ECX: "GenuineIntel", "AuthenticAMD", "HygonGenuine".
+static inline enum CpuVendor cpuVendorOf(struct CpuidResult leaf0) {
+    if (leaf0.ebx == 0x756e6547 && leaf0.edx == 0x49656e69 && leaf0.ecx == 0x6c65746e) {
+        return CPU_VENDOR_INTEL;
+    }
+    if (leaf0.ebx == 0x68747541 && leaf0.edx == 0x69746e65 && leaf0.ecx == 0x444d4163) {
+        return CPU_VENDOR_AMD;
+    }
+    if (leaf0.ebx == 0x6f677948 && leaf0.edx == 0x6e65476e && leaf0.ecx == 0x656e6975) {
+        return CPU_VENDOR_HYGON;
+    }
+    return CPU_VENDOR_OTHER;
+}
+
 static inline bool cpuIsAmd(void) {
-    struct CpuidResult vendor = cpuid(0, 0);
-    return vendor.ebx == 0x68747541 && vendor.edx == 0x69746e65 && vendor.ecx == 0x444d4163;
+    return cpuVendorOf(cpuid(0, 0)) == CPU_VENDOR_AMD;
 }
 
 // The family from CPUID 1 EAX, the extended family added to 0xf as both vendors define it.
-static inline unsigned cpuFamily(void) {
-    uint32_t signature = cpuid(1, 0).eax;
+static inline unsigned cpuFamilyOf(uint32_t signature) {
     unsigned family = signature >> 8 & 0xf;
     return family == 0xf ? family + (signature >> 20 & 0xff) : family;
+}
+
+static inline unsigned cpuFamily(void) {
+    return cpuFamilyOf(cpuid(1, 0).eax);
 }
 
 // The model from CPUID 1 EAX, the extended model above it for families 6 and 0xf, as both vendors define it.
@@ -246,10 +266,8 @@ static inline unsigned cpuStepping(void) {
     return cpuid(1, 0).eax & 0xf;
 }
 
-// CPUID 0's vendor string "GenuineIntel", in EBX, EDX, ECX.
 static inline bool cpuIsIntel(void) {
-    struct CpuidResult vendor = cpuid(0, 0);
-    return vendor.ebx == 0x756e6547 && vendor.edx == 0x49656e69 && vendor.ecx == 0x6c65746e;
+    return cpuVendorOf(cpuid(0, 0)) == CPU_VENDOR_INTEL;
 }
 
 // The microcode's revision, as Linux's intel_get_microcode_revision: IA32_BIOS_SIGN_ID cleared, CPUID 1 run so the

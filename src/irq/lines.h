@@ -1,6 +1,6 @@
 // The kernel's IOAPIC lines (docs/research/APIC.md): the chips the MADT lists, registered and cleared at boot, the
-// ISA lines' GSIs from its overrides, and lines routed to a vector on the boot core, masked until their driver asks.
-// Cost: nothing at idle; one mapping and 32 bytes a chip, 32 bytes a core for its vectors.
+// ISA lines' GSIs from its overrides, and lines routed to a vector on the online core with the most free, masked
+// until their driver asks. Cost: nothing at idle; one mapping and 32 bytes a chip, 40 bytes a core.
 #pragma once
 
 #include "acpi/madt.h"
@@ -19,24 +19,31 @@ struct IrqLinesStartup {
     // Maps a chip's register window, uncached: 0 and its address, or an error.
     int (*map)(uint64_t physical, void **window);
     void (*unmap)(const void *window);
+    // The cores there can ever be (smp's possible count), a vector map each.
+    size_t cores;
 };
 
-// Registers every IOAPIC the MADT lists (refusals logged as Linux logs them), clears each, builds the ISA table.
+// Makes a vector map a core, the boot core's 8259 vectors reserved, and marks the boot core online; then registers
+// every IOAPIC the MADT lists (refusals logged as Linux logs them), clears each, builds the ISA table.
 void irqLinesStart(const struct IrqLinesStartup *startup);
 
-// A routed line: its chip and pin, its vector on the boot core, how it signals.
+// Core number (APIC ID apicId) takes device lines from now on, once its APIC runs: only if the IOAPIC can name it,
+// an 8-bit physical destination below the broadcast 0xff without interrupt remapping.
+void irqLinesCoreOnline(unsigned number, uint32_t apicId);
+
+// A routed line: its chip and pin, its core and vector there, how it signals.
 struct IrqLine {
     struct IoApic *chip;
     unsigned pin;
     uint32_t gsi;
+    size_t core;
     uint8_t vector;
     bool level;
 };
 
-// ISA line isaIrq through the ISA table to its GSI, a vector free on the boot core running handler, routed there
-// masked. 0; -EINVAL past the ISA lines; -ENOENT when the line has no GSI or no chip holds it; -ENOSPC without a
-// free vector. The vector comes from the boot core's map alone, level lines' too, while it is the only core running:
-// the step starting the others gives level lines a vector free on every core.
+// ISA line isaIrq through the ISA table to its GSI, on the online core with the most free vectors (vectorTakeSpread:
+// a level line's vector free on every core), running handler, routed there masked. 0; -EINVAL past the ISA lines;
+// -ENOENT when the line has no GSI or no chip holds it; -ENOSPC without a free vector.
 int irqLineTakeIsa(unsigned isaIrq, InterruptHandler *handler, struct IrqLine *line);
 
 // Masked, its handler and vector given back.

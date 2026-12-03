@@ -22,6 +22,24 @@ struct SmpCoreStart {
     uint32_t seenNumber;
     // Written by the boot core, release ordering: start your systems.
     uint32_t go;
+    // An order while the core waits for go (SMP_ORDER_*): the kind, then the order's number raised with release;
+    // the core answers with that number once done.
+    uint32_t orderKind;
+    uint32_t order;
+    uint32_t answered;
+    // Its TSC_ADJUST: read by the core as it arrives, then what the boot core tells it to write.
+    int64_t tscAdjust;
+    // For a warp test's run: its length in TSC cycles, and the largest warp the core saw.
+    uint64_t runCycles;
+    uint64_t warp;
+    // Its TSC disagrees with the boot core's past mending: parked, not started.
+    bool tscFailed;
+};
+
+// What a waiting core is told to do: run its half of a warp test, or write tscAdjust to its TSC_ADJUST.
+enum : uint32_t {
+    SMP_ORDER_TSC_RUN = 1,
+    SMP_ORDER_TSC_WRITE = 2,
 };
 
 // A core's steps, in order. The entry's assembly writes SMP_STEP_ARRIVED for a parked core.

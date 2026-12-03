@@ -84,6 +84,7 @@ boot-test_RUN := --expect "[    0.000000] ClowderOS, kernel Whisker $(VERSION) (
     --expect "] boot: page tables: " \
     --expect "] boot: page tables: switched; no-execute, write protection, global pages on" \
     --expect "] boot: page array: " --expect "] boot: loader memory: " --expect "] boot: buddy: " \
+    --expect "] boot: page caches: a core holds up to " --expect " at a time; over 1 core" \
     --expect "] Memory: " --expect " reserved, 0K cma-reserved)" --expect "] Node 0, zone    DMA32 " \
     --expect "] random: ChaCha20 generator seeded from " --expect "] boot: slab: " \
     --expect "] boot: vmalloc area: 32 TiB, 1 mapping of the boot's taken over, 4004 KiB in use" \
@@ -107,7 +108,7 @@ boot-test_RUN := --expect "[    0.000000] ClowderOS, kernel Whisker $(VERSION) (
     --expect "] APIC: Switched APIC routing to: physical x2apic" \
     --expect "] APIC: self-IPI on vector 0xf6 taken and ended" --reject "Spurious" --reject "APIC: Stale" \
     --reject "APIC error" --expect "] IOAPIC[0]: apic_id 0, version 32, address 0xfec00000, GSI 0-23" \
-    --expect "] IOAPIC: COM1's IRQ 4 on GSI 4, vector 0x20, taken" --reject "Unable to reset IRR" \
+    --expect "] IOAPIC: COM1's IRQ 4 on GSI 4, vector 0x20 on CPU\#0, taken" --reject "Unable to reset IRR" \
     --reject "never came" --expect "] APIC: timer: one-shot, divide by 1, " --expect " MHz, measured against the TSC" \
     --expect "] timer: lapic on vector 0xec; an event 1 ms ahead fired " --reject "TSC deadline timer available" \
     --expect "] tsc: Refined TSC clocksource calibration: " --reject "kept the boot's" \
@@ -116,10 +117,13 @@ boot-test_RUN := --expect "[    0.000000] ClowderOS, kernel Whisker $(VERSION) (
 boot-xapic-test_COMMAND_LINE := test-exit nox2apic
 boot-xapic-test_RUN := --expect "] APIC: Switched APIC routing to: physical flat" \
     --expect "] APIC: self-IPI on vector 0xf6 taken and ended" --reject "x2apic enabled" --reject "Spurious" \
-    --expect "] IOAPIC: COM1's IRQ 4 on GSI 4, vector 0x20, taken"
-# QEMU's MADT with 4 CPUs and 4 hotplug slots, which QEMU lists disabled; debug shows Linux's debug lines too.
-boot-smp-test_COMMAND_LINE := test-exit debug
-boot-smp-test_RUN := --smp 4,maxcpus=8 --expect "] ACPI: no legacy devices present" \
+    --expect "] IOAPIC: COM1's IRQ 4 on GSI 4, vector 0x20 on CPU\#0, taken"
+# QEMU's MADT with 4 CPUs and 4 hotplug slots, which QEMU lists disabled; debug shows Linux's debug lines too. Four
+# packages of one core and two threads: the 4 present CPUs are 2 packages' threads, from Intel's leaf 0xb (QEMU's AMD
+# CPUs warn of threads without topoext).
+boot-smp-test_COMMAND_LINE := test-exit debug test-tsc-sync
+boot-smp-test_RUN := --cpu Skylake-Client,+x2apic,-pcid,-tsc-deadline,-hle,-invpcid,-rtm,-xsavec \
+    --smp 4,maxcpus=8,sockets=4,cores=1,threads=2 --expect "] ACPI: no legacy devices present" \
     --expect "] ACPI: LAPIC (acpi_id[0x03] lapic_id[0x03] enabled)" \
     --expect "] ACPI: LAPIC (acpi_id[0x07] lapic_id[0x07] disabled)" \
     --expect "] ACPI: LAPIC_NMI (acpi_id[0xff] dfl dfl lint[0x1])" \
@@ -128,11 +132,18 @@ boot-smp-test_RUN := --smp 4,maxcpus=8 --expect "] ACPI: no legacy devices prese
     --expect "] ACPI: INT_SRC_OVR (bus 0 bus_irq 9 global_irq 9 high level)" \
     --expect "] CPU topo: Allowing 4 present CPUs plus 4 hotplug CPUs" \
     --expect "] setup_percpu: NR_CPUS:8192 nr_cpumask_bits:4 nr_cpu_ids:4 nr_node_ids:1" \
+    --expect "] CPU topo: Max. logical packages:   2" --expect "] CPU topo: Max. threads per core:   2" \
+    --expect "] CPU topo: Num. cores per package:     1" --expect "] CPU topo: Num. threads per package:   2" \
+    --reject "Firmware Bug" \
     --expect "] smp: 3 cores moved off the loader's memory: 3 to start, each through its own GS; 0 parked" \
-    --expect "] boot: loader memory: " --expect "] smp: Bringing up secondary CPUs ..." \
+    --expect "] boot: loader memory: " --expect " at a time; over 4 cores" \
+    --expect "] smp: Bringing up secondary CPUs ..." \
     --expect "] mce: CPU 1: 10 banks" --expect "] mce: CPU 2: 10 banks" --expect "] mce: CPU 3: 10 banks" \
     --expect "] smpboot: x86: Booting SMP configuration:" --expect "] .... node  \#0, CPUs:      \#1 \#2 \#3" \
     --expect "] smp: Brought up 1 node, 4 CPUs" --reject "never left" --reject "kept" --reject "never came" \
+    --expect "] IOAPIC: COM1's IRQ 4 on GSI 4, vector 0x20 on CPU\#1, taken" \
+    --expect "] TSC synchronization [CPU\#0 -> CPU\#1]: passed" --expect "] TSC synchronization [CPU\#0 -> CPU\#2]: passed" \
+    --expect "] TSC synchronization [CPU\#0 -> CPU\#3]: passed" --reject "TSC warp" --reject "never answered" \
     --reject "in the MADT" --reject "APIC: Stale" --reject "Spurious" --reject "APIC error"
 # nr_cpus=2 on 4 cores: room for 2, the others ignored, as Linux, parked off the loader's memory and sent INIT.
 boot-nr-cpus-test_COMMAND_LINE := test-exit nr_cpus=2

@@ -763,3 +763,63 @@ TEST(randomBuddyRequestsAndFreesMatchAModel) {
     }
     CHECK_EQUAL(allocate(PAGE_MAX_ORDER, 0), ZEROING_BASE);
 }
+
+// Linux's zone_batchsize: a 4096th of the pool, at most 64 pages, rounded to 2^k - 1: 63 from 1 GiB, 31 at 512 MiB,
+// 1 for a pool too small to make one.
+TEST(theBatchIsLinuxsForThePoolsSize) {
+    CHECK_EQUAL(buddyLinuxBatch(GIB / PAGE_SIZE), 63u);
+    CHECK_EQUAL(buddyLinuxBatch(64 * GIB / PAGE_SIZE), 63u);
+    CHECK_EQUAL(buddyLinuxBatch(512 * MIB / PAGE_SIZE), 31u);
+    CHECK_EQUAL(buddyLinuxBatch(4 * MIB / PAGE_SIZE), 1u);
+}
+
+// Linux's min_free_kbytes, sqrt(16 × KiB), from its own table: 512 KiB at 16 MiB, 11585 at 8 GiB (the table rounds
+// to 11584); then low = min + max(min / 4, a thousandth of the pool).
+TEST(theLowWatermarkIsLinuxs) {
+    CHECK_EQUAL(buddyLinuxLowWatermark(16 * MIB / PAGE_SIZE, 16 * MIB / PAGE_SIZE), 128u + 32);
+    CHECK_EQUAL(buddyLinuxLowWatermark(8 * GIB / PAGE_SIZE, 8 * GIB / PAGE_SIZE), 2896u + 2097);
+}
+
+// The minimum is split over the pools by their pages; each pool's gap is its own.
+TEST(theWatermarkIsSplitOverThePools) {
+    uint64_t low = 3 * GIB / PAGE_SIZE;
+    uint64_t total = 8 * GIB / PAGE_SIZE;
+    CHECK_EQUAL(buddyLinuxLowWatermark(low, total), 1086u + 786);
+    CHECK_EQUAL(buddyLinuxLowWatermark(total - low, total), 1810u + 1310);
+}
+
+// Linux's clamps: 128 KiB at least, 256 MiB at most.
+TEST(theMinimumIsClamped) {
+    CHECK_EQUAL(buddyLinuxLowWatermark(64, 64), 32u + 8);
+    uint64_t huge = 8ull * 1024 * GIB / PAGE_SIZE;
+    CHECK_EQUAL(buddyLinuxLowWatermark(huge, huge), 65536u + huge * 10 / 10000);
+}
+
+// Linux's zone_highsize: the low watermark over the cores, at least 4 batches.
+TEST(theHighMarkIsTheWatermarkOverTheCores) {
+    CHECK_EQUAL(buddyLinuxHigh(1872, 4, 63), 468u);
+    CHECK_EQUAL(buddyLinuxHigh(3120, 4, 63), 780u);
+    CHECK_EQUAL(buddyLinuxHigh(100, 16, 63), 252u);
+    CHECK_EQUAL(buddyLinuxHigh(100, 0, 1), 100u);
+}
+
+// Batch and high of 0: Linux's sizes from the pool's pages and the cores, set as RAM is added. 4 MiB on 2 cores: a
+// batch of 1; min_free_kbytes 256, so a minimum of 64 pages, low 80, high 40.
+TEST(zeroMeansLinuxsSizesForThePool) {
+    const struct BootMemoryRegion regions[] = {{.base = 4 * MIB, .length = 4 * MIB, .type = BOOT_MEMORY_USABLE}};
+    start(regions, 1);
+    useCaches(0, 0);
+    buddy.setup.cores = 2;
+    buddyAdd(&buddy, 4 * MIB, 8 * MIB);
+    CHECK_EQUAL(buddy.cacheBatch[BUDDY_POOL_LOW], 1u);
+    CHECK_EQUAL(buddy.cacheHigh[BUDDY_POOL_LOW], 40u);
+    uint64_t handedOut[60];
+    for (unsigned index = 0; index < COUNT(handedOut); index++) {
+        handedOut[index] = allocate(0, 0);
+    }
+    for (unsigned index = 0; index < COUNT(handedOut); index++) {
+        buddyFree(&buddy, handedOut[index], 0);
+        CHECK(buddyCachedPages(&buddy) < 40);
+    }
+    CHECK_EQUAL(buddyCachedPages(&buddy), 39u);
+}

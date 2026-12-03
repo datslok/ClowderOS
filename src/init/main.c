@@ -85,6 +85,10 @@ static bool testMceTwice;
 static bool testIdle;
 static constexpr uint64_t TEST_IDLE_NS = 1'500'000'000;
 
+// test-tsc-sync: Linux's TSC warp test run on each core although tsc=reliable says to trust the TSC: QEMU's software
+// CPU is never invariant, so its boots always run reliable, and the test would never run there.
+static bool testTscSync;
+
 // Linux's lkdtm cases (drivers/misc/lkdtm/perms.c) by its names, as its lkdtm.cpoint_type= takes them; "none" first.
 // Each must end in a page fault. The boot stack lies in the image's data, so EXEC_STACK covers lkdtm's EXEC_DATA; the
 // data read-only after init is boot-idt-write-test's.
@@ -111,6 +115,7 @@ static const struct Setting TEST_SETTINGS[] = {
     {.name = "test-bad-vfree", .type = SETTING_BOOL, .variable = &testBadVfree},
     {.name = "test-screen", .type = SETTING_BOOL, .variable = &testScreen},
     {.name = "test-idle", .type = SETTING_BOOL, .variable = &testIdle},
+    {.name = "test-tsc-sync", .type = SETTING_BOOL, .variable = &testTscSync},
     {.name = "test-stress", .type = SETTING_BOOL, .variable = &testStress},
     {.name = "test-invalid-opcode", .type = SETTING_BOOL, .variable = &testInvalidOpcode},
     {.name = "test-null-read", .type = SETTING_BOOL, .variable = &testNullRead},
@@ -492,7 +497,8 @@ static int sciInterrupt(void) {
 }
 
 // Once ACPI's tables are read: the 8259s silenced, then the boot core's APIC, which takes every interrupt from then
-// on, then the IOAPICs, COM1's line checked through them. Interrupts stay off but for the two checks.
+// on, then the IOAPICs. Interrupts stay off but for the self-IPI's check; COM1's line is checked once the other cores
+// run, so on more than one it goes to another core.
 static void startInterrupts(void) {
     const struct Madt *madt = acpiKernelMadt();
     if (pic8259Silence(madt != nullptr && madt->pcatCompat)) {
@@ -502,9 +508,9 @@ static void startInterrupts(void) {
     const struct ApicStartup startup = {.madt = madt, .optOut = acpiX2apicOptOut(), .mapPage = mapApicPage};
     apicStart(&startup);
     irqWorkStart();
-    const struct IrqLinesStartup lines = {.madt = madt, .sci = sciInterrupt(), .map = mapIoApic, .unmap = memoryUnmap};
+    const struct IrqLinesStartup lines = {
+        .madt = madt, .sci = sciInterrupt(), .map = mapIoApic, .unmap = memoryUnmap, .cores = smpCores.possible};
     irqLinesStart(&lines);
-    irqLinesCheckSerial(&com1);
 }
 
 // Once ACPI's tables are read, for the PM timer's port: from here on the log's lines carry the time since boot.
@@ -533,14 +539,15 @@ static void releaseCores(void) {
     size_t missing = smpReleaseCores(&bootInfo, &setup);
     if (missing != 0) {
         logError("loader memory: kept, %zu cores still run in it", missing);
-        return;
+    } else {
+        memoryReclaimLoader(&bootInfo, &kernelMemory);
     }
-    memoryReclaimLoader(&bootInfo, &kernelMemory);
+    memoryLogCaches(&kernelMemory);
 }
 
 // Another core's systems once the boot core says go, in the boot core's order, as Linux's start_secondary: its NMI
 // state, its generator from its own RDSEED and RDRAND, its banks, its APIC in the boot core's mode, its irq work, its
-// timer; then its banks' poll.
+// timer; then its banks' poll; then it takes device lines.
 static void startCoreSystems(void) {
     nmiStart();
     kernelRandomStart();
@@ -549,6 +556,7 @@ static void startCoreSystems(void) {
     irqWorkStart();
     timerStartCore();
     mceStartPolling();
+    irqLinesCoreOnline(thisCoreNumber(), apicCoreId());
 }
 
 static void startTimers(void) {
@@ -669,6 +677,7 @@ static void idleTestExpire(struct TimerEvent *, uint64_t) {
             }
             idleTestWoke = false;
         }
+        smpIdleCheck();
         cpuWaitForInterrupt();
     }
 }
@@ -717,7 +726,14 @@ static bool screenStarted;
     startInterrupts();
     startTimers();
     mceStartPolling();
-    smpStartCores(startCoreSystems, clockNow);
+    smpStartCores(&(struct SmpStartSetup){
+        .systems = startCoreSystems,
+        .now = clockNow,
+        .tscHz = clockHz(),
+        .tscReliable = clockTscReliable(),
+        .tscTest = testTscSync,
+    });
+    irqLinesCheckSerial(&com1);
     runNmiWaitTest();
     runMceWaitTest();
     runMceTwiceTest();

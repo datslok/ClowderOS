@@ -8,6 +8,7 @@ Tags: **[read]** is stated in a source, **[inf]** is our inference, **[unverifie
 
 - Limine protocol (`limine-protocol` 877c2d4c50e1, `PROTOCOL.md`, the MP feature and the entry state); the Limine loader (trunk 7166c8600f2a, `common/sys/smp.c`).
 - Linux (torvalds/linux 693c2e04e3f1, v7.4-rc5): `arch/x86/kernel/smpboot.c`, `head_64.S`, `setup_percpu.c`, `tsc_sync.c`, `apic/vector.c`, `apic/x2apic_phys.c`; `arch/x86/realmode/rm/trampoline_64.S`; `arch/x86/include/asm/percpu.h`, `irq_vectors.h`; `kernel/cpu.c`, `kernel/smp.c`, `kernel/irq/matrix.c`, `kernel/locking/qspinlock.c`; `mm/slub.c`, `mm/page_alloc.c`. Documentation: `timers/no_hz.rst`, `locking/lockdep-design.rst`, `arch/x86/x86_64/fsgs.rst`.
+- Linux master, read Dec 3, 2026 for stages 6-9: `arch/x86/kernel/cpu/topology.c`, `topology.h`, `topology_common.c`, `topology_ext.c`, `topology_amd.c`; `arch/x86/kernel/tsc_sync.c`; `mm/page_alloc.c` (`zone_batchsize`, `zone_highsize`, `zone_set_pageset_high_and_batch`, `nr_free_zone_pages`). QEMU master: `target/i386/tcg/system/misc_helper.c`, `target/i386/tcg/misc_helper.c`, `target/i386/cpu.c`.
 - FreeBSD (main d419e4933f7c): `sys/amd64/amd64/mp_machdep.c`, `sys/x86/x86/mp_x86.c`, `sys/amd64/include/pcpu.h`.
 - Managarm (2a807f4d09a7): `kernel/thor/arch/x86/cpu.cpp`, `trampoline.S`, `thor-internal/arch/cpu-data.hpp`.
 - Intel SDM vol. 3, chapter 13 (the x2APIC's ICR) [unverified: not re-read for this step].
@@ -75,6 +76,16 @@ Nothing takes a lock today. Once cores run together, every shared structure need
 - **Interrupts [read]:** a lock an interrupt handler also takes is taken with interrupts off (`spin_lock_irqsave`, the flags restored at unlock), or the handler deadlocks on its own core. NMI and #MC handlers take no ordinary lock: they use their own core's deferred log and record ring, as ours already do.
 - **Lock order [read]:** Linux's lockdep records every A-then-B order it sees and reports a cycle the first time it is possible, no deadlock needed. A cheap form: a rank a lock class and a per-core stack of held ranks, checked in debug builds. Later, not this step.
 
+## Topology [read]
+
+Which cores share a package (a chip in a socket), a die, a core (threads), from the APIC ID's bits: each level owns a field of the ID, its width a "shift".
+
+- **Linux's levels:** `[PACKAGE][DIEGRP][DIE][TILE][MODULE][CORE][THREAD]`; a level the CPU does not list takes 0 bits. Only the boot CPU's CPUID is parsed for the shifts; every other CPU's IDs come from its APIC ID: `pkg_id = apicid >> dom_shifts[PKG - 1]`, `core_id = (apicid & pkg mask) >> dom_shifts[SMT]`. Logical numbers are a unit's rank among those registered (a bitmap's weight below it).
+- **Leaves, Intel:** 0x1F (types SMT 1, CORE 2, MODULE 3, TILE 4, DIE 5, DIEGRP 6), else 0xB (types 1 and 2 only), else legacy: CPUID 1 EBX[23:16] logical count with the HTT bit, CPUID 4 EAX[31:26] + 1 cores. Each subleaf: EAX[4:0] the shift to the next level, EBX[15:0] its CPUs, ECX[15:8] its type; type 0 or EBX 0 ends the list, none at subleaf 0 means no leaf. An unknown type logs `Topology: leaf 0x%x:%d Unknown domain type %u` and counts as the next level.
+- **Leaves, AMD and Hygon:** 0x1F, then 0x80000026 (types SMT 1, CORE 2, CCD 3 as tile, socket 4 as die), then 0xB; else 0x80000008 ECX's APIC ID core bits (or the threads' count rounded up to a power of 2). Then 0x8000001E, whose thread count sets the SMT shift on family 0x17 and later when no extended leaf did.
+- **Checks:** a subleaf 0 with shift 0 but more than one CPU is fixed (`CPUID leaf 0x%x subleaf 0 has shift level 0 but %u CPUs. Fixing it up.`); each started CPU's shifts against the boot CPU's, `FW_BUG CPU%d: Topology domain %u shift %u != %u`.
+- **Lines** (prefix `CPU topo: `): `Max. logical packages: %3u`, `Max. logical dies:     %3u`, `Max. dies per package: %3u`, `Max. threads per core: %3u`, `Num. cores per package:   %3u`, `Num. threads per package: %3u`, `Allowing %u present CPUs plus %u hotplug CPUs`.
+
 ## Vectors a core [read]
 
 - Linux's `irq_matrix` gives every core its own 256 vectors: 0x20 to 0xea are for devices (203 a core, the 16 ISA vectors pre-set), 0xeb and up are system vectors, the same on every core.
@@ -87,12 +98,16 @@ Nothing takes a lock today. Once cores run together, every shared structure need
 
 - **Linux's warp test** (`tsc_sync.c`): as a core starts, it and a core already running read the TSC in turns under a lock for 20 ms (2 ms if a sibling of the core is online); a read lower than the other's last one is a warp. With `TSC_ADJUST` (MSR 0x3b) the new core adds the warp to it and tries again, up to 3 times. A core in a package already checked skips the test. Lines: `TSC synchronization [CPU#%d -> CPU#%u]:`, `Measured %Ld cycles TSC warp between CPUs, turning off TSC clock.`, `TSC ADJUST compensate: CPU%u observed %lld warp. Adjust: %lld`.
 - Skipped with `tsc=reliable` (QEMU) or a TSC marked reliable.
+- **`TSC_ADJUST` at start** (`tsc_store_and_check_tsc_adjust`): a package's first core runs the test; the others take the first's value, `FW_BUG TSC ADJUST differs within socket(s), fixing all errors` once, and skip it. The boot core's non-zero value is forced to 0, `FW_BUG TSC ADJUST: CPU%u: %lld force to 0`. Each try is 20 ms (2 ms with a sibling online), the loop ending past the time or 10,000,000 reads; with `TSC_ADJUST` 3 tries, else 1. The new core's warp, or minus the old core's, is added to its `TSC_ADJUST`.
+- **Kept right:** on idle entry, at most once a second, a core whose `TSC_ADJUST` changed writes it back, `FW_BUG TSC ADJUST differs: CPU%u %lld --> %lld. Restoring` once; and a timer every 10 minutes visits the next core.
+- **QEMU's software CPU has no `TSC_ADJUST`:** no model lists CPUID 7 EBX bit 1, and the MSR reads 0 and drops writes. Compensation is tested on Windows only.
 - **No ticks at idle** (`NO_HZ_IDLE`, Linux's default): an idle core arms no timer; `no_hz.rst` says a periodic tick drains a battery 2-3 times as fast. Ours already arms only the earliest event and halts; each core gets its own queue. An idle core is woken by an IPI, which comes with the scheduler.
 
 ## Sizes from the core count [read]
 
 - **SLUB:** at least `4 × (fls(cores) + 1)` objects a slab (`calculate_order`, cores = `num_present_cpus()`): 16 objects for 4 cores, 24 for 16. Ours has this formula (`orderFor`), fed the cores counted.
-- **Page allocator:** each core's page list holds up to `managed_pages / 8 / cores` pages (`zone_highsize`), at least four batches; a batch is 63 pages on big zones.
+- **Page allocator** (`zone_highsize`; corrected Dec 3): a core's list starts at `high_min`, the zone's low watermark over the node's cores, and tunes itself up to `high_max`, `managed_pages / 8` over the cores; both at least four batches. A batch is `min(managed >> 12, 64)` pages rounded to `2^k - 1`: 63 on zones of 1 GiB and up. Recomputed as cores come and go.
+- **Watermarks** [`min_free_kbytes` and the split summarised, not read verbatim]: `min_free_kbytes = sqrt(16 × lowmem KiB)`, 128 KiB to 256 MiB, lowmem the pages above each zone's high watermark; split over zones by managed pages; then `low = min + max(min / 4, managed × 10 / 10000)`, `high = low + the same`.
 - **[inf] The count must be known before the slab starts,** which is before ACPI's tables are read. Limine's `cpu_count` is in the hand-over, so it can be: the MADT later confirms it.
 
 ## Linux's lines and settings [read]
@@ -118,9 +133,10 @@ smpboot: Total of 4 processors activated (19200.00 BogoMIPS)
 - **Counts, Linux's** (`kernel/smp.c`, read Dec 2): `nosmp` sets `setup_max_cpus` to 0, as `maxcpus=0`; `nr_cpus=` is taken only when `0 < n < nr_cpu_ids`; `bringup_nonboot_cpus` stops at `setup_max_cpus` online. x86's `arch_disable_smp_support` turns the IOAPIC off; ours does not. Room (the lock nodes, page caches, magazines) is made for `nr_cpu_ids` cores, from the early allocator before the buddy.
 - **Per-core data as Linux's section:** a `.data..percore` section in the linker script, a `PER_CORE` variable in each system's own `.c` file, read through `%gs:`; copies made once the core count is known, the boot core moved to its own. The unit-tested code keeps taking an explicit core pointer (as `mce.c`, `buddy.c` and `slab.c` do now), so the tests on Windows stay as they are; only the `kernel_*.c` glue reads `%gs:`.
 - **Locks: Linux's qspinlock,** with interrupt-saving forms, unit-tested on Windows with real threads; then each shared structure in the list above under one.
-- **Vectors:** a map a core; an edge line goes to the core with the most free vectors, a level line takes a vector free on all.
+- **Vectors:** a map a core; an edge line goes to the core with the most free vectors, a level line takes a vector free on all; the core is one the IOAPIC can name (APIC ID below 0xff without interrupt remapping) [inf].
 - **Each core:** its GDT, TSS and IST stacks, the shared IDT, its APIC (Linux's bring-up), its timer queue and one-shot timer, its machine-check banks and poll, its random generator, its NMI state; then it halts with nothing armed.
-- **The TSC across cores:** Linux's warp test with `TSC_ADJUST`, skipped with `tsc=reliable`.
-- **Sizes:** the slab's order and the buddy's per-core caches from Limine's core count.
+- **Topology:** Linux's shifts from the boot core's CPUID, each core's package, die and core from its APIC ID; Linux's lines.
+- **The TSC across cores:** Linux's warp test with `TSC_ADJUST`, a package's first core only, skipped with `tsc=reliable`. **A warp left parks the core** (the user's choice, Dec 3, 2026, over Linux's slower clock for all): it gets INIT; the HPET clock is a later step.
+- **Sizes:** the slab's order from Limine's core count; the page caches' high mark Linux's `high_min`, the low watermark over the cores; the tuning up to `high_max` comes with reclaim (phase 5).
 - **Settings:** `nosmp`, `maxcpus=`, `nr_cpus=`, as Linux's.
 - **Cost grows with** the cores (a per-core copy, a few KiB each, and its stacks) and with contention on a lock, not with lock count; an idle core halts with no timer armed.

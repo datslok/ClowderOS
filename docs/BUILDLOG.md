@@ -73,3 +73,40 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 - With three cores spinning in QEMU's software CPU while they wait for go, the boot core's 1 ms timer check fired 1.9 ms late, against 0.6-1.7 ms alone.
 - `#` in a Makefile expectation starts a comment: the bring-up line's `\#0` and `\#1` are escaped, as the IST line's.
 - Thirteen unit tests; six planted bugs caught (sort, the columns' width, the MADT's sort, INIT's deassert, the wait's step, a core's APIC never started).
+
+### `smp-spread`, stage 6: the topology (Dec 3, 2026)
+
+- Explained with the rest of the step's stages; reading Linux for them showed two things missing: the topology (needed so only a package's first core runs the TSC test, as Linux's) and watermarks (the page caches' high mark). The topology became this stage; the watermarks' tuning went to phase 5 with reclaim. The research's page-cache line was wrong (`managed / 8 / cores` is Linux's ceiling, not its mark) and is corrected.
+- The user chose, for a TSC warp that `TSC_ADJUST` cannot remove, to park that core rather than move every core to a slower clock (Linux's); the HPET as a second clock went on the roadmap.
+- Linux's shifts rather than a table a core: any core's package is one shift of its APIC ID, so nothing is stored per core and the TSC stage can ask for any core's package before it runs.
+- QEMU's AMD CPU models warn of threads without `topoext`, so the boot test runs Skylake-Client with `sockets=4,cores=1,threads=2`: the 4 present CPUs are 2 packages of 2 threads. Its log showed the wiring planted wrong at once: 4 packages and a `Firmware Bug` line a core.
+- Three planted bugs first slipped through: the counts in the tests were powers of two, so an off-by-one rounded to the same bits. The tests now use 5 cores and 4 threads + 1.
+- Sixteen unit tests; fourteen planted bugs caught, and the wiring's in the boot test.
+
+### `smp-spread`, stage 7: a vector map a core (Dec 3, 2026)
+
+- Linux's `irq_matrix` choice: an edge line goes to the online core with the most free device vectors, the lowest-numbered on a tie, and takes that core's lowest free vector; a level line still takes a vector free on every core. A walk of every map: lines are taken when a driver starts, never on a hot path.
+- The boot core keeps 0x30-0x3f reserved, where the masked 8259s still might send a spurious IRQ 7 or 15; with 16 fewer free, new lines go to the other cores first.
+- A core takes lines only after its own systems run, and only with an APIC ID up to 0xfe: without interrupt remapping an IOAPIC entry names its core in 8 bits.
+- COM1's check moved after the other cores start, so on 4 cores its interrupt crosses to CPU 1; the handler records the core it ran on, and the line names that core, so a wrong destination shows (`routed to CPU#1 but taken on CPU#0`, seen with the destination planted wrong).
+- `#` in the new expectations is `\#`: sed wrote it bare once, and the Makefile read the rest of the line as a comment.
+- Eight unit tests; six planted bugs caught on Windows, two in the 4-core boot test (the wrong destination, cores never marked online).
+
+### `smp-spread`, stage 8: the TSC across cores (Dec 3, 2026)
+
+- Linux's tsc_sync.c's choices, with the user's for a warp left: the core is parked (INIT) instead of moving every core to a slower clock. The HPET clock is a roadmap step of its own.
+- Run in the waiting room, before go: the boot core is Linux's source and gives each waiting core orders through its start (run a half, write TSC_ADJUST), so no IPI or call-function machinery is needed yet. Cores are checked one at a time, as Linux's; with TSC_ADJUST only a package's first runs, so a one-package desktop or laptop runs none.
+- The boot core's TSC_ADJUST is forced to 0 in `clockMarkBoot`, before the clock's first read, so the clock never jumps; Linux does it at tsc_init.
+- QEMU's software CPU has no invariant TSC (`+invtsc` is refused under TCG) and no TSC_ADJUST, so its boots run `tsc=reliable`, which skips the test. `test-tsc-sync` runs it anyway: CPU#1 and CPU#3 took about 2 ms beside a core of their package, CPU#2 20 ms as its package's first, Linux's lengths without TSC_ADJUST.
+- A warp of 5,000,000 cycles planted in CPU#2's reads: measured 4,999,914, CPU#2 parked, CPU#3 then ran its own 20 ms (its package had no passed core) and passed; 3 CPUs up.
+- The threaded unit tests read one shared counter as the TSC, the new core's view offset: deterministic warps on real threads. 60 repeated runs, no flake.
+- Ten unit tests; ten planted bugs caught on Windows (two plants first failed to build and were replanted), and the failure path in QEMU.
+
+### `smp-spread`, stage 9: the page caches sized by core count (Dec 3, 2026)
+
+- Linux's sizes for each pool as a zone, read word for word from `mm/page_alloc.c`: batch `zone_batchsize`; high `zone_highsize`'s `high_min`, the low watermark over the cores, at least 4 batches; the watermark from `calculate_min_free_kbytes` and `__setup_per_zone_wmarks`. The research had taken Linux's ceiling (`managed / 8`) for its mark; corrected in stage 6.
+- Linux tunes each core's mark between the low watermark's share and an eighth of the pool as the core frees and allocates; that needs the watermarks reclaim uses, so it went to phase 5 with reclaim.
+- Set again at every `buddyAdd`, so the loader's reclaimed memory counts; logged once that is in. QEMU's 256 MiB: batch 15, high 620 pages on 1 core, 155 on 4. The empty pool above 4 GiB gets the floor: batch 1, high 4.
+- `pcp_batch=` and `pcp_high=` default to 0 for Linux's sizes, as Linux's `percpu_pagelist_high_fraction=0`; a set value still wins.
+- The cores are those that run (`started`), as Linux splits over the online CPUs; a core parked later by the TSC test is still counted, a one-core error, until hotplug recomputes them.
+- Six unit tests; twelve planted bugs caught. Three first slipped through: a clamp tested at its exact edge, a value far past the other clamp, a plant too weak to change the result; the tests now sit between the edges.
