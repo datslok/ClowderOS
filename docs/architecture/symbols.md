@@ -26,7 +26,7 @@ How the kernel names addresses: from the kernel ELF's own symbol table, read as 
 | `symbolsFinish(&table)` | Sorts by address; a symbol without a size (`st_size` 0, as some assembly) reaches to the next one's start, as Linux sizes every symbol |
 | `symbolsFind(&table, address)` | The symbol holding the address: the last one starting at or below it, if the address is within its size; else `nullptr` |
 | `symbolsName(&table, symbol)` | Its name |
-| `symbolsDescribe(text, size, &table, address)` | Linux's `%pS`: `name+0xoffset/0xsize` for the symbol holding the address, into `text` (up to `SYMBOL_TEXT_MAX`, 160, a longer name cut); false, nothing written, for none. The fault's RIP line and an idle core's backtrace line use it |
+| `symbolsDescribe(text, size, &table, address)` | Linux's `%pS`: name+0xoffset/0xsize for the symbol holding the address, into `text` (up to `SYMBOL_TEXT_MAX`, 160, a longer name cut); false, nothing written, for none. The fault's RIP line and an idle core's backtrace line use it |
 
 - **Each symbol:** address, size, kind (`SYMBOL_FUNCTION`, `SYMBOL_DATA`) and an offset into the names, 24 bytes. Data symbols and the kind are kept for what reads the table later: tracing, live patching, a module's own names; a second index by name goes on top when one needs it.
 - **Sorting:** insertion sort, in place and stable, a few million steps for a few thousand symbols once at boot; a faster one only if a measurement asks for it.
