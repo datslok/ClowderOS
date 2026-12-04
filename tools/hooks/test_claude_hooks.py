@@ -190,6 +190,33 @@ class Heredocs(unittest.TestCase):
             self.assertIsNone(claude_hooks.heredoc_backslash(line), line)
 
 
+class MakeOutput(unittest.TestCase):
+    # make's output cut short: the pipe closes, make dies before it links, and a stale exe runs (docs/MISTAKES.md).
+    def test_cutting_makes_output_is_blocked(self):
+        for line in ["make | head -20", "make -j8 2>&1 | grep -m 3 error:", "make tests | grep --max-count=1 x",
+                     "make build/tests.exe 2>&1 | Select-String -Pattern 'error:' | Select-Object -First 30",
+                     "make | select -first 5", "$env:PATH = 'x'; make 2>&1 | Select-Object -First 40"]:
+            self.assertIsNotNone(claude_hooks.make_output_problem(line), line)
+
+    # Every compile line holds -Werror, so a search for "error" without its colon matches them all.
+    def test_searching_makes_output_for_error_without_the_colon_is_blocked(self):
+        for line in ["make 2>&1 | grep -i error", "make | Select-String -Pattern 'error:|warning:|Error'",
+                     'make 2>&1 | Select-String "Error"', "make | findstr error"]:
+            self.assertIsNotNone(claude_hooks.make_output_problem(line), line)
+
+    # The refusal names what to do instead.
+    def test_refusal_says_how(self):
+        self.assertIn("error:", claude_hooks.make_output_problem("make | grep error"))
+        self.assertIn("file", claude_hooks.make_output_problem("make | head"))
+
+    # Whole output, a search for error: with its colon, and other programs' output pass.
+    def test_others_pass(self):
+        for line in ["make", "make > build.log 2>&1", "make 2>&1 | grep error:", "make | Select-String 'error:'",
+                     "make | tail -5", "git log | head -3", "ls | grep -m 1 error", "make; git log | head -1",
+                     "make && grep -c Error build.log", "./build/tests.exe | Select-Object -Last 10"]:
+            self.assertIsNone(claude_hooks.make_output_problem(line), line)
+
+
 class RoadmapLine(unittest.TestCase):
     # Each step's commit ticks or rewrites its roadmap line (CLAUDE.md, Docs): code changed without it is blocked.
     def test_code_without_the_roadmap_is_blocked(self):
@@ -391,6 +418,12 @@ class EndToEnd(unittest.TestCase):
         result = run_hook("commands", {"tool_name": "Bash", "tool_input": {"command": "python - <<'EOF'\n'\\n'\nEOF"}})
         self.assertEqual(result.returncode, 2)
         self.assertIn("heredoc", result.stderr)
+
+    # make's output cut short is blocked through the commands check.
+    def test_make_output_cut_blocks(self):
+        result = run_hook("commands", {"tool_name": "PowerShell", "tool_input": {"command": "make | Select -First 9"}})
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("make", result.stderr)
 
     # A slow run asks the user rather than blocking.
     def test_slow_run_asks(self):
