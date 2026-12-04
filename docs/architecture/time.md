@@ -1,6 +1,6 @@
 # Time
 
-Covers: `src/time/`, `src/lib/wide.h`
+Covers: `src/time/`, `src/lib/wide.h`, `src/lib/time_units.h`
 
 The kernel's clock: the invariant TSC, its rate found at boot and refined a second later, read as nanoseconds since the kernel started; where the TSC cannot be trusted, the HPET, else the ACPI PM timer. The kernel reads time only through it (CLAUDE.md rule 8). Its timers: one queue of events a core, on the TSC deadline or the APIC timer one-shot, with no tick. The research, sources and numbers: `docs/research/TIME.md`, the HPET's `docs/research/HPET.md`. Tests: `tests/clock_test.c`, `tests/tsc_test.c`, `tests/hpet_test.c`, `tests/counter_test.c`, `tests/clock_choice_test.c`, `tests/pm_timer_test.c`, `tests/timer_test.c`, `tests/wide_test.c`, the APIC timer's in `tests/apic_test.c`, `boot-test`'s lines, `boot-nohpet-test`, `boot-hpet-clock-test` and `boot-pm-clock-test`.
 

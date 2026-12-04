@@ -1,14 +1,23 @@
-// The kernel's random numbers: a ChaCha20 generator a core (lib/random.h), seeded at boot from the CPU's RDSEED and
-// RDRAND, each used only when it passes Linux's check, XORed with the cycle counter (docs/research/RANDOM.md). With
-// neither, the kernel panics: a guessable seed would make every secret drawn from it guessable. One core until phase
-// 3; reseeded each minute once phase 3 brings a clock.
+// The kernel's random numbers (docs/architecture/random.md): one base generator, seeded at boot from the CPU's RDSEED
+// and RDRAND, each used only when it passes Linux's check, XORed with the cycle counter; reseeded from them on Linux's
+// schedule; and a ChaCha20 generator a core (lib/random.h), keyed from the base on its first use after each reseed,
+// as Linux's crngs. With neither source, the kernel panics: a guessable seed would make every secret drawn from it
+// guessable.
 #pragma once
 
 #include "lib/random.h"
 
-// Seeds the running core's generator, each core from its own RDSEED and RDRAND; the boot core logs where from. Panics
-// with no source.
+#include <stdint.h>
+
+// The boot core, once: the sources checked, the base seeded, where from logged. Panics with no source.
 void kernelRandomStart(void);
 
-// The running core's generator, used with interrupts off once phase 3 brings them.
+// The running core's generator, rekeyed first when the base was reseeded since; used with interrupts off.
 struct Random *kernelRandom(void);
+
+// The base's next key from the sources that passed the boot's check, so every core rekeys on its next use; from any
+// context but an NMI. About 4 RDSEEDs, ~70 us on Zen 4.
+void kernelRandomReseed(void);
+
+// The base's generation: a core's generator holding it took its key since the last reseed.
+uint64_t kernelRandomGeneration(void);

@@ -3,6 +3,8 @@
 // years), so nothing ever rebases it and no tick keeps it. Pure: the cycles are the caller's, so tests feed their own.
 #pragma once
 
+#include "lib/time_units.h"
+
 #include <stdint.h>
 
 // Where the time counts from, and how fast.
@@ -23,7 +25,6 @@ struct Clock {
 };
 
 static constexpr unsigned CLOCK_SHIFT = 32;
-static constexpr uint64_t NS_PER_SECOND = 1'000'000'000;
 
 // The time at cycles; 0 before a rate is set, and the base for cycles before it.
 uint64_t clockRead(const struct Clock *clock, uint64_t cycles);

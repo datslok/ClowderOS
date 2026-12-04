@@ -3,13 +3,20 @@
 #include "arch/cpu.h"
 #include "arch/per_core.h"
 #include "arch/random.h"
+#include "arch/spinlock.h"
 #define LOG_PREFIX "random: "
 #include "log/log.h"
 #include "log/panic.h"
 
 static constexpr unsigned SEED_WORDS = RANDOM_SEED_SIZE / sizeof(uint64_t);
 
-// Each core's generator.
+// The base, Linux's base_crng, and its lock, Linux's base_crng.lock: taken by a reseed and by each core's rekey.
+static struct RandomBase base;
+static struct SpinLock baseLock;
+// The sources that passed the boot's check, for every reseed.
+static struct RandomSources sources = {.counter = cpuCycleCounter};
+
+// Each core's generator: zeroed, so never keyed, and keyed from the base on its first use, as Linux's crngs.
 PER_CORE static struct Random generator;
 
 // A source's samples XORed into the seed when the CPU has it and they pass Linux's check; whether they did.
@@ -41,19 +48,35 @@ void kernelRandomStart(void) {
     if (!fromRdseed && !fromRdrand) {
         panic("no random source: the CPU has no working RDSEED or RDRAND");
     }
+    sources.seed = fromRdseed ? cpuRdseed : nullptr;
+    sources.random = fromRdrand ? cpuRdrand : nullptr;
     seed[0] ^= cpuCycleCounter();
-    randomSeed(THIS_CORE_POINTER(generator), (const uint8_t *)seed);
-    // volatile, so the compiler keeps the zeroing of a seed it sees no further use of.
-    volatile uint64_t *erased = seed;
-    for (unsigned index = 0; index < SEED_WORDS; index++) {
-        erased[index] = 0;
-    }
-    const char *sources = fromRdseed && fromRdrand ? "RDSEED and RDRAND" : fromRdseed ? "RDSEED" : "RDRAND";
-    if (thisCoreNumber() == 0) {
-        logInfo("ChaCha20 generator seeded from %s", sources);
-    }
+    randomBaseSeed(&base, (const uint8_t *)seed);
+    randomErase(seed, sizeof(seed));
+    const char *names = fromRdseed && fromRdrand ? "RDSEED and RDRAND" : fromRdseed ? "RDSEED" : "RDRAND";
+    logInfo("ChaCha20 generator seeded from %s; reseeded each minute, each core rekeyed on its next use", names);
 }
 
 struct Random *kernelRandom(void) {
-    return THIS_CORE_POINTER(generator);
+    struct Random *random = THIS_CORE_POINTER(generator);
+    if (randomBehind(random, &base)) {
+        uint64_t flags = spinLockIrqSave(&baseLock);
+        randomRekey(random, &base);
+        spinUnlockIrqRestore(&baseLock, flags);
+    }
+    return random;
+}
+
+// The hardware read outside the lock: RDSEED is slow, and no core waits on it.
+void kernelRandomReseed(void) {
+    uint64_t fresh[RANDOM_FRESH_WORDS];
+    randomGather(&sources, fresh, RANDOM_FRESH_WORDS);
+    uint64_t flags = spinLockIrqSave(&baseLock);
+    randomBaseReseed(&base, fresh);
+    spinUnlockIrqRestore(&baseLock, flags);
+    randomErase(fresh, sizeof(fresh));
+}
+
+uint64_t kernelRandomGeneration(void) {
+    return __atomic_load_n(&base.generation, __ATOMIC_RELAXED);
 }
