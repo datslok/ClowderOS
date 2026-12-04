@@ -115,7 +115,9 @@ static void copySymbols(const struct limine_executable_file_response *response, 
     const struct limine_file *file = response->executable_file;
     if (elfReadSymbols(file->address, file->size, &info->symbols) != 0) {
         info->symbolsRefusal = "the kernel file is not an ELF whose symbols the kernel can read";
+        return;
     }
+    symbolsSlide(&info->symbols, info->kernelSlide);
 }
 
 // The RSDP lies in Limine's direct map from base revision 4 on; anything below the map is not an address it gives.
@@ -147,6 +149,10 @@ int limineCopy(const struct LimineAnswers *answers, struct BootInfo *info) {
     info->directMapOffset = answers->directMap->offset;
     info->kernelPhysicalBase = answers->kernelAddress->physical_base;
     info->kernelVirtualBase = answers->kernelAddress->virtual_base;
+    if (info->kernelVirtualBase != answers->kernelRunsAt) {
+        return bootRefuse(info, -EFAULT, "Limine's kernel address is not where the kernel runs");
+    }
+    info->kernelSlide = info->kernelVirtualBase - KERNEL_VIRTUAL_BASE;
     info->rsdpPhysical = rsdpPhysical(answers->rsdp, info->directMapOffset);
     copyFramebuffer(answers->framebuffers, info);
     copySymbols(answers->executableFile, info);

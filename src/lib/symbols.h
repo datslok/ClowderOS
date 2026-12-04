@@ -40,6 +40,10 @@ void symbolsAdd(struct SymbolTable *table, uint64_t address, uint64_t size, enum
 // sizes every symbol, the last such one holding only its own address.
 void symbolsFinish(struct SymbolTable *table);
 
+// Moves every symbol by slide, once finished: the kernel's file holds link addresses, and the loader may have slid it
+// (docs/research/KASLR.md). The order stays, as the kernel's image never wraps past the top of memory.
+void symbolsSlide(struct SymbolTable *table, uint64_t slide);
+
 // The symbol holding address, the last one starting at or below it; nullptr past its size or before the first.
 // Read only, no lock: a panic calls it.
 const struct Symbol *symbolsFind(const struct SymbolTable *table, uint64_t address);

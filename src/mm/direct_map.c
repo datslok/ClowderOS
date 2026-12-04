@@ -12,7 +12,7 @@ bool directMapHolds(enum BootMemoryType type) {
 }
 
 // Maps [base, end) of RAM, cut inward to whole pages, adding the bytes mapped.
-static int mapRam(const struct PageTableMemory *memory, uint64_t root, uint64_t base, uint64_t end,
+static int mapRam(const struct PageTableMemory *memory, uint64_t root, uint64_t start, uint64_t base, uint64_t end,
                   uint64_t largestPage, uint64_t *mappedBytes) {
     base = (base + PAGE_SIZE - 1) & ~(PAGE_SIZE - 1);
     end &= ~(PAGE_SIZE - 1);
@@ -22,7 +22,7 @@ static int mapRam(const struct PageTableMemory *memory, uint64_t root, uint64_t 
     if (end > DIRECT_MAP_SIZE) {
         return -ERANGE;
     }
-    int error = pageTableMap(memory, root, DIRECT_MAP_START + base, base, end - base, DIRECT_MAP_FLAGS, largestPage);
+    int error = pageTableMap(memory, root, start + base, base, end - base, DIRECT_MAP_FLAGS, largestPage);
     if (error == 0) {
         *mappedBytes += end - base;
     }
@@ -46,14 +46,26 @@ bool directMapNextRun(const struct BootMemoryRegion *regions, size_t regionCount
     return true;
 }
 
-int directMapBuild(const struct PageTableMemory *memory, uint64_t root, const struct BootMemoryRegion *regions,
-                   size_t regionCount, uint64_t largestPage, uint64_t *mappedBytes) {
+uint64_t directMapRamTop(const struct BootMemoryRegion *regions, size_t regionCount) {
+    size_t index = 0;
+    uint64_t base = 0;
+    uint64_t end = 0;
+    uint64_t top = 0;
+    while (directMapNextRun(regions, regionCount, &index, &base, &end)) {
+        top = end & ~(PAGE_SIZE - 1);
+    }
+    return top;
+}
+
+int directMapBuild(const struct PageTableMemory *memory, uint64_t root, uint64_t start,
+                   const struct BootMemoryRegion *regions, size_t regionCount, uint64_t largestPage,
+                   uint64_t *mappedBytes) {
     *mappedBytes = 0;
     size_t index = 0;
     uint64_t base = 0;
     uint64_t end = 0;
     while (directMapNextRun(regions, regionCount, &index, &base, &end)) {
-        int error = mapRam(memory, root, base, end, largestPage, mappedBytes);
+        int error = mapRam(memory, root, start, base, end, largestPage, mappedBytes);
         if (error != 0) {
             return error;
         }

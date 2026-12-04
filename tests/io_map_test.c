@@ -51,7 +51,7 @@ static void start(uint64_t cursorSize) {
     memory = fakePhysicalMemory(&fake);
     REQUIRE_EQUAL(pageTableCreate(&memory, &root), 0);
     const struct IoMapSetup setup = {
-        .start = VMALLOC_START,
+        .start = VMALLOC_FIXED_START,
         .size = cursorSize,
         .tables = &memory,
         .root = root,
@@ -93,7 +93,7 @@ static bool isMapped(uint64_t virtual) {
 TEST(aFramebufferIsWriteCombiningInHugePages) {
     start(VMALLOC_SIZE);
     uint64_t virtual = mapDevice(FRAMEBUFFER, SCREEN_BYTES, PAGE_TYPE_WRITE_COMBINING | PAGE_WRITE);
-    CHECK_EQUAL(virtual, VMALLOC_START);
+    CHECK_EQUAL(virtual, VMALLOC_FIXED_START);
     struct PageTranslation translation = translate(virtual);
     CHECK_EQUAL(translation.pageSize, PAGE_SIZE_2M);
     CHECK_EQUAL(translation.physical, FRAMEBUFFER);
@@ -159,7 +159,7 @@ TEST(badRequestsAreEinval) {
     CHECK_EQUAL(tryMap(UINT64_MAX - 10, 20, PAGE_TYPE_UNCACHED), -EINVAL);
     CHECK_EQUAL(tryMap(FRAMEBUFFER, PAGE_SIZE, PAGE_HUGE), -EINVAL);
     CHECK_EQUAL(tryMap(FRAMEBUFFER, PAGE_SIZE, PAGE_TYPE_UNCACHED | PAGE_USER), -EINVAL);
-    CHECK_EQUAL(map.next, VMALLOC_START);
+    CHECK_EQUAL(map.next, VMALLOC_FIXED_START);
 }
 
 static struct VmallocRange *allocateRecord(void *) {
@@ -190,7 +190,7 @@ static uint64_t mostWaiting(void *) {
 // The area takes over, with the same tables.
 static void useArea(void) {
     const struct VmallocSetup setup = {
-        .start = VMALLOC_START,
+        .start = VMALLOC_FIXED_START,
         .size = AREA_SIZE,
         .allocateRecord = allocateRecord,
         .freeRecord = freeRecord,
@@ -228,7 +228,7 @@ TEST(afterTheSwitchAddressesComeFromTheArea) {
     uint64_t small = mapDevice(0xfed00000, PAGE_SIZE, PAGE_TYPE_UNCACHED);
     CHECK_EQUAL(small, screen + PAGE_SIZE_2M + PAGE_SIZE);
     uint64_t large = mapDevice(FRAMEBUFFER + 3 * PAGE_SIZE, 2 * PAGE_SIZE_2M, PAGE_TYPE_WRITE_COMBINING);
-    CHECK_EQUAL(large, VMALLOC_START + PAGE_SIZE_2M + 3 * PAGE_SIZE);
+    CHECK_EQUAL(large, VMALLOC_FIXED_START + PAGE_SIZE_2M + 3 * PAGE_SIZE);
     CHECK_EQUAL(area.busyRanges, 3u);
     CHECK_EQUAL(map.next, screen + PAGE_SIZE_2M + PAGE_SIZE);
 }
@@ -251,12 +251,12 @@ TEST(aFailedMappingIsUndoneOnTheCursor) {
     start(VMALLOC_SIZE);
     fake.most = fake.used + 3;
     CHECK_EQUAL(tryMap(ACROSS_THE_LINE, PAGE_SIZE_2M, PAGE_TYPE_UNCACHED), -ENOMEM);
-    CHECK(!isMapped(VMALLOC_START + 3 * PAGE_SIZE));
+    CHECK(!isMapped(VMALLOC_FIXED_START + 3 * PAGE_SIZE));
     CHECK_EQUAL(flushedBytes, UINT64_MAX);
     CHECK_EQUAL(map.earlyCount, 0u);
-    CHECK_EQUAL(map.next, VMALLOC_START);
+    CHECK_EQUAL(map.next, VMALLOC_FIXED_START);
     fake.most = FAKE_PHYSICAL_PAGES;
-    CHECK_EQUAL(mapDevice(0xfed00000, PAGE_SIZE, PAGE_TYPE_UNCACHED), VMALLOC_START);
+    CHECK_EQUAL(mapDevice(0xfed00000, PAGE_SIZE, PAGE_TYPE_UNCACHED), VMALLOC_FIXED_START);
 }
 
 // The same on the area: flushed while the range is still in use, then the range given back.
@@ -265,7 +265,7 @@ TEST(aFailedMappingIsUndoneOnTheArea) {
     useArea();
     fake.most = fake.used + 3;
     CHECK_EQUAL(tryMap(ACROSS_THE_LINE, PAGE_SIZE_2M, PAGE_TYPE_UNCACHED), -ENOMEM);
-    CHECK(!isMapped(VMALLOC_START + 3 * PAGE_SIZE));
+    CHECK(!isMapped(VMALLOC_FIXED_START + 3 * PAGE_SIZE));
     CHECK_EQUAL(flushedBytes, UINT64_MAX);
     CHECK_EQUAL(busyAtFlush, 1u);
     CHECK_EQUAL(area.busyRanges, 0u);
@@ -290,7 +290,7 @@ TEST(ioUnmapGivesTheRangeBackAfterThePurgesFlush) {
     CHECK_EQUAL(area.busyRanges, 0u);
     CHECK_EQUAL(area.freeBytes, AREA_SIZE);
     CHECK(!isMapped(virtual));
-    CHECK_EQUAL(mapDevice(0xfed00000, PAGE_SIZE, PAGE_TYPE_UNCACHED), VMALLOC_START);
+    CHECK_EQUAL(mapDevice(0xfed00000, PAGE_SIZE, PAGE_TYPE_UNCACHED), VMALLOC_FIXED_START);
     CHECK_EQUAL(badUnmaps, 0u);
 }
 
@@ -324,7 +324,7 @@ TEST(badUnmapsAreRefused) {
     uint64_t virtual = mapDevice(FRAMEBUFFER, 2 * PAGE_SIZE, PAGE_TYPE_WRITE_COMBINING);
     uint64_t other = 0;
     REQUIRE_EQUAL(vmallocAreaReserve(&area, PAGE_SIZE, PAGE_SIZE, 0, &other), 0);
-    const uint64_t bad[] = {VMALLOC_START + 32 * PAGE_SIZE_2M, virtual + PAGE_SIZE, other};
+    const uint64_t bad[] = {VMALLOC_FIXED_START + 32 * PAGE_SIZE_2M, virtual + PAGE_SIZE, other};
     for (size_t index = 0; index < sizeof(bad) / sizeof(bad[0]); index++) {
         unmapDevice(bad[index]);
         CHECK_EQUAL(badUnmaps, index + 2);
@@ -354,7 +354,7 @@ static int allocateOtherTable(void *context, uint64_t *physical) {
 TEST(theAreasTablesMapAfterTheHandOver) {
     start(VMALLOC_SIZE);
     const struct VmallocSetup setup = {
-        .start = VMALLOC_START,
+        .start = VMALLOC_FIXED_START,
         .size = AREA_SIZE,
         .allocateRecord = allocateRecord,
         .freeRecord = freeRecord,

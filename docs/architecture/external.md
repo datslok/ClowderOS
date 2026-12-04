@@ -36,7 +36,7 @@ Limine signs its release archives with GPG key `05D29860D0A0668AAEFB9D691F3C021B
 | File | From |
 |---|---|
 | `build/boot/EFI/BOOT/BOOTX64.EFI` | `external/limine/BOOTX64.EFI`: the path UEFI firmware starts on a removable disk |
-| `limine.conf` | `src/boot/limine.conf`: no menu wait, Limine's messages on the serial port, one entry booting `boot():/whisker.elf` with the Limine protocol |
+| `limine.conf` | `src/boot/limine.conf`: no menu wait, Limine's messages on the serial port, one entry booting `boot():/whisker.elf` with the Limine protocol, slid at random (`kaslr: yes`, `docs/research/KASLR.md`) |
 | `whisker.elf` | The kernel |
 
 **In QEMU** the folder is the disk itself, read-only, with no image built: `-drive if=none,id=boot,format=raw,file=fat:build/boot,readonly=on -device virtio-blk-pci,drive=boot`. It must be a virtio disk: q35's default IDE disk refuses a read-only backing ("Block node is read-only"). Limine's messages, its panics included, reach the serial log.

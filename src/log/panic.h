@@ -13,7 +13,8 @@
 static constexpr size_t PANIC_FRAMES_MAX = 32;
 
 struct PanicSetup {
-    // The kernel's code: a return address outside it ends the call stack.
+    // The kernel's code: a return address outside it ends the call stack. Its start less KERNEL_VIRTUAL_BASE is the
+    // loader's slide, printed by a panic.
     uintptr_t codeStart;
     uintptr_t codeEnd;
     // The boot stack's top for the walk: kernelMain's frame, whose words are the loader's, so they are never read.
@@ -50,14 +51,16 @@ struct PanicReport {
     bool coresStoppedByNmi;
     // Writes the other cores' lines after the call stack: their NMI backtraces, what their NMIs left. Optional.
     void (*others)(struct Log *log);
+    // How far the loader slid the kernel from KERNEL_VIRTUAL_BASE: a raw address less it is build/whisker.elf's.
+    uint64_t kernelOffset;
 };
 
 // What a panic prints on log, every line an emergency: "Kernel panic - not syncing: <message>", the cat, the call
 // stack, each frame named as Linux's %pB ("runPanicTests+0x23/0x60"), the other cores' lines, Linux's "Shutting down
 // cpus with NMI" when it
-// took one, "---[ end Kernel panic - not syncing: <message> ]---". Every line prints from here on (logPanicMode).
-// With a screen, the panic screen is drawn before the end line, as Linux's drm_panic, without the ASCII cat: the
-// picture stands for it.
+// took one, Linux's "Kernel Offset: ...", "---[ end Kernel panic - not syncing: <message> ]---". Every line prints from
+// here on (logPanicMode). With a screen, the panic screen is drawn before the end line, as Linux's drm_panic, without
+// the ASCII cat: the picture stands for it.
 void panicReport(struct Log *log, const struct PanicReport *report);
 
 // Who panics, as Linux's panic_cpu: owner holds the first core to panic, -1 before.

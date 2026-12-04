@@ -118,42 +118,42 @@ static void flush(const struct TlbOps *ops, uint64_t start, uint64_t size) {
 }
 
 TEST(upToTheCeilingEachPageIsFlushed) {
-    flush(&oneCore, VMALLOC_START, TLB_SINGLE_PAGE_FLUSH_CEILING * PAGE_SIZE);
+    flush(&oneCore, VMALLOC_FIXED_START, TLB_SINGLE_PAGE_FLUSH_CEILING * PAGE_SIZE);
     CHECK_EQUAL(flushed[0].allCount, 0u);
     REQUIRE_EQUAL(flushed[0].pageCount, TLB_SINGLE_PAGE_FLUSH_CEILING);
     for (unsigned index = 0; index < flushed[0].pageCount; index++) {
-        CHECK_EQUAL(flushed[0].pages[index], VMALLOC_START + index * PAGE_SIZE);
+        CHECK_EQUAL(flushed[0].pages[index], VMALLOC_FIXED_START + index * PAGE_SIZE);
     }
 }
 
 TEST(pastTheCeilingTheWholeTlbIsFlushed) {
-    flush(&oneCore, VMALLOC_START, (TLB_SINGLE_PAGE_FLUSH_CEILING + 1) * PAGE_SIZE);
+    flush(&oneCore, VMALLOC_FIXED_START, (TLB_SINGLE_PAGE_FLUSH_CEILING + 1) * PAGE_SIZE);
     CHECK_EQUAL(flushed[0].allCount, 1u);
     CHECK_EQUAL(flushed[0].pageCount, 0u);
-    flush(&oneCore, VMALLOC_START, PAGE_SIZE_2M);
+    flush(&oneCore, VMALLOC_FIXED_START, PAGE_SIZE_2M);
     CHECK_EQUAL(flushed[0].allCount, 1u);
 }
 
 // Part of a page counts as the page; nothing for nothing, not even a call to the others.
 TEST(aSizeIsRoundedUpToPages) {
-    flush(&oneCore, VMALLOC_START, PAGE_SIZE + 1);
+    flush(&oneCore, VMALLOC_FIXED_START, PAGE_SIZE + 1);
     CHECK_EQUAL(flushed[0].pageCount, 2u);
-    flush(&cores, VMALLOC_START, 0);
+    flush(&cores, VMALLOC_FIXED_START, 0);
     CHECK_EQUAL(flushed[0].pageCount + flushed[0].allCount + othersAsked, 0u);
 }
 
 // Every other core flushes what this one does, by the same rule: the pages, or all past the ceiling.
 TEST(everyOtherCoreFlushesTheSamePages) {
-    flush(&cores, VMALLOC_START, 3 * PAGE_SIZE);
+    flush(&cores, VMALLOC_FIXED_START, 3 * PAGE_SIZE);
     CHECK_EQUAL(othersAsked, 1u);
     for (unsigned core = 0; core <= OTHER_CORES; core++) {
         REQUIRE_EQUAL(flushed[core].pageCount, 3u);
         for (unsigned index = 0; index < 3; index++) {
-            CHECK_EQUAL(flushed[core].pages[index], VMALLOC_START + index * PAGE_SIZE);
+            CHECK_EQUAL(flushed[core].pages[index], VMALLOC_FIXED_START + index * PAGE_SIZE);
         }
         CHECK_EQUAL(flushed[core].allCount, 0u);
     }
-    flush(&cores, VMALLOC_START, PAGE_SIZE_2M);
+    flush(&cores, VMALLOC_FIXED_START, PAGE_SIZE_2M);
     for (unsigned core = 0; core <= OTHER_CORES; core++) {
         CHECK_EQUAL(flushed[core].allCount, 1u);
         CHECK_EQUAL(flushed[core].pageCount, 0u);
@@ -165,35 +165,35 @@ TEST(everyOtherCoreFlushesTheSamePages) {
 TEST(othersNotReachedAreTold) {
     reset();
     othersReachable = false;
-    tlbFlushKernelRange(&cores, VMALLOC_START, 2 * PAGE_SIZE);
+    tlbFlushKernelRange(&cores, VMALLOC_FIXED_START, 2 * PAGE_SIZE);
     CHECK_EQUAL(flushed[0].pageCount, 2u);
     REQUIRE_EQUAL(unreachedCount, 1u);
-    CHECK_EQUAL(unreachedStart, VMALLOC_START);
+    CHECK_EQUAL(unreachedStart, VMALLOC_FIXED_START);
     CHECK_EQUAL(unreachedSize, 2 * PAGE_SIZE);
 }
 
 // The try says whether the others were reached, and tells no one.
 TEST(aTrySaysWhetherTheOthersWereReached) {
     reset();
-    CHECK(tlbTryFlushKernelRange(&cores, VMALLOC_START, PAGE_SIZE));
+    CHECK(tlbTryFlushKernelRange(&cores, VMALLOC_FIXED_START, PAGE_SIZE));
     reset();
     othersReachable = false;
-    CHECK(!tlbTryFlushKernelRange(&cores, VMALLOC_START, PAGE_SIZE));
+    CHECK(!tlbTryFlushKernelRange(&cores, VMALLOC_FIXED_START, PAGE_SIZE));
     CHECK_EQUAL(flushed[0].pageCount, 1u);
     CHECK_EQUAL(unreachedCount, 0u);
     reset();
-    CHECK(tlbTryFlushKernelRange(&oneCore, VMALLOC_START, PAGE_SIZE));
+    CHECK(tlbTryFlushKernelRange(&oneCore, VMALLOC_FIXED_START, PAGE_SIZE));
 }
 
 // INVLPGB: pieces of at most its count, 4 KiB steps, one wait at the end; no other core asked, no local flush.
 TEST(broadcastsGoInPiecesThenOneWait) {
-    flush(&amd, VMALLOC_START, 10 * PAGE_SIZE);
+    flush(&amd, VMALLOC_FIXED_START, 10 * PAGE_SIZE);
     REQUIRE_EQUAL(broadcastPieces, 3u);
-    CHECK_EQUAL(broadcastStarts[0], VMALLOC_START);
+    CHECK_EQUAL(broadcastStarts[0], VMALLOC_FIXED_START);
     CHECK_EQUAL(broadcastCounts[0], BROADCAST_MOST);
-    CHECK_EQUAL(broadcastStarts[1], VMALLOC_START + BROADCAST_MOST * PAGE_SIZE);
+    CHECK_EQUAL(broadcastStarts[1], VMALLOC_FIXED_START + BROADCAST_MOST * PAGE_SIZE);
     CHECK_EQUAL(broadcastCounts[1], BROADCAST_MOST);
-    CHECK_EQUAL(broadcastStarts[2], VMALLOC_START + 2 * BROADCAST_MOST * PAGE_SIZE);
+    CHECK_EQUAL(broadcastStarts[2], VMALLOC_FIXED_START + 2 * BROADCAST_MOST * PAGE_SIZE);
     CHECK_EQUAL(broadcastCounts[2], 2u);
     CHECK_EQUAL(broadcastWaits, 1u);
     CHECK_EQUAL(broadcastAlls, 0u);
@@ -201,7 +201,7 @@ TEST(broadcastsGoInPiecesThenOneWait) {
 }
 
 TEST(aBroadcastWithinItsCountIsOnePiece) {
-    flush(&amd, VMALLOC_START, BROADCAST_MOST * PAGE_SIZE);
+    flush(&amd, VMALLOC_FIXED_START, BROADCAST_MOST * PAGE_SIZE);
     REQUIRE_EQUAL(broadcastPieces, 1u);
     CHECK_EQUAL(broadcastCounts[0], BROADCAST_MOST);
     CHECK_EQUAL(broadcastWaits, 1u);
@@ -209,7 +209,7 @@ TEST(aBroadcastWithinItsCountIsOnePiece) {
 
 // Past the ceiling, one broadcast of everything, waited for.
 TEST(pastTheCeilingOneBroadcastFlushesAll) {
-    flush(&amd, VMALLOC_START, (TLB_SINGLE_PAGE_FLUSH_CEILING + 1) * PAGE_SIZE);
+    flush(&amd, VMALLOC_FIXED_START, (TLB_SINGLE_PAGE_FLUSH_CEILING + 1) * PAGE_SIZE);
     CHECK_EQUAL(broadcastAlls, 1u);
     CHECK_EQUAL(broadcastPieces, 0u);
     CHECK_EQUAL(broadcastWaits, 1u);
@@ -219,7 +219,7 @@ TEST(pastTheCeilingOneBroadcastFlushesAll) {
 TEST(aBroadcastReachesOthersThatCannotBeAsked) {
     reset();
     othersReachable = false;
-    CHECK(tlbTryFlushKernelRange(&amd, VMALLOC_START, PAGE_SIZE));
+    CHECK(tlbTryFlushKernelRange(&amd, VMALLOC_FIXED_START, PAGE_SIZE));
     CHECK_EQUAL(broadcastPieces, 1u);
 }
 

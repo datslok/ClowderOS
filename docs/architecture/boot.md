@@ -48,7 +48,8 @@ One pass: in a sorted map an entry overlaps an earlier one exactly when it start
 
 | Addresses | On failure |
 |---|---|
-| The kernel at its link address, `KERNEL_VIRTUAL_BASE`: it is not relocatable | `-EFAULT` |
+| Limine's kernel address where the kernel's code runs (`kernelCodeStart`, in `limineCopy`): the kernel maps itself from it | `-EFAULT` |
+| The kernel slid (KASLR) within the top 2 GiB, from its link address `KERNEL_VIRTUAL_BASE` up, by whole pages; `kernelSlide` the difference, and its symbols moved by it (`symbolsSlide`) | `-EFAULT` |
 | Its physical base on a page and inside a kernel region (`BOOT_MEMORY_KERNEL_AND_MODULES`): anywhere else its pages could be handed out as free memory | `-EFAULT` |
 | The direct map's offset in the top half (`TOP_HALF_START`, `0xffff800000000000` with 4-level paging, `src/arch/page.h`) and on a page | `-EFAULT` |
 

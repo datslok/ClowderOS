@@ -83,7 +83,7 @@ struct BuddyCache {
 };
 
 struct BuddySetup {
-    // The per-page array: PAGE_ARRAY_START in the kernel, a buffer in the tests.
+    // The per-page array: the layout's pageArrayStart in the kernel (mm/layout.h), a buffer in the tests.
     struct Page *pages;
     // Records [0, records) can be read (pageArrayRecords); a free past them is not RAM.
     uint64_t records;

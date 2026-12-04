@@ -75,6 +75,8 @@ struct BootInfo {
     uint64_t directMapOffset;
     uint64_t kernelPhysicalBase;
     uint64_t kernelVirtualBase;
+    // How far the loader moved the kernel from its link address, KERNEL_VIRTUAL_BASE (docs/research/KASLR.md).
+    uint64_t kernelSlide;
     // Where ACPI's RSDP is (acpi/tables.h), 0 when the loader gave none.
     uint64_t rsdpPhysical;
     bool hasFramebuffer;

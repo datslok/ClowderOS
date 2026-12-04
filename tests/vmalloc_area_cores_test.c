@@ -38,7 +38,7 @@ static void countBadFree(void *, uint64_t) {
 static void start(void) {
     spinLockUseCores(&(struct SpinCores){.nodes = nodes, .count = CORES, .thisCore = currentCore});
     badFrees = 0;
-    const struct VmallocSetup setup = {.start = VMALLOC_START,
+    const struct VmallocSetup setup = {.start = VMALLOC_FIXED_START,
                                        .size = PAGES * PAGE_SIZE,
                                        .allocateRecord = allocateRecord,
                                        .freeRecord = freeRecord,
@@ -51,7 +51,7 @@ static unsigned holder[PAGES];
 static unsigned overlaps;
 
 static void hold(uint64_t start, uint64_t pages, unsigned value, unsigned expected) {
-    uint64_t first = (start - VMALLOC_START) / PAGE_SIZE;
+    uint64_t first = (start - VMALLOC_FIXED_START) / PAGE_SIZE;
     for (uint64_t page = first; page < first + pages; page++) {
         unsigned seen = expected;
         if (!__atomic_compare_exchange_n(&holder[page], &seen, value, false, __ATOMIC_RELAXED, __ATOMIC_RELAXED)) {

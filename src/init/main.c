@@ -35,6 +35,7 @@
 #include "mce/kernel_mce.h"
 #include "mce/mce.h"
 #include "mm/kernel_mtrr.h"
+#include "mm/layout.h"
 #include "mm/memory_stress.h"
 #include "mm/mtrr.h"
 #include "random/kernel_random.h"
@@ -217,13 +218,10 @@ static int applySettings(const struct BootInfo *info) {
     if (info->commandLineCut) {
         logWarning("command line cut at %zu bytes, Linux's limit", COMMAND_LINE_SIZE - 1);
     }
-    const struct SettingsTable tables[] = {logSettings,   panicInfoSettings,
-                                           fontSettings,  buddySettings,
-                                           acpiSettings,  apicSettings,
-                                           clockSettings, hpetSettings,
-                                           nmiSettings,   mceSettings,
-                                           smpSettings,   smpBacktraceSettings,
-                                           mtrrSettings,  SETTINGS_TABLE(TEST_SETTINGS)};
+    const struct SettingsTable tables[] = {
+        logSettings,  panicInfoSettings, fontSettings,         buddySettings, layoutSettings,
+        acpiSettings, apicSettings,      clockSettings,        hpetSettings,  nmiSettings,
+        mceSettings,  smpSettings,       smpBacktraceSettings, mtrrSettings,  SETTINGS_TABLE(TEST_SETTINGS)};
     size_t tableCount = sizeof(tables) / sizeof(tables[0]);
     if (settingsCheckTables(tables, tableCount) != 0) {
         panic("a setting's name is declared twice");
@@ -827,7 +825,7 @@ static bool serialStarted;
 static bool screenStarted;
 
 // The boot's second half, on the kernel's own stack: the switch to the kernel's tables, the console moved to the
-// screen's new address before anything is drawn, random numbers before memory's slab, then the boot tests. The boot
+// screen's new address before anything is drawn, then the boot tests. The boot
 // test passes when the serial and screen consoles started, so the hand-over passed its checks and kept its screen: QEMU
 // always has both, so a lost one there is a check refusing a good one.
 [[noreturn]] static void kernelMainOnOwnStack(void) {
@@ -841,7 +839,6 @@ static bool screenStarted;
     }
     memoryLogSwitch(&kernelMemory);
     startAcpi();
-    kernelRandomStart();
     memoryStartPages(&bootInfo, &kernelMemory);
     moveAcpiToKmalloc();
     // Here, as memory's stats are its last lines to show: whatever starts later would push the banner off the screen.
@@ -930,6 +927,8 @@ static bool screenStarted;
         panic("per-core: the boot core's copy not reached through GS");
     }
     logInfo("per-core: %zu B a core; the boot core's copy reached through GS, checked", perCoreSize());
+    // Random numbers before memory: KASLR places memory's regions with them.
+    kernelRandomStart();
     memoryStart(&bootInfo, &kernelMemory);
     cpuSwitchStack(kernelMemory.bootStackTop, kernelMainOnOwnStack);
 }

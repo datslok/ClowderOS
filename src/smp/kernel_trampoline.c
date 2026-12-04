@@ -22,7 +22,7 @@ static const struct PageTableMemory *lowTables;
 static uint64_t kernelPageTable;
 
 static void *reached(uint64_t physical) {
-    return (void *)(DIRECT_MAP_START + physical);
+    return directMapAddress(physical);
 }
 
 int kernelTrampolineStart(const struct KernelTrampolineSetup *setup) {
@@ -42,7 +42,7 @@ int kernelTrampolineStart(const struct KernelTrampolineSetup *setup) {
     memset(reached(pages.code), TRAP_BYTE, PAGE_SIZE);
     memcpy(reached(pages.code), trampolineCode, trampolineCodeSize());
     memset(reached(pages.data), 0, PAGE_SIZE);
-    setup->writeProtect(DIRECT_MAP_START + pages.code, PAGE_SIZE, "the trampoline's code");
+    setup->writeProtect((uintptr_t)reached(pages.code), PAGE_SIZE, "the trampoline's code");
     logInfo("trampoline: code at %#llx (STARTUP vector %#x), data at %#llx, page table at %#llx",
             (unsigned long long)pages.code, trampolineVector(&pages), (unsigned long long)pages.data,
             (unsigned long long)tableRoot);

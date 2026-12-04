@@ -8,7 +8,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-static constexpr uint64_t START = VMALLOC_START;
+static constexpr uint64_t START = VMALLOC_FIXED_START;
 static constexpr uint64_t PAGES = 64;
 static constexpr uint64_t SIZE = PAGES * PAGE_SIZE;
 

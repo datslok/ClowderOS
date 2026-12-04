@@ -32,18 +32,25 @@ Clang and GCC call these on their own, even with `-ffreestanding -fno-builtin`: 
 
 ## The layout
 
-`mm/layout.h`, as Asterinas lays out the kernel's half (4-level paging):
+`mm/layout.h`, the kernel's half (4-level paging), each region at a random place each boot (KASLR, as Linux's; `docs/research/KASLR.md`). The fixed places, Asterinas's layout, are kept with `nokaslr`:
 
-| Area | Start | Size |
+| Area | Fixed start (`nokaslr`) | Size |
 |---|---|---|
-| The direct map: physical `p` at `DIRECT_MAP_START + p` | `ffff800000000000` | 64 TiB |
+| The direct map: physical `p` at `directMapStart + p` (`directMapAddress`) | `ffff800000000000` | RAM's top in whole TiB; 64 TiB fixed |
 | vmalloc: device memory now (the screen); scattered pages made contiguous later | `ffffc00000000000` | 32 TiB |
-| The per-page array | `ffffe00000000000` | 1 TiB |
-| The kernel (`KERNEL_VIRTUAL_BASE`, the Makefile) | `ffffffff80000000` | 2 GiB |
+| The per-page array | `ffffe00000000000` | Its records in whole TiB; 1 TiB fixed |
+| The kernel, linked at `KERNEL_VIRTUAL_BASE` (the Makefile), slid by Limine a page at a time | `ffffffff80000000` and up | 2 GiB |
+
+- **Where they are:** `kernelLayout`, read-only after init (Linux's `page_offset_base`, `vmalloc_base`, `vmemmap_base`), `LAYOUT_FIXED` until `memoryStart` chooses, before any table maps them; so the random generator starts before memory.
+- **The walk** (`layoutRandomize`, Linux's `kernel_randomize_memory`): from `ffff800000000000` to the kernel image's top-level slot (`ffffff8000000000`), in order; the room the regions leave, less a 1 GiB step between each, shared out: each region moves by a random number of steps up to its share (room left / regions left), so the last never passes the space's end (Linux's pool leaves out the steps). Picks come through a callback: the kernel's `randomBelow`, a test's fake.
+- **What it gives:** with 32 GiB of RAM, 93 TiB of room, about 31,000 places a region (15 bits); 1 GiB steps keep 1 GiB pages possible in the direct map. The boot log says the room, not the places, as Linux keeps them out of its log, on the direct map's line: a line of its own pushed the first lines off `boot-screen-large-test`'s 45 rows.
+- **Cost:** a physical-to-virtual step reads `kernelLayout` instead of a constant, Linux's cost too; nothing at idle.
+
+Tests: `tests/layout_test.c` (the fixed layout, sizes, the lowest and highest picks, Linux's shares, 5,000 random layouts against the rules), `tests/direct_map_test.c` (a moved start, RAM's top), `boot-exec-vmalloc-test` (vmalloc moved) and `boot-nokaslr-test`.
 
 ## The per-page array
 
-`mm/page_array.c` keeps one record (`struct Page`) for each 4 KiB page of RAM, page number `n` at `PAGE_ARRAY_START + n * sizeof(struct Page)`, as Linux's vmemmap and Asterinas: a lookup is a multiply and an add. Tests: `tests/page_array_test.c`.
+`mm/page_array.c` keeps one record (`struct Page`) for each 4 KiB page of RAM, page number `n` at the layout's `pageArrayStart + n * sizeof(struct Page)`, as Linux's vmemmap and Asterinas: a lookup is a multiply and an add. Tests: `tests/page_array_test.c`.
 
 - **The record:** 64 bytes, at its 64-byte cap (a `static_assert`): the free lists' two links (full pointers, the user's choice), the state and a block's order; a block's owner and a slab's fields (`docs/architecture/slab.md`).
 - **Only RAM's blocks mapped:** the RAM kinds are the direct map's (`directMapHolds`); touching regions are one run (`directMapNextRun`, shared with the direct map). Each run is widened to whole 4 MiB blocks (`PAGE_BLOCK_PAGES`, the buddy's largest), so any block's buddy has a mapped record and the buddy needs no range check. The array's own pages grow with RAM alone (at most 48 KiB more a run).

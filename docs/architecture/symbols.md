@@ -24,6 +24,7 @@ How the kernel names addresses: from the kernel ELF's own symbol table, read as 
 | `symbolsInit(&table, symbols, capacity, names, namesCapacity)` | An empty table on that room |
 | `symbolsAdd(&table, address, size, kind, name, length)` | Copies the symbol and its name; past either room only counts it in `dropped` |
 | `symbolsFinish(&table)` | Sorts by address; a symbol without a size (`st_size` 0, as some assembly) reaches to the next one's start, as Linux sizes every symbol |
+| `symbolsSlide(&table, slide)` | Moves every symbol by the loader's slide (KASLR): the file holds link addresses; the order stays |
 | `symbolsFind(&table, address)` | The symbol holding the address: the last one starting at or below it, if the address is within its size; else `nullptr` |
 | `symbolsName(&table, symbol)` | Its name |
 | `symbolsDescribe(text, size, &table, address)` | Linux's `%pS`: name+0xoffset/0xsize for the symbol holding the address, into `text` (up to `SYMBOL_TEXT_MAX`, 160, a longer name cut); false, nothing written, for none. The fault's RIP line and an idle core's backtrace line use it |

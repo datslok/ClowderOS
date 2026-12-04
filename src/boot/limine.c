@@ -1,6 +1,7 @@
 // Limine's hand-over (external/limine-protocol/PROTOCOL.md): the kernel leaves requests in its image, between a
 // start and an end marker, and Limine fills in each one's response before jumping in. The copy into our own boot
 // information is limine_copy.c's, tested on Windows; this file only holds the requests a real Limine answers.
+#include "arch/sections.h"
 #include "boot/boot.h"
 #include "boot/limine_copy.h"
 
@@ -72,6 +73,7 @@ int bootReadHandOver(struct BootInfo *info) {
         .commandLine = commandLineRequest.response,
         .executableFile = kernelFileRequest.response,
         .rsdp = rsdpRequest.response,
+        .kernelRunsAt = (uintptr_t)kernelCodeStart,
     };
     return limineCopy(&answers, info);
 }

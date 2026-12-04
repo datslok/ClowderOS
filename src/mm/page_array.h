@@ -1,6 +1,6 @@
-// The per-page array: one record for each 4 KiB page of RAM, at PAGE_ARRAY_START plus the page's number times the
-// record's size, as Linux's vmemmap and Asterinas (docs/research/MEMORY.md). Only the parts holding RAM's records are
-// mapped, so holes in the memory map cost nothing; a lookup is one multiply and add.
+// The per-page array: one record for each 4 KiB page of RAM, at the layout's pageArrayStart plus the page's number
+// times the record's size, as Linux's vmemmap and Asterinas (docs/research/MEMORY.md). Only the parts holding RAM's
+// records are mapped, so holes in the memory map cost nothing; a lookup is one multiply and add.
 #pragma once
 
 #include "arch/page.h"

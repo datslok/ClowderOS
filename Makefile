@@ -13,21 +13,24 @@ copyFile = @mkdir -p $(dir $@) && cp $< $@
 
 WARNINGS := -Wall -Wextra -Werror
 
-# Where the kernel is linked, the top 2 GB (-mcmodel=kernel); its one home, given to the linker script and to the code
-# that checks Limine put it there (both builds, so the tests check it too).
+# Where the kernel is linked, the bottom of the top 2 GiB; Limine slides it higher (kaslr in src/boot/limine.conf).
+# Its one home, given to the linker script and to the code that checks where Limine put it (both builds, so the tests
+# check it too).
 KERNEL_VIRTUAL_BASE := 0xffffffff80000000
 
 # The kernel's version, its one home; the boot banner shows it (src/init/version.c).
 VERSION := 0.1.0
 
 # Frame pointers kept, leaf functions' too, so a panic can walk its call stack (src/arch/frames.h); about 3% more code,
-# by Linux's measure (docs/research/LOGGING.md).
+# by Linux's measure (docs/research/LOGGING.md). Position-independent, so the loader can slide it (KASLR): 0.35% more
+# code, every symbol reached directly, never through a GOT (docs/research/KASLR.md).
 KERNEL_CFLAGS := -target x86_64-unknown-none-elf -std=c23 $(WARNINGS) -O2 -g \
-    -ffreestanding -nostdlibinc -fno-stack-protector -fno-stack-check -fno-PIC -fno-builtin \
+    -ffreestanding -nostdlibinc -fno-stack-protector -fno-stack-check -fPIE -fdirect-access-external-data -fno-builtin \
     -ffunction-sections -fdata-sections -fno-omit-frame-pointer -mno-omit-leaf-frame-pointer \
-    -mno-red-zone -mcmodel=kernel -mno-80387 -mno-mmx -mno-sse -mno-sse2 \
+    -mno-red-zone -mno-80387 -mno-mmx -mno-sse -mno-sse2 \
     -Isrc -isystem external/limine-protocol/include -DKERNEL_VIRTUAL_BASE=$(KERNEL_VIRTUAL_BASE) -MMD -MP
-KERNEL_LDFLAGS := -m elf_x86_64 -nostdlib -static -z max-page-size=0x1000 --gc-sections \
+KERNEL_LDFLAGS := -m elf_x86_64 -nostdlib -pie --no-dynamic-linker -z text -z pack-relative-relocs \
+    -z max-page-size=0x1000 --gc-sections \
     --defsym=KERNEL_VIRTUAL_BASE=$(KERNEL_VIRTUAL_BASE) -T src/arch/kernel.ld
 
 # tests/fake first: its arch/io.h stands in for the kernel's, as Windows programs cannot touch I/O ports.
@@ -72,7 +75,7 @@ BOOT_TESTS := boot-test boot-panic-test boot-nested-panic-test boot-panic-screen
     boot-screen-large-test boot-settings-test boot-cpu-max-test boot-double-free-test boot-double-kfree-test \
     boot-no-random-test boot-corrupt-link-test boot-bad-vfree-test boot-stress-test boot-invalid-opcode-test \
     boot-null-read-test boot-stack-overflow-test boot-idt-write-test boot-write-kern-test boot-write-ro-test \
-    boot-exec-rodata-test boot-exec-stack-test boot-exec-kmalloc-test boot-exec-vmalloc-test     boot-write-per-core-test boot-smp-test boot-mtrr-test boot-nr-cpus-test boot-nosmp-test \
+    boot-exec-rodata-test boot-exec-stack-test boot-exec-kmalloc-test boot-exec-vmalloc-test boot-nokaslr-test boot-write-per-core-test boot-smp-test boot-mtrr-test boot-nr-cpus-test boot-nosmp-test \
     boot-nohpet-test boot-xapic-test boot-hpet-clock-test boot-pm-clock-test boot-nmi-test boot-nmi-panic-test boot-nested-nmi-test \
     boot-stop-test boot-stop-nmi-test boot-panic-stop-test boot-backtrace-test boot-panic-backtrace-test \
     boot-mce-poll-test boot-mce-panic-test boot-mce-twice-test boot-mce-intel-test boot-mce-broadcast-test \
@@ -223,9 +226,9 @@ boot-settings-test_RUN := --expect "] Booting kernel: \`abc' invalid for paramet
 # A panic on purpose, two calls deep, so the call stack shows two of the kernel's frames.
 boot-panic-test_COMMAND_LINE := test-exit test-panic
 boot-panic-test_RUN := --want panicked --expect "] Kernel panic - not syncing: test-panic on the command line" \
-    --expect "( o.o )" --expect "] Call trace:" --expect "]  \#0 ffffffff8" --expect " runPanicTests+0x" \
-    --expect "]  \#1 ffffffff8" --expect " kernelMainOnOwnStack+0x" --expect "]  \#2 ffffffff8" \
-    --expect " kernelMain+0x" \
+    --expect "( o.o )" --expect "] Call trace:" --expect "]  \#0 ffffffff" --expect " runPanicTests+0x" \
+    --expect "]  \#1 ffffffff" --expect " kernelMainOnOwnStack+0x" --expect "]  \#2 ffffffff" \
+    --expect " kernelMain+0x" --expect "] Kernel Offset: 0x" --reject "] Kernel Offset: 0x0 " \
     --expect "] ---[ end Kernel panic - not syncing: test-panic on the command line ]---"
 # The panic screen read back: the title, the reason and the call stack's first line. Without test-exit the kernel
 # halts after the panic, so the runner takes the picture once the end line is on the serial port, which comes after
@@ -242,7 +245,7 @@ boot-invalid-opcode-test_COMMAND_LINE := test-exit test-invalid-opcode
 boot-invalid-opcode-test_RUN := --want panicked --expect "] Oops: invalid opcode: 0000 [\#1]" \
     --expect "] RIP: 0010:runPanicTests+0x" --expect " <0f> 0b " --expect "] RSP: 0018:" \
     --expect "] CS:  0010 DS: 0000 ES: 0000 CR0: " --expect "] Kernel panic - not syncing: Fatal exception" \
-    --expect "]  \#0 ffffffff8" --expect " kernelMainOnOwnStack+0x" --reject " interruptCommon+" \
+    --expect "]  \#0 ffffffff" --expect " kernelMainOnOwnStack+0x" --reject " interruptCommon+" \
     --reject " interruptDispatch+"
 # An NMI from QEMU's monitor (through LINT1) once the boot waits for it: nothing claims it, port 0x61 names no reason
 # (its other bits vary), so Linux's two lines, copied to the log once the NMI returned; the boot goes on. With
@@ -351,14 +354,14 @@ boot-mce-broadcast-panic-test_RUN := $(MCE_BROADCAST_RUN) --want panicked \
 # runs on its IST stack and names the stack that overflowed, Linux's words. Without the IST, the machine resets.
 boot-stack-overflow-test_COMMAND_LINE := test-exit test-stack-overflow
 boot-stack-overflow-test_RUN := --want panicked \
-    --expect "] BUG: TASK stack guard page was hit at ffffffff8" --expect " (stack is ffffffff8" \
+    --expect "] BUG: TASK stack guard page was hit at ffffffff" --expect " (stack is ffffffff" \
     --expect "] Oops: stack guard page: 0000 [\#1]" --expect "] RIP: 0010:overflowStack+0x" \
     --expect "] Kernel panic - not syncing: TASK stack guard hit"
 # A write to the interrupt table, where sidt says it is, once the boot made it read-only: a page fault, the page
 # present but not writable.
 boot-idt-write-test_COMMAND_LINE := test-exit test-idt-write
 boot-idt-write-test_RUN := --want panicked \
-    --expect "] BUG: unable to handle page fault for address: ffffffff8" \
+    --expect "] BUG: unable to handle page fault for address: ffffffff" \
     --expect "] \#PF: supervisor write access in kernel mode" \
     --expect "] \#PF: error_code(0x0003) - permissions violation" --expect "] RIP: 0010:runPanicTests+0x"
 # A read of address 0: a page fault, Linux's three lines naming it a NULL pointer dereference.
@@ -379,8 +382,8 @@ boot-exec-rodata-test_COMMAND_LINE := test-exit test-fault=EXEC_RODATA
 boot-exec-stack-test_COMMAND_LINE := test-exit test-fault=EXEC_STACK
 boot-exec-kmalloc-test_COMMAND_LINE := test-exit test-fault=EXEC_KMALLOC
 boot-exec-vmalloc-test_COMMAND_LINE := test-exit test-fault=EXEC_VMALLOC
-WRITE_FAULT_RUN := --want panicked --expect "] boot: test-fault: attempting bad write at ffffffff8" \
-    --expect "] BUG: unable to handle page fault for address: ffffffff8" \
+WRITE_FAULT_RUN := --want panicked --expect "] boot: test-fault: attempting bad write at ffffffff" \
+    --expect "] BUG: unable to handle page fault for address: ffffffff" \
     --expect "] \#PF: supervisor write access in kernel mode" \
     --expect "] \#PF: error_code(0x0003) - permissions violation" --expect "] RIP: 0010:runFaultTest+0x" \
     --expect "] Kernel panic - not syncing: Fatal exception" --reject "test-fault: FAIL"
@@ -396,7 +399,17 @@ boot-write-per-core-test_RUN := $(WRITE_FAULT_RUN)
 boot-exec-rodata-test_RUN := $(EXEC_FAULT_RUN) --expect "] RIP: 0010:RETURN_CODE+0x0/0x1"
 boot-exec-stack-test_RUN := $(EXEC_FAULT_RUN) --expect "] RIP: 0010:bootStack+0x"
 boot-exec-kmalloc-test_RUN := $(EXEC_FAULT_RUN)
-boot-exec-vmalloc-test_RUN := $(EXEC_FAULT_RUN)
+# KASLR moved vmalloc, so the buffer is not at the fixed place's start: false only once in about 31,000 boots, when the
+# draw lands there.
+boot-exec-vmalloc-test_RUN := $(EXEC_FAULT_RUN) \
+    --expect "; KASLR: it (1 TiB), vmalloc and the page array moved in 1 GiB steps through 93 TiB" \
+    --reject "bad execution at ffffc0000"
+# nokaslr: the regions at their fixed places, the kernel not slid (Limine's kaslr off too), seen in the vmalloc
+# buffer's address.
+boot-nokaslr-test_COMMAND_LINE := test-exit nokaslr test-fault=EXEC_VMALLOC
+boot-nokaslr-test_RUN := $(EXEC_FAULT_RUN) \
+    --expect "; KASLR: off (nokaslr), the regions at their fixed places" \
+    --expect "bad execution at ffffc0000" --expect "] Kernel Offset: 0x0 from" --reject "the loader slid the kernel anyway"
 # A page given back to the buddy twice: the kernel's buddy panics, naming the block.
 boot-double-free-test_COMMAND_LINE := test-exit test-double-free
 boot-double-free-test_RUN := --want panicked --expect "] Kernel panic - not syncing: bad free of the block at " \
@@ -472,14 +485,15 @@ bootTestRun = python -I tools/qemu_run.py $(1) --boot $(BUILD)/$(1) $($(1)_RUN) 
 
 # Each boot test's folder and its target. The entry is limine.conf's last block, so a line added at the end belongs
 # to it; the Makefile is a prerequisite, as the command line lives here. QEMU's software CPU never says its TSC is
-# invariant, so each test trusts it with tsc=reliable, but those checking the kernel refuses it.
+# invariant, so each test trusts it with tsc=reliable, but those checking the kernel refuses it. A test with nokaslr
+# gets Limine's kaslr off too, as Linux's nokaslr stops both slides.
 define bootTest
 $(BUILD)/$(1)/EFI/BOOT/BOOTX64.EFI $(BUILD)/$(1)/whisker.elf: $(BUILD)/$(1)/%: $(BOOT_FOLDER)/%
 	$$(copyFile)
 
 $(BUILD)/$(1)/limine.conf: src/boot/limine.conf Makefile
 	@mkdir -p $$(dir $$@)
-	{ cat $$<; echo '    cmdline: $(if $(filter $(1),$(BOOT_TESTS_UNTRUSTED_TSC)),,tsc=reliable )$$($(1)_COMMAND_LINE)'; } > $$@
+	{ $(if $(filter nokaslr,$($(1)_COMMAND_LINE)),sed 's/kaslr: yes/kaslr: no/' $$<,cat $$<); echo '    cmdline: $(if $(filter $(1),$(BOOT_TESTS_UNTRUSTED_TSC)),,tsc=reliable )$$($(1)_COMMAND_LINE)'; } > $$@
 
 $(1): $(call bootTestFiles,$(1))
 	$$(call bootTestRun,$(1))
