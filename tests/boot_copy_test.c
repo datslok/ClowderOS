@@ -76,8 +76,31 @@ static struct LimineAnswers *fakeHandOver(void) {
         .commandLine = &fake.commandLine,
         .executableFile = &fake.executableFile,
         .rsdp = &fake.rsdp,
+        .kernelRunsAt = 0xffffffff80000000,
     };
     return &fake.answers;
+}
+
+// Limine's KASLR moved the kernel: its file's symbols, at link addresses, move by the same slide, so a call stack's
+// addresses find their names.
+TEST(theKernelsSymbolsMoveWithIt) {
+    struct LimineAnswers *answers = fakeHandOver();
+    fake.kernelAddress.virtual_base = 0xffffffff80000000 + 0x123000;
+    answers->kernelRunsAt = fake.kernelAddress.virtual_base;
+    REQUIRE_EQUAL(limineCopy(answers, &info), 0);
+    CHECK_EQUAL(info.kernelSlide, (uint64_t)0x123000);
+    const struct Symbol *main = symbolsFind(&info.symbols, 0xffffffff80124000);
+    REQUIRE(main != nullptr);
+    CHECK_EQUAL(symbolsName(&info.symbols, main), "main");
+    CHECK(symbolsFind(&info.symbols, 0xffffffff80001000) == nullptr);
+}
+
+// The kernel maps itself from the address Limine gives, so one that is not where its code runs is refused.
+TEST(aKernelAddressNotWhereItRunsIsRefused) {
+    struct LimineAnswers *answers = fakeHandOver();
+    answers->kernelRunsAt = 0xffffffff80000000 + 0x123000;
+    CHECK_EQUAL(limineCopy(answers, &info), -EFAULT);
+    CHECK_EQUAL(info.refusal, "Limine's kernel address is not where the kernel runs");
 }
 
 // ACPI's tables lie outside our direct map, so the kernel keeps the RSDP's physical address and maps it itself.

@@ -129,3 +129,10 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 
 - clang-format split adjacent string literals mid-word on lines past 120 columns three times (`docs/MISTAKES.md`), so by the mistakes rule a hook: the format check counts joins of literals before and after formatting, and more after exits 2, naming the file.
 - The first test's input did not make clang-format split; the real log line from `tlb-shootdowns` did, so it is the test. 2 tests new, 3 plants caught.
+
+### `kaslr`: the kernel and its regions at random places (Dec 4, 2026)
+
+- Research first (`docs/research/KASLR.md`): Linux slides its image in 2 MiB steps within 1 GiB (9 bits) and moves the direct map, vmalloc and vmemmap in 1 GiB steps (about 15 bits each). Limine slides a position-independent kernel with `kaslr: yes`, from RDSEED or RDRAND, in 4 KiB steps. The user chose Limine's slide; the kernel moving itself would leave every pointer stored before the move stale.
+- Stage 1: built position-independent, the kernel's code grew 0.35% (168,537 to 169,129 bytes); Limine fixes 338 stored addresses, 160 bytes of RELR. The first link put constant tables of addresses (`.data.rel.ro`) in writable data; the linker script now keeps them read-only.
+- Booted slid, the kernel ran until the check of its link address refused it, and the call stack had no names: both now follow the slide, and a panic prints Linux's `Kernel Offset`, on the panic screen too, for photos of real machines. `%#llx` prints 0 as `0`, so the line spells `0x` as Linux's does.
+- 5 unit tests new, 3 changed; 7 plants caught. Boot tests had expected kernel addresses to start `ffffffff8`; slid, the ninth digit is anything from 8 to f.

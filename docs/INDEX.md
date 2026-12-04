@@ -6,6 +6,7 @@ Every doc, one line each.
 |---|---|
 | `README.md` | What ClowderOS is, its status, requirements |
 | `ROADMAP.md` | Planned and done work by phase; work order |
+| `docs/research/KASLR.md` | KASLR: Linux's slide of the kernel and its walk over the regions, Limine's slide and random, our position-independent build measured; the plan |
 | `docs/research/TLB.md` | TLB shootdowns: Linux's and FreeBSD's flush of every core, AMD's INVLPGB, Linux's lazy purge; our plan |
 | `docs/MISTAKES.md` | Mistakes in Claude's work, each counted; at 3, a rule, skill or hook against it |
 | `docs/LAYOUT.md` | `src/` folders and their layers |

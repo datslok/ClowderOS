@@ -14,7 +14,7 @@
 // row the log's last newline leaves. Taller screens keep the same picture (its width bounds the scale) and give the
 // log more rows from row 10.
 
-static constexpr size_t CELLS = 20 * 20;
+static constexpr size_t CELLS = 20 * 25;
 
 static struct FakeScreen fake;
 static struct Console console;
@@ -178,17 +178,20 @@ static const uintptr_t FRAMES[] = {0xffffffff80001234, 0xffffffff80000100};
 
 // The panic's report goes on the panic screen up to the call stack; the ASCII cat and the end line do not, as the
 // picture stands for the one and the screen is no longer the log's for the other. The serial port gets every line.
-// 20 rows: the log's 9 (rows 10-18) hold the report's first line (3 rows), the call stack's title and two frames (2
-// each).
+// 25 rows: the log's 14 (rows 10-23) hold the end of the report's first line, the call stack's title and two frames
+// (2 rows each), and the kernel's offset (6 rows), which a photo of a real machine's screen needs to name the frames.
 TEST(aPanicShowsItsReportOnThePanicScreen) {
-    start(160, 320);
+    start(160, 400);
     logWriteTo(&log, LOG_INFO, "before");
     panicReport(&log, &(struct PanicReport){
                           .message = "boom", .returnAddresses = FRAMES, .frameCount = 2, .screen = &PANIC_SCREEN});
     CHECK_EQUAL(rowText(6), "        boom        ");
-    CHECK_EQUAL(rowText(10), "[    0.000000] Kerne");
-    CHECK_EQUAL(rowText(17), "[    0.000000]  #1 f");
-    CHECK_EQUAL(rowText(18), "fffffff80000100     ");
+    CHECK_EQUAL(rowText(11), "g: boom             ");
+    CHECK_EQUAL(rowText(16), "[    0.000000]  #1 f");
+    CHECK_EQUAL(rowText(17), "fffffff80000100     ");
+    CHECK_EQUAL(rowText(18), "[    0.000000] Kerne");
+    CHECK_EQUAL(rowText(19), "l Offset: 0x0 from 0");
+    CHECK_EQUAL(rowText(23), "ffffffffffffff)     ");
     CHECK(!anyRowHolds("o.o"));
     CHECK(!anyRowHolds("end Kernel"));
     CHECK(strstr(serial.text, "( o.o )") != nullptr);

@@ -54,6 +54,24 @@ TEST(theFirstCoreToPanicOwnsThePanic) {
     CHECK_EQUAL(owner, 2);
 }
 
+// Linux's dump_kernel_offset, a panic notifier, so after the stack and the stop: the slide turns the raw addresses
+// back into build/whisker.elf's.
+TEST(thePanicSaysTheKernelsOffset) {
+    const char *text = reportWith(&(struct PanicReport){.message = "boom",
+                                                        .returnAddresses = FRAMES,
+                                                        .frameCount = 2,
+                                                        .coresStoppedByNmi = true,
+                                                        .kernelOffset = 0x2a5f3000});
+    // clang-format off
+    const char *want = "] Kernel Offset: 0x2a5f3000 from 0xffffffff80000000 "
+                       "(relocation range: 0xffffffff80000000-0xffffffffffffffff)\n";
+    // clang-format on
+    const char *line = strstr(text, want);
+    REQUIRE(line != nullptr);
+    CHECK(strstr(text, "Shutting down") < line);
+    CHECK(line < strstr(text, "---[ end"));
+}
+
 TEST(aPanicSaysLinuxsWordsFirstAndLast) {
     const char *text = report(FRAMES, 2, nullptr);
     CHECK(strncmp(text, "[    0.000000] Kernel panic - not syncing: boom\n", 48) == 0);
@@ -74,7 +92,7 @@ TEST(theCallStackListsEachReturnAddress) {
 
 TEST(aStackWithNoFramesSaysSo) {
     const char *text = report(FRAMES, 0, nullptr);
-    CHECK(strstr(text, "] Call trace: none found\n[    0.000000] ---[ end") != nullptr);
+    CHECK(strstr(text, "] Call trace: none found\n[    0.000000] Kernel Offset: ") != nullptr);
     CHECK(strstr(text, " #0 ") == nullptr);
 }
 

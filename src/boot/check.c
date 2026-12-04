@@ -67,12 +67,16 @@ int bootCheckMemoryMap(struct BootInfo *info) {
     return checkMemoryMap(info);
 }
 
-// The kernel is not relocatable, so it must be where it was linked; and its pages must be in a kernel region, or
-// they could be handed out as free memory.
+// The loader may slide the kernel, but only within the top 2 GiB (the protocol's floor, our tables' room for it) and
+// by whole pages, so it can be mapped; and its pages must be in a kernel region, or they could be handed out as free
+// memory.
 int bootCheckKernel(struct BootInfo *info) {
     uint64_t base = info->kernelPhysicalBase;
-    if (info->kernelVirtualBase != KERNEL_VIRTUAL_BASE) {
-        return bootRefuse(info, -EFAULT, "the kernel is not at its link address");
+    if (info->kernelVirtualBase < KERNEL_VIRTUAL_BASE) {
+        return bootRefuse(info, -EFAULT, "the kernel is below the top 2 GiB");
+    }
+    if (info->kernelVirtualBase % PAGE_SIZE != 0) {
+        return bootRefuse(info, -EFAULT, "the kernel's virtual address is not on a page");
     }
     if (base % PAGE_SIZE != 0) {
         return bootRefuse(info, -EFAULT, "the kernel's physical address is not on a page");

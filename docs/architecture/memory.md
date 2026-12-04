@@ -39,7 +39,7 @@ Clang and GCC call these on their own, even with `-ffreestanding -fno-builtin`: 
 | The direct map: physical `p` at `DIRECT_MAP_START + p` | `ffff800000000000` | 64 TiB |
 | vmalloc: device memory now (the screen); scattered pages made contiguous later | `ffffc00000000000` | 32 TiB |
 | The per-page array | `ffffe00000000000` | 1 TiB |
-| The kernel (`KERNEL_VIRTUAL_BASE`, the Makefile) | `ffffffff80000000` | 2 GiB |
+| The kernel, linked at `KERNEL_VIRTUAL_BASE` (the Makefile), slid by Limine a page at a time (KASLR) | `ffffffff80000000` and up | 2 GiB |
 
 ## The per-page array
 

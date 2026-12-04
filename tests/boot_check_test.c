@@ -108,10 +108,23 @@ TEST(aValidKernelAndDirectMapPass) {
     CHECK_EQUAL(bootCheck(validHandOver()), 0);
 }
 
-// It is not relocatable: its code holds the addresses it was linked at (src/arch/kernel.ld).
-TEST(aKernelOffItsLinkAddressFails) {
+// Limine's KASLR slides it anywhere in the top 2 GiB, a page at a time (docs/research/KASLR.md).
+TEST(aSlidKernelPasses) {
     struct BootInfo *handOver = validHandOver();
-    handOver->kernelVirtualBase = KERNEL_VIRTUAL_BASE + 0x200000;
+    handOver->kernelVirtualBase = KERNEL_VIRTUAL_BASE + 0x2a5f3000;
+    CHECK_EQUAL(bootCheckKernel(handOver), 0);
+    handOver->kernelVirtualBase = 0xffffffffffe00000;
+    CHECK_EQUAL(bootCheckKernel(handOver), 0);
+}
+
+// Below the top 2 GiB, the protocol's floor and our page tables' room for the image; off a page, unmappable.
+TEST(aKernelBelowTheTopOrOffAPageFails) {
+    struct BootInfo *handOver = validHandOver();
+    handOver->kernelVirtualBase = KERNEL_VIRTUAL_BASE - 0x1000;
+    CHECK_EQUAL(bootCheckKernel(handOver), -EFAULT);
+    handOver->kernelVirtualBase = 0xffff800000000000;
+    CHECK_EQUAL(bootCheckKernel(handOver), -EFAULT);
+    handOver->kernelVirtualBase = KERNEL_VIRTUAL_BASE + 0x200800;
     CHECK_EQUAL(bootCheckKernel(handOver), -EFAULT);
 }
 
@@ -316,9 +329,13 @@ TEST(eachMemoryMapRefusalSaysWhy) {
 
 TEST(eachKernelAndDirectMapRefusalSaysWhy) {
     struct BootInfo *handOver = validHandOver();
-    handOver->kernelVirtualBase = KERNEL_VIRTUAL_BASE + 0x200000;
+    handOver->kernelVirtualBase = KERNEL_VIRTUAL_BASE - 0x1000;
     bootCheckKernel(handOver);
-    CHECK_EQUAL(handOver->refusal, "the kernel is not at its link address");
+    CHECK_EQUAL(handOver->refusal, "the kernel is below the top 2 GiB");
+    handOver = validHandOver();
+    handOver->kernelVirtualBase = KERNEL_VIRTUAL_BASE + 0x800;
+    bootCheckKernel(handOver);
+    CHECK_EQUAL(handOver->refusal, "the kernel's virtual address is not on a page");
     handOver = validHandOver();
     handOver->kernelPhysicalBase = 0x200800;
     bootCheckKernel(handOver);

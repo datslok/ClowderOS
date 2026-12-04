@@ -1,5 +1,5 @@
-// The kernel's half of the address space, as Asterinas lays it out (docs/research/MEMORY.md); the kernel itself sits
-// at KERNEL_VIRTUAL_BASE, the top 2 GiB (the Makefile's one home).
+// The kernel's half of the address space, as Asterinas lays it out (docs/research/MEMORY.md); the kernel itself is
+// linked at KERNEL_VIRTUAL_BASE (the Makefile's one home) and slid within the top 2 GiB by the loader.
 #pragma once
 
 #include <stdint.h>

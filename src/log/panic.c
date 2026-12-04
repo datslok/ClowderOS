@@ -139,6 +139,10 @@ void panicReport(struct Log *log, const struct PanicReport *report) {
     if (report->coresStoppedByNmi) {
         logWriteTo(log, LOG_EMERG, "Shutting down cpus with NMI");
     }
+    // Linux's dump_kernel_offset, whose "disabled" we never print: a slide of 0 may be Limine's draw.
+    logWriteTo(log, LOG_EMERG, "Kernel Offset: 0x%llx from 0x%llx (relocation range: 0x%llx-0x%llx)",
+               (unsigned long long)report->kernelOffset, (unsigned long long)KERNEL_VIRTUAL_BASE,
+               (unsigned long long)KERNEL_VIRTUAL_BASE, (unsigned long long)UINT64_MAX);
     if (report->screen != nullptr) {
         panicScreenShow(report->screen, log, report->message, catFrom, catTo);
     }
@@ -241,6 +245,7 @@ static void reportOthers(struct Log *log) {
                                 .screen = settings.screen,
                                 .coresStoppedByNmi = coresStoppedByNmi,
                                 .others = reportOthers,
+                                .kernelOffset = settings.codeStart - KERNEL_VIRTUAL_BASE,
                             });
     stop();
 }
