@@ -101,3 +101,8 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 - Second boot with `cmdline: noapictimer` added to the stick's `limine.conf`: `Disabling APIC timer`, then `every core's events on the HPET's comparator 0, IRQ 0 on CPU 0's vector 0x20; others woken by 0xec`. The HPET was accepted, so the PIT fallback was not needed.
 - Its 1 ms event fired 6 us after its time (QEMU: 0.5 to 2 ms), and the cross-core check fired on each of the 3 other cores through the wake-up IPI.
 - The laptop's HPET: 8 comparators, a 64-bit counter at 23.999999 MHz. Every path waiting on hardware has now run there but AMD's INVLPGB, which needs the dev PC.
+
+### `drop-hpet-per-core`: no comparator a core (Dec 4, 2026)
+
+- Read from Linux, FreeBSD and QEMU master: Linux gives cores their own HPET comparator by FSB only on CPUs without ARAT (`hpet_select_clockevents`). The test laptop and the dev PC both have ARAT and a working APIC timer, so it would only speed up a fallback they never take (6 us late on the laptop's shared timer).
+- The user's choice: off the roadmap, the plan kept in `docs/research/TIMER_BROADCAST.md` for a machine without ARAT. Phase 3's work is done but the dev PC's boot, which waits for the user.
