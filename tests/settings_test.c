@@ -274,3 +274,37 @@ TEST(eachNameHasOnePlace) {
     const struct SettingsTable dashed[] = {SETTINGS_TABLE(DASHED)};
     CHECK_EQUAL(settingsCheckTables(dashed, 1), -EINVAL);
 }
+
+// A setting's value as text, for the serial command `settings`: a boolean as Linux's param_get_bool ("Y", "N"), a
+// choice by its name. A preset or a handler holds no value of its own.
+TEST(aSettingsValueIsFormattedByItsType) {
+    char value[16];
+    flag = true;
+    CHECK_EQUAL(settingsFormat(&FIRST[0], value, sizeof(value)), 0);
+    CHECK_EQUAL(value, "Y");
+    flag = false;
+    settingsFormat(&FIRST[0], value, sizeof(value));
+    CHECK_EQUAL(value, "N");
+    number = -5;
+    settingsFormat(&FIRST[1], value, sizeof(value));
+    CHECK_EQUAL(value, "-5");
+    size = 1 << 20;
+    settingsFormat(&FIRST[2], value, sizeof(value));
+    CHECK_EQUAL(value, "1048576");
+    colour = 2;
+    settingsFormat(&FIRST[3], value, sizeof(value));
+    CHECK_EQUAL(value, "blue");
+    strcpy(text, "cat");
+    settingsFormat(&FIRST[4], value, sizeof(value));
+    CHECK_EQUAL(value, "cat");
+    CHECK_EQUAL(settingsFormat(&SECOND[0], value, sizeof(value)), -EOPNOTSUPP);
+    CHECK_EQUAL(settingsFormat(&SECOND[2], value, sizeof(value)), -EOPNOTSUPP);
+}
+
+// A text too long for the room is cut, still ended.
+TEST(aFormattedValueFitsItsRoom) {
+    char value[3];
+    strcpy(text, "kitten");
+    CHECK_EQUAL(settingsFormat(&FIRST[4], value, sizeof(value)), 0);
+    CHECK_EQUAL(value, "ki");
+}

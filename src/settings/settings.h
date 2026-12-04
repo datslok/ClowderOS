@@ -74,3 +74,8 @@ int settingsApply(const char *line, const struct SettingsTable *tables, size_t t
 
 // -EINVAL when a name is declared twice, dashes counting as underscores: each setting has one named place.
 int settingsCheckTables(const struct SettingsTable *tables, size_t tableCount);
+
+// The setting's value as text in size bytes, cut to fit: a boolean "Y" or "N" as Linux's param_get_bool, a number in
+// decimal, a size in bytes, a choice by its name. 0, or -EOPNOTSUPP for a preset or a handler, which hold no value of
+// their own.
+int settingsFormat(const struct Setting *setting, char *text, size_t size);

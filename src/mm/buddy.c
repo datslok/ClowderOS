@@ -504,3 +504,11 @@ uint64_t buddyFreeBlocks(const struct Buddy *buddy, enum BuddyPool pool, unsigne
 uint64_t buddyManagedPages(const struct Buddy *buddy, enum BuddyPool pool) {
     return buddy->managedPages[pool];
 }
+
+uint64_t buddyStatsBegin(struct Buddy *buddy) {
+    return spinLockIrqSave(&buddy->lock);
+}
+
+void buddyStatsEnd(struct Buddy *buddy, uint64_t flags) {
+    spinUnlockIrqRestore(&buddy->lock, flags);
+}

@@ -20,12 +20,23 @@ sys.path.insert(0, str(TOOLS_FOLDER))
 import qemu_run  # noqa: E402
 
 # The stand-in: started with QEMU's arguments, it serves QMP on the -qmp port and behaves as FAKE_QEMU says:
-# "exit:N" exits with N at once; "serve" answers QMP and quits on quit; "deaf" answers QMP but ignores quit.
+# "exit:N" exits with N at once; "serve" answers QMP and quits on quit; "deaf" answers QMP but ignores quit. With a
+# serial socket (-chardev socket), it serves that too, and writes what it receives to serial.txt.
 STAND_IN = r'''
-import json, os, re, socket, sys, time
+import json, os, re, socket, sys, threading, time
 mode = os.environ["FAKE_QEMU"]
 if mode.startswith("exit:"):
     sys.exit(int(mode[5:]))
+serial = re.search(r"socket,id=serial0,host=127\.0\.0\.1,port=(\d+),server=on,wait=off", " ".join(sys.argv))
+if serial is not None:
+    serial_server = socket.create_server(("127.0.0.1", int(serial.group(1))))
+    def receive():
+        connection, _ = serial_server.accept()
+        connection.sendall(b"output the runner drains\r\n")
+        while data := connection.recv(256):
+            with open("serial.txt", "ab") as received:
+                received.write(data)
+    threading.Thread(target=receive, daemon=True).start()
 port = int(re.search(r"tcp:127\.0\.0\.1:(\d+),server=on,wait=off", " ".join(sys.argv)).group(1))
 server = socket.create_server(("127.0.0.1", port))
 connection, _ = server.accept()
@@ -99,6 +110,16 @@ class Command(unittest.TestCase):
     def test_boot_folder_is_a_read_only_virtio_disk(self):
         self.assertIn("file=fat:build/boot,readonly=on", self.line)
         self.assertIn("-device virtio-blk-pci,drive=boot", self.line)
+
+    # Commands to send need the serial port on a socket, this machine only; QEMU still writes it all to the log.
+    def test_serial_commands_put_the_port_on_a_socket_that_still_logs(self):
+        command = qemu_run.qemu_arguments("boot", Path("build/boot"), Path("build/boot.log"), 4444, Path("fw.fd"),
+                                          serial_port=5555)
+        line = " ".join(command)
+        self.assertIn("-chardev socket,id=serial0,host=127.0.0.1,port=5555,server=on,wait=off,"
+                      "logfile=build/boot.log", line)
+        self.assertIn("-serial chardev:serial0", line)
+        self.assertNotIn("-serial file:", line)
 
     def test_serial_qmp_firmware_and_exit_device(self):
         self.assertIn("-serial file:build/boot.log", self.line)
@@ -229,13 +250,29 @@ class Running(unittest.TestCase):
         self.stand_in.write_text(STAND_IN, encoding="utf-8")
         self.addCleanup(os.environ.pop, "FAKE_QEMU", None)
 
-    def run_stand_in(self, mode, timeout_s=1.0, screendump=None, screen_when=None, monitor_when=()):
+    def run_stand_in(self, mode, timeout_s=1.0, screendump=None, screen_when=None, monitor_when=(), serial_when=()):
         os.environ["FAKE_QEMU"] = mode
         start = time.monotonic()
         outcome = qemu_run.run([sys.executable, "-I", str(self.stand_in)], "test", self.folder, self.folder / "log",
                                Path("fw.fd"), timeout_s, screendump, folder=self.folder, screen_when=screen_when,
-                               monitor_when=monitor_when)
+                               monitor_when=monitor_when, serial_when=serial_when)
         return outcome, time.monotonic() - start
+
+    # Each serial command goes to the kernel once the log holds its text, once, in order, ended by Enter's CR; one
+    # whose text never comes is never sent, nor any after it.
+    def test_serial_commands_follow_the_log(self):
+        (self.folder / "log").write_bytes(b"BdsDxe\r\n[    1.000000] command: listening on COM1\r\n")
+        when = [("listening", "memory"), ("COM1", "help"), ("never written", "panic"), ("listening", "quit")]
+        outcome, _ = self.run_stand_in("serve", timeout_s=1.0, serial_when=when)
+        self.assertEqual(outcome, qemu_run.Outcome("timed out"))
+        self.assertEqual((self.folder / "serial.txt").read_bytes(), b"memory\rhelp\r")
+
+    # Only printable ASCII reaches the kernel, which refuses anything else anyway.
+    def test_a_serial_command_that_is_not_plain_text_is_refused(self):
+        for command in ["mem\x1bory", "café", "a\rb", ""]:
+            with self.subTest(command=command), self.assertRaises(ValueError):
+                qemu_run.serial_bytes(command)
+        self.assertEqual(qemu_run.serial_bytes("settings log_level"), b"settings log_level\r")
 
     # The monitor commands the stand-in was sent, in order.
     def monitor_commands(self):
@@ -379,6 +416,13 @@ class Options(unittest.TestCase):
         self.assertEqual(run.call_args.kwargs["monitor_when"], [("waiting", "nmi"), ("later", "mce 0 1 0 0 0 0")])
         code, run = self.main("plain")
         self.assertEqual(run.call_args.kwargs["monitor_when"], [])
+
+    # --serial-when TEXT COMMAND, repeatable, reaches the run as pairs in order.
+    def test_the_serial_option(self):
+        code, run = self.main("commands", "--serial-when", "listening", "memory", "--serial-when", "Node", "quit")
+        self.assertEqual(run.call_args.kwargs["serial_when"], [("listening", "memory"), ("Node", "quit")])
+        code, run = self.main("plain")
+        self.assertEqual(run.call_args.kwargs["serial_when"], [])
 
     def test_the_screen_options(self):
         code, run = self.screen_main([], "look", "--screen-when", "drawn", "--expect-screen", "#e0b846 warn")

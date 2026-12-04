@@ -79,7 +79,7 @@ BOOT_TESTS := boot-test boot-panic-test boot-nested-panic-test boot-panic-screen
     boot-nohpet-test boot-xapic-test boot-hpet-clock-test boot-pm-clock-test boot-nmi-test boot-nmi-panic-test boot-nested-nmi-test \
     boot-stop-test boot-stop-nmi-test boot-panic-stop-test boot-backtrace-test boot-panic-backtrace-test \
     boot-mce-poll-test boot-mce-panic-test boot-mce-twice-test boot-mce-intel-test boot-mce-broadcast-test \
-    boot-mce-broadcast-panic-test
+    boot-mce-broadcast-panic-test boot-commands-test
 boot-test_COMMAND_LINE := test-exit test-idle
 boot-test_RUN := --expect "[    0.000000] ClowderOS, kernel Whisker $(VERSION) (clang " --expect "] Hello!" \
     --expect "[    0.000000] boot: serial console on COM1 at 115200 baud" \
@@ -119,7 +119,8 @@ boot-test_RUN := --expect "[    0.000000] ClowderOS, kernel Whisker $(VERSION) (
     --reject "never came" --expect "] APIC: timer: one-shot, divide by 1, " --expect " MHz, measured against the TSC" \
     --expect "] timer: lapic on vector 0xec; an event 1 ms ahead fired " --reject "TSC deadline timer available" \
     --expect "] tsc: Refined TSC clocksource calibration: " --reject "kept the boot's" \
-    --expect "] smp: Brought up 1 node, 1 CPU" --expect "] boot: test-idle: woken from halt by the timer after 15"
+    --expect "] smp: Brought up 1 node, 1 CPU" --expect "] boot: test-idle: woken from halt by the timer after 15" \
+    --reject "] command: listening"
 # Linux's nohpet: the TSC measured and refined against the PM timer, as on a machine without an HPET.
 boot-nohpet-test_COMMAND_LINE := test-exit test-idle nohpet
 boot-nohpet-test_RUN := --expect "] tsc: Detected " --expect " MHz TSC, from the PM timer" --reject "hpet0:" \
@@ -187,6 +188,24 @@ boot-nr-cpus-test_RUN := --smp 4 --expect "] CPU topo: CPU limit of 2 reached. I
     --expect "] smp: 1 core woken through the trampoline in " --expect " us, each through its own GS; 0 left asleep" \
     --expect "] boot: loader memory: " --expect "] .... node  \#0, CPUs:      \#1" \
     --expect "] smp: Brought up 1 node, 2 CPUs" --reject "failed to report alive" --reject "never came"
+# Commands typed over COM1 on 2 cores, each sent once the reply before it is in the log: memory's lines after the
+# command, a setting's value, an unknown command and arguments to one taking none refused, help, a reseed, then quit
+# ends the boot. The kernel waits listening, so without quit the run times out and fails. boot-test rejects the
+# listening line: off by default.
+boot-commands-test_COMMAND_LINE := test-exit serial_commands
+boot-commands-test_RUN := --smp 2 --serial-when "] command: listening on COM1, IRQ 4 on CPU\#" "memory" \
+    --expect-in-order "] command: > memory" --expect-in-order "] Node 0, zone    DMA32 " \
+    --serial-when "] Node 0, zone    DMA32 " "settings serial-commands" \
+    --expect-in-order "] command: serial_commands=Y" \
+    --serial-when "] command: serial_commands=Y" "nosuch" \
+    --expect-in-order "] command: > nosuch" --expect-in-order "] command: unknown; help lists the commands" \
+    --serial-when "] command: unknown; help lists" "memory now" \
+    --expect-in-order "] command: refused: this command takes no arguments" \
+    --serial-when "] command: refused: this command" "help" \
+    --expect-in-order "] command: settings [name]: every setting's value, or one's" \
+    --expect-in-order "] command: quit: ends QEMU, under test-exit" \
+    --serial-when "] command: quit: ends QEMU" "random" --expect-in-order "] command: random: reseeded, generation " \
+    --serial-when "] command: random: reseeded" "quit" --expect-in-order "] command: quit: QEMU ends"
 # nosmp on 2 cores: room for both, as Linux's nr_cpu_ids, the other never woken, sent INIT.
 boot-nosmp-test_COMMAND_LINE := test-exit nosmp
 boot-nosmp-test_RUN := --smp 2 --expect "] setup_percpu: NR_CPUS:8192 nr_cpumask_bits:2 nr_cpu_ids:2 nr_node_ids:1" \

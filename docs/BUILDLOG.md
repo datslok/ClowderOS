@@ -148,3 +148,12 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 - The boot's check reseeds, then has every core draw: a core's generation may be later than the check's (the timer may reseed meanwhile), never earlier. A plant dropping the reseed passed it at first, so the check also requires the generation to move.
 - `NS_PER_SECOND` and `NS_PER_US` were defined in five files; now once, in `lib/time_units.h`.
 - 7 unit tests new; 9 of 10 unit plants caught (the tenth, `>=` against `>` at 120 s, gives the same interval: Linux's boundary changes nothing), 3 kernel plants caught, one of them the timer's reseed firing at 1.26 s in `boot-test`'s idle.
+
+### `serial-commands`: commands typed into the running kernel over COM1 (Dec 4, 2026)
+
+- Linux has no command shell in its kernel; the nearest is magic SysRq on a serial line, run from the port's receive path. Ours runs each line from COM1's interrupt the same way, a table of commands in `init/`, the line building and lookup pure in `lib/` for the unit tests. Off unless `serial_commands`: on a real machine the port is a way in.
+- Read from Linux master: the 16550A's receive FIFO triggers at 8 bytes (`UART_FCR_R_TRIG_10`), not the 14 the port had used; the receive path reads at most 256 bytes an interrupt. One more of Linux's: a read of the line status clears its error bits, and our transmit poll reads it, so the poll keeps them for the byte (`lsr_saved_flags`).
+- COM1's ISA line is edge-triggered: past the 256-byte bound the interrupt is turned off and on so the chip raises its line anew, or a line left high would never interrupt again.
+- The runner puts the serial port on a socket with `logfile=`, so QEMU still writes the log the checks read; a thread drains the socket so it never fills. `boot-commands-test` passed on its first run, each command sent once the reply before it was logged.
+- `memory` runs while other cores allocate, so the counts are read under the buddy's lock, as Linux's `/proc/buddyinfo`, through two new buddy calls.
+- 18 kernel unit tests and 4 runner tests new; 13 unit plants and 5 kernel plants caught, after one rewrite: a plant dropping `isBlank`'s last use failed `-Werror`, the mistake the add-test skill's new line names.

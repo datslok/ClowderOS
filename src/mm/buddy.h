@@ -172,5 +172,11 @@ uint64_t buddyFreeLowPages(const struct Buddy *buddy);
 uint64_t buddyCachedPages(const struct Buddy *buddy);
 // The free blocks of 2^order pages on pool's lists, the caches' left out, as Linux's /proc/buddyinfo.
 uint64_t buddyFreeBlocks(const struct Buddy *buddy, enum BuddyPool pool, unsigned order);
+
+// The shared lock held while a reader takes several counts, so they agree, as Linux holds zone->lock for
+// /proc/buddyinfo; interrupts off until buddyStatsEnd. Not from a cache's lock, which comes first.
+uint64_t buddyStatsBegin(struct Buddy *buddy);
+void buddyStatsEnd(struct Buddy *buddy, uint64_t flags);
+
 // The pages buddyAdd handed to pool, used or free: Linux's managed pages, which MemTotal sums.
 uint64_t buddyManagedPages(const struct Buddy *buddy, enum BuddyPool pool);

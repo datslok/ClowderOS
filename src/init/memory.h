@@ -27,6 +27,8 @@ struct KernelMemory {
     // Physical memory once the per-page array is up (memoryStartPages), kmalloc's slab on it, and the vmalloc
     // area's addresses, records from kmalloc.
     struct Buddy buddy;
+    // Every page of RAM in the memory map, for the stats' MemTotal line.
+    uint64_t ramPages;
     // Table pages from the buddy, once it is up; lowTables' below 4 GiB.
     struct PageTableMemory tables;
     struct PageTableMemory lowTables;
@@ -63,6 +65,9 @@ void memoryReclaimLoader(const struct BootInfo *info, struct KernelMemory *memor
 // Logs the page caches' sizes, Linux's from the pools' pages and the cores that run (mm/buddy.h), once the loader's
 // memory is reclaimed or kept, so they are final.
 void memoryLogCaches(const struct KernelMemory *memory);
+
+// Linux's boot line of memory's use and /proc/buddyinfo's lines, now: the boot's, and the serial command `memory`.
+void memoryLogStats(struct KernelMemory *memory);
 
 // Between the switch and memoryStartPages: size bytes from the early allocator, page-aligned, in the direct map, kept
 // for the kernel's life (never freed); nullptr when none is left. For ACPI's lists, read before the cores are counted.

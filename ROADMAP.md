@@ -188,9 +188,9 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
 - [x] KASLR from RDSEED: the kernel and the direct map, vmalloc and page array at random places ([plan](docs/research/KASLR.md))
   - [x] 1. The kernel position-independent, slid by Limine; the boot check, symbols and the panic's offset follow (`kaslr`)
   - [x] 2. The direct map, vmalloc and page array moved in 1 GiB steps, as Linux's; `nokaslr` (`kaslr`)
-- [ ] A command channel over serial; random numbers reseeded each minute
+- [x] A command channel over serial ([how](docs/architecture/commands.md)); random numbers reseeded each minute
   - [x] 1. A base generator and its generation, each core rekeyed from it on use; reseeded on Linux's schedule (`random-reseed`)
-  - [ ] 2. COM1's receive interrupt, lines, the command table and its setting; the runner's `--send`, a boot test (`serial-commands`)
+  - [x] 2. COM1's receive interrupt, lines, the command table and its setting; the runner's `--serial-when`, a boot test (`serial-commands`)
 
 **Milestone:** a clock and a counter per core, every thread running, in QEMU, on the test laptop (4); on the dev PC (16) when the user wants.
 

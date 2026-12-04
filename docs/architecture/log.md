@@ -53,19 +53,23 @@ A `struct LogConsole` is a write function and its context (`.write = serialConso
 
 ## The serial port
 
-`src/log/serial.h`: a 16550, the PC's COM ports, polled with no interrupts, as Linux's earlyprintk. `kernelMain` starts COM1 (`0x3F8`) at 115200 first thing, as the log's first console (`serialConsoleWrite`).
+`src/log/serial.h`: a 16550, the PC's COM ports. Sending is polled, as Linux's earlyprintk; receiving is by interrupt, for the serial commands (`docs/architecture/commands.md`). `kernelMain` starts COM1 (`0x3F8`, ISA IRQ 4) at 115200 first thing, as the log's first console (`serialConsoleWrite`).
 
 | Call | Does |
 |---|---|
-| `serialStart(&port, base, baud)` | Interrupts off, the divisor, 8 data bits, no parity, 1 stop bit, FIFOs on and cleared (14-byte trigger), then the loopback check. 0, `-EINVAL` or `-ENODEV` |
+| `serialStart(&port, base, baud)` | Interrupts off, the divisor, 8 data bits, no parity, 1 stop bit, FIFOs on and cleared, then the loopback check. 0, `-EINVAL` or `-ENODEV` |
 | `serialWrite(&port, text, length)` | Exactly `length` bytes, each `\n` as `\r\n`; nothing on a port that is off |
 | `serialInterruptWhenEmpty(&port, on)` | The transmitter-empty interrupt (IER bit 1) and OUT2 on, or both off; nothing on a port that is off. Used once at boot to prove an IOAPIC line (`docs/architecture/apic.md`) |
+| `serialInterruptOnReceive(&port, on)` | The received-data interrupt (IER bit 0, Linux's `UART_IER_RDI`) and OUT2 on, or both off; nothing on a port that is off |
+| `serialRead(&port, &byte)` | The next received byte: `SERIAL_BYTE`; `SERIAL_BAD` for one that came with a break, a framing or parity error, or after an overrun (Linux's `UART_LSR_BRK_ERROR_BITS`), read so the next can come; `SERIAL_NOTHING` when none waits or the port is off |
 
 - **The rate:** the divisor is `115200 / baud`, set with the divisor latch; a rate that is 0, above 115200, not 115200 over a whole number, or needing a divisor past 16 bits (1 baud) is refused with `-EINVAL` before the chip is touched.
 - **The check:** in loopback the chip must give back `0xAE` and `0x51`; an empty bus reads `0xFF`, and two opposite patterns catch a line stuck at either value. A port failing it is `-ENODEV` and off.
-- **The modem lines:** data terminal ready and request to send (`0x03`), as Linux's. OUT2 (`0x08`), which lets the port interrupt on a PC, is on only while the boot's IOAPIC check wants the interrupt.
+- **The modem lines:** data terminal ready and request to send (`0x03`), as Linux's. OUT2 (`0x08`), which lets the port interrupt on a PC, is on only while an interrupt is wanted: the boot's IOAPIC check, then the serial commands when they listen.
+- **The receive FIFO** interrupts at 8 bytes (FCR `0x87`), as Linux's `uart_config` for the 16550A, leaving room for 8 more before the 16-byte FIFO overruns; with fewer waiting, the chip's timeout interrupts after about 4 bytes' time, so a single typed byte comes at once.
+- **Errors kept:** a read of the line status clears its error bits, and sending polls it; the poll keeps any it sees in `savedErrors` for the next received byte, as Linux's `lsr_saved_flags`, so a bad byte is never taken as good because a log line was being sent.
 - **Each byte** waits for line status bit 5 (transmit holding register empty), at most `SERIAL_TRANSMIT_POLLS` reads (`0xFFFF`, Linux's). A transmitter that never gets ready turns the port off: one byte's polls, then nothing, so a dead port neither hangs the kernel nor slows every later line.
-- **State:** a `struct SerialPort` per port, its base and whether it works; COM1's is `kernelMain`'s. No lock of its own: only the core printing the log writes it, or a panic.
+- **State:** a `struct SerialPort` per port, its base, whether it works and the saved errors; COM1's is `kernelMain`'s. No lock of its own: only the core printing the log sends, or a panic, and only the line's core receives; the chip's sending and receiving registers are separate, and the saved errors are changed atomically.
 
 Tests: `tests/log_test.c`, `tests/log_buffer_test.c`, and `tests/serial_test.c` against the fake 16550 (`docs/architecture/tests.md`).
 

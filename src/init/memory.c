@@ -641,24 +641,31 @@ static void startVmallocArea(struct KernelMemory *memory) {
 static uint64_t tablePagesHeld;
 
 // Linux's boot line and /proc/buddyinfo's lines for the pools that have memory, without the boot prefix, as Linux
-// prints them. ramPages: every page of RAM in the memory map.
-static void logMemoryStats(const struct Buddy *buddy, uint64_t ramPages) {
+// prints them. Formatted under the buddy's lock, so the counts agree; logged after it.
+void memoryLogStats(struct KernelMemory *memory) {
     const struct MemoryImageSizes image = {
         .code = (uintptr_t)kernelCodeEnd - (uintptr_t)kernelCodeStart,
         .rwdata = (uintptr_t)kernelBssStart - (uintptr_t)kernelDataStart,
         .rodata = (uintptr_t)kernelRodataEnd - (uintptr_t)kernelRodataStart,
         .bss = (uintptr_t)kernelBssEnd - (uintptr_t)kernelBssStart,
     };
-    // Room for the longer, the boot line's 130 or so characters.
-    char line[192];
-    memoryStatsBootLine(buddy, ramPages, &image, line, sizeof(line));
-    logWrite(LOG_INFO, "%s", line);
     // Low memory first, as Linux lists DMA32 before Normal.
     static const enum BuddyPool pools[] = {BUDDY_POOL_LOW, BUDDY_POOL_HIGH};
-    for (size_t index = 0; index < sizeof(pools) / sizeof(pools[0]); index++) {
+    static constexpr size_t POOL_COUNT = sizeof(pools) / sizeof(pools[0]);
+    // Room for the longer, the boot line's 130 or so characters.
+    char lines[1 + POOL_COUNT][192] = {};
+    struct Buddy *buddy = &memory->buddy;
+    uint64_t flags = buddyStatsBegin(buddy);
+    memoryStatsBootLine(buddy, memory->ramPages, &image, lines[0], sizeof(lines[0]));
+    for (size_t index = 0; index < POOL_COUNT; index++) {
         if (buddyManagedPages(buddy, pools[index]) != 0) {
-            memoryStatsBuddyInfo(buddy, pools[index], line, sizeof(line));
-            logWrite(LOG_INFO, "%s", line);
+            memoryStatsBuddyInfo(buddy, pools[index], lines[1 + index], sizeof(lines[0]));
+        }
+    }
+    buddyStatsEnd(buddy, flags);
+    for (size_t index = 0; index < 1 + POOL_COUNT; index++) {
+        if (lines[index][0] != '\0') {
+            logWrite(LOG_INFO, "%s", lines[index]);
         }
     }
 }
@@ -956,7 +963,8 @@ void memoryStartPages(const struct BootInfo *info, struct KernelMemory *memory) 
             (unsigned long long)(buddyFreePages(&memory->buddy) * PAGE_SIZE / BYTES_PER_MIB),
             (unsigned long long)(buddyFreeLowPages(&memory->buddy) * PAGE_SIZE / BYTES_PER_MIB),
             (unsigned long long)buddyCachedPages(&memory->buddy));
-    logMemoryStats(&memory->buddy, ramPages);
+    memory->ramPages = ramPages;
+    memoryLogStats(memory);
     memory->tables = (struct PageTableMemory){
         .allocate = allocateTablePage, .reach = reachPhysical, .free = freeTablePage, .context = &memory->buddy};
     memory->lowTables = memory->tables;

@@ -8,7 +8,7 @@
 // The 16550's registers and bits (docs/research/LOGGING.md; Linux's arch/x86/kernel/early_printk.c, the OSDev wiki's
 // "Serial Ports").
 static constexpr uint8_t EIGHT_BITS_NO_PARITY_ONE_STOP = 0x03;
-static constexpr uint8_t FIFOS_ON_CLEARED_14_BYTES = 0xC7;
+static constexpr uint8_t FIFOS_ON_CLEARED_8_BYTES = 0x87;
 static constexpr uint8_t DATA_TERMINAL_READY_REQUEST_TO_SEND = 0x03;
 
 static struct SerialPort startedPort(void) {
@@ -39,7 +39,7 @@ TEST(aPortStartsAt115200EightBitsNoParityOneStop) {
     CHECK_EQUAL(fakeUart.divisorHigh, 0);
     CHECK_EQUAL(fakeUart.lineControl, EIGHT_BITS_NO_PARITY_ONE_STOP);
     CHECK_EQUAL(fakeUart.interruptEnable, 0);
-    CHECK_EQUAL(fakeUart.fifoControl, FIFOS_ON_CLEARED_14_BYTES);
+    CHECK_EQUAL(fakeUart.fifoControl, FIFOS_ON_CLEARED_8_BYTES);
     CHECK_EQUAL(fakeUart.modemControl, DATA_TERMINAL_READY_REQUEST_TO_SEND);
 }
 
@@ -197,4 +197,73 @@ TEST(aPortThatIsOffTakesNoInterrupt) {
     fakeUart.present = true;
     serialInterruptWhenEmpty(&port, true);
     CHECK_EQUAL(fakeUart.interruptEnable, 0);
+}
+
+// IER's received-data bit (Linux's UART_IER_RDI), with OUT2.
+static constexpr uint8_t RECEIVED_DATA_INTERRUPT = 0x01;
+// The line status bits Linux's 8250 flags a byte by: overrun, parity, framing, break (UART_LSR_BRK_ERROR_BITS).
+static constexpr uint8_t FRAMING_ERROR = 0x08;
+static constexpr uint8_t BREAK = 0x10;
+
+TEST(theReceivedDataInterruptTurnsOnWithOut2AndOff) {
+    fakeUartReset(SERIAL_COM1);
+    struct SerialPort port = startedPort();
+    serialInterruptOnReceive(&port, true);
+    CHECK_EQUAL(fakeUart.interruptEnable, RECEIVED_DATA_INTERRUPT);
+    CHECK_EQUAL(fakeUart.modemControl, DATA_TERMINAL_READY_REQUEST_TO_SEND | OUT2);
+    serialInterruptOnReceive(&port, false);
+    CHECK_EQUAL(fakeUart.interruptEnable, 0);
+    CHECK_EQUAL(fakeUart.modemControl, DATA_TERMINAL_READY_REQUEST_TO_SEND);
+}
+
+TEST(receivedBytesAreReadInOrderThenNothing) {
+    fakeUartReset(SERIAL_COM1);
+    struct SerialPort port = startedPort();
+    fakeUartReceive("ok", 0);
+    uint8_t byte = 0;
+    CHECK_EQUAL(serialRead(&port, &byte), SERIAL_BYTE);
+    CHECK_EQUAL(byte, 'o');
+    CHECK_EQUAL(serialRead(&port, &byte), SERIAL_BYTE);
+    CHECK_EQUAL(byte, 'k');
+    CHECK_EQUAL(serialRead(&port, &byte), SERIAL_NOTHING);
+}
+
+// A byte that came with an error is read, so the next can come, and marked bad.
+TEST(aByteWithALineErrorIsBad) {
+    fakeUartReset(SERIAL_COM1);
+    struct SerialPort port = startedPort();
+    fakeUartReceive("x", FRAMING_ERROR);
+    fakeUartReceive("y", BREAK);
+    fakeUartReceive("z", 0);
+    uint8_t byte = 0;
+    CHECK_EQUAL(serialRead(&port, &byte), SERIAL_BAD);
+    CHECK_EQUAL(serialRead(&port, &byte), SERIAL_BAD);
+    CHECK_EQUAL(serialRead(&port, &byte), SERIAL_BYTE);
+    CHECK_EQUAL(byte, 'z');
+}
+
+TEST(aPortThatIsOffReceivesNothing) {
+    fakeUartReset(SERIAL_COM1);
+    fakeUart.present = false;
+    struct SerialPort port;
+    serialStart(&port, SERIAL_COM1, SERIAL_BAUD_DEFAULT);
+    fakeUart.present = true;
+    fakeUartReceive("a", 0);
+    uint8_t byte = 0;
+    CHECK_EQUAL(serialRead(&port, &byte), SERIAL_NOTHING);
+    serialInterruptOnReceive(&port, true);
+    CHECK_EQUAL(fakeUart.interruptEnable, 0);
+}
+
+// A read of the line status clears its error bits; the transmitter's polls keep them for the byte, as Linux's
+// lsr_saved_flags.
+TEST(anErrorSeenWhileSendingStaysWithItsByte) {
+    fakeUartReset(SERIAL_COM1);
+    struct SerialPort port = startedPort();
+    fakeUartReceive("x", FRAMING_ERROR);
+    sendText(&port, "hi");
+    uint8_t byte = 0;
+    CHECK_EQUAL(serialRead(&port, &byte), SERIAL_BAD);
+    fakeUartReceive("y", 0);
+    CHECK_EQUAL(serialRead(&port, &byte), SERIAL_BYTE);
 }

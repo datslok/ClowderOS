@@ -823,3 +823,15 @@ TEST(zeroMeansLinuxsSizesForThePool) {
     }
     CHECK_EQUAL(buddyCachedPages(&buddy), 39u);
 }
+
+// A reader of several counts holds the shared lock with interrupts off, as Linux's /proc/buddyinfo holds zone->lock.
+TEST(statsHoldTheSharedLockWithInterruptsOff) {
+    startWith(16 * MIB, 32 * MIB);
+    uint64_t flags = buddyStatsBegin(&buddy);
+    CHECK(!fakeInterruptsOn);
+    CHECK(!spinTryLock(&buddy.lock));
+    buddyStatsEnd(&buddy, flags);
+    CHECK(fakeInterruptsOn);
+    CHECK(spinTryLock(&buddy.lock));
+    spinUnlock(&buddy.lock);
+}

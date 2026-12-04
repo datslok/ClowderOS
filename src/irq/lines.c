@@ -126,8 +126,6 @@ void irqLineEnd(const struct IrqLine *line) {
     }
 }
 
-// COM1's line on every PC since the first.
-static constexpr unsigned COM1_IRQ = 4;
 static struct SerialPort *checkedPort;
 static struct IrqLine serialLine;
 // Set by the handler, on whichever core the line went to, and that core's number.
@@ -145,9 +143,9 @@ void irqLinesCheckSerial(struct SerialPort *port) {
     if (!port->working || chips.count == 0) {
         return;
     }
-    int error = irqLineTakeIsa(COM1_IRQ, serialInterrupt, &serialLine);
+    int error = irqLineTakeIsa(SERIAL_COM1_IRQ, serialInterrupt, &serialLine);
     if (error != 0) {
-        logWarning("IOAPIC: COM1's IRQ %u not routed (error %d)", COM1_IRQ, error);
+        logWarning("IOAPIC: COM1's IRQ %u not routed (error %d)", SERIAL_COM1_IRQ, error);
         return;
     }
     checkedPort = port;
@@ -164,14 +162,15 @@ void irqLinesCheckSerial(struct SerialPort *port) {
     serialInterruptWhenEmpty(port, false);
     irqLineGive(&serialLine);
     if (!taken) {
-        logError("IOAPIC: COM1's IRQ %u on GSI %u, vector %#x on CPU#%zu, never came", COM1_IRQ, serialLine.gsi,
+        logError("IOAPIC: COM1's IRQ %u on GSI %u, vector %#x on CPU#%zu, never came", SERIAL_COM1_IRQ, serialLine.gsi,
                  (unsigned)serialLine.vector, serialLine.core);
         return;
     }
     if (serialCore != serialLine.core) {
-        logError("IOAPIC: COM1's IRQ %u routed to CPU#%zu but taken on CPU#%u", COM1_IRQ, serialLine.core, serialCore);
+        logError("IOAPIC: COM1's IRQ %u routed to CPU#%zu but taken on CPU#%u", SERIAL_COM1_IRQ, serialLine.core,
+                 serialCore);
         return;
     }
-    logInfo("IOAPIC: COM1's IRQ %u on GSI %u, vector %#x on CPU#%u, taken", COM1_IRQ, serialLine.gsi,
+    logInfo("IOAPIC: COM1's IRQ %u on GSI %u, vector %#x on CPU#%u, taken", SERIAL_COM1_IRQ, serialLine.gsi,
             (unsigned)serialLine.vector, serialCore);
 }

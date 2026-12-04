@@ -1,6 +1,7 @@
 #include "settings/settings.h"
 
 #include "lib/errno.h"
+#include "lib/format.h"
 #include "lib/value.h"
 
 // Linux's parse_args names its pass so (init/main.c, start_kernel).
@@ -274,4 +275,26 @@ int settingsCheckTables(const struct SettingsTable *tables, size_t tableCount) {
         }
     }
     return 0;
+}
+
+int settingsFormat(const struct Setting *setting, char *text, size_t size) {
+    switch (setting->type) {
+    case SETTING_BOOL:
+        formatText(text, size, "%s", *(const bool *)setting->variable ? "Y" : "N");
+        return 0;
+    case SETTING_INTEGER:
+        formatText(text, size, "%d", *(const int *)setting->variable);
+        return 0;
+    case SETTING_SIZE:
+        formatText(text, size, "%llu", (unsigned long long)*(const uint64_t *)setting->variable);
+        return 0;
+    case SETTING_CHOICE:
+        formatText(text, size, "%s", setting->choices[*(const int *)setting->variable]);
+        return 0;
+    case SETTING_STRING:
+        formatText(text, size, "%s", (const char *)setting->variable);
+        return 0;
+    default:
+        return -EOPNOTSUPP;
+    }
 }
