@@ -38,6 +38,7 @@ void broadcastInit(struct Broadcast *broadcast, uint64_t *deadlines, unsigned co
 void broadcastSet(struct Broadcast *broadcast, unsigned core, uint64_t deadlineNs);
 
 // The hardware's interrupt on core self at nowNs, interrupts off: each due slot emptied, each due core but self sent
-// VECTOR_LOCAL_TIMER, the earliest left armed or the hardware stopped. True when self is due: the caller then runs its
+// VECTOR_LOCAL_TIMER, the earliest left armed or the hardware stopped (not again when a stray interrupt finds it
+// stopped already). True when self is due: the caller then runs its
 // own queue, after this has let go of the lock its queue's next deadline will take.
 bool broadcastExpire(struct Broadcast *broadcast, unsigned self, uint64_t nowNs);

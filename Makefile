@@ -79,7 +79,8 @@ BOOT_TESTS := boot-test boot-panic-test boot-nested-panic-test boot-panic-screen
     boot-nohpet-test boot-xapic-test boot-hpet-clock-test boot-pm-clock-test boot-nmi-test boot-nmi-panic-test boot-nested-nmi-test \
     boot-stop-test boot-stop-nmi-test boot-panic-stop-test boot-backtrace-test boot-panic-backtrace-test \
     boot-mce-poll-test boot-mce-panic-test boot-mce-twice-test boot-mce-intel-test boot-mce-broadcast-test \
-    boot-mce-broadcast-panic-test boot-commands-test boot-noapictimer-test boot-noapictimer-smp-test
+    boot-mce-broadcast-panic-test boot-commands-test boot-noapictimer-test boot-noapictimer-smp-test \
+    boot-noapictimer-pit-test
 boot-test_COMMAND_LINE := test-exit test-idle
 boot-test_RUN := --expect "[    0.000000] ClowderOS, kernel Whisker $(VERSION) (clang " --expect "] Hello!" \
     --expect "[    0.000000] boot: serial console on COM1 at 115200 baud" \
@@ -123,15 +124,20 @@ boot-test_RUN := --expect "[    0.000000] ClowderOS, kernel Whisker $(VERSION) (
     --reject "] command: listening"
 # Linux's nohpet: the TSC measured and refined against the PM timer, as on a machine without an HPET.
 # Linux's noapictimer: no core's APIC timer, every core's events on the HPET's comparator 0, the idle wake from it; on 4
-# cores the others' events come by the IPI on 0xec.
+# cores the others' events come by the IPI on 0xec. Without QEMU's HPET, on the PIT.
 BROADCAST_EXPECT := --expect "] Disabling APIC timer" --reject "APIC: timer: one-shot" --reject "TSC deadline timer available" \
-    --expect "] timer: every core's events on the HPET's comparator 0, IRQ 0 on CPU " --expect "; others woken by 0xec" \
-    --expect "] timer: hpet on vector 0x20; an event 1 ms ahead fired " \
+    --expect "; others woken by 0xec" --expect "; an event 1 ms ahead fired " \
     --expect "] boot: test-idle: woken from halt by the timer after 15"
+HPET_BROADCAST_EXPECT := $(BROADCAST_EXPECT) --expect "] timer: every core's events on the HPET's comparator 0, IRQ 0 on CPU " \
+    --expect "] timer: hpet on vector 0x20;"
 boot-noapictimer-test_COMMAND_LINE := test-exit test-idle noapictimer
-boot-noapictimer-test_RUN := $(BROADCAST_EXPECT)
+boot-noapictimer-test_RUN := $(HPET_BROADCAST_EXPECT)
 boot-noapictimer-smp-test_COMMAND_LINE := test-exit test-idle nolapic_timer
-boot-noapictimer-smp-test_RUN := --smp 4 $(BROADCAST_EXPECT) --expect "] smp: Brought up 1 node, 4 CPUs" \
+boot-noapictimer-smp-test_RUN := --smp 4 $(HPET_BROADCAST_EXPECT) --expect "] smp: Brought up 1 node, 4 CPUs" \
+    --expect "] boot: timer: an event 1 ms ahead fired on each of 3 other cores"
+boot-noapictimer-pit-test_COMMAND_LINE := test-exit test-idle noapictimer
+boot-noapictimer-pit-test_RUN := --smp 4 --no-hpet $(BROADCAST_EXPECT) --reject "hpet0:" \
+    --expect "] timer: every core's events on the PIT, a wait at most 27 ms, IRQ 0 on CPU " --expect "] timer: pit on vector 0x" \
     --expect "] boot: timer: an event 1 ms ahead fired on each of 3 other cores"
 boot-nohpet-test_COMMAND_LINE := test-exit test-idle nohpet
 boot-nohpet-test_RUN := --expect "] tsc: Detected " --expect " MHz TSC, from the PM timer" --reject "hpet0:" \

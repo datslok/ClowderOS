@@ -100,6 +100,12 @@ class Command(unittest.TestCase):
                                                 smp="4,maxcpus=8"))
         self.assertIn("-smp 4,maxcpus=8", line)
 
+    # q35 with its HPET unless --no-hpet takes it away, for the PIT's shared timer (docs/architecture/time.md).
+    def test_hpet_unless_no_hpet(self):
+        self.assertIn("-machine q35 ", self.line)
+        line = " ".join(qemu_run.qemu_arguments("pit", Path("b"), Path("b.log"), 4444, Path("fw.fd"), no_hpet=True))
+        self.assertIn("-machine q35,hpet=off ", line)
+
     # Only counts and key=count pairs reach QEMU's command line.
     def test_a_bad_smp_is_refused(self):
         for smp in ["", "four", "4;quit", "4,maxcpus=8,", "4,-x=1"]:

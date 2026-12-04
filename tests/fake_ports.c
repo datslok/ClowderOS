@@ -2,12 +2,19 @@
 // a port no device answers give 0xFF, as on a PC's bus; writes to one are lost.
 #include "arch/io.h"
 #include "fake_pic.h"
+#include "fake_pit.h"
 #include "fake_system_port.h"
 #include "fake_uart.h"
+#include "time/pit.h"
 
 static constexpr uint8_t NOTHING_ANSWERS = 0xFF;
 
 struct FakeSystemPort fakeSystemPort;
+struct FakePit fakePit;
+
+void fakePitReset(void) {
+    fakePit = (struct FakePit){};
+}
 
 void fakeSystemPortReset(void) {
     fakeSystemPort = (struct FakeSystemPort){};
@@ -39,5 +46,7 @@ void portWriteByte(uint16_t port, uint8_t value) {
         fakePicWrite(port, value);
     } else if (port == FAKE_SYSTEM_PORT && fakeSystemPort.writeCount < FAKE_SYSTEM_PORT_WRITES_MAX) {
         fakeSystemPort.writes[fakeSystemPort.writeCount++] = value;
+    } else if ((port == PIT_CH0 || port == PIT_MODE) && fakePit.writeCount < FAKE_PIT_WRITES_MAX) {
+        fakePit.writes[fakePit.writeCount++] = (struct FakePitWrite){.port = port, .value = value};
     }
 }

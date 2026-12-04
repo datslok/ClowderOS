@@ -38,9 +38,13 @@ bool broadcastExpire(struct Broadcast *broadcast, unsigned self, uint64_t nowNs)
             broadcast->ops.send(broadcast->ops.context, core);
         }
     }
+    // A stray interrupt finds the hardware already stopped: stopped again, a PIT could load its counter and fire anew.
+    bool wasArmed = broadcast->armedNs != TIMER_DISARMED;
     broadcast->armedNs = next;
     if (next == TIMER_DISARMED) {
-        broadcast->ops.stop(broadcast->ops.context);
+        if (wasArmed) {
+            broadcast->ops.stop(broadcast->ops.context);
+        }
     } else {
         broadcast->ops.program(broadcast->ops.context, next);
     }

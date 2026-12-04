@@ -14,6 +14,7 @@
 #include "time/clock.h"
 #include "time/kernel_clock.h"
 #include "time/kernel_hpet.h"
+#include "time/pit.h"
 #include "time/timer_device.h"
 
 // The APIC timer is measured over 30 ms of the clock's counter, the boot's three calibration windows: a bracket of up
@@ -176,13 +177,27 @@ static void stopBroadcast(void *) {
     broadcastSet(&broadcast, thisCoreNumber(), TIMER_DISARMED);
 }
 
-static void armHpet(void *, uint64_t deadlineNs) {
+static uint64_t waitUntil(uint64_t deadlineNs) {
     uint64_t now = clockNow();
-    hpetKernelEventArm(deadlineNs > now ? deadlineNs - now : 0);
+    return deadlineNs > now ? deadlineNs - now : 0;
+}
+
+static void armHpet(void *, uint64_t deadlineNs) {
+    hpetKernelEventArm(waitUntil(deadlineNs));
 }
 
 static void stopHpet(void *) {
     hpetKernelEventStop();
+}
+
+static struct PitEvent pit;
+
+static void armPit(void *, uint64_t deadlineNs) {
+    pitEventArm(&pit, waitUntil(deadlineNs));
+}
+
+static void stopPit(void *) {
+    pitEventStop(&pit);
 }
 
 // Linux's lapic_timer_broadcast: the due core's own timer vector, so its handler runs as if its timer had fired.
@@ -209,9 +224,14 @@ static void startBroadcastCore(void) {
 
 static void checkTimer(const char *name);
 
+// The HPET's comparator 0 when it has a legacy route, else the PIT, as Linux's hpet_time_init; the PIT stopped
+// first, as firmware may leave it ticking. A machine without a PIT fails the boot's check.
 static void startBroadcast(const struct TimerCores *cores) {
-    if (!hpetKernelEventStart()) {
-        panic("timer: no APIC timer, and no HPET with a legacy route to stand in for it");
+    bool onHpet = hpetKernelEventStart();
+    struct BroadcastOps ops = {.program = armHpet, .stop = stopHpet, .send = wakeCore};
+    if (!onHpet) {
+        ops = (struct BroadcastOps){.program = armPit, .stop = stopPit, .send = wakeCore};
+        pitEventStop(&pit);
     }
     // Without the cores' room (possible 0), the boot core alone, which is never sent to.
     unsigned possible = cores->possible == 0 ? 1 : cores->possible;
@@ -219,20 +239,20 @@ static void startBroadcast(const struct TimerCores *cores) {
     if (deadlines == nullptr) {
         panic("timer: no memory for %u cores' deadlines", possible);
     }
-    broadcastInit(&broadcast, deadlines, possible,
-                  (struct BroadcastOps){.program = armHpet, .stop = stopHpet, .send = wakeCore});
+    broadcastInit(&broadcast, deadlines, possible, ops);
     broadcastApicId = cores->apicId;
     int error = irqLineTakeIsa(0, broadcastInterrupt, &broadcastLine);
     if (error != 0) {
-        panic("timer: IRQ 0 for the HPET not taken (error %d)", error);
+        panic("timer: IRQ 0 not taken (error %d)", error);
     }
     timerMode = TIMER_BROADCAST;
     startBroadcastCore();
     irqLineMask(&broadcastLine, false);
-    logInfo("timer: every core's events on the HPET's comparator 0, IRQ 0 on CPU %zu's vector %#x; others woken by %#x",
-            broadcastLine.core, (unsigned)broadcastLine.vector, (unsigned)VECTOR_LOCAL_TIMER);
-    // Linux's clockevent name for the HPET's channel 0.
-    checkTimer("hpet");
+    logInfo("timer: every core's events on %s, IRQ 0 on CPU %zu's vector %#x; others woken by %#x",
+            onHpet ? "the HPET's comparator 0" : "the PIT, a wait at most 27 ms", broadcastLine.core,
+            (unsigned)broadcastLine.vector, (unsigned)VECTOR_LOCAL_TIMER);
+    // Linux's clockevent names.
+    checkTimer(onHpet ? "hpet" : "pit");
 }
 
 static volatile bool checkFired;

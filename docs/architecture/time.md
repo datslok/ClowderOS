@@ -85,8 +85,8 @@ When no core's APIC timer can be used (its rate not measured, or Linux's `noapic
 - **The HPET's comparator 0** (`hpetEventStart`, `src/time/hpet.c`), Linux's legacy clockevent: the legacy route (channel 0 to IRQ 0, cutting the PIT's), one-shot, 32 bits, edge. Armed as Linux's `hpet_clkevt_set_next_event`: the counter read, the wait added (192 to 0x7fffffff cycles), the comparator written, the counter read again; under 128 cycles left counts as missed, as the comparator matches on equality only, so it is armed again at twice the wait, FreeBSD's way, never giving up. Stopped by turning its interrupt off, else the 32-bit comparator would match again at each wrap (43 s at 100 MHz). `timer: every core's events on the HPET's comparator 0, IRQ 0 on CPU 0's vector 0x20; others woken by 0xec`, then the boot's check as `hpet`.
 - **The APIC timer** of each core stays masked: only the IPI comes on 0xec. A core's APIC ID is asked at each wake-up, as the others' are known only once they start.
 - **Cost:** nothing at idle; one lock a deadline change; a walk over the slots and an IPI a due core each interrupt, grows with the cores, only on machines whose APIC timer failed. While the boot core runs with interrupts off (until it idles), every core's events wait for it.
-- **Without an HPET with a legacy route** the boot panics, `timer: no APIC timer, and no HPET with a legacy route to stand in for it`, until the PIT's line (`ROADMAP.md`).
-- **Tests:** `tests/broadcast_test.c`, the HPET's arming in `tests/hpet_test.c`; `boot-noapictimer-test` (1 core, the idle wake) and `boot-noapictimer-smp-test` (4 cores, each one's event by the IPI).
+- **Without an HPET with a legacy route, the PIT** (`src/time/pit.c`), Linux's i8253 clockevent, as its `hpet_time_init` falls back: stopped first, as firmware may leave it ticking; armed in mode 4 (0x38, once after a stop), its count low byte then high, 1,193,182 Hz, 0xf to 0x7fff ticks: 12.6 µs to 27.46 ms, so an idle machine wakes every 27 ms, a limit of the hardware. Stopped as Linux's `clockevent_i8253_disable`: mode 0x30, a count of 0, the mode again, as QEMU's PIT heeds the mode only at its next interrupt and Hyper-V's keeps firing in mode 0. So a stray interrupt after a stop finds the slots stopped and does not stop them again, which would load the count and fire anew. `timer: every core's events on the PIT, a wait at most 27 ms, ...`, the check as `pit`; a machine without a PIT fails that check.
+- **Tests:** `tests/broadcast_test.c`, the HPET's arming in `tests/hpet_test.c`, the PIT's writes in `tests/pit_test.c`; `boot-noapictimer-test` (1 core, the idle wake), `boot-noapictimer-smp-test` (4 cores, each one's event by the IPI) and `boot-noapictimer-pit-test` (4 cores without QEMU's HPET).
 
 ## Idle
 
@@ -106,4 +106,4 @@ A counter in the chipset, at least 10 MHz, read through memory: about a microsec
 ## Not yet
 
 - **Deep sleep:** only `hlt` (C1) is used; deeper C-states on CPUs without ARAT would put those cores on the shared timer around deep idle, as Linux's broadcast.
-- **A comparator a core** by FSB where the HPET has one per core, and the PIT where it has no HPET (`ROADMAP.md`).
+- **A comparator a core** by FSB where the HPET has one per core, with no IPI hop (`ROADMAP.md`).

@@ -106,6 +106,16 @@ TEST(broadcastStopsTheHardwareWhenNothingIsLeft) {
     CHECK_EQUAL(broadcast.armedNs, TIMER_DISARMED);
 }
 
+// QEMU's PIT may fire once more after it is stopped (Linux's clockevent_i8253_disable): stopping it again would load
+// its counter anew and fire again, for ever.
+TEST(broadcastAStrayInterruptWithNothingArmedStopsNothing) {
+    reset();
+    broadcastSet(&broadcast, 3, 1000);
+    broadcastExpire(&broadcast, 0, 1000);
+    CHECK(!broadcastExpire(&broadcast, 0, 2000));
+    CHECK_EQUAL(hardware.stops, 1u);
+}
+
 // An early interrupt (a later deadline left the hardware, or a stray) wakes no one and arms the earliest left.
 TEST(broadcastAnEarlyInterruptOnlyArmsTheEarliest) {
     reset();

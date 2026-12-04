@@ -107,7 +107,7 @@ DEFAULT_CPU = "qemu64,+rdrand,+rdseed,+x2apic"
 # IDE disk refuses a read-only backing), the serial port to a file, QMP on this machine only. With serial_port, the
 # serial port is a socket on this machine instead, for commands to the kernel, and QEMU still logs it to the file.
 def qemu_arguments(name, boot, log, qmp_port, firmware, visible=False, screen=SCREEN, cpu=None, smp=None,
-                   serial_port=None):
+                   serial_port=None, no_hpet=False):
     if NAME.fullmatch(name) is None:
         raise ValueError(f"a run's name is lowercase letters, digits and dashes: {name!r}")
     if smp is not None and SMP.fullmatch(smp) is None:
@@ -117,7 +117,8 @@ def qemu_arguments(name, boot, log, qmp_port, firmware, visible=False, screen=SC
     serial = ["-serial", f"file:{log.as_posix()}"] if serial_port is None else [
         "-chardev", f"socket,id=serial0,host=127.0.0.1,port={serial_port},server=on,wait=off,logfile={log.as_posix()}",
         "-serial", "chardev:serial0"]
-    return ["-name", f"claude-{name}"] + display + processor + ["-machine", "q35", "-m", MEMORY, "-no-reboot",
+    machine = "q35,hpet=off" if no_hpet else "q35"
+    return ["-name", f"claude-{name}"] + display + processor + ["-machine", machine, "-m", MEMORY, "-no-reboot",
             "-drive", f"if=pflash,format=raw,readonly=on,file={firmware.as_posix()}",
             "-drive", f"if=none,id=boot,format=raw,file=fat:{boot.as_posix()},readonly=on",
             "-device", "virtio-blk-pci,drive=boot",
@@ -255,10 +256,11 @@ def send_when_logged(send, log_path, waiting):
 # kernel through its serial port. Whatever happens, QEMU is closed before this returns. program: QEMU's command, as
 # a list; folder: where it runs, which relative paths start from.
 def run(program, name, boot, log, firmware, timeout_s=TIMEOUT_S, screendump=None, folder=None, screen_when=None,
-        visible=False, screen=SCREEN, cpu=None, smp=None, monitor_when=(), serial_when=()):
+        visible=False, screen=SCREEN, cpu=None, smp=None, monitor_when=(), serial_when=(), no_hpet=False):
     port = free_port()
     serial_port = free_port() if serial_when else None
-    arguments = qemu_arguments(name, boot, log, port, firmware, visible, screen, cpu, smp, serial_port=serial_port)
+    arguments = qemu_arguments(name, boot, log, port, firmware, visible, screen, cpu, smp, serial_port=serial_port,
+                               no_hpet=no_hpet)
     process = subprocess.Popen(program + arguments, cwd=folder, stdin=subprocess.DEVNULL)
     qmp = None
     serial = None
@@ -415,6 +417,7 @@ def main(arguments):
                         help="how the kernel must end for a pass")
     parser.add_argument("--cpu", metavar="MODEL", help="QEMU's CPU model (-cpu), else QEMU's default")
     parser.add_argument("--smp", metavar="COUNT", help="QEMU's CPUs (-smp, as 4,maxcpus=8), else one")
+    parser.add_argument("--no-hpet", action="store_true", help="q35 without its HPET (hpet=off), for the PIT")
     parser.add_argument("--screen-when", metavar="TEXT",
                         help="once the serial log holds TEXT, save the screen as build/<name>.ppm and close QEMU")
     parser.add_argument("--monitor-when", action="append", default=[], nargs=2, metavar=("TEXT", "COMMAND"),
@@ -449,7 +452,7 @@ def main(arguments):
                          screen_when=options.screen_when, visible=options.visible, screen=options.screen,
                          cpu=options.cpu, smp=options.smp,
                          monitor_when=[tuple(pair) for pair in options.monitor_when],
-                         serial_when=[tuple(pair) for pair in options.serial_when]), log,
+                         serial_when=[tuple(pair) for pair in options.serial_when], no_hpet=options.no_hpet), log,
                      options.expect, want, options.reject, options.expect_in_order,
                      [tuple(pair) for pair in options.expect_before])
     if options.visible and outcome.kind == "QEMU closed":
