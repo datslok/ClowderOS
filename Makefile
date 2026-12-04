@@ -393,11 +393,14 @@ boot-mce-broadcast-panic-test_RUN := $(MCE_BROADCAST_RUN) --want panicked \
     --reject "Fatal local machine check" --reject "on current CPU"
 # Endless recursion into the boot stack's guard page: the CPU cannot push the #PF's frame and raises a #DF, which
 # runs on its IST stack and names the stack that overflowed, Linux's words. Without the IST, the machine resets.
-# Threads on the boot core (docs/architecture/sched.md): taking turns, exiting, their stacks cached; on 2 cores, so the
-# other adopts its idle thread too.
-boot-threads-test_COMMAND_LINE := test-exit test-threads
+# Threads on the boot core (docs/architecture/sched.md): taking turns, exiting, their stacks cached; then two that
+# never yield, preempted by the slice's timer; on 2 cores, so the other adopts its idle thread too and the slice is
+# 1.4 ms.
+boot-threads-test_COMMAND_LINE := test-exit test-threads test-preempt
 boot-threads-test_RUN := --smp 2 --expect "] smp: Brought up 1 node, 2 CPUs" \
-    --expect "] test-threads: 3 threads, 3 turns each in order, exited, freed; 2 of 3 stacks cached"
+    --expect "] test-threads: 3 threads, 3 turns each, exited, freed; 2 of 3 stacks cached" \
+    --expect "] test-preempt: 2 threads never yielding took " --expect " turns in 50 ms of 1400 us slices" \
+    --expect "] test-preempt: none while a spinlock was held; the slice's timer disarmed after"
 # A panic in a thread: its call trace ends at the thread's first code, nothing past it.
 boot-thread-panic-test_COMMAND_LINE := test-exit test-thread-panic
 boot-thread-panic-test_RUN := --want panicked --expect "] Kernel panic - not syncing: test-thread-panic in test-panic" \

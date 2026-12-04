@@ -15,6 +15,7 @@ A `struct SpinLock` is one 32-bit word, Linux's layout for fewer than 16K cores:
 - **Nodes:** four a core (`struct SpinNodes`, one 64-byte line), one for each context that can interrupt the one before: a task, a soft interrupt, an interrupt, an NMI. The first node's count says how many are in use. Deeper nesting has no node and spins on the trylock, as Linux's.
 - **Where the nodes are:** `spinLockUseCores` names every core's nodes and reads the running core's number (one `%gs:` read); until memory starts, one core, number 0, with nodes of its own, then an array for every core counted (`docs/architecture/smp.md`). Only the slow path asks.
 - **Interrupts:** `spinLockIrqSave` turns them off first and returns the flags for `spinUnlockIrqRestore`, for a lock an interrupt handler also takes, which would otherwise wait forever on its own core's lock. NMI and #MC handlers take no ordinary lock (their per-core rings), but port 0x61's (`nmi.md`).
+- **Preemption:** a held lock holds it off (`arch/preempt.h`, `docs/architecture/sched.md`), as Linux's: `spinLock` and a successful `spinTryLock` raise the count first, a failed try lowers it again, and `spinUnlock` lowers it after the release, switching there if a switch was wanted meanwhile. `spinUnlockIrqRestore` restores interrupts before lowering it, Linux's order, so the switch can happen at once.
 - **Fair:** first come, first served (tested with seven waiters).
 - **Cost** grows with contention on a lock, not with how many locks exist: 4 bytes a lock, a line a core.
 

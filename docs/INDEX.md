@@ -22,6 +22,7 @@ Every doc, one line each.
 | `docs/buildlog/phase-3-part-4.md` | The build log's ninth part: phase 3 from the corrected errors' interrupts to NMIs across cores, the HPET clock, the kernel's own trampoline, the MTRRs, the boot tests at once |
 | `docs/architecture/boot.md` | The boot hand-over behind `src/boot/`, Limine's requests and checks, the command line |
 | `docs/architecture/boot-tests.md` | The boot tests: QEMU's exit device and pass code, each test's command line and the lines it wants |
+| `docs/architecture/boot-tests-cores.md` | The boot tests of the clock, timers, cores, NMIs, stops and machine checks |
 | `docs/architecture/build.md` | The toolchain and its versions, the makefile's two rules, the kernel's flags and why, the banner, the linker script |
 | `docs/architecture/docs-check.md` | The docs check: budgets, paths, index, coverage, layers, vendored headers, repeats; the report |
 | `docs/OS_GUIDE.md` | Learning the OS: a chapter per phase, in prose, for a reader with a physics background |

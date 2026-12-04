@@ -4,6 +4,7 @@
 #include "arch/gdt.h"
 #include "arch/page.h"
 #include "arch/per_core.h"
+#include "arch/preempt.h"
 #include "arch/sections.h"
 #include "irq/vectors.h"
 #include "lib/errno.h"
@@ -354,9 +355,22 @@ void exceptionsSetMachineCheck(void (*handler)(struct InterruptFrame *frame)) {
 // CR2 first, before anything could fault and change it; every line prints from here on, then the panic, its call
 // stack walked from the faulting function's frame. An NMI reaches here only before its own entry has its stack
 // (exceptionsStartStacks): ignored then, as Linux ignores NMIs before its IDT is whole (early_fixup_exception).
+// A device's or another core's interrupt in Linux's irq_enter and irq_exit: counted as a hard interrupt, so nothing it
+// runs switches threads; a switch it asked for (the slice's timer) is taken on the return.
+static bool dispatchCounted(struct InterruptFrame *frame) {
+    preemptCountAdd(HARDIRQ_OFFSET);
+    bool handled = irqDispatch(frame);
+    preemptCountAdd(-HARDIRQ_OFFSET);
+    return handled;
+}
+
 void interruptDispatch(struct InterruptFrame *frame) {
     uint64_t cr2 = cpuReadCr2();
-    if (frame->vector == VECTOR_NMI || (frame->vector >= EXCEPTION_VECTORS && irqDispatch(frame))) {
+    if (frame->vector == VECTOR_NMI) {
+        return;
+    }
+    if (frame->vector >= EXCEPTION_VECTORS && dispatchCounted(frame)) {
+        preemptOnInterruptReturn(frame->rflags);
         return;
     }
     if (frame->vector == VECTOR_MACHINE_CHECK && machineCheck != nullptr) {
