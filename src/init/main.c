@@ -688,6 +688,7 @@ static void checkCores(void) {
     cpuInterruptsOn();
     memoryCheckCoresDrain(&kernelMemory);
     memoryCheckCoresFlush(&kernelMemory);
+    memoryCheckCoresFreeInInterrupts(&kernelMemory);
     cpuInterruptsOff();
 }
 

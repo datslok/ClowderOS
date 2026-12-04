@@ -556,3 +556,21 @@ TEST(theMostWaitingGrowsWithTheLogOfTheCores) {
     CHECK_EQUAL(vmallocWaitingMost(16), 5 * pages);
     CHECK_EQUAL(vmallocWaitingMost(17), 5 * pages);
 }
+
+// A free with interrupts off and other cores online, as in an interrupt handler: past the most waiting its purge
+// cannot flush, so the range only queues, never told as unreached (this fake has none to tell); a purge with
+// interrupts on gives it back.
+TEST(aFreeThatCannotReachTheOthersOnlyQueues) {
+    startArea(PAGES);
+    waitingMost = 1;
+    othersReachable = false;
+    int owner = 0;
+    vmallocAreaWait(&area, claimed(2 * PAGE_SIZE, &owner));
+    CHECK_EQUAL(area.waitingRanges, 1u);
+    CHECK_EQUAL(givenCount, 0u);
+    CHECK_EQUAL(flushedPageCount, 3u);
+    othersReachable = true;
+    pagesEachGives = 2;
+    CHECK_EQUAL(vmallocAreaPurge(&area), 2u);
+    check();
+}

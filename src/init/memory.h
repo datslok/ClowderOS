@@ -99,3 +99,8 @@ void memoryCheckCoresDrain(struct KernelMemory *memory);
 // Once every core runs, with interrupts on: each core reads a page, the page is remapped and flushed, and each must
 // read the new one, for a flush of one page and of everything (mm/tlb.h). Panics when a core keeps the old entry.
 void memoryCheckCoresFlush(struct KernelMemory *memory);
+
+// Once every core runs, with interrupts on: each other core frees a vmalloc buffer in its call-function interrupt's
+// handler, where it only queues; a purge with interrupts off must leave them waiting when it cannot reach the cores,
+// one with interrupts on gives them back. Panics otherwise.
+void memoryCheckCoresFreeInInterrupts(struct KernelMemory *memory);

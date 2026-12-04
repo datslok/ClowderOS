@@ -5,6 +5,7 @@
 #include "arch/per_core.h"
 #include "arch/sections.h"
 #include "arch/spinlock.h"
+#include "lib/bitmap.h"
 #include "lib/errno.h"
 #include "lib/memory.h"
 #define LOG_PREFIX "boot: "
@@ -742,6 +743,64 @@ static void checkTlbFlush(struct KernelMemory *memory) {
     }
 }
 
+// A buffer for each online core but this one, by core number, each freed by its own core in the call-function
+// interrupt's handler, with interrupts off.
+static void **coreBuffers;
+
+static void freeOwnBuffer(void *) {
+    vfree(coreBuffers[thisCoreNumber()]);
+    coreBuffers[thisCoreNumber()] = nullptr;
+}
+
+// The buffers made: one a page for each online core but this one.
+static unsigned makeCoreBuffers(struct SmpCoresKnown known) {
+    coreBuffers = kzalloc(known.possible * sizeof(*coreBuffers), GFP_KERNEL);
+    if (coreBuffers == nullptr) {
+        panic("vmalloc: no room to name a buffer a core");
+    }
+    unsigned made = 0;
+    for (unsigned core = 0; core < known.possible; core++) {
+        if (core == thisCoreNumber() || !bitmapTest(known.online, core)) {
+            continue;
+        }
+        coreBuffers[core] = vmalloc(PAGE_SIZE);
+        if (coreBuffers[core] == nullptr) {
+            panic("vmalloc: no buffer for CPU %u to free in its interrupt handler", core);
+        }
+        made++;
+    }
+    return made;
+}
+
+void memoryCheckCoresFreeInInterrupts(struct KernelMemory *memory) {
+    struct VmallocArea *area = &memory->vmallocArea;
+    struct SmpCoresKnown known = smpCoresKnown();
+    if (known.possible == 0) {
+        return;
+    }
+    vmallocAreaPurge(area);
+    uint64_t freeBefore = buddyFreePages(&memory->buddy);
+    unsigned others = makeCoreBuffers(known);
+    if (!smpCallOthers(freeOwnBuffer, nullptr)) {
+        panic("vmalloc: the other cores could not be asked to free their buffers");
+    }
+    kfree(coreBuffers);
+    uint64_t waiting = area->waitingRanges;
+    // With interrupts off and no INVLPGB the purge cannot reach the others: it must leave everything waiting.
+    cpuInterruptsOff();
+    uint64_t purgedOff = vmallocAreaPurge(area);
+    cpuInterruptsOn();
+    bool unreachable = kernelTlb.broadcastMost == 0 && others > 0;
+    uint64_t purged = unreachable ? vmallocAreaPurge(area) : purgedOff;
+    bool wrong = waiting != others || (unreachable && purgedOff != 0) || purged != others;
+    if (wrong || area->waitingRanges != 0 || buddyFreePages(&memory->buddy) < freeBefore) {
+        panic("vmalloc: %llu of %u frees in interrupt handlers waited; purged %llu pages, interrupts off, %llu on",
+              (unsigned long long)waiting, others, (unsigned long long)purgedOff, (unsigned long long)purged);
+    }
+    logInfo("vmalloc: %u buffers freed in the other cores' interrupt handlers waited, then one purge gave them back",
+            others);
+}
+
 void memoryCheckCoresFlush(struct KernelMemory *memory) {
     checkTlbFlushOn(memory, true);
     unsigned cores = smpOnlineCount();
@@ -811,9 +870,11 @@ static void startVmalloc(struct KernelMemory *memory) {
               (unsigned long long)freeAfter, (unsigned long long)freePages,
               (unsigned long long)memory->vmallocArea.freeBytes, (unsigned long long)freeBytes);
     }
-    logInfo(
-        "vmalloc: 2 MiB pages where they fit, 4 KiB the rest; vzalloc, vfree and the purge checked; freed ranges " "wai" "t " "for" " up" " to" " %" "llu" " pa" "ge" "s",
-        (unsigned long long)vmallocWaitingMost(smpOnlineCount()));
+    // clang-format off: it splits adjacent string literals mid-word.
+    logInfo("vmalloc: 2 MiB pages where they fit, 4 KiB the rest; vzalloc, vfree and the purge checked; "
+            "freed ranges wait for up to %llu pages",
+            (unsigned long long)vmallocWaitingMost(smpOnlineCount()));
+    // clang-format on
 }
 
 // The screen's first page mapped again, write-combining as its first mapping is, then taken back: unmapped, its range
