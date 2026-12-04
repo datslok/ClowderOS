@@ -180,7 +180,10 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
   - [x] 2. The slab asks each core to empty its own magazines, with interrupts on; tests where cores run out (`slab-own-drain`)
   - [x] 3. A boot check: every core fills its magazines by the call, the boot core drains, none left (`slab-own-drain`)
 - [x] `docs/MISTAKES.md`, each mistake counted; hooks: heredoc backslashes, same-command branches, the roadmap line (`mistakes-log`)
-- [ ] TLB shootdowns across cores, AMD's `invlpgb` when present; freed pages reused only after every flush
+- [x] TLB shootdowns across cores, AMD's `invlpgb` when present; freed pages reused only after every flush (`tlb-shootdowns`)
+  - [x] 1. A flush reaches every core: `invlpgb` where the CPU has it, else the call-function interrupt; a boot check (`tlb-shootdowns`)
+  - [x] 2. Freed ranges wait on a list for one flush: past Linux's cap, on low memory, when addresses run out (`tlb-shootdowns`)
+  - [x] 3. Frees with interrupts off only queue; a boot check freeing in an interrupt handler (`tlb-shootdowns`)
 - [ ] KASLR from RDSEED: the kernel and the direct map, vmalloc and page array at random places
 - [ ] A command channel over serial; random numbers reseeded each minute
 

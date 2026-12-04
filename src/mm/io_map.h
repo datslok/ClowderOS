@@ -1,7 +1,7 @@
 // Device memory (the framebuffer now; MMIO and ACPI's tables in phase 3) mapped into the vmalloc area with its memory
 // type, as Linux's ioremap: never in the direct map, which holds only RAM (mm/direct_map.h). ioUnmap takes a mapping
-// back as Linux's iounmap: unmapped, flushed from the TLB, and only then its addresses given back, as vfree does
-// (mm/vmalloc.h); the device's memory was never the buddy's, so no page goes back.
+// back as Linux's iounmap: unmapped, and its addresses given back only after the area's purge has flushed every core,
+// as vfree's (mm/vmalloc.h); the device's memory was never the buddy's, so no page goes back.
 //
 // Before the slab exists the vmalloc area has no records, so the boot's mappings come from a cursor that only moves
 // up, each one recorded; ioMapUseArea hands them to the area, as Linux's vm_area_register_early, and from then on
@@ -62,7 +62,8 @@ int ioMapUseArea(struct IoMap *map, struct VmallocArea *area, const struct PageT
 // given back.
 int ioMap(struct IoMap *map, uint64_t physical, uint64_t size, uint64_t flags, void **address);
 
-// Unmaps the mapping ioMap handed out at address (anywhere in its first page, as Linux's), flushes the TLB, then gives
-// its range back; the cursor's last mapping moves the cursor back. nullptr is ignored, as Linux's; anything else goes
-// to badUnmap.
+// Unmaps the mapping ioMap handed out at address (anywhere in its first page, as Linux's). On the area its range waits
+// for the area's purge, which flushes every core and then gives it back (mm/vmalloc_area.h); on the cursor, where one
+// core runs, it is flushed and dropped at once, the last mapping moving the cursor back. nullptr is ignored, as
+// Linux's; anything else goes to badUnmap.
 void ioUnmap(struct IoMap *map, const void *address);

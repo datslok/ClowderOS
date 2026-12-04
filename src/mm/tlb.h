@@ -1,6 +1,9 @@
-// Flushing the TLB after kernel mappings change, as Linux's flush_tlb_kernel_range (docs/research/VMALLOC.md): one
-// invlpg a page up to a ceiling, the whole TLB above it. The instructions come through TlbOps, so the tests can count
-// them. One core until phase 3; then the flush goes to every core (the roadmap's TLB shootdowns).
+// Flushing the TLB on every core after kernel mappings change, as Linux's flush_tlb_kernel_range
+// (docs/research/TLB.md): one invlpg a page up to a ceiling, the whole TLB above it, on this core and then on each
+// other by the call-function interrupt; or, where AMD's INVLPGB is, on every core by broadcasts, then one TLBSYNC. A
+// core may hold an entry for any mapped address, used or not, so every core flushes. The instructions and the call
+// come through TlbOps, so the tests count them. Cost: nothing when idle; a flush one interrupt a core, none with
+// INVLPGB.
 #pragma once
 
 #include <stdint.h>
@@ -10,13 +13,51 @@
 static constexpr uint64_t TLB_SINGLE_PAGE_FLUSH_CEILING = 33;
 
 struct TlbOps {
-    // invlpg: the one page's entries, global ones too.
+    // This core's TLB: invlpg, the one page's entries, global ones too; and every entry, global ones too.
     void (*flushPage)(void *context, uint64_t virtual);
-    // Every entry, global ones too.
     void (*flushAll)(void *context);
+    // AMD's INVLPGB, every core's TLB: pages pages from virtual (1 to broadcastMost), global ones too; every entry.
+    void (*broadcastPages)(void *context, uint64_t virtual, uint64_t pages);
+    void (*broadcastAll)(void *context);
+    // TLBSYNC: returns once this core's broadcasts have reached every core.
+    void (*broadcastWait)(void *context);
+    // The pages one broadcastPages takes at most; 0 without INVLPGB, when the call-function interrupt flushes.
+    uint64_t broadcastMost;
+    // run(argument) on every other online core, waited for: true once each has, or when there is none; false when
+    // they cannot be asked (this core's interrupts are off). nullptr while one core runs.
+    bool (*runOnOthers)(void *context, void (*run)(void *argument), void *argument);
+    // Told of a flush that could not reach the other cores: the kernel panics, as a stale entry would reach whoever
+    // has the page next.
+    void (*unreached)(void *context, uint64_t start, uint64_t size);
     void *context;
 };
 
-// The pages of [start, start + size), start page-aligned: each by itself up to the ceiling, all above it. A huge page
-// counts as its 4 KiB pages, as Linux's, so one goes to a whole flush.
+// The pages of [start, start + size), start page-aligned, on every core: each by itself up to the ceiling, all above
+// it. A huge page counts as its 4 KiB pages, as Linux's, so one goes to a whole flush. Others not reached go to
+// unreached; this core is flushed whatever happens.
 void tlbFlushKernelRange(const struct TlbOps *ops, uint64_t start, uint64_t size);
+
+// As tlbFlushKernelRange, telling no one: false when the other cores could not be reached, so the caller waits.
+bool tlbTryFlushKernelRange(const struct TlbOps *ops, uint64_t start, uint64_t size);
+
+// What CPUID says of INVLPGB.
+struct TlbCpu {
+    bool amd;
+    unsigned family;
+    unsigned model;
+    // CPUID 0x80000008 EBX bit 3, and EDX[15:0]: the pages one INVLPGB flushes past its first.
+    bool invlpgb;
+    uint16_t invlpgbCount;
+    // CPUID 0x80000021 EAX bit 4: Zen 5's erratum 1718 fixed in microcode (Linux's TLBSYNC_SFW_NO).
+    bool tlbsyncFixed;
+};
+
+struct TlbBroadcast {
+    // broadcastMost: 0 for none.
+    uint32_t mostPages;
+    // Each TLBSYNC issued twice, as Linux's X86_BUG_TLBI.
+    bool syncTwice;
+};
+
+// Linux's: no INVLPGB on any Zen 2, whose CPUID some clients misreport; TLBSYNC twice on Zen 5 without the fix.
+struct TlbBroadcast tlbBroadcastFor(struct TlbCpu cpu);

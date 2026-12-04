@@ -109,15 +109,27 @@ int ioMap(struct IoMap *map, uint64_t physical, uint64_t size, uint64_t flags, v
     return 0;
 }
 
-// The length of the mapping ioMap made at start, claimed in the vmalloc area so a second unmap of it at once finds
-// nothing; 0 for none. Before the area, one core runs.
-static uint64_t mappingLength(const struct IoMap *map, uint64_t start) {
-    if (map->area != nullptr) {
-        const struct VmallocRange *range = vmallocAreaClaim(map->area, start, VMALLOC_USE_IO);
-        return range != nullptr ? range->end - range->start - PAGE_SIZE : 0;
+// On the area: claimed, so a second unmap of it at once finds nothing; unmapped, and waiting for the area's purge.
+// false for no mapping of ioMap's at start.
+static bool unmapFromArea(struct IoMap *map, uint64_t start) {
+    struct VmallocRange *range = vmallocAreaClaim(map->area, start, VMALLOC_USE_IO);
+    if (range == nullptr) {
+        return false;
     }
+    pageTableUnmap(map->setup.tables, map->setup.root, start, range->end - range->start - PAGE_SIZE);
+    vmallocAreaWait(map->area, range);
+    return true;
+}
+
+// On the cursor, before the area: one core runs, so the flush is at once.
+static bool unmapFromCursor(struct IoMap *map, uint64_t start) {
     int index = cursorFind(map, start);
-    return index >= 0 ? map->early[index].size : 0;
+    if (index < 0) {
+        return false;
+    }
+    unmapAndFlush(map, start, map->early[index].size);
+    cursorDrop(map, (unsigned)index);
+    return true;
 }
 
 void ioUnmap(struct IoMap *map, const void *address) {
@@ -125,11 +137,8 @@ void ioUnmap(struct IoMap *map, const void *address) {
         return;
     }
     uint64_t start = (uint64_t)(uintptr_t)address & ~(PAGE_SIZE - 1);
-    uint64_t length = mappingLength(map, start);
-    if (length == 0) {
+    bool unmapped = map->area != nullptr ? unmapFromArea(map, start) : unmapFromCursor(map, start);
+    if (!unmapped) {
         map->setup.badUnmap(map->setup.context, address);
-        return;
     }
-    unmapAndFlush(map, start, length);
-    releaseRange(map, start);
 }

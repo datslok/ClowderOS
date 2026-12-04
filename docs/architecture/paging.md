@@ -42,7 +42,7 @@ The page tables the kernel builds for itself and runs on: building and changing 
 - **Placing:** a mapping of 2 MiB or more keeps its physical address's place within 2 MiB, so huge pages fit, as Linux aligns large ioremaps; a smaller one takes the lowest free page. An unmapped guard page follows each.
 - **Addresses** from the vmalloc area's allocator once the slab is up; before it, from a cursor whose mappings the area then takes over (`vmalloc.md`).
 - **Refused:** `-EINVAL` for a size of 0, a wrapping range or an unknown type; `-ENOMEM` when the area is used up or the cursor has made 8 mappings. A mapping failing part way is undone.
-- **`ioUnmap`** takes a mapping back, Linux's `iounmap`: unmapped, flushed, then its range freed; anything ioMap did not hand out panics (`vmalloc.md`).
+- **`ioUnmap`** takes a mapping back, Linux's `iounmap`: unmapped, then its range waits for the vmalloc area's purge, which flushes every core before freeing it; anything ioMap did not hand out panics (`vmalloc.md`).
 
 ## The switch
 

@@ -118,6 +118,10 @@ static void waitForGo(struct SmpCoreStart *start) {
     topologyCompare(&kernelLog, start->number, &own, &bootTopology);
     startSystems();
     smpStopCoreOnline(start->number);
+    // A flush across cores asks only the online ones (mm/tlb.h): one that missed this core read the online cores
+    // before the bit was set, so it changed the tables before this flush, which drops what the core held.
+    __atomic_thread_fence(__ATOMIC_SEQ_CST);
+    cpuFlushAllTlb(cpuReadCr4());
     __atomic_store_n(&start->step, SMP_STEP_ONLINE, __ATOMIC_RELEASE);
     while (true) {
         smpIdleCheck();

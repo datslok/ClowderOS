@@ -58,7 +58,7 @@ static int makeRoomForHuge(const struct Vmalloc *vmalloc, uint64_t virtual) {
     if (error != 0 || table == 0) {
         return error;
     }
-    tlbFlushKernelRange(vmalloc->tlb, virtual, PAGE_SIZE);
+    tlbFlushKernelRange(vmalloc->area->setup.tlb, virtual, PAGE_SIZE);
     vmalloc->tables->free(vmalloc->tables->context, table);
     return 0;
 }
@@ -84,7 +84,7 @@ static int mapBlocks(const struct Vmalloc *vmalloc, const struct VmallocPages *l
         if (error != 0) {
             if (at > virtual) {
                 pageTableUnmap(vmalloc->tables, vmalloc->root, virtual, at - virtual);
-                tlbFlushKernelRange(vmalloc->tlb, virtual, at - virtual);
+                tlbFlushKernelRange(vmalloc->area->setup.tlb, virtual, at - virtual);
             }
             return error;
         }
@@ -133,14 +133,19 @@ void vmallocFree(const struct Vmalloc *vmalloc, const void *address) {
         vmalloc->badFree(vmalloc->context, address);
         return;
     }
-    uint64_t start = range->start;
-    uint64_t length = range->end - range->start - PAGE_SIZE;
-    struct VmallocPages *list = range->owner;
     // Cannot fail: the range is page-aligned, its huge pages whole, and no shared table lies in the vmalloc area.
-    pageTableUnmap(vmalloc->tables, vmalloc->root, start, length);
-    tlbFlushKernelRange(vmalloc->tlb, start, length);
+    pageTableUnmap(vmalloc->tables, vmalloc->root, range->start, range->end - range->start - PAGE_SIZE);
+    vmallocAreaWait(vmalloc->area, range);
+}
+
+uint64_t vmallocGiveBack(const struct Vmalloc *vmalloc, void *owner) {
+    struct VmallocPages *list = owner;
+    uint64_t pages = 0;
+    for (uint64_t index = 0; index < list->count; index++) {
+        pages += 1ull << blockOrder(list->blocks[index]);
+    }
     freeList(vmalloc, list);
-    vmallocAreaRelease(vmalloc->area, start);
+    return pages;
 }
 
 static const struct Vmalloc *kernelVmalloc;

@@ -4,9 +4,10 @@
 // pages, as Linux's fallback. Linux maps huge only for callers who ask (VM_ALLOW_HUGE_VMAP), as some of its code walks
 // the tables expecting small pages; nothing of ours does.
 //
-// vfree unmaps, flushes the TLB, and only then gives the pages and the addresses back, as Managarm: nothing can reach
-// a page through an old TLB entry once the buddy hands it to someone else. Linux gives the pages back before its
-// flush. A request costs a page list of 8 bytes a block; nothing runs when idle.
+// vfree unmaps and leaves the buffer waiting in the area (mm/vmalloc_area.h); its pages and addresses go back only
+// after the purge's flush on every core, as Managarm: nothing can reach a page through an old TLB entry once the buddy
+// hands it to someone else. Linux gives the pages back before its flush, and only the addresses wait. A request costs
+// a page list of 8 bytes a block; nothing runs when idle.
 #pragma once
 
 #include "mm/buddy.h"
@@ -27,10 +28,10 @@ struct VmallocPages {
 struct Vmalloc {
     struct VmallocArea *area;
     struct Buddy *buddy;
-    // The kernel's tables and where their pages come from, given back too: a huge page replaces an empty table.
+    // The kernel's tables and where their pages come from, given back too: a huge page replaces an empty table. The
+    // TLB's flush is the area's.
     const struct PageTableMemory *tables;
     uint64_t root;
-    const struct TlbOps *tlb;
     // A page list of bytes, nullptr when memory runs out, and back: kmalloc in the kernel.
     void *(*allocateList)(void *context, size_t bytes);
     void (*freeList)(void *context, void *list);
@@ -44,9 +45,14 @@ struct Vmalloc {
 // everything taken given back.
 void *vmallocAllocate(const struct Vmalloc *vmalloc, size_t size, bool zero);
 
-// Unmaps what vmallocAllocate handed out at address, flushes the TLB, then gives back its pages and its range.
+// Unmaps what vmallocAllocate handed out at address and leaves it waiting for the area's purge, which flushes and
+// then gives back its pages and range; past the area's most waiting, the purge comes at once. Allocates nothing.
 // nullptr is ignored, as Linux's; anything else goes to badFree.
 void vmallocFree(const struct Vmalloc *vmalloc, const void *address);
+
+// A waiting buffer's pages and page list back, its owner record from the area: the area's giveBack for
+// VMALLOC_USE_PAGES. Returns the pages given back.
+uint64_t vmallocGiveBack(const struct Vmalloc *vmalloc, void *owner);
 
 // The kernel's, Linux's names, on the one vmallocUse names: nullptr from vmalloc before it is named.
 void vmallocUse(const struct Vmalloc *vmalloc);

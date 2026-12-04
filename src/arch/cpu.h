@@ -19,7 +19,7 @@ static inline struct CpuidResult cpuid(uint32_t leaf, uint32_t subleaf) {
 }
 
 // A feature CPUID reports: one bit of one register of one leaf (subleaf 0).
-enum CpuidRegister : uint8_t { CPUID_EBX, CPUID_ECX, CPUID_EDX };
+enum CpuidRegister : uint8_t { CPUID_EAX, CPUID_EBX, CPUID_ECX, CPUID_EDX };
 
 struct CpuFeature {
     uint32_t leaf;
@@ -56,6 +56,11 @@ static constexpr struct CpuFeature CPU_SMCA = {.leaf = 0x80000007, .reg = CPUID_
 static constexpr struct CpuFeature CPU_MCA_OVERFLOW_RECOVERY = {.leaf = 0x80000007, .reg = CPUID_EBX, .bit = 0};
 static constexpr struct CpuFeature CPU_SUCCOR = {.leaf = 0x80000007, .reg = CPUID_EBX, .bit = 1};
 
+// AMD's INVLPGB and TLBSYNC, a TLB flush broadcast to every core (mm/tlb.h); Zen 3 and later. Zen 5's erratum 1718
+// fixed in microcode, so one TLBSYNC is enough.
+static constexpr struct CpuFeature CPU_INVLPGB = {.leaf = 0x80000008, .reg = CPUID_EBX, .bit = 3};
+static constexpr struct CpuFeature CPU_TLBSYNC_FIXED = {.leaf = 0x80000021, .reg = CPUID_EAX, .bit = 4};
+
 // MONITOR and MWAIT; leaf 5 then names MWAIT's C-states (the HPET's PC10 check, time/hpet.h).
 static constexpr struct CpuFeature CPU_MWAIT = {.leaf = 1, .reg = CPUID_ECX, .bit = 3};
 
@@ -75,7 +80,9 @@ static inline bool cpuHas(struct CpuFeature feature) {
         return false;
     }
     struct CpuidResult result = cpuid(feature.leaf, 0);
-    uint32_t value = feature.reg == CPUID_EBX ? result.ebx : feature.reg == CPUID_ECX ? result.ecx : result.edx;
+    uint32_t registers[] = {
+        [CPUID_EAX] = result.eax, [CPUID_EBX] = result.ebx, [CPUID_ECX] = result.ecx, [CPUID_EDX] = result.edx};
+    uint32_t value = registers[feature.reg];
     return (value >> feature.bit & 1) != 0;
 }
 
@@ -147,6 +154,21 @@ static inline void cpuWriteBackCaches(void) {
 // The TLB's entries for the page holding virtual, global ones too.
 static inline void cpuInvalidatePage(uint64_t virtual) {
     __asm__ volatile("invlpg (%0)" : : "r"(virtual) : "memory");
+}
+
+// AMD's INVLPGB (APM vol. 3; docs/research/TLB.md): rAX the address and flags, ECX the pages past the first (bit 31
+// would step 2 MiB, never used), EDX the PCID and ASID. Raw bytes, as Linux's, for assemblers without it.
+static constexpr uint64_t INVLPGB_VA = 1u << 0;
+static constexpr uint64_t INVLPGB_ASID = 1u << 2;
+static constexpr uint64_t INVLPGB_INCLUDE_GLOBAL = 1u << 3;
+
+static inline void cpuInvlpgb(uint64_t rax, uint32_t ecx, uint32_t edx) {
+    __asm__ volatile(".byte 0x0f, 0x01, 0xfe" : : "a"(rax), "c"(ecx), "d"(edx) : "memory");
+}
+
+// Waits until every INVLPGB this core issued has reached every core.
+static inline void cpuTlbsync(void) {
+    __asm__ volatile(".byte 0x0f, 0x01, 0xff" : : : "memory");
 }
 
 // Every TLB entry dropped, global ones too: clearing CR4's global-pages bit flushes them, reloading CR3 the rest.

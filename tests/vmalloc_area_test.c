@@ -19,8 +19,10 @@ static int recordsLeft;
 static unsigned badFrees;
 static uint64_t badFreeAddress;
 
+// Never under the area's lock: a purge from the buddy's reclaim, inside this allocation, takes it.
 static struct VmallocRange *allocateRecord(void *context) {
     (void)context;
+    REQUIRE_EQUAL(area.lock.value, 0u);
     if (recordsLeft == 0) {
         return nullptr;
     }
@@ -41,16 +43,74 @@ static void badFree(void *context, uint64_t address) {
     badFreeAddress = address;
 }
 
+// The purge's flushes: pages flushed one by one, whole flushes, and the flushes seen by the last giveBack.
+static uint64_t flushedPages[PAGES];
+static unsigned flushedPageCount;
+static unsigned flushedAllCount;
+static bool othersReachable;
+// What giveBack was told, in order, and the flushes done when each came; the pages each gives back.
+static constexpr unsigned MOST_GIVEN = 8;
+static void *givenOwners[MOST_GIVEN];
+static enum VmallocUse givenUses[MOST_GIVEN];
+static unsigned flushesAtGiveBack[MOST_GIVEN];
+static unsigned givenCount;
+static uint64_t pagesEachGives;
+static uint64_t waitingMost;
+
+static void flushPage(void *context, uint64_t virtual) {
+    (void)context;
+    REQUIRE(flushedPageCount < PAGES);
+    flushedPages[flushedPageCount++] = virtual;
+}
+
+static void flushAll(void *context) {
+    (void)context;
+    flushedAllCount++;
+}
+
+// The other cores flush nothing of their own here; whether they could be asked is what matters.
+static bool runOnOthers(void *context, void (*run)(void *argument), void *argument) {
+    (void)context;
+    (void)run;
+    (void)argument;
+    return othersReachable;
+}
+
+static const struct TlbOps tlb = {.flushPage = flushPage, .flushAll = flushAll, .runOnOthers = runOnOthers};
+
+static uint64_t giveBack(void *context, enum VmallocUse use, void *owner) {
+    (void)context;
+    REQUIRE(givenCount < MOST_GIVEN);
+    givenOwners[givenCount] = owner;
+    givenUses[givenCount] = use;
+    flushesAtGiveBack[givenCount++] = flushedPageCount + flushedAllCount;
+    return pagesEachGives;
+}
+
+static uint64_t mostWaiting(void *context) {
+    (void)context;
+    return waitingMost;
+}
+
 static void startArea(uint64_t pages) {
     liveRecords = 0;
     recordsLeft = -1;
     badFrees = 0;
+    flushedPageCount = 0;
+    flushedAllCount = 0;
+    othersReachable = true;
+    givenCount = 0;
+    pagesEachGives = 0;
+    waitingMost = UINT64_MAX;
     const struct VmallocSetup setup = {
         .start = START,
         .size = pages * PAGE_SIZE,
         .allocateRecord = allocateRecord,
         .freeRecord = freeRecord,
         .badFree = badFree,
+        .tlb = &tlb,
+        .giveBack = giveBack,
+        .waitingMost = mostWaiting,
     };
     REQUIRE_EQUAL(vmallocAreaInit(&area, &setup), 0);
 }
@@ -349,4 +409,168 @@ TEST(aRangeIsFoundByItsStart) {
     CHECK_EQUAL(vmallocAreaFind(&area, START - PAGE_SIZE), nullptr);
     vmallocAreaRelease(&area, second);
     CHECK_EQUAL(vmallocAreaFind(&area, second), nullptr);
+}
+
+// A range reserved, owned and claimed: ready to wait.
+static struct VmallocRange *claimed(uint64_t size, void *owner) {
+    uint64_t address = reserve(size, PAGE_SIZE, 0);
+    vmallocAreaSetUse(&area, address, VMALLOC_USE_PAGES, owner);
+    struct VmallocRange *range = vmallocAreaClaim(&area, address, VMALLOC_USE_PAGES);
+    REQUIRE(range != nullptr);
+    return range;
+}
+
+// A claimed range keeps its use and owner, and is not claimed twice.
+TEST(aRangeIsClaimedOnce) {
+    startArea(PAGES);
+    int owner = 0;
+    struct VmallocRange *range = claimed(PAGE_SIZE, &owner);
+    CHECK_EQUAL((unsigned)range->use, (unsigned)VMALLOC_USE_PAGES);
+    CHECK_EQUAL(range->owner, &owner);
+    CHECK_EQUAL(vmallocAreaClaim(&area, range->start, VMALLOC_USE_PAGES), nullptr);
+}
+
+// A waiting range is not handed out again, nor flushed, nor its owner told, until the purge: one flush, then the
+// owner, then the range free.
+TEST(aWaitingRangeComesBackOnlyAfterThePurgesFlush) {
+    startArea(PAGES);
+    int owner = 0;
+    struct VmallocRange *range = claimed(2 * PAGE_SIZE, &owner);
+    uint64_t start = range->start;
+    uint64_t freeBytes = area.freeBytes;
+    vmallocAreaWait(&area, range);
+    CHECK_EQUAL(area.waitingPages, 2u);
+    CHECK_EQUAL(area.waitingRanges, 1u);
+    CHECK_EQUAL(area.freeBytes, freeBytes);
+    CHECK_EQUAL(flushedPageCount + flushedAllCount + givenCount, 0u);
+    CHECK(reserve(2 * PAGE_SIZE, PAGE_SIZE, 0) != start);
+    pagesEachGives = 2;
+    CHECK_EQUAL(vmallocAreaPurge(&area), 2u);
+    REQUIRE_EQUAL(givenCount, 1u);
+    CHECK_EQUAL(givenOwners[0], &owner);
+    CHECK_EQUAL((unsigned)givenUses[0], (unsigned)VMALLOC_USE_PAGES);
+    CHECK_EQUAL(flushesAtGiveBack[0], 3u);
+    CHECK_EQUAL(flushedPages[0], start);
+    CHECK_EQUAL(area.waitingPages + area.waitingRanges, 0u);
+    CHECK_EQUAL(vmallocAreaFind(&area, start), nullptr);
+    check();
+    CHECK_EQUAL(reserve(2 * PAGE_SIZE, PAGE_SIZE, 0), start);
+}
+
+// One flush over the span of every waiting range, from the lowest to the highest: page by page within the ceiling,
+// all past it; every owner told after it.
+TEST(onePurgeFlushesTheSpanOfAll) {
+    startArea(PAGES);
+    int owners[3] = {};
+    struct VmallocRange *first = claimed(PAGE_SIZE, &owners[0]);
+    reserve(3 * PAGE_SIZE, PAGE_SIZE, 0);
+    struct VmallocRange *last = claimed(PAGE_SIZE, &owners[1]);
+    uint64_t span = last->end - first->start;
+    vmallocAreaWait(&area, last);
+    vmallocAreaWait(&area, first);
+    vmallocAreaPurge(&area);
+    REQUIRE_EQUAL(flushedPageCount, span / PAGE_SIZE);
+    for (unsigned index = 0; index < flushedPageCount; index++) {
+        CHECK_EQUAL(flushedPages[index], first->start + index * PAGE_SIZE);
+    }
+    REQUIRE_EQUAL(givenCount, 2u);
+    CHECK_EQUAL(flushesAtGiveBack[0], flushedPageCount);
+    CHECK_EQUAL(flushesAtGiveBack[1], flushedPageCount);
+    check();
+    startArea(PAGES);
+    first = claimed(PAGE_SIZE, &owners[0]);
+    reserve((TLB_SINGLE_PAGE_FLUSH_CEILING + 1) * PAGE_SIZE, PAGE_SIZE, 0);
+    last = claimed(PAGE_SIZE, &owners[2]);
+    vmallocAreaWait(&area, first);
+    vmallocAreaWait(&area, last);
+    vmallocAreaPurge(&area);
+    CHECK_EQUAL(flushedAllCount, 1u);
+    CHECK_EQUAL(flushedPageCount, 0u);
+    CHECK_EQUAL(givenCount, 2u);
+}
+
+// Past the most pages waiting, the free that passes it purges.
+TEST(pastTheMostWaitingAFreePurges) {
+    startArea(PAGES);
+    waitingMost = 3;
+    int owner = 0;
+    vmallocAreaWait(&area, claimed(2 * PAGE_SIZE, &owner));
+    CHECK_EQUAL(givenCount, 0u);
+    vmallocAreaWait(&area, claimed(PAGE_SIZE, &owner));
+    CHECK_EQUAL(givenCount, 0u);
+    vmallocAreaWait(&area, claimed(PAGE_SIZE, &owner));
+    CHECK_EQUAL(givenCount, 3u);
+    CHECK_EQUAL(area.waitingRanges, 0u);
+    check();
+}
+
+// A flush that cannot reach the other cores leaves everything waiting, nothing given back; a later one purges.
+TEST(aPurgeThatCannotReachTheOthersLeavesAllWaiting) {
+    startArea(PAGES);
+    int owner = 0;
+    uint64_t freeBytes = area.freeBytes;
+    vmallocAreaWait(&area, claimed(2 * PAGE_SIZE, &owner));
+    vmallocAreaWait(&area, claimed(PAGE_SIZE, &owner));
+    othersReachable = false;
+    pagesEachGives = 1;
+    CHECK_EQUAL(vmallocAreaPurge(&area), 0u);
+    CHECK_EQUAL(givenCount, 0u);
+    CHECK_EQUAL(area.waitingRanges, 2u);
+    CHECK_EQUAL(area.waitingPages, 3u);
+    check();
+    othersReachable = true;
+    CHECK_EQUAL(vmallocAreaPurge(&area), 2u);
+    CHECK_EQUAL(area.freeBytes, freeBytes);
+    check();
+}
+
+// With nothing waiting, a purge flushes nothing.
+TEST(aPurgeOfNothingFlushesNothing) {
+    startArea(PAGES);
+    CHECK_EQUAL(vmallocAreaPurge(&area), 0u);
+    CHECK_EQUAL(flushedPageCount + flushedAllCount, 0u);
+}
+
+// Out of addresses with ranges waiting: they are purged and the request tried once more.
+TEST(runningOutOfAddressesPurgesFirst) {
+    startArea(8);
+    int owner = 0;
+    struct VmallocRange *range = claimed(7 * PAGE_SIZE, &owner);
+    vmallocAreaWait(&area, range);
+    CHECK_EQUAL(reserve(PAGE_SIZE, PAGE_SIZE, 0), START);
+    CHECK_EQUAL(givenCount, 1u);
+    othersReachable = false;
+    vmallocAreaWait(&area, claimed(PAGE_SIZE, &owner));
+    uint64_t address = 0;
+    CHECK_EQUAL(vmallocAreaReserve(&area, 7 * PAGE_SIZE, PAGE_SIZE, 0, &address), -ENOMEM);
+    check();
+}
+
+// Linux's fls(cores) × 32 MiB of pages.
+TEST(theMostWaitingGrowsWithTheLogOfTheCores) {
+    const uint64_t pages = 32 * 1024 * 1024 / PAGE_SIZE;
+    CHECK_EQUAL(vmallocWaitingMost(1), pages);
+    CHECK_EQUAL(vmallocWaitingMost(2), 2 * pages);
+    CHECK_EQUAL(vmallocWaitingMost(3), 2 * pages);
+    CHECK_EQUAL(vmallocWaitingMost(4), 3 * pages);
+    CHECK_EQUAL(vmallocWaitingMost(16), 5 * pages);
+    CHECK_EQUAL(vmallocWaitingMost(17), 5 * pages);
+}
+
+// A free with interrupts off and other cores online, as in an interrupt handler: past the most waiting its purge
+// cannot flush, so the range only queues, never told as unreached (this fake has none to tell); a purge with
+// interrupts on gives it back.
+TEST(aFreeThatCannotReachTheOthersOnlyQueues) {
+    startArea(PAGES);
+    waitingMost = 1;
+    othersReachable = false;
+    int owner = 0;
+    vmallocAreaWait(&area, claimed(2 * PAGE_SIZE, &owner));
+    CHECK_EQUAL(area.waitingRanges, 1u);
+    CHECK_EQUAL(givenCount, 0u);
+    CHECK_EQUAL(flushedPageCount, 3u);
+    othersReachable = true;
+    pagesEachGives = 2;
+    CHECK_EQUAL(vmallocAreaPurge(&area), 2u);
+    check();
 }
