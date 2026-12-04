@@ -71,6 +71,7 @@ Every doc, one line each.
 | `docs/research/TIME.md` | The clock and timers: the invariant TSC, its frequency and calibration, cycles to ns, the TSC deadline and APIC timer, which machine gets which, no ticks at idle; the plan |
 | `docs/research/HPET.md` | The HPET as a second clock: its registers and ACPI table, Linux's checks and ratings, read costs, the PM timer after it, from the spec, Linux, FreeBSD, Managarm, Haiku, Asterinas and QEMU; the plan |
 | `docs/research/NMI_MCE.md` | NMI and machine checks: NMI blocking and the IST, Linux's nested-NMI entry, port 0x61, the MCA banks and SMCA, Linux's grades and polling, QEMU's injection, from Linux, the BSDs, Managarm, Asterinas, Haiku and the manuals; the plan |
+| `docs/research/TIMER_BROADCAST.md` | A timer to fall back on: Linux's tick broadcast and dummy APIC timer, FreeBSD's global HPET forwarded by IPI, the HPET's arming check, the PIT; the plan |
 | `docs/research/NMI_CORES.md` | NMIs across cores: Linux's stop of other cores on panic, backtraces of every core by NMI, Intel's #MC rendezvous (Monarch, timeouts); the plan |
 | `docs/research/MCE_INTERRUPTS.md` | Corrected errors by interrupt: Intel's CMCI, AMD's threshold counters and deferred errors, the extended LVT, Linux's storms, from Linux, FreeBSD and the manuals; the plan |
 | `docs/research/SMP.md` | All cores started: Limine's MP feature and INIT-SIPI-SIPI, per-core data (Linux's section, FreeBSD's struct), qspinlock, vectors a core, the TSC across cores, sizes from the core count; the plan |
