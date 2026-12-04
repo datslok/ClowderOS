@@ -16,89 +16,12 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 | [docs/buildlog/phase-3-part-1.md](buildlog/phase-3-part-1.md) | Phase 3 to the faults on purpose: the USB stick, the first real boot, the GDT and TSS, the interrupt table, the fault report, the IST stacks |
 | [docs/buildlog/phase-3-part-2.md](buildlog/phase-3-part-2.md) | Phase 3 from ACPI's tables to the machine checks: the MADT and FADT, the APIC and IOAPICs, the TSC clock, the one-shot timer, the NMI's entry, the machine checks |
 | [docs/buildlog/phase-3-part-3.md](buildlog/phase-3-part-3.md) | Phase 3's cores to the page caches: the locks, per-core data, the cores started, the topology, the vectors, the TSC across cores |
-| This file | Phase 3 from the corrected errors' interrupts on: the HPET clock, the kernel's own trampoline, the MTRRs, the boot tests at once, NMIs across cores |
+| [docs/buildlog/phase-3-part-4.md](buildlog/phase-3-part-4.md) | Phase 3 from the corrected errors' interrupts to NMIs across cores: the HPET clock, the kernel's own trampoline, the MTRRs, the boot tests at once |
+| This file | Phase 3 from the slab's own drain on: the TLB shootdowns, KASLR, the reseed, serial commands, the shared timer |
 
 ---
 
 ## Phase 3: Interrupts, time, cores
-
-### `mce-interrupts`: corrected errors by interrupt (Dec 3, 2026)
-
-- Intel's CMCI, AMD's threshold counters and deferred-error interrupts, and Linux's storm tracking, read from Linux master (`intel.c`, `amd.c`, `threshold.c`, `core.c`, `apic.c`), FreeBSD's `mca.c` and AMD's BKDGs and OSRR: `docs/research/MCE_INTERRUPTS.md`.
-- The user agreed to two differences from Linux, both so idle costs nothing: AMD's counters count to 1, not 4095 (AMD's documents: a counter counts every error its bank logs, so the bank needs no poll), and no poll timer while every bank interrupts (Linux's runs every 5 minutes polling nothing).
-- Our boot starts the banks before the APIC, whose bring-up masks every LVT entry, so the interrupts are set up once the APIC runs (`mceStartInterrupts`, from `mceStartPolling`); the CMCI recheck now follows the bootlog.
-- Linux's storm path writes CTL2 for any bank, which a CPU without CMCI does not have; ours writes only banks the core owns. A bank inherited mid-storm keeps threshold 1 as its own, not the storm's 32749.
-- Pre-Zen AMD uses MISC0 alone: its next blocks' addresses come from firmware and need MSR reads that may fault, a new phase 4 line. Re-claiming CMCI banks on a core brought back went on the trampoline's line.
-- The tests' fake APIC first held 0 in the extended LVT: Linux's check treats only a masked entry as free, so every set-up failed as firmware's bug. Real APICs hold masked entries after a reset; the fake now does too.
-- clang-format cut long expected lines and Linux's `FW_BUG` line into many literals; they sit between `clang-format off` and `on` now, the two `FW_BUG` lines one helper with `%s`.
-- QEMU has neither CMCI nor AMD's counters: its boots fall back to the poll (`10 banks, polled every 300 s` on each of 4 cores). The interrupts run first on the laptop (CMCI) or the dev PC (AMD's), when the user wants.
-- Thirty unit tests (7 CMCI, 9 storms, 14 AMD) on fake MSRs and two fake APICs; 58 planted bugs caught. Four first slipped through: storms' errors 16 s apart (Linux's shift of the gap plus one second was not pinned down; now 15 s), no gap past 64 s, no firmware-routed deferred errors, nothing where a pre-Zen walk would wrongly reach. Tests added for each.
-
-### `hpet-clock`: the HPET as a second clock (Dec 3, 2026)
-
-- FRED went first by the roadmap's order, but no machine here has it and QEMU 11.1's TCG refuses it (`TCG doesn't support requested feature ... fred [bit 17]`); Bochs 3.1 emulates it. The user moved it to phase 4, beside the `syscall` entry its user half belongs with.
-- The HPET by Linux's `acpi_parse_hpet` and `hpet_enable`, read in Linux master: `docs/research/HPET.md`. Read as one 64-bit load where Linux reads 32: Linux's tick catches a 32-bit wrap, we have none. Linux's PC10 check skipped under a hypervisor, whose MSR 0xe2 may fault before `rdmsr_safe`.
-- One counter interface, `struct ClockCounter` (Linux's clocksource: name, read, mask, rate), for the TSC's yardstick and the clock alike. The TSC is now measured against QEMU's 100 MHz HPET, not the 3.58 MHz PM timer: one tick in the refinement's second is 0.01 ppm, not 0.3.
-- The clock on the HPET or PM timer when the TSC cannot be trusted, chosen once (no watchdog: the TSC is required invariant and warped cores are parked). The TSC path stays a direct `rdtsc`, no call through a pointer.
-- Narrow counters stretched lock-free. The first draft loaded the last value again after reading the counter: another core moving it past the value meanwhile would put time a whole wrap ahead. Caught while writing it; a test now has a fake core move it mid-read.
-- The PM timer as the clock keeps the FADT's 32 bits where Linux masks every one to 24: a wake-up each 10 minutes rather than each 2.3 s. Linux's consistency check runs without its 100 µs waits, as nothing times them before the clock.
-- The APIC timer's stall bracket was 50,000 TSC cycles; against the PM timer that would be 14 ms of a 30 ms window. Now 50 µs of a slower counter's ticks (Linux's `WATCHDOG_READOUT_MAX_NS`).
-- In QEMU without `tsc=reliable`: `clocksource: Switched to clocksource hpet` on two cores, the 1 ms event 1.7 ms late, the idle wake at 1501 ms; `clocksource=acpi_pm` likewise. The half-wrap timer is not seen at boot: QEMU's counters wrap after 5,800 years and 20 minutes.
-- `hpet=` splits its words at commas as Linux's; the settings code does not, which a test caught. mce's private word compare moved to `lib/value.h` for both.
-- 33 unit tests (912 in all); 31 planted bugs caught. A filter matching no test name exits non-zero too, so one plant read as caught: the give-up of a stuck HPET, which no test reached; a test was added and the plant script now says when a filter matches nothing. Another plant ran against a filter missing its test, and was caught once run against it.
-
-### `own-trampoline`: the kernel starts its cores itself (Dec 3, 2026)
-
-- Linux, FreeBSD, OpenBSD, Managarm, Haiku, Asterinas and Limine read for how they wake cores: `docs/research/TRAMPOLINE.md`. Limine starts them one at a time with 10 ms after INIT and up to 1 s of waiting each; Linux all at once with 20 µs on modern CPUs. The user chose our trampoline for boot too, so the path cores back online and sleep need runs every boot; Limine's MP request went.
-- Two pages below 1 MiB, the highest usable, and a top table below 4 GiB mapping only them; the code page's direct-map alias is read-only, and no writable alias is ever executable. Two checks in the page choice turned out redundant when no planted bug could fail them, and went.
-- The climb has no stack: the boot core already checked the CPU, so Linux's `verify_cpu`, its shared real-mode stack and its lock are not needed, and every core climbs at once. Everything address-dependent lives in the data page, so the 205 bytes carry no relocations; the bytes were checked by disassembly. Each core finds itself by CPUID's APIC ID (Linux reads the APIC).
-- The sender is Linux's `wakeup_secondary_cpu_via_init` event for event. One test meant to show an INIT's error is not blamed on the STARTUP guarded nothing; it now raises the error at the INIT.
-- The cores are counted from the MADT, read right after the switch to our tables and before the buddy (Linux's `setup_arch` order): Limine's protocol keeps every ACPI table in its direct map from base revision 4, but pointers made there break at the switch, so it is read through our boot mappings into early-allocator pages instead. The early allocator hands out whole pages: a few KiB once.
-- Woken after the boot core's APIC and before the loader's memory is reclaimed; cores not woken are sent INIT, in case firmware parked them in memory it calls usable. Primary threads, then siblings, as Linux.
-- First boot through it worked: in QEMU's software CPU, `3 cores woken through the trampoline in 1228 us`. Without Limine our code turns x2APIC on itself: `x2apic enabled`. In xAPIC mode, the second core is woken through the page's ICR.
-- Gone: the release from Limine's memory, the copy of its core list, the MADT-against-loader check, the parking in `cpuEnterTables`. Left for a roadmap line: MTRRs synced on each core, which Limine did and Linux's `mtrr_ap_init` does.
-- 27 unit tests across the stages (932 in all, after 7 went with Limine's list); 60 planted bugs caught, four of them in boot tests (a wrong CR3, a wrong APIC ID register, the siblings never woken, the kernel half never copied).
-- A flake seen once in `boot-cpu-max-test`: the APIC timer's measurement against the TSC gave up while the host was busy (each bracket past 50,000 cycles in QEMU's software CPU) and panicked; three reruns passed. It predates this branch.
-
-### `mtrr-sync`: the boot core's MTRRs on every core (Dec 3, 2026)
-
-- Linux, Limine, FreeBSD, OpenBSD and Haiku read: `docs/research/MTRR.md`. Linux copies on every core in one `stop_machine` once all are up, and a core onlined later alone; FreeBSD, OpenBSD and Limine each core alone as it starts. Ours copies alone as each core arrives, before it writes shared memory: no rendezvous, and earlier than Linux's boot.
-- Linux's steps to the letter: `cache_disable` (CD on, `wbinvd` unless self-snoop, PGE off, TLB, the default type off with its type cleared, `wbinvd`), each register compared and written only where it differs, reserved bits ignored, then `cache_enable`. Linux's global lock guards statics; ours are the core's locals.
-- The plan planted a difference on one core, as QEMU's firmware sets every core alike. The first boot showed all three of Linux's warnings without it: QEMU's INIT zeroes the MTRRs (`x86_cpu_reset_hold`, read in its source), though Intel's manual says INIT keeps them. So since our trampoline, QEMU's woken cores ran with MTRRs off (its software CPU ignores memory types). The plant went; `test-mtrr-check` copies twice, the second finding nothing.
-- `mtrr=debug` prints Linux's `print_mtrr_state` word for word ("uncachable", Linux's spelling). One test value first ran on a 40-bit machine, where Linux's `+ 3` in the column width changes nothing; a planted drop of it slipped through, so the tests use 39 bits.
-- AMD's TOP_MEM2 read with a plain `rdmsr` where Linux uses `rdmsr_safe`, for hypervisors not passing SYSCFG through; added to the phase-4 line for safe reads. Linux's own SYSCFG check reads it plainly on the same CPUs.
-- 12 unit tests (fake MSRs, the steps' order as text); 17 planted bugs caught, 3 after tests were tightened (the width above, AMD below family 0xf for TOM2, an off-by-one in the fixed MSRs' numbers landing on the same register). 3 kernel plants caught by `boot-mtrr-test` (no copy, no call on arrival, writes dropped).
-
-### `apic-timer-retry`: the APIC timer's measurement survives a busy host (Dec 3, 2026)
-
-- Found by running the boot tests 4 at once: 2 of 12 suites panicked with `its rate could not be measured against the TSC`, the flake `boot-cpu-max-test` showed once alone. A throwaway diagnostic, 16 QEMUs at once: both failures were the window's start read stalled 5 times in a row.
-- The cause: in QEMU's software CPU a read of the APIC timer's count takes a median 47,000 TSC cycles (11 µs at 4.2 GHz), just under our fixed 50,000-cycle bracket; 116 of 304 reads went past it under load, the widest 318,000.
-- Linux's source read (`arch/x86/kernel/tsc.c`, `apic/apic.c`): `tsc_read_refs` now allows `tsc_khz >> 5` cycles (31 µs), or `0x20000` before the rate is known; 50,000 was its older `SMI_TRESHOLD`. `pit_hpet_ptimer_calibrate_cpu` tries three times. `calibrate_APIC_clock` reads without a bracket over 100 ms, and on failure turns the APIC timer off and uses another; it never panics.
-- Now: Linux's limit in one function for both the TSC's calibration and the APIC timer's, the APIC timer's measurement tried three times, and the panic, with no other timer to fall back on yet, names its reason.
-- Checked: 160 boots, 16 at once, none failed (before, 4 of 160).
-- 6 unit tests; 4 planted bugs caught. Not planted: the refinement's known rate (kernel glue, not reachable from the Windows tests).
-
-### `parallel-boot-tests`: the boot tests several at once (Dec 3, 2026)
-
-- Each boot test was already independent (its own folder, serial log and QMP port; the firmware read-only), so `make boot-tests` became one make target a test under `-j -O`; the `&&` chain and its fixed `--progress 5/40` numbering went.
-- The window's bar counts boots as they end: each claims the first free place by creating `build/boot-places/<n>` exclusively, atomic in the file system, so no lock and no shared number.
-- Measured, 40 tests, 16 hardware threads: 106 s one at a time, 54 s at 2, 31-37 s at 4, 24 s at 6, 21 s at 8. The default is half the hardware threads (`nproc`), so a smaller machine runs fewer.
-- The first runs at 4 failed 2 of 12: the APIC timer's measurement, not the tests; fixed first on `apic-timer-retry`. After it, 14 runs at 4, 6 and 8 passed.
-- 4 runner tests; 3 planted bugs caught (a place claimed without the exclusive create, every place handed out past the total, a total of 0 accepted).
-- `boot-tests-four`: watched in Task Manager, 8 at once took every hardware thread near full for 20 s, not the half expected; at 4, about four, the rest mostly free, for 30 s. The user chose 4, for room to do other things.
-
-### `nmi-cores`: NMIs across cores (Dec 3, 2026)
-
-- Linux master's `panic.c`, `smp.c`, `process.c`, `nmi_backtrace.c` and `mce/core.c` read: `docs/research/NMI_CORES.md`, its own file as `NMI_MCE.md` was near its budget.
-- Stage 1, the stop: before it, two cores panicking at once shared one depth count, so the second's panic printed as a panic in the panic. The first core now owns it (Linux's `panic_cpu`), and stops the others before writing a line: Linux's lines wait in a lockless ring until the stop, ours print as written, so the order moved, not the lines. `Shutting down cpus with NMI` is written after the call trace, where Linux's ring has it. The test needed a core deaf to the stop vector: a one-shot timer event on CPU 1 that never returns. The NMI took it after the full second, as Linux's; the three halted cores stop at once.
-- 16 unit tests, 10 planted bugs caught (two plants first failed to build, one test could not tell a bit past the map's end from the end itself); 4 kernel plants caught by the three boot tests.
-- Stage 2, the backtraces, with two fixes to the plan (the user's go, Dec 3): a stuck core never copies its own deferred lines, so the asking core copies them, after waiting for the writer's marked batch to end; and in a panic the other cores' lines come after the call trace, Linux's order, though taken before the stop. Linux's `printk_trigger_flush` only nudges other cores; ours copies, as a core with interrupts off never runs its irq work.
-- `boot-backtrace-test` found a race older than this stage: cores readying their deferred logs at once pushed onto the list without a lock, and CPU 1's was lost, so its trace never printed. Now one compare-exchange. The suite then lost its last line once: an idle core was still printing its own backtrace when the boot core ended QEMU. A pass now syncs the log first (`logSync`, Linux's `pr_flush`); 8 runs in a row passed.
-- The panic's walk took the boot core's stack top on every core, so a panic elsewhere walked nothing; now the stack of the core's own holding the frame (`exceptionsStackTop`), which the backtrace's walk uses too.
-- Linux's `panic_print` is deprecated for `panic_sys_info` (read Dec 3: `sys_info_parse_param` replaces, skips unknown names, stops at the first empty one); both taken. The runner learned `--expect-in-order` and `--expect-before`, as the order is the point of these tests and idle cores answer in any order.
-- 26 unit tests and 2 runner tests new; 25 unit, 5 kernel and 3 runner plants caught, five after a rewrite or a stronger test (`docs/architecture/stop.md`). A backtrace NMI takes 1 to 1.6 ms in QEMU, so Linux's `took too long` line follows each.
-- Stage 3, Intel's broadcast #MC: `mce/core.c` read again in full by GitHub's API (the raw site refused, 429), and QEMU's `mce -b`. Each wait a small step function under one loop, so a script plays the other cores at each pause, deterministic; Linux's spin count became the kernel's clock. Linux's single `mce_panicked` turned out to matter: the Monarch panics, the others wait with interrupts on, and in QEMU the stop vector took them, no NMI needed. The first build returned 0 for both "go on" and "panic" from the meeting's end; the first unit run caught it.
-- 14 unit tests (12 scripted, 2 racing four threads, 100 runs without a failure) and 2 boot tests; 16 planted bugs caught. Not reached by a test: a fatal error only the second scan finds (Linux's "might have found something new"), which QEMU's injection cannot make. The kernel glue left the Windows tests' build, as `smp/`'s glue did.
 
 ### `slab-own-drain`: each core empties its own slab magazines (Dec 3, 2026)
 
@@ -157,3 +80,14 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 - The runner puts the serial port on a socket with `logfile=`, so QEMU still writes the log the checks read; a thread drains the socket so it never fills. `boot-commands-test` passed on its first run, each command sent once the reply before it was logged.
 - `memory` runs while other cores allocate, so the counts are read under the buddy's lock, as Linux's `/proc/buddyinfo`, through two new buddy calls.
 - 18 kernel unit tests and 4 runner tests new; 13 unit plants and 5 kernel plants caught, after one rewrite: a plant dropping `isBlank`'s last use failed `-Werror`, the mistake the add-test skill's new line names.
+
+### `timer-broadcast`: one shared timer when no core's APIC timer can be used (Dec 4, 2026)
+
+- Read from Linux, FreeBSD, Haiku, Managarm and Asterinas master (`docs/research/TIMER_BROADCAST.md`). Linux keeps the APIC timer as a dummy and runs every core on a periodic tick from the HPET or the PIT, idle or not, without high resolution; FreeBSD keeps one global HPET comparator armed for the earliest event of all CPUs and wakes the due ones by IPI. Ours is FreeBSD's, as the tick would wake idle cores; Haiku, Managarm and Asterinas have no fallback.
+- The slots are pure (`time/broadcast.c`), the HPET's arming too: Linux's check (the counter read again after the comparator is written, under 128 cycles left counts as missed) with FreeBSD's doubling instead of Linux's raised minimum. A later deadline leaves the hardware, as Linux's: one early interrupt instead of a walk over the cores at each change.
+- The first 4-core boot panicked on a corrupt slab, then on another run no other core's event fired: the slots were sized by `smpCoresKnown()`, which says 0 cores until the others start, after the timers. A log of the size found it; now `smpCores.possible`, and each APIC ID asked at the wake-up.
+- Then the boot hung: COM1's check gave back CPU 1's 0x20 and erased CPU 0's, the HPET's, as device handlers sat in one table by vector though vectors are taken per core. Fixed as Linux's per-CPU `vector_irq`, a table a core for the device vectors (1.6 KiB a core); its own roadmap stage.
+- A boot check new to every SMP boot: each other core's event 1 ms ahead fires (`boot: timer: an event 1 ms ahead fired on each of 3 other cores`).
+- The 1 ms event on the HPET fires 0.5 to 2 ms late in QEMU, as on the APIC timer: emulation's cost.
+- The PIT where there is no HPET with a legacy route, stopped as Linux's `clockevent_i8253_disable` (mode, a count of 0, mode again), as QEMU's PIT heeds the mode only at its next interrupt. So the slots no longer stop the hardware again when a stray interrupt finds it stopped: that would load the count and fire for ever. The runner's `--no-hpet` gives q35 without its HPET; `boot-noapictimer-pit-test` passed on its first run. 3 PIT unit tests; 8 PIT plants caught, after two rewrites (a parameter's and a function's last use dropped); mode 0 for mode 4 passes in QEMU, which fires once at a count's end either way, so only the unit test guards the mode byte.
+- 9 broadcast, 8 HPET and 4 vector unit tests new; 9 + 5 unit plants caught (two vector plants missed at first: a table overrun and a fallback no one needed, now checked and dropped), 6 of 7 kernel plants caught; the legacy-route bit left off still passes in QEMU, which wires channel 0 the same either way, so only its unit test guards it.

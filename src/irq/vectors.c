@@ -100,9 +100,43 @@ void irqSetUnexpected(InterruptHandler *handler) {
     __atomic_store_n(&unexpected, handler, __ATOMIC_RELEASE);
 }
 
+// Set once at boot, before any line is taken; then read only.
+static struct IrqCoreHandlers *coreHandlers;
+static size_t coreHandlerCount;
+static unsigned (*coreNumber)(void);
+
+void irqUseCoreHandlers(struct IrqCoreHandlers *tables, size_t count, unsigned (*thisCore)(void)) {
+    coreHandlers = tables;
+    coreHandlerCount = count;
+    coreNumber = thisCore;
+}
+
+static bool isDevice(uint64_t vector) {
+    return vector >= VECTOR_FIRST_EXTERNAL && vector < VECTOR_FIRST_SYSTEM;
+}
+
+void irqSetCoreHandler(size_t core, unsigned vector, InterruptHandler *handler) {
+    if (core >= coreHandlerCount || !isDevice(vector)) {
+        return;
+    }
+    __atomic_store_n(&coreHandlers[core].handler[vector - VECTOR_FIRST_EXTERNAL], handler, __ATOMIC_RELEASE);
+}
+
+static InterruptHandler *handlerOf(uint64_t vector) {
+    if (vector >= IDT_VECTORS) {
+        return nullptr;
+    }
+    if (isDevice(vector) && coreHandlerCount != 0) {
+        unsigned core = coreNumber();
+        return core < coreHandlerCount
+                   ? __atomic_load_n(&coreHandlers[core].handler[vector - VECTOR_FIRST_EXTERNAL], __ATOMIC_ACQUIRE)
+                   : nullptr;
+    }
+    return __atomic_load_n(&handlers[vector], __ATOMIC_ACQUIRE);
+}
+
 bool irqDispatch(struct InterruptFrame *frame) {
-    InterruptHandler *handler =
-        frame->vector < IDT_VECTORS ? __atomic_load_n(&handlers[frame->vector], __ATOMIC_ACQUIRE) : nullptr;
+    InterruptHandler *handler = handlerOf(frame->vector);
     if (handler == nullptr) {
         handler = __atomic_load_n(&unexpected, __ATOMIC_ACQUIRE);
     }

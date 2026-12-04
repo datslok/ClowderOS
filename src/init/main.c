@@ -687,9 +687,14 @@ static void reseedExpire(struct TimerEvent *event, uint64_t nowNs) {
 
 static struct TimerEvent reseedEvent = {.expire = reseedExpire};
 
+// A core's APIC ID for the shared timer's wake-up: only cores online, so known, have deadlines to wake for.
+static uint32_t coreApicId(unsigned core) {
+    return smpCoresKnown().apicIds[core];
+}
+
 // Once the clock and the APIC run; then the clock's refinement, which needs a timer; then the random reseed.
 static void startTimers(void) {
-    timerStart();
+    timerStart(&(struct TimerCores){.possible = smpCores.possible, .apicId = coreApicId});
     clockStartTimers();
     uint64_t now = clockNow();
     timerArm(&reseedEvent, now + randomReseedIntervalNs(now));
@@ -723,9 +728,43 @@ static void checkRandomCores(void) {
     logInfo("random: reseeded; all %u cores took the new key on their next use", smpOnlineCount());
 }
 
-// The slab's drain, the TLB's flush and the random reseed across cores, checked. The boot core runs with interrupts
-// off until it idles; the call across cores needs them on, as Linux's boot has.
-// Not with test-stop-deaf: CPU 1 spins with interrupts off on purpose, so the call would wait for ever, as Linux's.
+// Each other core's timer, proven: an event 1 ms ahead on each, on its own timer or woken by the shared one.
+static constexpr uint64_t TIMER_CHECK_AHEAD_NS = 1'000'000;
+static constexpr uint64_t TIMER_CHECK_WAIT_NS = 1'000'000'000;
+static unsigned timerFiredCores;
+
+static void timerCheckExpire(struct TimerEvent *, uint64_t) {
+    __atomic_add_fetch(&timerFiredCores, 1, __ATOMIC_RELAXED);
+}
+
+PER_CORE static struct TimerEvent timerCheckEvent = {.expire = timerCheckExpire};
+
+static void armTimerCheck(void *) {
+    timerArm(THIS_CORE_POINTER(timerCheckEvent), clockNow() + TIMER_CHECK_AHEAD_NS);
+}
+
+static void checkTimerCores(void) {
+    unsigned others = smpOnlineCount() - 1;
+    if (others == 0) {
+        return;
+    }
+    if (!smpCallOthers(armTimerCheck, nullptr)) {
+        panic("timer: the other cores could not be asked to arm an event");
+    }
+    uint64_t end = clockNow() + TIMER_CHECK_WAIT_NS;
+    while (__atomic_load_n(&timerFiredCores, __ATOMIC_RELAXED) < others && clockNow() < end) {
+        cpuRelax();
+    }
+    unsigned fired = __atomic_load_n(&timerFiredCores, __ATOMIC_RELAXED);
+    if (fired != others) {
+        panic("timer: an event 1 ms ahead fired on %u of %u other cores", fired, others);
+    }
+    logInfo("timer: an event 1 ms ahead fired on each of %u other cores", others);
+}
+
+// The slab's drain, the TLB's flush, the random reseed and the timers across cores, checked. The boot core runs with
+// interrupts off until it idles; the call across cores needs them on, as Linux's boot has. Not with test-stop-deaf: CPU
+// 1 spins with interrupts off on purpose, so the call would wait for ever, as Linux's.
 static void checkCores(void) {
     if (testStopDeaf) {
         return;
@@ -735,6 +774,7 @@ static void checkCores(void) {
     memoryCheckCoresFlush(&kernelMemory);
     memoryCheckCoresFreeInInterrupts(&kernelMemory);
     checkRandomCores();
+    checkTimerCores();
     cpuInterruptsOff();
 }
 

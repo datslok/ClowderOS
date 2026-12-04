@@ -138,8 +138,10 @@ void apicBitmapText(const uint32_t words[APIC_VECTOR_WORDS], char text[APIC_BITM
 // The ESR's low eight bits named as Linux's error_interrupt names them, each after " : ", into text of size bytes.
 void apicErrorText(uint32_t esr, char *text, size_t size);
 
-// Linux's nox2apic.
+// Linux's nox2apic, and its noapictimer and nolapic_timer (disable_apic_timer): every core's timer events then on one
+// shared timer (time/broadcast.h), for machines whose APIC timer misbehaves, and for its tests.
 extern const struct SettingsTable apicSettings;
+bool apicTimerDisabled(void);
 
 // What the kernel's bring-up needs from the rest of the boot.
 struct ApicStartup {

@@ -23,13 +23,16 @@ static bool startCores(size_t cores) {
     coreVectors = kzalloc(cores * sizeof(coreVectors[0]), GFP_KERNEL);
     coreEligible = kzalloc(cores * sizeof(coreEligible[0]), GFP_KERNEL);
     coreApicIds = kzalloc(cores * sizeof(coreApicIds[0]), GFP_KERNEL);
-    if (coreVectors == nullptr || coreEligible == nullptr || coreApicIds == nullptr) {
+    struct IrqCoreHandlers *handlers = kzalloc(cores * sizeof(handlers[0]), GFP_KERNEL);
+    if (coreVectors == nullptr || coreEligible == nullptr || coreApicIds == nullptr || handlers == nullptr) {
         kfree(coreVectors);
         kfree(coreEligible);
         kfree(coreApicIds);
+        kfree(handlers);
         logError("IOAPIC: no memory for %zu cores' vectors", cores);
         return false;
     }
+    irqUseCoreHandlers(handlers, cores, thisCoreNumber);
     coreCount = cores;
     vectorReserve(&coreVectors[0], VECTOR_ISA_FIRST, 16);
     irqLinesCoreOnline(0, apicCoreId());
@@ -93,7 +96,7 @@ int irqLineTakeIsa(unsigned isaIrq, InterruptHandler *handler, struct IrqLine *l
                              .core = core,
                              .vector = (uint8_t)vector,
                              .level = isaLine->level};
-    irqSetHandler(line->vector, handler);
+    irqSetCoreHandler(core, line->vector, handler);
     const struct IoApicRoute route = {
         .vector = line->vector,
         .destination = (uint8_t)coreApicIds[core],
@@ -106,7 +109,7 @@ int irqLineTakeIsa(unsigned isaIrq, InterruptHandler *handler, struct IrqLine *l
 
 void irqLineGive(struct IrqLine *line) {
     ioApicMask(line->chip, line->pin, true);
-    irqSetHandler(line->vector, nullptr);
+    irqSetCoreHandler(line->core, line->vector, nullptr);
     if (line->level) {
         vectorGive(coreVectors, coreCount, line->vector);
     } else {

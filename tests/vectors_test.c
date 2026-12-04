@@ -64,6 +64,88 @@ TEST(irqTakesAHandlerBack) {
     CHECK_EQUAL(ran, 0u);
 }
 
+// Two cores, each its own device handlers; the running core is fakeCore.
+static struct IrqCoreHandlers coreTables[2];
+static unsigned fakeCore;
+static unsigned otherRan;
+
+static unsigned runningCore(void) {
+    return fakeCore;
+}
+
+static void otherHandler(struct InterruptFrame *) {
+    otherRan++;
+}
+
+static void useTwoCores(void) {
+    reset();
+    otherRan = 0;
+    coreTables[0] = (struct IrqCoreHandlers){0};
+    coreTables[1] = (struct IrqCoreHandlers){0};
+    irqUseCoreHandlers(coreTables, 2, runningCore);
+}
+
+static void dispatchOn(unsigned core, unsigned vector) {
+    fakeCore = core;
+    struct InterruptFrame frame = {.vector = vector};
+    irqDispatch(&frame);
+}
+
+// Linux's vector_irq: CPU 0's 0x20 and CPU 1's 0x20 are two lines, each running its own handler.
+TEST(irqRunsEachCoresOwnHandlerForOneVector) {
+    useTwoCores();
+    irqSetCoreHandler(0, 0x20, handler);
+    irqSetCoreHandler(1, 0x20, otherHandler);
+    dispatchOn(0, 0x20);
+    dispatchOn(1, 0x20);
+    CHECK_EQUAL(ran, 1u);
+    CHECK_EQUAL(otherRan, 1u);
+    irqUseCoreHandlers(nullptr, 0, nullptr);
+}
+
+// The bug the HPET's broadcast found: COM1's line given back on CPU 1 erased CPU 0's handler on the same vector.
+// Once each core has its own, a device vector's shared handler is never run: no line's handler leaks across cores.
+TEST(irqIgnoresTheSharedHandlerOfADeviceVector) {
+    useTwoCores();
+    irqSetUnexpected(unexpected);
+    irqSetHandler(0x40, handler);
+    dispatchOn(0, 0x40);
+    CHECK_EQUAL(ran, 0u);
+    CHECK_EQUAL(unexpectedRan, 1u);
+    irqUseCoreHandlers(nullptr, 0, nullptr);
+    reset();
+}
+
+TEST(irqGivingBackOneCoresHandlerLeavesTheOthers) {
+    useTwoCores();
+    irqSetUnexpected(unexpected);
+    irqSetCoreHandler(0, 0x20, handler);
+    irqSetCoreHandler(1, 0x20, otherHandler);
+    irqSetCoreHandler(1, 0x20, nullptr);
+    dispatchOn(0, 0x20);
+    dispatchOn(1, 0x20);
+    CHECK_EQUAL(ran, 1u);
+    CHECK_EQUAL(otherRan, 0u);
+    CHECK_EQUAL(unexpectedRan, 1u);
+    irqUseCoreHandlers(nullptr, 0, nullptr);
+    reset();
+}
+
+// System vectors mean the same on every core: one shared table; a core's own takes only device vectors.
+TEST(irqKeepsSystemVectorsShared) {
+    useTwoCores();
+    irqSetCoreHandler(0, VECTOR_LOCAL_TIMER, otherHandler);
+    irqSetCoreHandler(1, VECTOR_LOCAL_TIMER, otherHandler);
+    // Past a table's end, 0xec would land in the next core's.
+    CHECK(coreTables[1].handler[VECTOR_LOCAL_TIMER - VECTOR_FIRST_SYSTEM] == nullptr);
+    irqSetHandler(VECTOR_LOCAL_TIMER, handler);
+    dispatchOn(1, VECTOR_LOCAL_TIMER);
+    CHECK_EQUAL(ran, 1u);
+    CHECK_EQUAL(otherRan, 0u);
+    irqSetHandler(VECTOR_LOCAL_TIMER, nullptr);
+    irqUseCoreHandlers(nullptr, 0, nullptr);
+}
+
 TEST(vectorTakesTheLowestDeviceVector) {
     struct VectorMap map = {0};
     CHECK_EQUAL(vectorTake(&map, 1), VECTOR_FIRST_EXTERNAL);

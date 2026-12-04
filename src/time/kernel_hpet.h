@@ -22,3 +22,10 @@ struct HpetMapping {
 // a counter, "hpet", read as 64 bits in one load when it has them, else its 32; nullptr with none, told not to, or
 // refused (its registers then unmapped).
 const struct ClockCounter *hpetKernelStart(const struct HpetMapping *mapping);
+
+// Channel 0 as every core's timer when the APIC timer cannot be one (time/hpet.h's events, ISA IRQ 0 by the legacy
+// route): false without a started HPET or a legacy route. Then armed waitNs ahead, or stopped; with interrupts off,
+// as only one core arms it at a time (time/broadcast.h's lock).
+bool hpetKernelEventStart(void);
+void hpetKernelEventArm(uint64_t waitNs);
+void hpetKernelEventStop(void);

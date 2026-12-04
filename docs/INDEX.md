@@ -19,6 +19,7 @@ Every doc, one line each.
 | `docs/buildlog/phase-3-part-1.md` | The build log's sixth part: phase 3 to the faults on purpose, the USB stick, the first real boot, the GDT and TSS, the interrupt table, the fault report, the IST stacks |
 | `docs/buildlog/phase-3-part-2.md` | The build log's seventh part: phase 3 from ACPI's tables to the machine checks, the MADT and FADT, the APIC and IOAPICs, the TSC clock, the one-shot timer, the NMI's entry, the machine checks |
 | `docs/buildlog/phase-3-part-3.md` | The build log's eighth part: phase 3's cores to the page caches, the locks, per-core data, the cores started, the topology, the vectors, the TSC across cores |
+| `docs/buildlog/phase-3-part-4.md` | The build log's ninth part: phase 3 from the corrected errors' interrupts to NMIs across cores, the HPET clock, the kernel's own trampoline, the MTRRs, the boot tests at once |
 | `docs/architecture/boot.md` | The boot hand-over behind `src/boot/`, Limine's requests and checks, the command line |
 | `docs/architecture/boot-tests.md` | The boot tests: QEMU's exit device and pass code, each test's command line and the lines it wants |
 | `docs/architecture/build.md` | The toolchain and its versions, the makefile's two rules, the kernel's flags and why, the banner, the linker script |
@@ -71,6 +72,7 @@ Every doc, one line each.
 | `docs/research/TIME.md` | The clock and timers: the invariant TSC, its frequency and calibration, cycles to ns, the TSC deadline and APIC timer, which machine gets which, no ticks at idle; the plan |
 | `docs/research/HPET.md` | The HPET as a second clock: its registers and ACPI table, Linux's checks and ratings, read costs, the PM timer after it, from the spec, Linux, FreeBSD, Managarm, Haiku, Asterinas and QEMU; the plan |
 | `docs/research/NMI_MCE.md` | NMI and machine checks: NMI blocking and the IST, Linux's nested-NMI entry, port 0x61, the MCA banks and SMCA, Linux's grades and polling, QEMU's injection, from Linux, the BSDs, Managarm, Asterinas, Haiku and the manuals; the plan |
+| `docs/research/TIMER_BROADCAST.md` | A timer to fall back on: Linux's tick broadcast and dummy APIC timer, FreeBSD's global HPET forwarded by IPI, the HPET's arming check, the PIT; the plan |
 | `docs/research/NMI_CORES.md` | NMIs across cores: Linux's stop of other cores on panic, backtraces of every core by NMI, Intel's #MC rendezvous (Monarch, timeouts); the plan |
 | `docs/research/MCE_INTERRUPTS.md` | Corrected errors by interrupt: Intel's CMCI, AMD's threshold counters and deferred errors, the extended LVT, Linux's storms, from Linux, FreeBSD and the manuals; the plan |
 | `docs/research/SMP.md` | All cores started: Limine's MP feature and INIT-SIPI-SIPI, per-core data (Linux's section, FreeBSD's struct), qspinlock, vectors a core, the TSC across cores, sizes from the core count; the plan |

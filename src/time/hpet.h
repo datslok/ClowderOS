@@ -68,6 +68,41 @@ struct Hpet {
 // words (a period out of bounds in ours: Linux says nothing), and the HPET left alone from there.
 int hpetStart(struct Hpet *hpet, const struct HpetRegisters *registers);
 
+// The HPET's events (docs/research/TIMER_BROADCAST.md): comparator 0 as one timer for every core, when the APIC
+// timer cannot be used, as Linux's legacy "hpet" clockevent.
+static constexpr uint32_t HPET_ID_LEGSUP = 1u << 15;
+static inline unsigned hpetChannelComparator(unsigned channel) {
+    return 0x108 + 0x20 * channel;
+}
+// Linux's: a comparator matches on equality only, a write may land two cycles late (ATI, ICH9, ICH10) and an NMI or
+// SMI may fall between reading the counter and writing; so fewer than HPET_MIN_CYCLES left after the write counts as
+// missed. HPET_MIN_PROG_DELTA is the least wait armed (13.4 µs at 14.318 MHz), 0x7fffffff the most (150 s there).
+static constexpr uint32_t HPET_MIN_CYCLES = 128;
+static constexpr uint32_t HPET_MIN_PROG_DELTA = HPET_MIN_CYCLES + (HPET_MIN_CYCLES >> 1);
+static constexpr uint32_t HPET_MAX_PROG_DELTA = 0x7fffffff;
+
+// Channel 0, the comparator armed and disarmed; enabled says whether its interrupt is on.
+struct HpetEvent {
+    const struct HpetRegisters *registers;
+    bool enabled;
+};
+
+// Linux's hpet_legacy_clockevent_register and its one-shot state: the legacy route on (channel 0 to ISA IRQ 0,
+// channel 1 to IRQ 8, the PIT's and the RTC's outputs cut), channel 0 one-shot, 32-bit, edge, its interrupt off until
+// armed. 0; -ENODEV when the HPET has no legacy route (Linux then uses the PIT).
+int hpetEventStart(struct HpetEvent *event, const struct HpetRegisters *registers, uint32_t id);
+
+// Channel 0 armed cycles ahead, clamped to HPET_MIN_PROG_DELTA ... HPET_MAX_PROG_DELTA, with Linux's check; a missed
+// arming is tried again at twice the wait, as FreeBSD's hpet_start, so it never gives up. The retries made.
+unsigned hpetEventArm(struct HpetEvent *event, uint64_t cycles);
+
+// Channel 0's interrupt off: else the 32-bit comparator would match again each time the counter wraps (43 s at
+// 100 MHz), and an idle machine would wake for nothing.
+void hpetEventStop(struct HpetEvent *event);
+
+// The HPET's cycles at hz in ns, rounded up so the interrupt never comes before its time.
+uint64_t hpetCyclesFor(uint64_t ns, uint64_t hz);
+
 // Linux's hpet_is_pc10_damaged: on Intel the HPET stops counting in package C10, so where MWAIT offers PC10's
 // substates (CPUID 5: ECX's extensions and interrupt-break bits, EDX bits 31:28) the HPET is not used.
 // hpetPc10Supported says whether to look at MSR_PKG_CST_CONFIG_CONTROL; hpetPc10Enabled whether its limit allows PC10.
