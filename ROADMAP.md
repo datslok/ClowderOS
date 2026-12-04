@@ -172,8 +172,9 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
 - [x] Boot tests 4 at once (`make -j`), output whole, the bar counting as they end (`parallel-boot-tests`, `boot-tests-four`)
 - [ ] A timer to fall back on when the APIC timer's measure fails, as Linux's broadcast (the HPET), not a panic ([plan](docs/research/TIMER_BROADCAST.md))
   - [x] 1. The broadcast, pure: each core's deadline in one table, the earliest armed, due cores run or sent 0xec (`timer-broadcast`)
-  - [ ] 2. The HPET's comparator 0 one-shot on IRQ 0, Linux's arming check; `noapictimer`; boot tests on 1 and 4 cores
-  - [ ] 3. The PIT one-shot when there is no HPET, at most 27 ms a wait; a boot test with QEMU's HPET off
+  - [x] 2. Device vectors' handlers a table a core, as Linux's vector_irq: one given back left another's (`timer-broadcast`)
+  - [x] 3. The HPET's comparator 0 one-shot on IRQ 0, Linux's arming check; `noapictimer`; boot tests on 1 and 4 cores (`timer-broadcast`)
+  - [ ] 4. The PIT one-shot when there is no HPET, at most 27 ms a wait; a boot test with QEMU's HPET off
 - [ ] A core's own HPET comparator by FSB, when it has one a core (Linux's hpet_msi, FreeBSD's per_cpu); no IPI hop
 - [x] NMIs across cores (stop on panic, backtraces of all), the #MC rendezvous of Intel's broadcast ([plan](docs/research/NMI_CORES.md))
   - [x] 1. A panic claims the machine and stops the other cores: stop vector, 1 s, then NMIs; online bitmap (`nmi-cores`)

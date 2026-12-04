@@ -83,7 +83,9 @@ static uint64_t readNarrow(void *) {
     return *word(HPET_COUNTER);
 }
 
+static const struct HpetRegisters registers = {.read = readRegister, .write = writeRegister, .readTsc = readTsc};
 static struct ClockCounter hpetCounter;
+static struct HpetEvent hpetEvent;
 
 static bool readTable(struct HpetTable *table) {
     struct AcpiTables *tables = acpiKernelTables();
@@ -139,7 +141,6 @@ const struct ClockCounter *hpetKernelStart(const struct HpetMapping *mapping) {
         return nullptr;
     }
     registersBase = address;
-    const struct HpetRegisters registers = {.read = readRegister, .write = writeRegister, .readTsc = readTsc};
     if (hpetStart(&kernelHpet, &registers) != 0) {
         mapping->unmap(address);
         registersBase = nullptr;
@@ -154,4 +155,16 @@ const struct ClockCounter *hpetKernelStart(const struct HpetMapping *mapping) {
         .hz = kernelHpet.hz,
     };
     return &hpetCounter;
+}
+
+bool hpetKernelEventStart(void) {
+    return registersBase != nullptr && hpetEventStart(&hpetEvent, &registers, readRegister(nullptr, HPET_ID)) == 0;
+}
+
+void hpetKernelEventArm(uint64_t waitNs) {
+    hpetEventArm(&hpetEvent, hpetCyclesFor(waitNs, kernelHpet.hz));
+}
+
+void hpetKernelEventStop(void) {
+    hpetEventStop(&hpetEvent);
 }

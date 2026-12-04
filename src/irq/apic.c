@@ -319,10 +319,17 @@ void apicErrorText(uint32_t esr, char *text, size_t size) {
 }
 
 static bool noX2apic;
+static bool noApicTimer;
 
 static const struct Setting APIC_SETTINGS[] = {
     {.name = "nox2apic", .type = SETTING_BOOL, .variable = &noX2apic},
+    {.name = "noapictimer", .type = SETTING_BOOL, .variable = &noApicTimer},
+    {.name = "nolapic_timer", .type = SETTING_BOOL, .variable = &noApicTimer},
 };
+
+bool apicTimerDisabled(void) {
+    return noApicTimer;
+}
 
 const struct SettingsTable apicSettings = SETTINGS_TABLE(APIC_SETTINGS);
 

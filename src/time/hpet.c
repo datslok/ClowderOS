@@ -1,6 +1,7 @@
 #include "time/hpet.h"
 
 #include "lib/errno.h"
+#include "lib/time_units.h"
 #define LOG_PREFIX "hpet: "
 #include "log/log.h"
 
@@ -95,6 +96,50 @@ int hpetStart(struct Hpet *hpet, const struct HpetRegisters *registers) {
         .wide = (id & HPET_ID_64BIT) != 0,
     };
     return 0;
+}
+
+int hpetEventStart(struct HpetEvent *event, const struct HpetRegisters *registers, uint32_t id) {
+    if ((id & HPET_ID_LEGSUP) == 0) {
+        return -ENODEV;
+    }
+    *event = (struct HpetEvent){.registers = registers};
+    writeRegister(registers, HPET_CFG, readRegister(registers, HPET_CFG) | HPET_CFG_LEGACY);
+    unsigned offset = hpetChannelConfig(0);
+    uint32_t config = readRegister(registers, offset) & ~(HPET_TN_PERIODIC | HPET_TN_ENABLE);
+    writeRegister(registers, offset, config | HPET_TN_32BIT);
+    return 0;
+}
+
+// Linux's hpet_clkevt_set_next_event, its check in 32 bits as the comparator's; then FreeBSD's doubling.
+unsigned hpetEventArm(struct HpetEvent *event, uint64_t cycles) {
+    const struct HpetRegisters *registers = event->registers;
+    uint32_t delta = cycles < HPET_MIN_PROG_DELTA   ? HPET_MIN_PROG_DELTA
+                     : cycles > HPET_MAX_PROG_DELTA ? HPET_MAX_PROG_DELTA
+                                                    : (uint32_t)cycles;
+    for (unsigned retries = 0;; retries++) {
+        uint32_t target = readRegister(registers, HPET_COUNTER) + delta;
+        writeRegister(registers, hpetChannelComparator(0), target);
+        if (!event->enabled) {
+            unsigned offset = hpetChannelConfig(0);
+            writeRegister(registers, offset, readRegister(registers, offset) | HPET_TN_ENABLE);
+            event->enabled = true;
+        }
+        if ((int32_t)(target - readRegister(registers, HPET_COUNTER)) >= (int32_t)HPET_MIN_CYCLES) {
+            return retries;
+        }
+        delta = delta > HPET_MAX_PROG_DELTA / 2 ? HPET_MAX_PROG_DELTA : delta * 2;
+    }
+}
+
+void hpetEventStop(struct HpetEvent *event) {
+    unsigned offset = hpetChannelConfig(0);
+    writeRegister(event->registers, offset, readRegister(event->registers, offset) & ~HPET_TN_ENABLE);
+    event->enabled = false;
+}
+
+uint64_t hpetCyclesFor(uint64_t ns, uint64_t hz) {
+    unsigned __int128 cycles = ((unsigned __int128)ns * hz + NS_PER_SECOND - 1) / NS_PER_SECOND;
+    return cycles > UINT64_MAX ? UINT64_MAX : (uint64_t)cycles;
 }
 
 bool hpetPc10Supported(bool intel, bool mwait, uint32_t cpuid5Ecx, uint32_t cpuid5Edx) {

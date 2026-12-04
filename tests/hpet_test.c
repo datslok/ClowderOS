@@ -168,3 +168,90 @@ TEST(hpetPc10IsLookedForOnlyOnIntelWithMwaitSubstates) {
     CHECK(!hpetPc10Enabled(0x1e008007));
     CHECK(hpetPc10Enabled(0xf));
 }
+
+// QEMU's HPET started and counting, its channel 0 an event device.
+static struct FakeHpet fakeForEvents;
+static struct HpetRegisters eventRegisters;
+
+static struct HpetEvent startedEvent(uint32_t step) {
+    fakeForEvents = qemuHpet();
+    fakeForEvents.words[HPET_CFG / 4] = HPET_CFG_ENABLE;
+    fakeForEvents.words[hpetChannelConfig(0) / 4] = HPET_TN_PERIODIC_CAP | HPET_TN_64BIT_CAP | HPET_TN_PERIODIC;
+    fakeForEvents.step = step;
+    eventRegisters =
+        (struct HpetRegisters){.read = fakeRead, .write = fakeWrite, .readTsc = fakeTsc, .context = &fakeForEvents};
+    struct HpetEvent event;
+    CHECK_EQUAL(hpetEventStart(&event, &eventRegisters, fakeForEvents.words[HPET_ID / 4]), 0);
+    return event;
+}
+
+static uint32_t eventWord(unsigned offset) {
+    return fakeForEvents.words[offset / 4];
+}
+
+// Linux's legacy clockevent: the legacy route on, channel 0 one-shot in 32 bits, its interrupt off until armed.
+TEST(hpetEventStartTakesTheLegacyRouteAndChannelZeroOneShot) {
+    startedEvent(1);
+    CHECK_EQUAL(eventWord(HPET_CFG), HPET_CFG_ENABLE | HPET_CFG_LEGACY);
+    CHECK_EQUAL(eventWord(hpetChannelConfig(0)), HPET_TN_PERIODIC_CAP | HPET_TN_64BIT_CAP | HPET_TN_32BIT);
+}
+
+TEST(hpetEventStartRefusesAnHpetWithoutTheLegacyRoute) {
+    struct FakeHpet fake = qemuHpet();
+    const struct HpetRegisters registers = {.read = fakeRead, .write = fakeWrite, .readTsc = fakeTsc, .context = &fake};
+    struct HpetEvent event;
+    CHECK_EQUAL(hpetEventStart(&event, &registers, fake.words[HPET_ID / 4] & ~HPET_ID_LEGSUP), -ENODEV);
+    CHECK_EQUAL(fake.words[HPET_CFG / 4] & HPET_CFG_LEGACY, HPET_CFG_LEGACY);
+}
+
+TEST(hpetEventArmSetsTheComparatorAheadAndTurnsItsInterruptOn) {
+    struct HpetEvent event = startedEvent(1);
+    uint32_t before = eventWord(HPET_COUNTER);
+    CHECK_EQUAL(hpetEventArm(&event, 5000), 0u);
+    CHECK_EQUAL(eventWord(hpetChannelComparator(0)), before + 1 + 5000);
+    CHECK((eventWord(hpetChannelConfig(0)) & HPET_TN_ENABLE) != 0);
+}
+
+TEST(hpetEventArmClampsItsWait) {
+    struct HpetEvent event = startedEvent(1);
+    uint32_t before = eventWord(HPET_COUNTER);
+    hpetEventArm(&event, 0);
+    CHECK_EQUAL(eventWord(hpetChannelComparator(0)), before + 1 + HPET_MIN_PROG_DELTA);
+    before = eventWord(HPET_COUNTER);
+    hpetEventArm(&event, UINT64_MAX);
+    CHECK_EQUAL(eventWord(hpetChannelComparator(0)), before + 1 + HPET_MAX_PROG_DELTA);
+}
+
+// A counter running 300 cycles a read, as an SMI between the read and the write: 192, then 384 leave under 128.
+TEST(hpetEventArmTriesAgainWhenTheCounterRunsPast) {
+    struct HpetEvent event = startedEvent(300);
+    CHECK_EQUAL(hpetEventArm(&event, 0), 2u);
+    int32_t left = (int32_t)(eventWord(hpetChannelComparator(0)) - eventWord(HPET_COUNTER));
+    CHECK(left >= (int32_t)HPET_MIN_CYCLES);
+}
+
+// The 32-bit comparator wraps with the counter's low half: the check's difference is signed.
+TEST(hpetEventArmAcrossTheCountersWrap) {
+    struct HpetEvent event = startedEvent(1);
+    fakeForEvents.words[HPET_COUNTER / 4] = UINT32_MAX - 100;
+    CHECK_EQUAL(hpetEventArm(&event, 1000), 0u);
+    CHECK_EQUAL(eventWord(hpetChannelComparator(0)), (uint32_t)(UINT32_MAX - 99 + 1000));
+}
+
+TEST(hpetEventStopTurnsTheInterruptOffAndArmTurnsItBackOn) {
+    struct HpetEvent event = startedEvent(1);
+    hpetEventArm(&event, 1000);
+    hpetEventStop(&event);
+    CHECK_EQUAL(eventWord(hpetChannelConfig(0)) & HPET_TN_ENABLE, 0u);
+    CHECK(!event.enabled);
+    hpetEventArm(&event, 1000);
+    CHECK((eventWord(hpetChannelConfig(0)) & HPET_TN_ENABLE) != 0);
+}
+
+TEST(hpetCyclesForRoundsUp) {
+    CHECK_EQUAL(hpetCyclesFor(1000, 100'000'000), 100u);
+    CHECK_EQUAL(hpetCyclesFor(1001, 100'000'000), 101u);
+    CHECK_EQUAL(hpetCyclesFor(1, 14'318'179), 1u);
+    CHECK_EQUAL(hpetCyclesFor(0, 14'318'179), 0u);
+    CHECK_EQUAL(hpetCyclesFor(UINT64_MAX, 100'000'000), UINT64_MAX / 10 + 1);
+}

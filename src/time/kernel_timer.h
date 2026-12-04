@@ -8,10 +8,18 @@
 
 #include <stdint.h>
 
-// Once the clock and the boot core's APIC run: the hardware chosen and logged, its interrupt handled, then an event a
-// millisecond ahead waited for with interrupts on, so the timer is proven. Panics when it never fires: nothing could
-// wake an idle core.
-void timerStart(void);
+// The cores the shared timer may wake: possible of them, numbered from 0, known before the timers start; each one's
+// APIC ID, asked at each wake-up, as the others' are known only once they start, after the timers.
+struct TimerCores {
+    unsigned possible;
+    uint32_t (*apicId)(unsigned core);
+};
+
+// Once the clock, the boot core's APIC and the IOAPIC lines run: the hardware chosen and logged, its interrupt
+// handled, then an event a millisecond ahead waited for with interrupts on, so the timer is proven. Without an APIC
+// timer (its rate not measured, or noapictimer), every core's events on the HPET's comparator 0 (time/broadcast.h).
+// Panics when the timer never fires, or there is no timer at all: nothing could wake an idle core.
+void timerStart(const struct TimerCores *cores);
 
 // Another core's, once its APIC runs: the boot core's choice and the APIC timer's rate it found, as Linux's other
 // cores reuse the boot CPU's lapic_timer_period; nothing armed, nothing logged.
