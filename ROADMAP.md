@@ -200,10 +200,17 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
 
 ## Phase 4: Processes and system calls ← current
 
-- [ ] Threads, context switches, the scheduler (EEVDF-style)
+- [ ] Threads, context switches, the scheduler: Linux's EEVDF, no tick, full preemption ([plan](docs/research/SCHEDULER.md))
+  - [ ] 1. Threads and the switch: guarded stacks, a new thread's frame, `current`, an idle thread a core, yields (`sched-threads`)
+  - [ ] 2. EEVDF's queue, pure: weights, V, eligibility, the augmented tree, placement, delayed dequeue; the lag bound
+  - [ ] 3. The scheduler on a core: the slice's timer only under contention, the preemption count, preempting on return
+  - [ ] 4. Sleeping and waking: wait queues, `on_cpu`, wakes across cores by a wake list and IPI, wake-up preemption
+  - [ ] 5. Several cores: placement on wake (a whole idle core first), a pull before idling, threads exiting
+  - [ ] 6. The base slice a setting; a stress test of threads sleeping and waking on every core
 - [ ] Kernel worker threads, as Linux's workqueues: the random reseed (~70 us of RDSEED) leaves the timer's interrupt
 - [ ] User mode, the `syscall` entry, Linux's numbers and error codes; unknown calls logged
 - [ ] FRED's entry where the CPU has it, kernel and user halves (no nested-NMI frames); tested in Bochs 3.1, not QEMU
+- [ ] Linux's real-time classes (FIFO, RR), `sched_setscheduler` and `sched_setattr`, the fair server ([plan](docs/research/SCHEDULER.md))
 - [ ] ELF loading, the initial stack Linux builds (arguments, environment, auxiliary vector)
 - [ ] `write`, `exit_group`, `brk`, `mmap` (anonymous), `arch_prctl`
 - [ ] PCID per address space; separate slab caches for sizes user space picks ([plan](docs/research/MEMORY.md))
@@ -227,6 +234,7 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
 ## Phase 6: Input
 
 - [ ] uACPI in full, pinned in `external/`, boxed in `src/acpi/`: AML, `_PIC`, the SCI; moved here from phase 3 ([plan](docs/research/ACPI.md))
+- [ ] Idle in MWAIT and deeper C-states (`_CST`, Intel's tables); wakes without an IPI ([plan](docs/research/SCHEDULER.md))
 - [ ] PCI enumeration (ECAM), MSI-X
 - [ ] PS/2 keyboard in QEMU
 - [ ] xHCI, USB enumeration, HID keyboard and mouse
