@@ -99,13 +99,15 @@ GIT_OPTIONS_WITH_VALUE = {"-C", "-c", "--git-dir", "--work-tree"}
 
 # One program a command line runs. words: its words with quoted text emptied, so a quoted message says nothing about
 # what runs; text: its original text, quotes included, where a flag may hide (KERNEL_CFLAGS="-O2 -DNDEBUG");
-# after_success: joined to the command before by &&, so it runs only if that one succeeded.
+# after_success: joined to the command before by &&, so it runs only if that one succeeded; after_pipe: reading the
+# command before's output through |.
 @dataclass
 class Command:
     program: str
     words: list
     text: str
     after_success: bool = False
+    after_pipe: bool = False
 
 
 # A program's bare name, lower case: C:\x\Make.EXE and "build/tests.exe" become make and tests.
@@ -140,8 +142,9 @@ def commands_run(command_line):
         # The program's name from its original word: a quoted path names a program, not a message.
         words = [re.sub(r"\x00\d+\x00", '""', word) for word in masked_words]
         after_success = index > 0 and pieces[index - 1] == "&&"
+        after_pipe = index > 0 and pieces[index - 1] == "|"
         commands.append(Command(program=program_name(unmask(masked_words[0])), words=words, text=unmask(part).strip(),
-                                after_success=after_success))
+                                after_success=after_success, after_pipe=after_pipe))
     return commands
 
 
@@ -152,6 +155,44 @@ def heredoc_backslash(command_line):
         if "\\" in match.group(0).split("\n", 1)[1]:
             return ("This heredoc's body holds a backslash, which the Bash tool may turn into something else (\\n into "
                     "a line break): write the script to a file with Write, or change the file with Edit.")
+    return None
+
+
+GREP_MAX_COUNT = re.compile(r"-m\d*|--max-count(=\d+)?")
+
+
+# The readers that stop early, closing the pipe: head, grep -m, Select-Object -First.
+def cuts_short(command):
+    words = [word.lower() for word in command.words[1:]]
+    if command.program == "head":
+        return True
+    if command.program == "grep":
+        return any(GREP_MAX_COUNT.fullmatch(word) for word in words)
+    return command.program in ("select-object", "select") and "-first" in words
+
+
+# A search for "error" without its colon, which every compile line's -Werror matches.
+ERROR_WITHOUT_COLON = re.compile(r"error(?!:)", re.IGNORECASE)
+SEARCHERS = {"grep", "select-string", "sls", "findstr"}
+
+
+# Why a command line must not run, or None: make's output cut short by a reader that stops early (make dies before it
+# links and a stale exe runs), or searched for "error" without its colon (docs/MISTAKES.md, both at 3).
+def make_output_problem(command_line):
+    in_make_pipeline = False
+    for command in commands_run(command_line):
+        if not command.after_pipe:
+            in_make_pipeline = command.program == "make"
+            continue
+        if not in_make_pipeline:
+            continue
+        if cuts_short(command):
+            return (f"'{command.text}' stops reading make's output early, so make can die before it links and a stale "
+                    f"exe runs: write the output to a file and search that (tooling rule).")
+        searched = command.text.split(None, 1)[1] if " " in command.text else ""
+        if command.program in SEARCHERS and ERROR_WITHOUT_COLON.search(searched):
+            return (f"'{command.text}' searches make's output for 'error' without its colon, which every compile line's "
+                    f"-Werror matches: search for 'error:'.")
     return None
 
 
@@ -480,7 +521,7 @@ def check_qemu(event):
 def check_commands(event):
     command_line = event.get("tool_input", {}).get("command", "")
     problem = (forbidden_flags(command_line) or disk_write(command_line) or qemu_problem(command_line)
-               or heredoc_backslash(command_line))
+               or heredoc_backslash(command_line) or make_output_problem(command_line))
     subcommands = [name for name, _ in git_subcommands(command_line)]
     if problem is None and ("commit" in subcommands or "merge" in subcommands):
         branch = git("rev-parse", "--abbrev-ref", "HEAD")

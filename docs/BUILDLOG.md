@@ -149,3 +149,9 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 - `test-preempt`: two threads never yielding took 9 turns each in 50 ms of 1.4 ms slices in QEMU, none while the other held a spinlock; a timer's handler meanwhile counted `in_interrupt`.
 - `docs/architecture/boot-tests.md` was at its 20 KB budget: the rows of the clock, timers, cores, NMIs, stops and machine checks moved to `boot-tests-cores.md`.
 - Planted bugs: 21 caught by the unit tests (the folded bit, the enable's switch, `inInterrupt`, the interrupt return's two checks, the spinlocks' count and order, the timer's arming, disarming, length and 5 us slack, the idle thread's preemption, the expiry, scheduling while atomic, a switch with interrupts off, a new thread's count, yield), one of them by hanging the tests (the reschedule bit never cleared); 3 by the boot test (no switch on the interrupt's return, no hard-interrupt count, no expiry). Two plants first failed to build, a name left unused.
+
+### `make-output-hook`: make's output never cut short nor searched for `error` alone (Dec 4, 2026)
+
+- Both mistakes reached 3 in `docs/MISTAKES.md` during `sched-core`; the user asked for the hook. In a pipeline starting with `make`, `head`, `grep -m` and `Select-Object -First` are blocked, and so is a search whose text holds `error` without its colon.
+- The command reader now marks a command after a lone `|` as reading the one before, so only `make`'s own pipeline is judged: `make && grep -c Error build.log` and `git log | head` pass.
+- Planted bugs: 10 of 11 caught; the one missed, stripping `-Werror` from the searched text, guarded nothing real and was removed instead.

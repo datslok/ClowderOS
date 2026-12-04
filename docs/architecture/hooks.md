@@ -17,7 +17,7 @@ The event is read as UTF-8 with an optional byte-order mark, which a PowerShell 
 
 | Check | Event | Does |
 |---|---|---|
-| `commands` | PreToolUse, Bash and PowerShell | Blocks forbidden flags in a build, disk writes, QEMU started shown or unnamed, a heredoc with a backslash, breaks of the branch flow, and a commit on a feature branch changing code but not `ROADMAP.md`; asks before slow runs; reminds of the docs before a commit |
+| `commands` | PreToolUse, Bash and PowerShell | Blocks forbidden flags in a build, disk writes, QEMU started shown or unnamed, a heredoc with a backslash, `make`'s output cut short or searched for `error` without its colon, breaks of the branch flow, and a commit on a feature branch changing code but not `ROADMAP.md`; asks before slow runs; reminds of the docs before a commit |
 | `build-files` | PreToolUse, Edit and Write | Blocks a forbidden flag written into the `Makefile` (or a `.mk` file) outside a `#` comment |
 | `format` | PostToolUse, Edit and Write | Formats the C file just written with `.clang-format`; tells Claude when it split a string literal |
 | `qemu` | Stop | Keeps the turn going while one of Claude's QEMUs runs |
@@ -36,6 +36,8 @@ It guards against Claude's mistakes; it is not a sandbox. A script Claude wrote 
 **The branch flow** (rule 12): on `main`, every commit is blocked except the one finishing a merge (`MERGE_HEAD` exists), docs-only ones too. A merge into `main` needs `--no-ff`; `--abort`, `--continue` and `--quit` pass. The branch is read before the command runs, so a branch made in the same command (`git checkout -b`, `git switch -c`, their capital and long forms) counts for the commands after it only through a chain of `&&`: after `;`, a line break or `||`, the commit runs even when making the branch failed, so it counts as on `main`. The refusal says so.
 
 **Heredocs** (`docs/MISTAKES.md`): a heredoc whose body holds a backslash is blocked. The Bash tool turns an escaped line break in one into a real one (14 times in Caracal, whose hook this is); the refusal says to write the script with Write, or change the file with Edit.
+
+**`make`'s output** (`docs/MISTAKES.md`, both at 3): in a pipeline starting with `make`, a reader that stops early is blocked (`head`, `grep -m` or `--max-count`, `Select-Object -First` or `select -first`): it closes the pipe, `make` dies before it links and a stale exe runs. So is a search (`grep`, `Select-String`, `sls`, `findstr`) whose text holds `error` without a colon after it, in any case: every compile line's `-Werror` matches it. The refusals say to write the output to a file and to search for `error:`. Readers of the whole output (`tail`, `Select-Object -Last`) and other programs' pipelines pass.
 
 **The roadmap line** (rule 4, and Docs in `CLAUDE.md`): on a feature branch, a commit changing code (`src/`, `tests/`, `tools/`, the root build files) must change `ROADMAP.md` too, ticking or rewriting its step's line, or listing the stage it finishes. Docs-only commits and merge commits pass. It cannot see a split only announced in chat: the stages go on the roadmap before their code.
 
@@ -56,7 +58,7 @@ Two reminders, never blocks: a number retuned on purpose vanishes too, and most 
 
 ## Reading a command line
 
-A check sees each program a line runs, never text that only names one. Heredoc bodies are dropped. Quoted text is masked while the line is split at `;`, `|`, `&&`, `||` and line breaks, so a `;` in a commit message starts no command. Each command's program is its first word after PowerShell's `&` and bash's `VAR=value`, by bare name (`C:\msys64\usr\bin\Make.EXE` is `make`). Its words have quoted text emptied, for the program and target checks; its text keeps the quotes, where a flag may hide (`KERNEL_CFLAGS="-O2 -DNDEBUG"`).
+A check sees each program a line runs, never text that only names one. Heredoc bodies are dropped. Quoted text is masked while the line is split at `;`, `|`, `&&`, `||` and line breaks, so a `;` in a commit message starts no command; a command after a lone `|` is marked as reading the one before. Each command's program is its first word after PowerShell's `&` and bash's `VAR=value`, by bare name (`C:\msys64\usr\bin\Make.EXE` is `make`). Its words have quoted text emptied, for the program and target checks; its text keeps the quotes, where a flag may hide (`KERNEL_CFLAGS="-O2 -DNDEBUG"`).
 
 ## Cost
 

@@ -207,6 +207,7 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
   - [ ] 4. Sleeping and waking: wait queues, `on_cpu`, wakes across cores by a wake list and IPI, wake-up preemption
   - [ ] 5. Several cores: placement on wake (a whole idle core first), a pull before idling, threads exiting
   - [ ] 6. The base slice a setting; a stress test of threads sleeping and waking on every core
+- [x] A hook blocks `make`'s output cut short or searched for `error` without its colon (`docs/MISTAKES.md`) (`make-output-hook`)
 - [ ] Kernel worker threads, as Linux's workqueues: the random reseed (~70 us of RDSEED) leaves the timer's interrupt
 - [ ] User mode, the `syscall` entry, Linux's numbers and error codes; unknown calls logged
 - [ ] FRED's entry where the CPU has it, kernel and user halves (no nested-NMI frames); tested in Bochs 3.1, not QEMU
