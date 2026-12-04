@@ -202,7 +202,7 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
 
 - [ ] Threads, context switches, the scheduler: Linux's EEVDF, no tick, full preemption ([plan](docs/research/SCHEDULER.md))
   - [x] 1. Threads and the switch: guarded stacks, a new thread's frame, `current`, an idle thread a core, yields (`sched-threads`)
-  - [ ] 2. EEVDF's queue, pure: weights, V, eligibility, the augmented tree, placement, delayed dequeue; the lag bound
+  - [x] 2. EEVDF's queue, pure: weights, V, eligibility, the augmented tree, placement, delayed dequeue (`sched-eevdf`)
   - [ ] 3. The scheduler on a core: the slice's timer only under contention, the preemption count, preempting on return
   - [ ] 4. Sleeping and waking: wait queues, `on_cpu`, wakes across cores by a wake list and IPI, wake-up preemption
   - [ ] 5. Several cores: placement on wake (a whole idle core first), a pull before idling, threads exiting

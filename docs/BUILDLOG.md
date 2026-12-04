@@ -128,3 +128,13 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 - An exited thread is freed by the next one once off its stack; two freed stacks are kept a core and cleared on reuse, as Linux's: `boot-threads-test` sees 2 of 3 new stacks come from the cache.
 - Turns go in the order threads became ready until EEVDF's stage; nothing preempts yet.
 - Planted bugs: 16 caught by the unit tests (list links, the switch's return value and register order, the frame's alignment and frame pointer, turn order, the cache, the stack end, interrupts on in a new thread, names, the running report) and 4 by the boot tests (the stack watch twice, the assembly's ELF types, the cache).
+
+### `sched-eevdf`: EEVDF's queue, pure, the scheduler's second stage (Dec 4, 2026)
+
+- Linux master's fair class read again before building: since 7.3 `avg_vruntime` itself moves v0 to V each time V is read, so keys stay small with no separate step; followed function for function in `sched/fair.c`, Linux's features at their defaults.
+- Weights unscaled (1024 at nice 0, Linux's internal 2^20 is for cgroup shares): the sums keep 10 bits more room, so Linux's `PARANOID_AVG` fallback and its moving v0 to a heavy joining thread are left out, each with the reason in a comment. Eligibility's product stays in 128 bits.
+- Virtual time multiplies by Linux's 2^32 / weight in one 128-bit product instead of dividing; Linux's table rounds to nearest, so it is off by at most 1/48388 relative, as Linux's.
+- 26 unit tests in `tests/fair_test.c`, among them the pick against a brute-force scan by the definition over random runs, the tree's values after every change, and the paper's lag bound held exactly (no slack) by eight mixed threads over a second of fake time, crossing v's wrap.
+- The lag test first measured lag from the v's themselves, which is circular: a planted bug making v ignore weight passed. Now measured as the paper's, an ideal fluid share (time x w / W) less the run time had; it catches that bug.
+- Planted bugs: 28, all caught. Four were missed at first and got tests: V's rounding with v0 past V, the running thread's term in eligibility (both needed v0 moved away from where it sits by chance), a delayed thread's two clamps, and the lag clamp's largest slice.
+- Not wired to the cores yet; the turns stay round-robin until stage 3.

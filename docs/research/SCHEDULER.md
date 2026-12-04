@@ -53,7 +53,7 @@ The paper's rule: "A new quantum is allocated to the client that has the eligibl
 - **Wake-up preemption:** a waking thread preempts when the pick, with the slice protected, is it; one with a shorter slice than the running one may cut its slice short (PREEMPT_SHORT); BATCH and IDLE threads never preempt [read].
 - **The bound:** in a steady system, -r_max < lag < max(r_max, q) for every thread, tight; with no request above a quantum, -q < lag < q (Theorem 1, Corollary 2) [read].
 - **Groups:** since 7.3 Linux runs one flat EEVDF queue a core, cgroups folding into an effective weight (`h_load`); up to 7.2, a tree a cgroup level [read].
-- **Ours:** Linux master's EEVDF as described, flat, one queue a core, in plain C under `sched/` with no hardware, so the Windows tests drive it with a fake clock. The tree is our `lib/rbtree.h`, augmented with the three values. 128-bit products by Clang's `__int128` [inf; on the Windows target unchecked]. Cost: O(log n) a pick, wake or sleep, n the core's runnable threads [inf].
+- **Ours:** Linux master's EEVDF as described, flat, one queue a core, in plain C under `sched/` with no hardware, so the Windows tests drive it with a fake clock. The tree is our `lib/rbtree.h`, augmented with the three values. 128-bit products by Clang's `__int128`, which builds for both targets (`time/clock.c` had one already) [read]. Weights unscaled: Linux's extra x1024 (`scale_load`) serves cgroup shares, so its overflow fallback (`PARANOID_AVG`, off by default) is not needed [read; inf]. Cost: O(log n) a pick, wake or sleep, n the core's runnable threads [inf].
 
 ## Classes and Linux's interface
 
