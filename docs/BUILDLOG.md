@@ -17,7 +17,7 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 | [docs/buildlog/phase-3-part-2.md](buildlog/phase-3-part-2.md) | Phase 3 from ACPI's tables to the machine checks: the MADT and FADT, the APIC and IOAPICs, the TSC clock, the one-shot timer, the NMI's entry, the machine checks |
 | [docs/buildlog/phase-3-part-3.md](buildlog/phase-3-part-3.md) | Phase 3's cores to the page caches: the locks, per-core data, the cores started, the topology, the vectors, the TSC across cores |
 | [docs/buildlog/phase-3-part-4.md](buildlog/phase-3-part-4.md) | Phase 3 from the corrected errors' interrupts to NMIs across cores: the HPET clock, the kernel's own trampoline, the MTRRs, the boot tests at once |
-| This file | Phase 3 from the slab's own drain on: the TLB shootdowns, KASLR, the reseed, serial commands, the shared timer |
+| This file | Phase 3 from the slab's own drain on: the TLB shootdowns, KASLR, the reseed, serial commands, the shared timer, the laptop on both timers |
 
 ---
 
@@ -91,3 +91,13 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 - The 1 ms event on the HPET fires 0.5 to 2 ms late in QEMU, as on the APIC timer: emulation's cost.
 - The PIT where there is no HPET with a legacy route, stopped as Linux's `clockevent_i8253_disable` (mode, a count of 0, mode again), as QEMU's PIT heeds the mode only at its next interrupt. So the slots no longer stop the hardware again when a stray interrupt finds it stopped: that would load the count and fire for ever. The runner's `--no-hpet` gives q35 without its HPET; `boot-noapictimer-pit-test` passed on its first run. 3 PIT unit tests; 8 PIT plants caught, after two rewrites (a parameter's and a function's last use dropped); mode 0 for mode 4 passes in QEMU, which fires once at a count's end either way, so only the unit test guards the mode byte.
 - 9 broadcast, 8 HPET and 4 vector unit tests new; 9 + 5 unit plants caught (two vector plants missed at first: a table overrun and a fallback no one needed, now checked and dropped), 6 of 7 kernel plants caught; the legacy-route bit left off still passes in QEMU, which wires channel 0 the same either way, so only its unit test guards it.
+
+### `laptop-boot-timers`: the test laptop booted on today's kernel, twice (Dec 4, 2026)
+
+- The user asked for it, as the laptop "might be less forgiving than the VM". Both boots were clean to the end of the boot's checks, read from the user's photos; no code changed.
+- Default boot: `smp: 3 cores woken through the trampoline in 1524 us`, the kernel's own trampoline's first run on hardware. `TSC deadline timer available` with no `[Firmware Bug]: TSC_DEADLINE disabled`, so the laptop's microcode passes Linux's Kaby Lake check; its 1 ms event fired 0 us after its time, and the cross-core check fired on each of the 3 other cores.
+- Corrected errors by interrupt on hardware for the first time: `mce: CPU n: 8 banks, 6 by interrupt, 2 polled every 300 s` on all 4 CPUs (CMCI; QEMU has none).
+- The TSC: 2399.992 MHz from the HPET in three 10 ms windows, refined to 2400.000 MHz a second later, the chip's rated 2.4 GHz.
+- Second boot with `cmdline: noapictimer` added to the stick's `limine.conf`: `Disabling APIC timer`, then `every core's events on the HPET's comparator 0, IRQ 0 on CPU 0's vector 0x20; others woken by 0xec`. The HPET was accepted, so the PIT fallback was not needed.
+- Its 1 ms event fired 6 us after its time (QEMU: 0.5 to 2 ms), and the cross-core check fired on each of the 3 other cores through the wake-up IPI.
+- The laptop's HPET: 8 comparators, a 64-bit counter at 23.999999 MHz. Every path waiting on hardware has now run there but AMD's INVLPGB, which needs the dev PC.
