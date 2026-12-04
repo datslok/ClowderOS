@@ -18,7 +18,7 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
 
 **Order of work:** as the phases sit in this file.
 
-**Status:** phase 2 done, checked by the user (Dec 1, 2026); phase 3 in progress.
+**Status:** phase 3 done, checked by the user on the test laptop (Dec 4, 2026); now phase 4. The dev PC boots when the user wants.
 
 ---
 
@@ -112,7 +112,7 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
 
 **Milestone:** memory stats on screen; stress tests pass. ✔ (Linux's `Memory:` and buddyinfo lines on screen, read back by `boot-screen-test`, checked by the user Dec 1 2026; the stress tests on Windows and in QEMU)
 
-## Phase 3: Interrupts, time, cores ← current
+## Phase 3: Interrupts, time, cores (done, Dec 1-4 2026)
 
 - [x] A USB stick image; the test laptop's disk checked expendable, BitLocker off or its key saved, Secure Boot off ([plan](docs/architecture/usb-stick.md))
   - [x] 1. A hook refusing Claude's disk-writing commands (diskpart, Format-Volume, Clear-Disk, dd, raw drives) (`disk-write-hook`)
@@ -196,9 +196,9 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
   - [x] 1. A base generator and its generation, each core rekeyed from it on use; reseeded on Linux's schedule (`random-reseed`)
   - [x] 2. COM1's receive interrupt, lines, the command table and its setting; the runner's `--serial-when`, a boot test (`serial-commands`)
 
-**Milestone:** a clock and a counter per core, every thread running, in QEMU, on the test laptop (4); on the dev PC (16) when the user wants.
+**Milestone:** a clock and a counter per core, every thread running, in QEMU, on the test laptop (4); on the dev PC (16) when the user wants. ✔ (every core on its own clock and timer in QEMU, 4 cores booted on the test laptop on both the APIC deadline timer and the HPET shared timer, checked by the user Dec 4 2026 from photos; the dev PC waits for the user)
 
-## Phase 4: Processes and system calls
+## Phase 4: Processes and system calls ← current
 
 - [ ] Threads, context switches, the scheduler (EEVDF-style)
 - [ ] Kernel worker threads, as Linux's workqueues: the random reseed (~70 us of RDSEED) leaves the timer's interrupt

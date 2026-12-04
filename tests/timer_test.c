@@ -185,7 +185,7 @@ TEST(manyEventsRunSorted) {
     CHECK_EQUAL(queue.programmedNs, TIMER_DISARMED);
 }
 
-// The laptop's i3-7100U: Kaby Lake-L, family 6 model 0x8e; Linux wants microcode 0x52.
+// A Kaby Lake laptop CPU: Kaby Lake-L, family 6 model 0x8e; Linux wants microcode 0x52.
 static constexpr struct TimerFacts KABY_LAKE = {
     .tscDeadline = true, .intel = true, .family = 6, .model = 0x8e, .stepping = 9, .microcode = 0xf6};
 

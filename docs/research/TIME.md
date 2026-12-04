@@ -77,7 +77,7 @@ Tags: **[read]** is stated in a source, **[inf]** is our inference, **[unverifie
 | | TSC deadline | ARAT | Invariant bit | Timer |
 |---|---|---|---|---|
 | QEMU TCG, `qemu64` | No: "missing" in `TCG_EXT_FEATURES`; a WRMSR to 0x6e0 is silently ignored [read] | No | No (`TCG_APM_FEATURES 0`, even `-cpu max`) [read] | APIC one-shot, 1 GHz / divider [read] |
-| Kaby Lake i3-7100U | Yes (microcode ≥ 0x52) | Yes | Yes | TSC deadline |
+| Kaby Lake (mobile) | Yes (microcode ≥ 0x52) | Yes | Yes | TSC deadline |
 | Zen 4 7800X3D | **No**: bit 24 clear in all 8 Raphael and 14 Zen 5 dumps [read; the 7800X3D itself unverified] | Yes | Yes | APIC one-shot |
 
 - **QEMU's TSC** is the host's RDTSC plus an offset, so it ticks at the host's rate however slowly TCG runs [read]. Its PM timer follows Windows' QueryPerformanceCounter, 24 bits [read]: calibration works, with jitter from emulation and Windows' scheduling [inf].

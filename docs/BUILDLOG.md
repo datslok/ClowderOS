@@ -106,3 +106,12 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 
 - Read from Linux, FreeBSD and QEMU master: Linux gives cores their own HPET comparator by FSB only on CPUs without ARAT (`hpet_select_clockevents`). The test laptop and the dev PC both have ARAT and a working APIC timer, so it would only speed up a fallback they never take (6 us late on the laptop's shared timer).
 - The user's choice: off the roadmap, the plan kept in `docs/research/TIMER_BROADCAST.md` for a machine without ARAT. Phase 3's work is done but the dev PC's boot, which waits for the user.
+
+### `docs-review-phase-3`: phase 3 closed (Dec 4, 2026)
+
+- Phase 3 closed with the `docs-review` skill: the heading `(done, Dec 1-4 2026)`, the milestone ticked (checked by the user on the laptop's photos), phase 4 current, the status line and README's status; the OS guide's chapter 3, from the first real boot to the shared timer.
+- The docs check caught two code comments still placing ACPI's tables "in phase 3" (`init/memory.c`, `mm/io_map.h`); rewritten as the code is now.
+- The test laptop's exact CPU model left a test comment and two research lines, as the laptop's specs are private; it stays in git's history.
+- `docs/LAYOUT.md`'s rows for `irq/`, `time/` and `smp/` name what grew in them; `smp.md` lost two QEMU measurements already in the build log.
+- Notes from Claude's memory that are rules moved to `.claude/rules/tooling.md` (`error:` in build output, the suite's QEMUs and the Stop hook, a merge untracking a file, Linux's source by `gh api`); the code style's unit example is one the code has (`timeout_ns`).
+- The docs check's 89 report lines otherwise left as before: Linux's names quoted on purpose, the user's choices' dates, budgets and costs, not history.

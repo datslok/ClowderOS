@@ -8,7 +8,7 @@ Inside, the design is its own. At its edges it speaks Linux's language: programs
 - [docs/OS_GUIDE.md](docs/OS_GUIDE.md): how it works, a chapter per phase, for a reader who is not a programmer
 - [docs/research/OS_PLAN.md](docs/research/OS_PLAN.md): how it is designed and why
 
-**Status:** phases 1 and 2 are done. In QEMU, the kernel checks what its boot loader hands it, logs to the serial port and to the screen in its own font, says hello, and when something goes wrong, panics with the call stack's names and a cat. It runs on its own page tables, never writable and executable at once, and hands out memory of any size (`kmalloc`, `vmalloc`), catching every double free, with a hardened heap seeded from the CPU's random numbers. It reports its memory in Linux's words, and stress tests take every page it has. Now phase 3: interrupts, time, every core, and the first boot on a real machine.
+**Status:** phases 1 to 3 are done. The kernel checks what its boot loader hands it, logs to the serial port and to the screen in its own font, says hello, and when something goes wrong, panics with the call stack's names and a cat. It runs on its own page tables, never writable and executable at once, at a random place in memory, and hands out memory of any size (`kmalloc`, `vmalloc`), catching every double free, with a hardened heap seeded from the CPU's random numbers. It takes interrupts, keeps time on every core with no timer ticking while idle, wakes every core itself, and reports machine checks. It boots in QEMU and on an old test laptop from a USB stick. Now phase 4: threads, processes and Linux's system calls.
 
 ## Requirements
 

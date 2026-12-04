@@ -1,7 +1,7 @@
-// Device memory (the framebuffer now; MMIO and ACPI's tables in phase 3) mapped into the vmalloc area with its memory
-// type, as Linux's ioremap: never in the direct map, which holds only RAM (mm/direct_map.h). ioUnmap takes a mapping
-// back as Linux's iounmap: unmapped, and its addresses given back only after the area's purge has flushed every core,
-// as vfree's (mm/vmalloc.h); the device's memory was never the buddy's, so no page goes back.
+// Device memory (the framebuffer, ACPI's tables, the APIC's, IOAPICs' and HPET's registers) mapped into the vmalloc
+// area with its memory type, as Linux's ioremap: never in the direct map, which holds only RAM (mm/direct_map.h).
+// ioUnmap takes a mapping back as Linux's iounmap: unmapped, and its addresses given back only after the area's purge
+// has flushed every core, as vfree's (mm/vmalloc.h); the device's memory was never the buddy's, so no page goes back.
 //
 // Before the slab exists the vmalloc area has no records, so the boot's mappings come from a cursor that only moves
 // up, each one recorded; ioMapUseArea hands them to the area, as Linux's vm_area_register_early, and from then on

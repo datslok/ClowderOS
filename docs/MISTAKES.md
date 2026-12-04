@@ -6,6 +6,7 @@ Counts before Dec 4 2026 weren't kept: those mistakes start at 1, noted "earlier
 
 | Mistake | Count | Last | What prevents it |
 |---|---|---|---|
+| A `sed` by line number, taken from a report one line off, replaced a comment's first line instead of its second (`init/memory.c`); the docs check caught it | 1 | Dec 4 2026 | Edit with Edit by text, not `sed` by line number (tooling rule) |
 | A plant script read the test runner's last line from stderr only; with nothing there it crashed before reporting (the file was restored) | 1 | Dec 4 2026 | Read stdout and stderr together, and the exit code |
 | A rename by PowerShell's `-replace` on a file read with `Get-Content`: read as cp1252, it garbled the file's UTF-8, and `-replace` ignores case, so it renamed a second name; restored from git | 1 | Dec 4 2026 | Edit with Edit (tooling rule), even a rename |
 | The Bash tool turns `\n` inside a heredoc's body into a real line break (a `\0` into a null byte), so a replacement matched nothing or a file was damaged; 14 times in Caracal; blocked by the hook once in `random-reseed`, twice in `serial-commands`, twice in `timer-broadcast` (a plants list, a Python edit script), nothing lost | 6 | Dec 4 2026 | Hook (`mistakes-log`): a heredoc whose body holds a backslash is blocked; use Write or Edit |
