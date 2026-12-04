@@ -45,6 +45,7 @@ Every doc, one line each.
 | `docs/architecture/interrupts.md` | Exceptions in `src/arch/`: the GDT in Linux's layout and the TSS, loaded first in the boot; the interrupt table, its stubs and the fault report as they land |
 | `docs/architecture/apic.md` | The local APIC in `src/irq/`: x2APIC or xAPIC chosen as FreeBSD, the bring-up in Linux's order, LINT pins from the MADT, vectors 32-255, their handlers and maps, the self-IPI check; the IOAPICs registered and cleared as Linux, the ISA table, routed lines, the COM1 check; the 8259s silenced; the DMAR's opt-out |
 | `docs/architecture/time.md` | The clock in `src/time/`: cycles to ns by one multiply behind a sequence counter, the TSC's rate from CPUID or the PM timer by Linux's rules and its refinement, the invariant bit and `tsc=reliable`, `wideDivide`; the timers: a queue a core, the TSC deadline or the APIC timer one-shot, idle without a tick |
+| `docs/architecture/sched.md` | Threads in `src/sched/`: a thread's stack and struct, the switch between stacks and a new thread's first frame, each core's idle thread and run queue, exiting, the stack cache, the stack watch |
 | `docs/architecture/acpi.md` | ACPI's tables in `src/acpi/`: the RSDP checked, the XSDT or RSDT, each table's header, Linux's log lines, checksums on first use, `acpi=` |
 | `docs/architecture/random.md` | Random numbers: ChaCha20 in `src/lib/`, the generator with fast key erasure and `randomBelow`, seeding at boot from RDSEED and RDRAND in `src/random/`, the panic without them |
 | `docs/architecture/commands.md` | Serial commands: lines typed over COM1 in `src/lib/`, checked as untrusted input, the command table and each command in `src/init/`, `serial_commands`, the runner's `--serial-when` |
@@ -78,6 +79,7 @@ Every doc, one line each.
 | `docs/research/SMP.md` | All cores started: Limine's MP feature and INIT-SIPI-SIPI, per-core data (Linux's section, FreeBSD's struct), qspinlock, vectors a core, the TSC across cores, sizes from the core count; the plan |
 | `docs/research/TRAMPOLINE.md` | Our own trampoline: INIT-SIPI-SIPI and its delays, the page below 1 MiB, the climb to 64-bit mode, parallel start, offline and sleep, from Linux, the BSDs, Managarm, Haiku, Asterinas and Limine; the plan |
 | `docs/research/MTRR.md` | MTRRs on every core: why they can differ, Linux's copy (cache off, compare, write), its warnings and AMD's SYSCFG bit, from Linux, Limine, FreeBSD, OpenBSD and Haiku; the plan |
+| `docs/research/SCHEDULER.md` | Threads and the scheduler: stacks, the switch, FPU state, EEVDF (lag, deadlines, the tree), no tick, preemption, sleeping and waking, cores sharing work, games' schedulers, from Linux, ULE, Haiku, Managarm, Asterinas, scx_lavd and the paper; the plan |
 | `docs/research/APPS.md` | Apps in Caracal, the user's language: why it fits, Wayland spoken directly, calling C for the GPU |
 | `docs/research/STEAM.md` | What Steam, Proton and Overwatch's anti-cheat need from the kernel |
 | `.claude/rules/docs.md` | The docs rules: a home for each kind of fact, the writing style, size budgets |

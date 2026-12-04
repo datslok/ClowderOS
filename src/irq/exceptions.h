@@ -80,6 +80,10 @@ static constexpr size_t EXCEPTION_STACKS_WATCHED = 8;
 // it is not watched.
 void exceptionsWatchStack(const char *name, uintptr_t bottom, uintptr_t top);
 
+// The running thread's stack, Linux's "TASK": watched in place of the one before, so the scheduler calls it at each
+// switch (two stores). The first call adds it.
+void exceptionsWatchTask(uintptr_t bottom, uintptr_t top);
+
 // The top of this core's watched stack holding address, 0 for none: the panic's walk's bound (log/panic.h).
 uintptr_t exceptionsStackTop(uintptr_t address);
 

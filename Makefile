@@ -51,16 +51,18 @@ KERNEL_SOURCES := $(call findFiles,src,*.c) $(GENERATED_SOURCES)
 # Assembly, preprocessed by Clang (.S), for what C cannot say: the interrupt entry stubs.
 KERNEL_ASSEMBLY := $(call findFiles,src,*.S)
 KERNEL_OBJECTS := $(KERNEL_SOURCES:%.c=$(BUILD)/kernel/%.o) $(KERNEL_ASSEMBLY:%.S=$(BUILD)/kernel/%.o)
-# The tests build the kernel's lib/, arch/, boot/, settings/, log/, mm/, irq/, acpi/, time/, smp/ and mce/ too: their C needs
-# no hardware, or reaches it through the fake ports (tests/fake), so it is tested on Windows. arch/'s assembly too, never run: the
-# tests read the stubs' bytes. Not boot/limine.c: it holds the requests a real Limine answers; nor arch/per_core.c: it
-# reads the linker script's per-core section and writes GS, which Windows keeps its thread data in (tests/fake); nor
-# arch/idle.c: it reads the idle section's bounds. Not the kernel glue of mce/ and smp/: it drives the real cores.
+# The tests build the kernel's lib/, arch/, boot/, settings/, log/, mm/, irq/, acpi/, time/, smp/, mce/ and sched/ too:
+# their C needs no hardware, or reaches it through the fake ports (tests/fake), so it is tested on Windows. arch/'s
+# assembly too: the tests read the stubs' bytes and run the switch between stacks. Not boot/limine.c: it holds the
+# requests a real Limine answers; nor arch/per_core.c: it reads the linker script's per-core section and writes GS,
+# which Windows keeps its thread data in (tests/fake); nor arch/idle.c: it reads the idle section's bounds. Not the
+# kernel glue of mce/, smp/ and sched/: it drives the real cores.
 TEST_SOURCES := $(call findFiles,tests,*.c) $(call findFiles,src/lib,*.c)     $(filter-out src/arch/per_core.c src/arch/idle.c,$(call findFiles,src/arch,*.c)) \
     $(call findFiles,src/settings,*.c) $(call findFiles,src/log,*.c) $(call findFiles,src/mm,*.c) \
     $(call findFiles,src/irq,*.c) $(call findFiles,src/acpi,*.c) $(call findFiles,src/time,*.c) \
     $(filter-out src/mce/kernel_mce.c,$(call findFiles,src/mce,*.c)) $(filter-out src/smp/wake.c src/smp/kernel_trampoline.c src/smp/kernel_stop.c src/smp/kernel_backtrace.c src/smp/kernel_call.c,$(call findFiles,src/smp,*.c)) $(GENERATED_SOURCES) \
-    $(filter-out src/boot/limine.c,$(call findFiles,src/boot,*.c))
+    $(filter-out src/boot/limine.c,$(call findFiles,src/boot,*.c)) \
+    $(filter-out src/sched/kernel_%,$(call findFiles,src/sched,*.c))
 TEST_ASSEMBLY := $(call findFiles,src/arch,*.S)
 TEST_OBJECTS := $(TEST_SOURCES:%.c=$(BUILD)/tests/%.o) $(TEST_ASSEMBLY:%.S=$(BUILD)/tests/%.o)
 
@@ -80,7 +82,7 @@ BOOT_TESTS := boot-test boot-panic-test boot-nested-panic-test boot-panic-screen
     boot-stop-test boot-stop-nmi-test boot-panic-stop-test boot-backtrace-test boot-panic-backtrace-test \
     boot-mce-poll-test boot-mce-panic-test boot-mce-twice-test boot-mce-intel-test boot-mce-broadcast-test \
     boot-mce-broadcast-panic-test boot-commands-test boot-noapictimer-test boot-noapictimer-smp-test \
-    boot-noapictimer-pit-test
+    boot-noapictimer-pit-test boot-threads-test boot-thread-panic-test boot-thread-overflow-test
 boot-test_COMMAND_LINE := test-exit test-idle
 boot-test_RUN := --expect "[    0.000000] ClowderOS, kernel Whisker $(VERSION) (clang " --expect "] Hello!" \
     --expect "[    0.000000] boot: serial console on COM1 at 115200 baud" \
@@ -121,6 +123,7 @@ boot-test_RUN := --expect "[    0.000000] ClowderOS, kernel Whisker $(VERSION) (
     --expect "] timer: lapic on vector 0xec; an event 1 ms ahead fired " --reject "TSC deadline timer available" \
     --expect "] tsc: Refined TSC clocksource calibration: " --reject "kept the boot's" \
     --expect "] smp: Brought up 1 node, 1 CPU" --expect "] boot: test-idle: woken from halt by the timer after 15" \
+    --expect "] boot: sched: swapper/0 the boot core's idle thread; threads on 16 KiB stacks, 2 freed ones kept a core" \
     --reject "] command: listening"
 # Linux's nohpet: the TSC measured and refined against the PM timer, as on a machine without an HPET.
 # Linux's noapictimer: no core's APIC timer, every core's events on the HPET's comparator 0, the idle wake from it; on 4
@@ -390,6 +393,22 @@ boot-mce-broadcast-panic-test_RUN := $(MCE_BROADCAST_RUN) --want panicked \
     --reject "Fatal local machine check" --reject "on current CPU"
 # Endless recursion into the boot stack's guard page: the CPU cannot push the #PF's frame and raises a #DF, which
 # runs on its IST stack and names the stack that overflowed, Linux's words. Without the IST, the machine resets.
+# Threads on the boot core (docs/architecture/sched.md): taking turns, exiting, their stacks cached; on 2 cores, so the
+# other adopts its idle thread too.
+boot-threads-test_COMMAND_LINE := test-exit test-threads
+boot-threads-test_RUN := --smp 2 --expect "] smp: Brought up 1 node, 2 CPUs" \
+    --expect "] test-threads: 3 threads, 3 turns each in order, exited, freed; 2 of 3 stacks cached"
+# A panic in a thread: its call trace ends at the thread's first code, nothing past it.
+boot-thread-panic-test_COMMAND_LINE := test-exit test-thread-panic
+boot-thread-panic-test_RUN := --want panicked --expect "] Kernel panic - not syncing: test-thread-panic in test-panic" \
+    --expect "]  \#0 ffffffff" --expect " panicInThread+0x" --expect "]  \#1 ffffffff" --expect " threadStart+0x" \
+    --expect "]  \#2 ffffffff" --expect " archThreadStart+0x" --reject "]  \#3 "
+# A thread's stack overflowing into its guard page: caught as the boot stack's is, the thread's stack watched.
+boot-thread-overflow-test_COMMAND_LINE := test-exit test-thread-overflow
+boot-thread-overflow-test_RUN := --want panicked \
+    --expect "] BUG: TASK stack guard page was hit at ffff" --reject "hit at ffffffff" \
+    --expect "] Oops: stack guard page: 0000 [\#1]" --expect "] RIP: 0010:overflowThreadStack+0x" \
+    --expect "] Kernel panic - not syncing: TASK stack guard hit"
 boot-stack-overflow-test_COMMAND_LINE := test-exit test-stack-overflow
 boot-stack-overflow-test_RUN := --want panicked \
     --expect "] BUG: TASK stack guard page was hit at ffffffff" --expect " (stack is ffffffff" \
