@@ -211,6 +211,7 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
   - [ ] 5. Several cores: the cache each shares, placement on wake (a whole idle core first), a pull before idling, exits
   - [ ] 6. The base slice a setting; a stress test of threads sleeping and waking on every core
 - [x] A hook blocks `make`'s output cut short or searched for `error` without its colon (`docs/MISTAKES.md`) (`make-output-hook`)
+- [ ] A hook blocks any heredoc writing or feeding Python, not only one holding a backslash (`docs/MISTAKES.md`, at 3)
 - [ ] Sleeping with a timeout, Linux's `schedule_timeout`: a timer a sleeping thread, woken by whichever comes first
 - [ ] Kernel worker threads, as Linux's workqueues: the random reseed (~70 us of RDSEED) leaves the timer's interrupt
 - [ ] User mode, the `syscall` entry, Linux's numbers and error codes; unknown calls logged
