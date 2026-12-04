@@ -74,6 +74,21 @@ void irqSetHandler(unsigned vector, InterruptHandler *handler);
 // What a vector without a handler runs, once something can answer it (the APIC: irq/apic.h).
 void irqSetUnexpected(InterruptHandler *handler);
 
-// Runs frame's vector's handler, else the unexpected one: true; false when neither exists, so the caller reports
-// the interrupt as a fault, as nothing should have raised it.
+// A core's device vectors' handlers (VECTOR_FIRST_EXTERNAL up to VECTOR_FIRST_SYSTEM), Linux's per-CPU vector_irq:
+// device vectors are taken per core, so CPU 0's 0x20 and CPU 1's 0x20 are two lines, each with its own handler.
+// 1.6 KiB a core.
+static constexpr unsigned IRQ_DEVICE_VECTORS = VECTOR_FIRST_SYSTEM - VECTOR_FIRST_EXTERNAL;
+struct IrqCoreHandlers {
+    InterruptHandler *handler[IRQ_DEVICE_VECTORS];
+};
+
+// From now on a device vector's interrupt runs its handler in tables[thisCore()] (count tables, zeroed), never the
+// shared table's.
+void irqUseCoreHandlers(struct IrqCoreHandlers *tables, size_t count, unsigned (*thisCore)(void));
+
+// Device vector's handler on core (once irqUseCoreHandlers ran); nullptr takes it back. Other cores' are untouched.
+void irqSetCoreHandler(size_t core, unsigned vector, InterruptHandler *handler);
+
+// Runs frame's vector's handler (this core's own for a device vector, else the shared one), else the unexpected one:
+// true; false when none exists, so the caller reports the interrupt as a fault, as nothing should have raised it.
 bool irqDispatch(struct InterruptFrame *frame);
