@@ -130,7 +130,7 @@ static void start(void) {
     tables = fakePhysicalMemory(&fake);
     REQUIRE_EQUAL(pageTableCreate(&tables, &root), 0);
     const struct VmallocSetup areaSetup = {
-        .start = VMALLOC_START,
+        .start = VMALLOC_FIXED_START,
         .size = AREA_SIZE,
         .allocateRecord = allocateRecord,
         .freeRecord = freeRecord,
@@ -251,12 +251,12 @@ TEST(vzallocZeroesEveryByte) {
 TEST(aHugePageReplacesATableAFreedBufferLeft) {
     start();
     void *small = allocate(PAGE_SIZE, false);
-    REQUIRE_EQUAL(addressOf(small), VMALLOC_START);
+    REQUIRE_EQUAL(addressOf(small), VMALLOC_FIXED_START);
     vmallocFree(&vm, small);
     vmallocAreaPurge(&area);
     unsigned flushesBefore = flushes;
     uint64_t virtual = addressOf(allocate(PAGE_SIZE_2M, false));
-    CHECK_EQUAL(virtual, VMALLOC_START);
+    CHECK_EQUAL(virtual, VMALLOC_FIXED_START);
     checkMapped(virtual, PAGE_SIZE_2M, PAGE_SIZE_2M);
     CHECK_EQUAL(flushes, flushesBefore + 1);
     CHECK_EQUAL(tablesFreedAtFlush, 0u);
@@ -312,7 +312,7 @@ TEST(badVfreesAreRefused) {
     REQUIRE_EQUAL(vmallocAreaReserve(&area, PAGE_SIZE, PAGE_SIZE, 0, &device), 0);
     vmallocAreaFind(&area, device)->use = VMALLOC_USE_IO;
     uint64_t free = buddyFreePages(&buddy);
-    const void *bad[] = {(void *)(uintptr_t)(VMALLOC_START + 32 * MIB), buffer + PAGE_SIZE, buffer + 1,
+    const void *bad[] = {(void *)(uintptr_t)(VMALLOC_FIXED_START + 32 * MIB), buffer + PAGE_SIZE, buffer + 1,
                          (void *)(uintptr_t)other, (void *)(uintptr_t)device};
     for (size_t index = 0; index < COUNT(bad); index++) {
         vmallocFree(&vm, bad[index]);
@@ -388,7 +388,7 @@ TEST(aMappingFailingPartWayIsUndone) {
     // The huge page takes a table of 1 GiB entries and one of 2 MiB entries; the small page's table is one too many.
     fake.most = fake.used + 2;
     CHECK_EQUAL(vmallocAllocate(&vm, PAGE_SIZE_2M + PAGE_SIZE, false), nullptr);
-    CHECK(!isMapped(VMALLOC_START));
+    CHECK(!isMapped(VMALLOC_FIXED_START));
     CHECK_EQUAL(flushedBytes, UINT64_MAX);
     CHECK_EQUAL(freeAtFlush, free - 513);
     CHECK_EQUAL(buddyFreePages(&buddy), free);
@@ -418,8 +418,8 @@ static uint64_t stressPhysical(uint64_t virtual) {
 // Whether any page of the buffer, its guard page included, was held in the area, after setting each to held.
 static bool stressHoldArea(uint64_t virtual, uint64_t pages, bool held) {
     bool anyWas = false;
-    for (uint64_t page = (virtual - VMALLOC_START) / PAGE_SIZE; page <= (virtual - VMALLOC_START) / PAGE_SIZE + pages;
-         page++) {
+    for (uint64_t page = (virtual - VMALLOC_FIXED_START) / PAGE_SIZE;
+         page <= (virtual - VMALLOC_FIXED_START) / PAGE_SIZE + pages; page++) {
         anyWas |= stressAreaHeld[page];
         stressAreaHeld[page] = held;
     }
@@ -466,7 +466,7 @@ static void stressAllocate(size_t size, bool zero, uint64_t key) {
     REQUIRE(virtual != 0);
     uint64_t pages = stressPagesOf(size);
     REQUIRE_EQUAL(virtual % PAGE_SIZE, 0u);
-    REQUIRE(virtual >= VMALLOC_START && virtual + (pages + 1) * PAGE_SIZE <= VMALLOC_START + AREA_SIZE);
+    REQUIRE(virtual >= VMALLOC_FIXED_START && virtual + (pages + 1) * PAGE_SIZE <= VMALLOC_FIXED_START + AREA_SIZE);
     REQUIRE(!stressHoldArea(virtual, pages, true));
     for (uint64_t at = virtual; at < virtual + pages * PAGE_SIZE; at += PAGE_SIZE) {
         struct PageTranslation translation = translate(at);

@@ -74,6 +74,7 @@ settingsApply(line, tables, tableCount, &report, &unknown);
 | `apicSettings` (`src/irq/apic.c`) | `nox2apic` | The xAPIC's page, not x2APIC's MSRs, unless firmware locked x2APIC on (`docs/architecture/apic.md`) |
 | `clockSettings` (`src/time/kernel_clock.c`) | `tsc=` | `auto` (the default: the TSC must say it is invariant to be the clock), or Linux's `reliable` (trusted without it, as QEMU's software CPU needs) or `unstable` (never the clock) (`docs/architecture/time.md`) |
 | | `clocksource=` | Linux's `tsc`, `hpet` or `acpi_pm`: that counter is the clock when it can be; `auto`, the default, the best (`docs/architecture/time.md`) |
+| `layoutSettings` (`src/mm/layout.c`) | `nokaslr` | Linux's: the direct map, vmalloc and page array at their fixed places; the kernel's own slide is Limine's `kaslr` line, and the kernel warns when it slid anyway (`docs/architecture/memory.md`) |
 | `hpetSettings` (`src/time/kernel_hpet.c`) | `hpet=`, `nohpet` | Linux's `disable` (the HPET not used) and `force` (its bogus base mended, used despite PC10), comma-separated; `nohpet` is `hpet=disable` (`docs/architecture/time.md`) |
 | `mceSettings` (`src/mce/mce.c`) | `mce=`, `nomce`, `mce.check_interval=` | Linux's machine-check words, each `mce=` adding one; the poll's interval in seconds (`docs/architecture/mce.md`) |
 | `TEST_SETTINGS` (`src/init/main.c`) | `test-exit`, `test-panic`, `test-panic-in-panic`, `test-double-free`, `test-double-kfree`, `test-screen`, `test-idle`, ... | The boot tests' switches (`docs/architecture/boot-tests.md`) |

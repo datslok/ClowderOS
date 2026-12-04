@@ -30,6 +30,7 @@ Tags: **[read]** is stated in a source, **[inf]** is our inference, **[unverifie
 - The walk: the spare space (`remain_entropy`) is what the three leave; region i takes a random part of `remain / (regions left)`, masked to 1 GiB (`PUD_MASK`), adds it, then its size, then rounds up to the next 1 GiB; what it took leaves the pool [read].
 - The random: one `kaslr_get_random_long("Memory")` seeds a `prandom` state, which draws each region's number [read]. "On average 30,000 different possible virtual addresses for each memory section" (about 15 bits) [read].
 - `direct_map_physmem_end` records the top the direct map can reach once it is shrunk [read].
+- The pool subtracts only the sizes, while each region adds a 1 GiB step after it (`round_up(vaddr + 1, PUD_SIZE)`), so with the highest draws the last region could end up to 2 GiB past `vaddr_end` [inf, from the code]. Ours counts the steps.
 
 ## Limine
 

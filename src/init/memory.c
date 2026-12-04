@@ -144,16 +144,28 @@ static void expectMapped(const struct PageTableMemory *memory, uint64_t root, ui
 static void buildDirectMap(const struct BootInfo *info, const struct PageTableMemory *memory, uint64_t root) {
     uint64_t largestPage = cpuHas(CPU_1G_PAGES) ? PAGE_SIZE_1G : PAGE_SIZE_2M;
     uint64_t mappedBytes = 0;
-    int error = directMapBuild(memory, root, info->memoryRegions, info->memoryRegionCount, largestPage, &mappedBytes);
+    int error = directMapBuild(memory, root, kernelLayout.directMapStart, info->memoryRegions, info->memoryRegionCount,
+                               largestPage, &mappedBytes);
     if (error != 0) {
         panic("direct map not built (error %d)", error);
     }
     // The hand-over's copy lies in the kernel's own RAM, so it is in the direct map.
     uint64_t physical = imagePhysical(info, (uintptr_t)info);
-    expectMapped(memory, root, DIRECT_MAP_START + physical, physical, PAGE_WRITE | PAGE_NO_EXECUTE,
+    expectMapped(memory, root, kernelLayout.directMapStart + physical, physical, PAGE_WRITE | PAGE_NO_EXECUTE,
                  PAGE_WRITE | PAGE_NO_EXECUTE, "the direct map");
-    logInfo("direct map: %llu MiB, pages up to %s", (unsigned long long)(mappedBytes / BYTES_PER_MIB),
-            largestPage == PAGE_SIZE_1G ? "1 GiB" : "2 MiB");
+    // One line with KASLR's, so a big font's screen still shows the boot's first lines (boot-screen-large-test).
+    const char *pages = largestPage == PAGE_SIZE_1G ? "1 GiB" : "2 MiB";
+    if (layoutKaslrOff()) {
+        logInfo("direct map: %llu MiB, pages up to %s; KASLR: off (nokaslr), the regions at their fixed places",
+                (unsigned long long)(mappedBytes / BYTES_PER_MIB), pages);
+        return;
+    }
+    // clang-format off
+    logInfo("direct map: %llu MiB, pages up to %s; KASLR: it (%llu TiB), vmalloc and the page array moved in 1 GiB "
+            "steps through %llu TiB",
+            (unsigned long long)(mappedBytes / BYTES_PER_MIB), pages,
+            (unsigned long long)(kernelLayout.directMapSize >> 40), (unsigned long long)(kernelLayout.room >> 40));
+    // clang-format on
 }
 
 static void mapKernelImage(const struct BootInfo *info, const struct PageTableMemory *memory, uint64_t root) {
@@ -218,7 +230,7 @@ void *memoryEarlyAllocate(size_t size) {
     if (earlyMemoryAllocate(&earlyMemory, pages, PAGE_SIZE, &physical) != 0) {
         return nullptr;
     }
-    return (void *)(DIRECT_MAP_START + physical);
+    return directMapAddress(physical);
 }
 
 int memoryMapFirmware(uint64_t physical, uint64_t size, const void **address) {
@@ -236,7 +248,26 @@ int memoryMapRegisters(uint64_t physical, uint64_t size, void **address) {
     return ioMap(&ioMapArea, physical, size, PAGE_TYPE_UNCACHED | PAGE_WRITE, address);
 }
 
+static uint32_t pickRandom(void *context, uint32_t bound) {
+    return randomBelow(context, bound);
+}
+
+// KASLR's regions, before any table maps them (docs/research/KASLR.md): Linux's walk on the kernel's generator, or the
+// fixed places with nokaslr, as Linux's. Where they went is not logged, as Linux keeps it out of its log; the direct
+// map's line says how.
+static void chooseLayout(const struct BootInfo *info) {
+    if (layoutKaslrOff()) {
+        if (info->kernelSlide != 0) {
+            logWarning("nokaslr: the loader slid the kernel anyway; set kaslr: no in limine.conf too");
+        }
+        return;
+    }
+    uint64_t ramTop = directMapRamTop(info->memoryRegions, info->memoryRegionCount);
+    layoutRandomize(&kernelLayout, ramTop, pickRandom, kernelRandom());
+}
+
 void memoryStart(const struct BootInfo *info, struct KernelMemory *memory) {
+    chooseLayout(info);
     startTlb();
     earlyMemoryInit(&earlyMemory, info->memoryRegions, info->memoryRegionCount);
     logInfo("early allocator: %llu MiB above 1 MiB",
@@ -250,7 +281,7 @@ void memoryStart(const struct BootInfo *info, struct KernelMemory *memory) {
         panic("no page for the kernel's top-level table");
     }
     const struct IoMapSetup ioMapSetup = {
-        .start = VMALLOC_START,
+        .start = kernelLayout.vmallocStart,
         .size = VMALLOC_SIZE,
         .tables = tables,
         .root = memory->pageTable,
@@ -293,8 +324,8 @@ void memorySwitch(struct BootInfo *info, struct KernelMemory *memory) {
     cpuWriteCr0(cpuReadCr0() | CR0_WRITE_PROTECT);
     // Setting the global-pages bit also empties the TLB of the loader's entries.
     cpuWriteCr4(cpuReadCr4() | protectionsFor(memory));
-    earlyTables.directMapOffset = DIRECT_MAP_START;
-    info->directMapOffset = DIRECT_MAP_START;
+    earlyTables.directMapOffset = kernelLayout.directMapStart;
+    info->directMapOffset = kernelLayout.directMapStart;
     if (info->hasFramebuffer) {
         info->framebuffer.address = memory->framebuffer;
     }
@@ -308,7 +339,7 @@ static int allocateArrayPage(void *context, uint64_t size, uint64_t *physical) {
 // A block's bytes for zeroing, through the kernel's direct map.
 static void *reachPhysical(void *context, uint64_t physical) {
     (void)context;
-    return (void *)(DIRECT_MAP_START + physical);
+    return directMapAddress(physical);
 }
 
 // A free of memory the buddy did not hand out, or twice: memory is corrupt, or soon will be.
@@ -330,7 +361,7 @@ static void *takeCoreRoom(size_t size) {
     if (error != 0) {
         panic("no room for %u cores' caches (error %d)", smpCores.possible, error);
     }
-    void *room = (void *)(DIRECT_MAP_START + physical);
+    void *room = directMapAddress(physical);
     memset(room, 0, bytes);
     return room;
 }
@@ -405,7 +436,7 @@ static void checkBuddy(struct Buddy *buddy) {
     if (buddyAllocate(buddy, 0, 0, &physical) != 0) {
         panic("the buddy allocator has no free page");
     }
-    volatile uint64_t *word = (volatile uint64_t *)(DIRECT_MAP_START + physical);
+    volatile uint64_t *word = directMapAddress(physical);
     *word = physical ^ BUDDY_CHECK_PATTERN;
     if (*word != (physical ^ BUDDY_CHECK_PATTERN)) {
         panic("the buddy's page at %llx does not hold what was written", (unsigned long long)physical);
@@ -420,10 +451,11 @@ static void checkBuddy(struct Buddy *buddy) {
 static bool directMapPhysical(void *context, const void *address, uint64_t *physical) {
     (void)context;
     uintptr_t virtual = (uintptr_t)address;
-    if (virtual < DIRECT_MAP_START || virtual - DIRECT_MAP_START >= DIRECT_MAP_SIZE) {
+    uint64_t start = kernelLayout.directMapStart;
+    if (virtual < start || virtual - start >= kernelLayout.directMapSize) {
         return false;
     }
-    *physical = virtual - DIRECT_MAP_START;
+    *physical = virtual - start;
     return true;
 }
 
@@ -575,7 +607,7 @@ static uint64_t purgeWaiting(void *context) {
 static void startVmallocArea(struct KernelMemory *memory) {
     struct VmallocArea *area = &memory->vmallocArea;
     const struct VmallocSetup setup = {
-        .start = VMALLOC_START,
+        .start = kernelLayout.vmallocStart,
         .size = VMALLOC_SIZE,
         .allocateRecord = allocateVmallocRecord,
         .freeRecord = freeVmallocRecord,
@@ -717,7 +749,7 @@ static void checkTlbFlushOn(struct KernelMemory *memory, bool others) {
         if (buddyAllocate(&memory->buddy, 0, 0, &pages[index]) != 0) {
             panic("no page for the TLB check");
         }
-        *(volatile uint64_t *)(DIRECT_MAP_START + pages[index]) = pages[index];
+        *(volatile uint64_t *)directMapAddress(pages[index]) = pages[index];
     }
     const uint64_t wholeFlush = (TLB_SINGLE_PAGE_FLUSH_CEILING + 1) * PAGE_SIZE;
     uint64_t virtual = 0;
@@ -904,12 +936,12 @@ static void checkIoUnmap(struct KernelMemory *memory) {
 void memoryStartPages(const struct BootInfo *info, struct KernelMemory *memory) {
     const struct PageArrayMemory arrayMemory = {.allocate = allocateArrayPage, .context = &earlyMemory};
     uint64_t mappedBytes = 0;
-    int error = pageArrayMap(&earlyTableMemory, memory->pageTable, &arrayMemory, PAGE_ARRAY_START, info->memoryRegions,
-                             info->memoryRegionCount, &mappedBytes);
+    int error = pageArrayMap(&earlyTableMemory, memory->pageTable, &arrayMemory, kernelLayout.pageArrayStart,
+                             info->memoryRegions, info->memoryRegionCount, &mappedBytes);
     if (error != 0) {
         panic("per-page array not mapped (error %d)", error);
     }
-    struct Page *pages = (struct Page *)PAGE_ARRAY_START;
+    struct Page *pages = (struct Page *)kernelLayout.pageArrayStart;
     uint64_t ramPages = pageArrayInit(pages, info->memoryRegions, info->memoryRegionCount);
     // Read back: the kernel's own first page is RAM, so its record is mapped and reserved.
     if (pages[info->kernelPhysicalBase / PAGE_SIZE].state != PAGE_RESERVED) {

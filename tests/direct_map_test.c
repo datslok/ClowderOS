@@ -13,24 +13,54 @@ static struct FakePhysical fake;
 static struct PageTableMemory memory;
 static uint64_t root;
 static uint64_t mappedBytes;
+// Where the map starts: the fixed place, unless a test moves it as KASLR does.
+static uint64_t start;
 
-static int build(const struct BootMemoryRegion *regions, size_t count, uint64_t largestPage) {
+static int buildAt(uint64_t at, const struct BootMemoryRegion *regions, size_t count, uint64_t largestPage) {
     fakePhysicalInit(&fake, FAKE_PHYSICAL_PAGES);
     memory = fakePhysicalMemory(&fake);
     REQUIRE_EQUAL(pageTableCreate(&memory, &root), 0);
-    return directMapBuild(&memory, root, regions, count, largestPage, &mappedBytes);
+    start = at;
+    return directMapBuild(&memory, root, start, regions, count, largestPage, &mappedBytes);
+}
+
+static int build(const struct BootMemoryRegion *regions, size_t count, uint64_t largestPage) {
+    return buildAt(DIRECT_MAP_FIXED_START, regions, count, largestPage);
 }
 
 static bool mapped(uint64_t physical) {
     struct PageTranslation translation = {};
-    return pageTableTranslate(&memory, root, DIRECT_MAP_START + physical, &translation) == 0 &&
-           translation.physical == physical;
+    return pageTableTranslate(&memory, root, start + physical, &translation) == 0 && translation.physical == physical;
 }
 
 static struct PageTranslation translate(uint64_t physical) {
     struct PageTranslation translation = {};
-    REQUIRE_EQUAL(pageTableTranslate(&memory, root, DIRECT_MAP_START + physical, &translation), 0);
+    REQUIRE_EQUAL(pageTableTranslate(&memory, root, start + physical, &translation), 0);
     return translation;
+}
+
+// KASLR moves the map in 1 GiB steps, so 1 GiB pages still fit; nothing is left at the fixed place.
+TEST(theDirectMapStartsWhereItIsPut) {
+    const struct BootMemoryRegion regions[] = {{.base = GIB, .length = GIB, .type = BOOT_MEMORY_USABLE}};
+    REQUIRE_EQUAL(buildAt(DIRECT_MAP_FIXED_START + 37 * GIB, regions, 1, PAGE_SIZE_1G), 0);
+    CHECK(mapped(GIB));
+    CHECK_EQUAL(translate(GIB).pageSize, PAGE_SIZE_1G);
+    start = DIRECT_MAP_FIXED_START;
+    CHECK(!mapped(GIB));
+}
+
+// The top of RAM sizes the map under KASLR: the end of the last RAM run, past reserved and device memory above it.
+TEST(theRamTopIsTheLastRamRunsEnd) {
+    const struct BootMemoryRegion regions[] = {
+        {.base = 0x1000, .length = 0x9f000, .type = BOOT_MEMORY_USABLE},
+        {.base = 0x100000, .length = 0x100000, .type = BOOT_MEMORY_KERNEL_AND_MODULES},
+        {.base = GIB, .length = 3 * GIB, .type = BOOT_MEMORY_LOADER_RECLAIMABLE},
+        {.base = 4 * GIB, .length = GIB, .type = BOOT_MEMORY_RESERVED},
+        {.base = 8 * GIB, .length = 0x10000, .type = BOOT_MEMORY_FRAMEBUFFER},
+    };
+    CHECK_EQUAL(directMapRamTop(regions, 5), 4 * GIB);
+    CHECK_EQUAL(directMapRamTop(regions, 2), (uint64_t)0x200000);
+    CHECK_EQUAL(directMapRamTop(&regions[3], 2), (uint64_t)0);
 }
 
 TEST(onlyRamIsDirectMapped) {

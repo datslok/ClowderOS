@@ -56,13 +56,13 @@ static void start(void) {
 }
 
 static int map(const struct BootMemoryRegion *regions, size_t count) {
-    return pageArrayMap(&tables, root, &arrayMemory, PAGE_ARRAY_START, regions, count, &mappedBytes);
+    return pageArrayMap(&tables, root, &arrayMemory, PAGE_ARRAY_FIXED_START, regions, count, &mappedBytes);
 }
 
 // The translation of the array's first byte of physical's record; pageSize 0 when unmapped.
 static struct PageTranslation recordOf(uint64_t physical) {
     struct PageTranslation translation = {};
-    pageTableTranslate(&tables, root, PAGE_ARRAY_START + physical / PAGE_SIZE * RECORD, &translation);
+    pageTableTranslate(&tables, root, PAGE_ARRAY_FIXED_START + physical / PAGE_SIZE * RECORD, &translation);
     return translation;
 }
 

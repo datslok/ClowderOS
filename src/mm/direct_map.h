@@ -1,5 +1,5 @@
-// The direct map: every byte of RAM at DIRECT_MAP_START plus its physical address (mm/layout.h), so the kernel reaches
-// any page without mapping it first.
+// The direct map: every byte of RAM at the layout's directMapStart plus its physical address (mm/layout.h), so the
+// kernel reaches any page without mapping it first.
 #pragma once
 
 #include "boot/boot.h"
@@ -18,9 +18,13 @@ bool directMapHolds(enum BootMemoryType type);
 bool directMapNextRun(const struct BootMemoryRegion *regions, size_t regionCount, size_t *index, uint64_t *base,
                       uint64_t *end);
 
-// Maps the RAM of a checked memory map (sorted, not overlapping) into the tables at root: writable, global, never
-// executable, in pages up to largestPage. Touching RAM regions are joined first, so a huge page may span them; each
-// region is cut inward to whole pages. 0 and the bytes mapped; -ERANGE for RAM past the direct map's 64 TiB;
-// pageTableMap's errors.
-int directMapBuild(const struct PageTableMemory *memory, uint64_t root, const struct BootMemoryRegion *regions,
-                   size_t regionCount, uint64_t largestPage, uint64_t *mappedBytes);
+// The top of RAM: the last RAM run's end, cut to a page, or 0 with none; what KASLR sizes the direct map to.
+uint64_t directMapRamTop(const struct BootMemoryRegion *regions, size_t regionCount);
+
+// Maps the RAM of a checked memory map (sorted, not overlapping) into the tables at root, physical p at start + p:
+// writable, global, never executable, in pages up to largestPage. Touching RAM regions are joined first, so a huge
+// page may span them; each region is cut inward to whole pages. 0 and the bytes mapped; -ERANGE for RAM past the
+// direct map's 64 TiB; pageTableMap's errors.
+int directMapBuild(const struct PageTableMemory *memory, uint64_t root, uint64_t start,
+                   const struct BootMemoryRegion *regions, size_t regionCount, uint64_t largestPage,
+                   uint64_t *mappedBytes);

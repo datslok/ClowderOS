@@ -75,7 +75,7 @@ BOOT_TESTS := boot-test boot-panic-test boot-nested-panic-test boot-panic-screen
     boot-screen-large-test boot-settings-test boot-cpu-max-test boot-double-free-test boot-double-kfree-test \
     boot-no-random-test boot-corrupt-link-test boot-bad-vfree-test boot-stress-test boot-invalid-opcode-test \
     boot-null-read-test boot-stack-overflow-test boot-idt-write-test boot-write-kern-test boot-write-ro-test \
-    boot-exec-rodata-test boot-exec-stack-test boot-exec-kmalloc-test boot-exec-vmalloc-test     boot-write-per-core-test boot-smp-test boot-mtrr-test boot-nr-cpus-test boot-nosmp-test \
+    boot-exec-rodata-test boot-exec-stack-test boot-exec-kmalloc-test boot-exec-vmalloc-test boot-nokaslr-test boot-write-per-core-test boot-smp-test boot-mtrr-test boot-nr-cpus-test boot-nosmp-test \
     boot-nohpet-test boot-xapic-test boot-hpet-clock-test boot-pm-clock-test boot-nmi-test boot-nmi-panic-test boot-nested-nmi-test \
     boot-stop-test boot-stop-nmi-test boot-panic-stop-test boot-backtrace-test boot-panic-backtrace-test \
     boot-mce-poll-test boot-mce-panic-test boot-mce-twice-test boot-mce-intel-test boot-mce-broadcast-test \
@@ -399,7 +399,17 @@ boot-write-per-core-test_RUN := $(WRITE_FAULT_RUN)
 boot-exec-rodata-test_RUN := $(EXEC_FAULT_RUN) --expect "] RIP: 0010:RETURN_CODE+0x0/0x1"
 boot-exec-stack-test_RUN := $(EXEC_FAULT_RUN) --expect "] RIP: 0010:bootStack+0x"
 boot-exec-kmalloc-test_RUN := $(EXEC_FAULT_RUN)
-boot-exec-vmalloc-test_RUN := $(EXEC_FAULT_RUN)
+# KASLR moved vmalloc, so the buffer is not at the fixed place's start: false only once in about 31,000 boots, when the
+# draw lands there.
+boot-exec-vmalloc-test_RUN := $(EXEC_FAULT_RUN) \
+    --expect "; KASLR: it (1 TiB), vmalloc and the page array moved in 1 GiB steps through 93 TiB" \
+    --reject "bad execution at ffffc0000"
+# nokaslr: the regions at their fixed places, the kernel not slid (Limine's kaslr off too), seen in the vmalloc
+# buffer's address.
+boot-nokaslr-test_COMMAND_LINE := test-exit nokaslr test-fault=EXEC_VMALLOC
+boot-nokaslr-test_RUN := $(EXEC_FAULT_RUN) \
+    --expect "; KASLR: off (nokaslr), the regions at their fixed places" \
+    --expect "bad execution at ffffc0000" --expect "] Kernel Offset: 0x0 from" --reject "the loader slid the kernel anyway"
 # A page given back to the buddy twice: the kernel's buddy panics, naming the block.
 boot-double-free-test_COMMAND_LINE := test-exit test-double-free
 boot-double-free-test_RUN := --want panicked --expect "] Kernel panic - not syncing: bad free of the block at " \
@@ -475,14 +485,15 @@ bootTestRun = python -I tools/qemu_run.py $(1) --boot $(BUILD)/$(1) $($(1)_RUN) 
 
 # Each boot test's folder and its target. The entry is limine.conf's last block, so a line added at the end belongs
 # to it; the Makefile is a prerequisite, as the command line lives here. QEMU's software CPU never says its TSC is
-# invariant, so each test trusts it with tsc=reliable, but those checking the kernel refuses it.
+# invariant, so each test trusts it with tsc=reliable, but those checking the kernel refuses it. A test with nokaslr
+# gets Limine's kaslr off too, as Linux's nokaslr stops both slides.
 define bootTest
 $(BUILD)/$(1)/EFI/BOOT/BOOTX64.EFI $(BUILD)/$(1)/whisker.elf: $(BUILD)/$(1)/%: $(BOOT_FOLDER)/%
 	$$(copyFile)
 
 $(BUILD)/$(1)/limine.conf: src/boot/limine.conf Makefile
 	@mkdir -p $$(dir $$@)
-	{ cat $$<; echo '    cmdline: $(if $(filter $(1),$(BOOT_TESTS_UNTRUSTED_TSC)),,tsc=reliable )$$($(1)_COMMAND_LINE)'; } > $$@
+	{ $(if $(filter nokaslr,$($(1)_COMMAND_LINE)),sed 's/kaslr: yes/kaslr: no/' $$<,cat $$<); echo '    cmdline: $(if $(filter $(1),$(BOOT_TESTS_UNTRUSTED_TSC)),,tsc=reliable )$$($(1)_COMMAND_LINE)'; } > $$@
 
 $(1): $(call bootTestFiles,$(1))
 	$$(call bootTestRun,$(1))
