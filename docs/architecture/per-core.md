@@ -20,7 +20,8 @@ Data each core keeps for itself, as Linux's per-CPU section: each core has a cop
 | `THIS_CORE_POINTER(name)` | A pointer to it: one `add %gs:perCoreOffset`, in assembly so the compiler cannot take it for the template's address | `this_cpu_ptr` |
 | `thisCoreNumber()` | The running core's number, 0 for the boot core | `smp_processor_id` |
 
-- **A pointer stays valid** while the code cannot move to another core: with interrupts off, in a handler, or (as now) with no scheduler. Once threads move between cores, taking one needs preemption off.
+- **A pointer stays valid** while the code cannot move to another core: with interrupts off, in a handler, or (as now) while threads stay on their core. Once threads move between cores, taking one needs preemption off.
+- **Where one instruction must be promised,** not left to the compiler, the operation is assembly with `%%gs:` written out, as Clang drops the segment from a `__seg_gs` operand in inline assembly: the preemption count's five operations (`arch/preempt_count.h`, `docs/architecture/sched.md`), whose word `preemptCount` starts every core's copy as `PREEMPT_ENABLED`.
 - **The pure code takes a pointer,** as before (`nmiHandle`, `mcePoll`, the buddy and slab with a core index): only the glue around it reads GS, so the Windows tests are unchanged.
 - **In the Windows tests** Windows keeps its own thread data in GS, so `tests/fake/arch/per_core.h` makes `PER_CORE` nothing and `THIS_CORE` the variable itself: one core, number 0. `arch/per_core.c` is left out of the test build.
 
