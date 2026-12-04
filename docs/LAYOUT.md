@@ -12,9 +12,9 @@ The kernel's folders under `src/`, lowest layer first. A folder includes only fr
 | 4 | `mm/` | Physical memory (the buddy allocator, per-core caches), page tables, the slab allocator, the kernel heap, the vmalloc area and device mappings, the TLB flush, the memory stats and stress test |
 | 4 | `random/` | The kernel's random numbers: a base generator seeded at boot and reseeded from the CPU's RDSEED and RDRAND, a ChaCha20 generator a core keyed from it (`lib/random.h`) |
 | 5 | `acpi/` | ACPI tables by our own code; the only folder including uACPI |
-| 6 | `irq/` | Exceptions, the interrupt table, x2APIC, IOAPIC |
-| 7 | `time/` | The TSC, the timers, the clock interface (real and fake) |
-| 7 | `smp/` | Starting the other cores |
+| 6 | `irq/` | Exceptions, the interrupt table, x2APIC, IOAPIC, the old 8259 masked, vectors a core, NMIs, work run after an interrupt |
+| 7 | `time/` | The TSC, the HPET, PM timer and PIT, the clock interface (real and fake), the timers a core, the shared timer when no APIC timer works |
+| 7 | `smp/` | Starting the other cores (the trampoline), the topology, the TSC checked across cores, calls across cores, stopping them, their backtraces |
 | 8 | `mce/` | The machine-check banks: set up a core, corrected errors by interrupt or polled on the kernel's timer, the #MC's grades |
 | 8 | `sched/` | Threads, the scheduler, wait queues |
 | 9 | `bus/` | PCI (ECAM, MSI-X), the USB core |

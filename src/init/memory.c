@@ -917,7 +917,7 @@ static void startVmalloc(struct KernelMemory *memory) {
 }
 
 // The screen's first page mapped again, write-combining as its first mapping is, then taken back: unmapped, its range
-// free again. Without a screen no device memory is known yet (ACPI's tables come in phase 3).
+// free again. It runs before ACPI maps anything, so without a screen there is no device memory to check it on.
 static void checkIoUnmap(struct KernelMemory *memory) {
     if (memory->framebuffer == nullptr) {
         return;

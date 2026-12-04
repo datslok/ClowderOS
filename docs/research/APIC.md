@@ -98,7 +98,7 @@ Tags: **[read]** is stated in a source, **[inf]** is our inference, **[unverifie
 ### What the machines have
 
 - **QEMU q35** [read]: one IOAPIC, ID 0, 0xfec00000, 24 pins, version 0x20. Overrides: IRQ 0 to GSI 2 (conforming); IRQ 5, 9, 10, 11 level, active high. The SCI on GSI 9; PCI on GSI 16-23, level, active high.
-- **Kaby Lake laptops:** `IOAPIC[0]: apic_id 2, version 32, address 0xfec00000, GSI 0-119` [unverified, dmesg snippets of i3-7100 machines].
+- **Kaby Lake laptops:** `IOAPIC[0]: apic_id 2, version 32, address 0xfec00000, GSI 0-119` [unverified, dmesg snippets of Kaby Lake laptops].
 - **AM5:** two, version 33: GSI 0-23 at 0xfec00000 and 24-55 at 0xfec01000 [unverified, a Ryzen 7950X dmesg snippet]. GSI bases come from the MADT, never assumed.
 - **Who still needs it** [inf]: the ACPI SCI (power button, lid, battery, EC), the PS/2 keyboard and touchpad (IRQ 1, 12) on laptops, COM1 (IRQ 4), PCI INTx where MSI is missing, Intel's I2C touchpad controllers on GSIs above 23 [unverified]. NVMe, xHCI, AHCI and GPUs use MSI-X.
 
