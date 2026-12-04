@@ -19,7 +19,6 @@ static constexpr uint64_t APIC_MEASURE_MS = 30;
 // The boot's check: an event this far ahead, given this long past its time to fire.
 static constexpr uint64_t CHECK_AHEAD_NS = 1'000'000;
 static constexpr uint64_t CHECK_GRACE_NS = 100'000'000;
-static constexpr uint64_t NS_PER_US = 1000;
 
 // Each core's queue, on its own APIC's timer.
 PER_CORE static struct TimerQueue thisCoreQueue;

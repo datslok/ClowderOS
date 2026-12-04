@@ -189,12 +189,15 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
   - [x] 1. The kernel position-independent, slid by Limine; the boot check, symbols and the panic's offset follow (`kaslr`)
   - [x] 2. The direct map, vmalloc and page array moved in 1 GiB steps, as Linux's; `nokaslr` (`kaslr`)
 - [ ] A command channel over serial; random numbers reseeded each minute
+  - [x] 1. A base generator and its generation, each core rekeyed from it on use; reseeded on Linux's schedule (`random-reseed`)
+  - [ ] 2. COM1's receive interrupt, lines, the command table and its setting; the runner's `--send`, a boot test (`serial-commands`)
 
 **Milestone:** a clock and a counter per core, every thread running, in QEMU, on the test laptop (4); on the dev PC (16) when the user wants.
 
 ## Phase 4: Processes and system calls
 
 - [ ] Threads, context switches, the scheduler (EEVDF-style)
+- [ ] Kernel worker threads, as Linux's workqueues: the random reseed (~70 us of RDSEED) leaves the timer's interrupt
 - [ ] User mode, the `syscall` entry, Linux's numbers and error codes; unknown calls logged
 - [ ] FRED's entry where the CPU has it, kernel and user halves (no nested-NMI frames); tested in Bochs 3.1, not QEMU
 - [ ] ELF loading, the initial stack Linux builds (arguments, environment, auxiliary vector)
@@ -224,6 +227,7 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
 - [ ] PS/2 keyboard in QEMU
 - [ ] xHCI, USB enumeration, HID keyboard and mouse
 - [ ] The `add-driver` skill: the plug-in table, its registration, QEMU's device first
+- [ ] Linux's input pool: interrupt and input timings hashed by BLAKE2s, mixed into each reseed with RDSEED
 
 **Milestone:** typing into the shell on the real PC.
 

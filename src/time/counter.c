@@ -1,8 +1,7 @@
 #include "time/counter.h"
 
+#include "lib/time_units.h"
 #include "lib/wide.h"
-
-static constexpr uint64_t NS_PER_SECOND = 1'000'000'000;
 
 // last is loaded before the counter is read, so the value is never older than it: a value from before last would
 // read as almost a whole wrap ahead. x86 keeps loads in order (an uncached load or a port read too), and the acquire

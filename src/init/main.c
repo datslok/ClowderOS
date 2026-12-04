@@ -42,6 +42,7 @@
 #include "settings/settings.h"
 #include "smp/cores.h"
 #include "smp/kernel_backtrace.h"
+#include "smp/kernel_call.h"
 #include "smp/kernel_stop.h"
 #include "smp/kernel_trampoline.h"
 #include "smp/wake.h"
@@ -620,11 +621,10 @@ static void stopDeafExpire(struct TimerEvent *, uint64_t) {
 }
 
 // Another core's systems once the boot core says go, in the boot core's order, as Linux's start_secondary: its NMI
-// state, its generator from its own RDSEED and RDRAND, its banks, its APIC in the boot core's mode, its irq work, its
-// timer; then its banks' poll; then it takes device lines.
+// state, its banks, its APIC in the boot core's mode, its irq work, its timer; then its banks' poll; then it takes
+// device lines. Its random generator needs nothing: it is keyed from the base on its first use.
 static void startCoreSystems(void) {
     nmiStart();
-    kernelRandomStart();
     mceStartThisCore();
     apicStartCore();
     irqWorkStart();
@@ -670,14 +670,53 @@ static void runStopTest(void) {
     cpuHaltForever();
 }
 
-// Once the clock and the APIC run; then the clock's refinement, which needs a timer.
+// The random base reseeded on Linux's schedule, from the boot core's timer: one interrupt a minute, on one core.
+// Linux reseeds from a workqueue; RDSEED's ~70 us move to a worker thread once phase 4 brings them (ROADMAP.md).
+static void reseedExpire(struct TimerEvent *event, uint64_t nowNs) {
+    kernelRandomReseed();
+    timerArm(event, nowNs + randomReseedIntervalNs(nowNs));
+}
+
+static struct TimerEvent reseedEvent = {.expire = reseedExpire};
+
+// Once the clock and the APIC run; then the clock's refinement, which needs a timer; then the random reseed.
 static void startTimers(void) {
     timerStart();
     clockStartTimers();
+    uint64_t now = clockNow();
+    timerArm(&reseedEvent, now + randomReseedIntervalNs(now));
 }
 
-// The slab's drain and the TLB's flush across cores, checked. The boot core runs with interrupts off until it idles;
-// the call across cores needs them on, as Linux's boot has.
+// Cores holding a key from before the check's reseed.
+static unsigned randomStaleCores;
+
+static void checkRandomHere(void *generation) {
+    if (kernelRandom()->generation < *(const uint64_t *)generation) {
+        __atomic_add_fetch(&randomStaleCores, 1, __ATOMIC_RELAXED);
+    }
+}
+
+// A reseed, then every core's next use takes its generation's key or a later one (the timer may reseed again).
+static void checkRandomCores(void) {
+    uint64_t before = kernelRandomGeneration();
+    kernelRandomReseed();
+    uint64_t generation = kernelRandomGeneration();
+    if (generation <= before) {
+        panic("random: a reseed left the generation at %llu", (unsigned long long)generation);
+    }
+    if (!smpCallOthers(checkRandomHere, &generation)) {
+        panic("random: the other cores could not be asked to draw");
+    }
+    checkRandomHere(&generation);
+    unsigned stale = __atomic_load_n(&randomStaleCores, __ATOMIC_RELAXED);
+    if (stale != 0) {
+        panic("random: %u of %u cores kept a key from before the reseed", stale, smpOnlineCount());
+    }
+    logInfo("random: reseeded; all %u cores took the new key on their next use", smpOnlineCount());
+}
+
+// The slab's drain, the TLB's flush and the random reseed across cores, checked. The boot core runs with interrupts
+// off until it idles; the call across cores needs them on, as Linux's boot has.
 // Not with test-stop-deaf: CPU 1 spins with interrupts off on purpose, so the call would wait for ever, as Linux's.
 static void checkCores(void) {
     if (testStopDeaf) {
@@ -687,6 +726,7 @@ static void checkCores(void) {
     memoryCheckCoresDrain(&kernelMemory);
     memoryCheckCoresFlush(&kernelMemory);
     memoryCheckCoresFreeInInterrupts(&kernelMemory);
+    checkRandomCores();
     cpuInterruptsOff();
 }
 

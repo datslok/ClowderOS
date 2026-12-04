@@ -14,6 +14,7 @@
 #include "irq/apic.h"
 #include "irq/exceptions.h"
 #include "lib/errno.h"
+#include "lib/time_units.h"
 #include "log/log.h"
 #include "log/panic.h"
 #include "mm/kernel_mtrr.h"
@@ -33,7 +34,6 @@
 
 // Linux's wait for a core to come up (cpuhp_wait_for_sync_state): 10 s, then it is given up.
 static constexpr uint64_t CORE_TIMEOUT_NS = 10'000'000'000;
-static constexpr uint64_t NS_PER_US = 1000;
 
 // What a core needs before it can read kernel memory, set before any wake.
 static uint64_t kernelPageTable;

@@ -2,11 +2,9 @@
 
 #include "arch/cpu.h"
 #include "lib/format.h"
+#include "lib/time_units.h"
 
 #include <limits.h>
-
-static constexpr uint64_t NS_PER_SECOND = 1000000000;
-static constexpr uint64_t NS_PER_MICROSECOND = 1000;
 
 static char kernelLogStorage[LOG_BUFFER_SIZE];
 struct Log kernelLog = {
@@ -51,7 +49,7 @@ static void printRecord(struct LogConsole *console, const struct LogRecord *reco
     char prefix[32];
     size_t length =
         formatText(prefix, sizeof(prefix), "[%5llu.%06llu] ", (unsigned long long)(record->time_ns / NS_PER_SECOND),
-                   (unsigned long long)(record->time_ns % NS_PER_SECOND / NS_PER_MICROSECOND));
+                   (unsigned long long)(record->time_ns % NS_PER_SECOND / NS_PER_US));
     put(console, prefix, length);
     put(console, record->text, record->length);
     put(console, "\n", 1);

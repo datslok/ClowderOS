@@ -160,6 +160,7 @@ boot-smp-test_RUN := --cpu Skylake-Client,+x2apic,-pcid,-tsc-deadline,-hle,-invp
     --expect "] boot: TLB: flushes reach the other cores by the call-function interrupt" \
     --expect "] boot: TLB: a remapped page seen anew on 4 cores after a flush of one page, and of all" \
     --expect "] boot: vmalloc: 3 buffers freed in the other cores' interrupt handlers waited, then one purge gave them back" \
+    --expect "] boot: random: reseeded; all 4 cores took the new key on their next use" \
     --reject "failed to report alive" --reject "never came" \
     --reject "do_boot_cpu failed" --reject "APIC never delivered" --reject "APIC delivery error" \
     --expect "] IOAPIC: COM1's IRQ 4 on GSI 4, vector 0x20 on CPU\#1, taken" \
