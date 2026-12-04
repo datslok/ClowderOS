@@ -171,10 +171,12 @@ TEST(aBusyCoreSharingTheCacheIsQueuedUnderItsLockAndKickedToPreempt) {
     finish();
 }
 
-// The same slice: no preemption, but two now share the busy core, which is kicked to arm its slice timer.
+// The spinner's slice, taken at the wake's placement: not shorter, so no preemption (a shorter one would, Linux's
+// PREEMPT_SHORT), but two now share the busy core, which is kicked to arm its slice timer.
 TEST(aWakeThatDoesNotPreemptArmsTheBusyCoresSliceTimer) {
     startCores();
     struct Thread *thread = sleepOnCore1(false, true);
+    fairEntitySetSlice(&thread->fair, SLICE_MAX_NS);
     unsigned armsBefore = cores[1].arms;
     __atomic_store_n(&wokenCondition, true, __ATOMIC_RELEASE);
     CHECK(threadWakeUp(thread, THREAD_NORMAL));

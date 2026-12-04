@@ -65,13 +65,18 @@ void spinLockUseCores(const struct SpinCores *cores);
 // The waits: the lock seen taken by the first try.
 void spinLockSlow(struct SpinLock *lock, uint32_t value);
 
+// The word alone, Linux's queued_spin_trylock: for the slow path, whose caller already holds preemption off.
+static inline bool spinTryAcquire(struct SpinLock *lock) {
+    uint32_t value = __atomic_load_n(&lock->value, __ATOMIC_RELAXED);
+    return value == 0 &&
+           __atomic_compare_exchange_n(&lock->value, &value, SPIN_LOCKED, false, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED);
+}
+
 // A held lock holds preemption off, as Linux's: a thread switched out holding one would stall every core spinning on
 // it. A failed try leaves the count as it was.
 static inline bool spinTryLock(struct SpinLock *lock) {
     preemptDisable();
-    uint32_t value = __atomic_load_n(&lock->value, __ATOMIC_RELAXED);
-    if (value == 0 &&
-        __atomic_compare_exchange_n(&lock->value, &value, SPIN_LOCKED, false, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED)) {
+    if (spinTryAcquire(lock)) {
         return true;
     }
     preemptEnable();

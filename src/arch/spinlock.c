@@ -57,7 +57,7 @@ static void queue(struct SpinLock *lock) {
     // Nested past the four contexts (an NMI in an #MC in an interrupt in a task): no node left, so spin on the
     // trylock, as Linux does.
     if (index >= SPIN_NODES) {
-        while (!spinTryLock(lock)) {
+        while (!spinTryAcquire(lock)) {
             cpuRelax();
         }
         first->count--;
@@ -71,7 +71,7 @@ static void queue(struct SpinLock *lock) {
     uint32_t tail = encodeTail(core, index);
 
     // The node's line may have been cold: the owner may have left meanwhile.
-    if (spinTryLock(lock)) {
+    if (spinTryAcquire(lock)) {
         first->count--;
         return;
     }

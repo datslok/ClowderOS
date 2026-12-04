@@ -206,7 +206,8 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
   - [x] 3. The scheduler on a core: the slice's timer only under contention, the preemption count, preempting on return (`sched-core`)
   - [ ] 4. Sleeping and waking: wait queues, `on_cpu`, wakes across cores by a wake list and IPI, wake-up preemption
     - [x] 1. Built and unit-tested, 32 plants caught; `boot-wake-test` passes 29 boots in 30 (`sched-wake`)
-    - [ ] 2. The stall left: about 1 boot in 15, a new thread on an idle core never starts; diagnose, fix, then the suite
+    - [x] 2. The stall: the spinlock's slow path raised the preemption count twice; fixed, 360 boots clean (`sched-wake`)
+    - [ ] 3. A thread made for another core takes a stack from that core's cache, unguarded: the maker's own, as Linux's
   - [ ] 5. Several cores: the cache each shares, placement on wake (a whole idle core first), a pull before idling, exits
   - [ ] 6. The base slice a setting; a stress test of threads sleeping and waking on every core
 - [x] A hook blocks `make`'s output cut short or searched for `error` without its colon (`docs/MISTAKES.md`) (`make-output-hook`)
