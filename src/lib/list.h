@@ -41,6 +41,30 @@ static inline void listRemove(struct ListNode *node) {
     listInit(node);
 }
 
+// At the head: the newest first, as Linux's list_add.
+static inline void listAdd(struct ListNode *list, struct ListNode *node) {
+    node->next = list->next;
+    node->prev = list;
+    list->next->prev = node;
+    list->next = node;
+}
+
+// listRemove for a node another core may test with listLinkedCareful without the list's lock: its next written last,
+// with release, as Linux's list_del_init_careful.
+static inline void listRemoveCareful(struct ListNode *node) {
+    node->prev->next = node->next;
+    node->next->prev = node->prev;
+    node->prev = node;
+    __atomic_store_n(&node->next, node, __ATOMIC_RELEASE);
+}
+
+// Whether node is on a list, safe without the lock against listRemoveCareful, as Linux's !list_empty_careful: off only
+// when both links point back, so a removal half seen still counts as on.
+static inline bool listLinkedCareful(const struct ListNode *node) {
+    const struct ListNode *next = __atomic_load_n(&node->next, __ATOMIC_ACQUIRE);
+    return next != node || next != __atomic_load_n(&node->prev, __ATOMIC_RELAXED);
+}
+
 // The oldest node, nullptr for an empty list.
 static inline struct ListNode *listFirst(const struct ListNode *list) {
     return listEmpty(list) ? nullptr : list->next;

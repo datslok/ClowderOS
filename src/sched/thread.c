@@ -1,7 +1,8 @@
-// Kernel threads on one core and the scheduler choosing among them (sched/thread.h); each function names the Linux
+// Kernel threads on each core and the scheduler choosing among them (sched/thread.h); each function names the Linux
 // one it follows, from kernel/sched/core.c and fair.c.
 #include "sched/thread.h"
 
+#include "arch/cpu.h"
 #include "arch/interrupt_flag.h"
 #include "arch/preempt.h"
 #include "arch/switch.h"
@@ -24,12 +25,28 @@ static struct Thread *threadOf(struct FairEntity *entity) {
     return (struct Thread *)((char *)entity - offsetof(struct Thread, fair));
 }
 
+static struct Thread *threadOfWake(struct LockFreeNode *node) {
+    return (struct Thread *)((char *)node - offsetof(struct Thread, wakeNode));
+}
+
 static uint64_t timeNow(const struct RunQueue *queue) {
     return queue->hooks.now(queue->hooks.context);
 }
 
+static unsigned stateOf(const struct Thread *thread) {
+    return __atomic_load_n(&thread->state, __ATOMIC_RELAXED);
+}
+
+static void setState(struct Thread *thread, unsigned state) {
+    __atomic_store_n(&thread->state, state, __ATOMIC_RELAXED);
+}
+
+static void countWake(uint64_t *counter) {
+    __atomic_add_fetch(counter, 1, __ATOMIC_RELAXED);
+}
+
 void threadAdopt(struct Thread *thread, const char *name, void *stack) {
-    *thread = (struct Thread){.stack = stack, .state = THREAD_RUNNING};
+    *thread = (struct Thread){.stack = stack, .state = THREAD_RUNNING, .onCore = true};
     copyName(thread, name);
     markStackEnd(stack);
 }
@@ -91,9 +108,9 @@ struct Thread *threadMake(struct RunQueue *queue, ThreadFunction *function, void
     return thread;
 }
 
-// Linux's hrtick_start_fair, the lock held: the running thread's timer for when its v reaches its deadline, only
-// while another thread waits. Unlike Linux's, disarmed as soon as none does, so a core left with one thread takes no
-// interrupt at all.
+// Linux's hrtick_start_fair, the lock held, on the queue's own core: the running thread's timer for when its v reaches
+// its deadline, only while another thread waits. Unlike Linux's, disarmed as soon as none does, so a core left with
+// one thread takes no interrupt at all.
 static void setSliceTimer(struct RunQueue *queue, uint64_t now) {
     struct Thread *current = queue->current;
     if (current == queue->idle || queue->fair.queued <= 1) {
@@ -123,20 +140,57 @@ static void setSliceTimer(struct RunQueue *queue, uint64_t now) {
     queue->sliceDeadline = deadline;
 }
 
-// Linux's wake_up_new_task and wakeup_preempt: the idle class gives way to any thread; a running thread now shares
-// the core, so its slice is timed (hrtick_update).
+// The interrupt to another core, once for what it has not yet been asked.
+static void kick(struct RunQueue *queue, uint32_t what) {
+    uint32_t before = __atomic_fetch_or(&queue->kicks, what, __ATOMIC_RELEASE);
+    if ((before & what) != what) {
+        queue->hooks.kick(queue->hooks.context, queue);
+    }
+}
+
+// Linux's resched_curr: on this core the reschedule bit; another's is asked by its interrupt.
+static void reschedule(struct RunQueue *queue) {
+    if (queue == runQueueThisCore()) {
+        setNeedResched();
+    } else {
+        kick(queue, RUN_QUEUE_KICK_RESCHED);
+    }
+}
+
+// Linux's hrtick_update after a thread joins, the lock held: a running thread now sharing the core is timed; another
+// core arms its own timer.
+static void timeSharedSlice(struct RunQueue *queue, uint64_t now) {
+    if (queue->current == queue->idle || queue->sliceArmed || queue->fair.queued <= 1) {
+        return;
+    }
+    if (queue == runQueueThisCore()) {
+        setSliceTimer(queue, now);
+    } else {
+        kick(queue, RUN_QUEUE_KICK_SLICE);
+    }
+}
+
+// Linux's wakeup_preempt: the idle thread gives way to any thread; a running one when EEVDF says.
+static void wakeupPreempt(struct RunQueue *queue, struct Thread *thread, bool isNew, uint64_t now) {
+    if (queue->current == queue->idle || fairWakeupPreempt(&queue->fair, &thread->fair, isNew, now)) {
+        reschedule(queue);
+    }
+}
+
+// Linux's ttwu_do_activate, and wake_up_new_task's activation (isNew), the queue's lock held: queued, the running
+// thread preempted if it should be, then marked running.
+static void activate(struct RunQueue *queue, struct Thread *thread, bool isNew) {
+    uint64_t now = timeNow(queue);
+    fairEnqueue(&queue->fair, &thread->fair, isNew, now);
+    wakeupPreempt(queue, thread, isNew, now);
+    setState(thread, THREAD_RUNNING);
+    timeSharedSlice(queue, now);
+}
+
 void runQueueAdd(struct RunQueue *queue, struct Thread *thread) {
     uint64_t flags = spinLockIrqSave(&queue->lock);
-    uint64_t now = timeNow(queue);
-    bool isNew = thread->state == THREAD_NEW;
-    thread->state = THREAD_READY;
     thread->queue = queue;
-    fairEnqueue(&queue->fair, &thread->fair, isNew, now);
-    if (queue->current == queue->idle) {
-        setNeedResched();
-    } else if (!queue->sliceArmed) {
-        setSliceTimer(queue, now);
-    }
+    activate(queue, thread, true);
     spinUnlockIrqRestore(&queue->lock, flags);
 }
 
@@ -145,7 +199,7 @@ bool runQueueOnlyIdle(const struct RunQueue *queue) {
 }
 
 // Linux's pick_next_task and put_prev_set_next_task: the fair class's choice, else the idle thread. A thread picked
-// again stays as it is, as Linux's same-task repick.
+// again stays as it is, as Linux's same-task repick; another is marked on the core before the switch (prepare_task).
 static struct Thread *pickNext(struct RunQueue *queue, uint64_t now) {
     struct Thread *previous = queue->current;
     struct FairEntity *picked = fairPick(&queue->fair, now);
@@ -155,21 +209,19 @@ static struct Thread *pickNext(struct RunQueue *queue, uint64_t now) {
     }
     if (previous != queue->idle) {
         fairPutPrevious(&queue->fair, now);
-        if (previous->state == THREAD_RUNNING) {
-            previous->state = THREAD_READY;
-        }
     }
     if (next != queue->idle) {
         fairSetNext(&queue->fair, &next->fair, now);
     }
-    next->state = THREAD_RUNNING;
+    __atomic_store_n(&next->onCore, true, __ATOMIC_RELAXED);
     queue->current = next;
     return next;
 }
 
-// Once on the next thread's stack, the lock still held: its stack watched, and the thread that exited taken, freed
-// by freeDead once the lock is let go.
-static struct Thread *finishSwitch(struct RunQueue *queue) {
+// Once on the next thread's stack, the lock still held: the thread switched away from let go (Linux's finish_task),
+// this one's stack watched, and the thread that exited taken, freed by freeDead once the lock is let go.
+static struct Thread *finishSwitch(struct RunQueue *queue, struct Thread *from) {
+    __atomic_store_n(&from->onCore, false, __ATOMIC_RELEASE);
     queue->hooks.running(queue->hooks.context, queue->current);
     struct Thread *dead = queue->dead;
     queue->dead = nullptr;
@@ -191,27 +243,39 @@ static struct Thread *switchTo(struct RunQueue *queue, struct Thread *previous, 
     if (*(const uint64_t *)previous->stack != STACK_END_MAGIC) {
         queue->hooks.stackCorrupted(queue->hooks.context, previous);
     }
-    archSwitchStacks(&previous->stackPointer, next->stackPointer, previous);
-    return finishSwitch(queue);
+    struct Thread *from = archSwitchStacks(&previous->stackPointer, next->stackPointer, previous);
+    return finishSwitch(queue, from);
 }
 
-// Linux's __schedule, preemption held off once by the caller: the running thread's time counted, an exited one taken
-// off the queue, the next picked and its slice timed. Interrupts off across the switch and restored after, each
-// thread its own: the boot core's start runs as its idle thread with interrupts off, which Linux's (a thread of its
-// own) never does.
-static void schedule(struct RunQueue *queue) {
+// Linux's try_to_block_task, the lock held: a thread asleep leaves the queue, or stays queued, delayed, owing time.
+// An exiting thread is never kept queued owing time (DEQUEUE_SPECIAL): taken off as a move, its deadline never read.
+static void blockPrevious(struct RunQueue *queue, struct Thread *previous, unsigned state, uint64_t now) {
+    if (state == THREAD_DEAD) {
+        fairDequeue(&queue->fair, &previous->fair, false, now);
+        queue->dead = previous;
+        return;
+    }
+    fairDequeue(&queue->fair, &previous->fair, true, now);
+}
+
+// Linux's __schedule, preemption held off once by the caller: the running thread's time counted, one asleep or
+// exited taken off the queue unless preempted (a preemption between setting a sleep state and calling here must not
+// put the thread to sleep), the next picked and its slice timed. Interrupts off across the switch and restored after,
+// each thread its own: the boot core's start runs as its idle thread with interrupts off, which Linux's (a thread of
+// its own) never does.
+static void schedule(struct RunQueue *queue, bool preempted) {
     uint64_t count = preemptCountValue();
     if (count != PREEMPT_OFFSET) {
         queue->hooks.schedulingWhileAtomic(queue->hooks.context, queue->current, count);
     }
     uint64_t flags = spinLockIrqSave(&queue->lock);
+    // Linux's smp_mb__after_spinlock: the state below is read after the lock, pairing with a waker's barrier.
+    __atomic_thread_fence(__ATOMIC_SEQ_CST);
     uint64_t now = timeNow(queue);
     struct Thread *previous = queue->current;
-    if (previous->state == THREAD_DEAD) {
-        // Linux's DEQUEUE_SPECIAL: an exiting thread is never kept queued owing time; taken off as a move, its kept
-        // deadline never read.
-        fairDequeue(&queue->fair, &previous->fair, false, now);
-        queue->dead = previous;
+    unsigned state = stateOf(previous);
+    if (state != THREAD_RUNNING && !preempted) {
+        blockPrevious(queue, previous, state, now);
     }
     struct Thread *next = pickNext(queue, now);
     clearNeedResched();
@@ -221,13 +285,18 @@ static void schedule(struct RunQueue *queue) {
     freeDead(queue, dead);
 }
 
-// Linux's schedule: again while a reschedule is still wanted.
-static void scheduleWhileWanted(struct RunQueue *queue) {
+// Linux's schedule and preempt_schedule's loop: again while a reschedule is still wanted. The queue is this core's,
+// looked up with preemption off.
+static void scheduleWhileWanted(bool preempted) {
     do {
         preemptDisable();
-        schedule(queue);
+        schedule(runQueueThisCore(), preempted);
         preemptEnableNoResched();
     } while (needResched());
+}
+
+void threadSchedule(void) {
+    scheduleWhileWanted(false);
 }
 
 // Linux's do_sched_yield.
@@ -239,14 +308,14 @@ void runQueueYield(struct RunQueue *queue) {
     preemptDisable();
     spinUnlockIrqRestore(&queue->lock, flags);
     preemptEnableNoResched();
-    scheduleWhileWanted(queue);
+    scheduleWhileWanted(false);
 }
 
 // Linux's do_task_dead.
 void runQueueExit(struct RunQueue *queue) {
     preemptDisable();
-    queue->current->state = THREAD_DEAD;
-    schedule(queue);
+    setState(queue->current, THREAD_DEAD);
+    schedule(queue, false);
     __builtin_unreachable();
 }
 
@@ -263,23 +332,144 @@ void runQueueSliceExpired(struct RunQueue *queue) {
 }
 
 // Linux's preemptible(): nothing holding preemption off, interrupts on.
-void runQueuePreempt(struct RunQueue *queue) {
+void threadPreempt(void) {
     if (preemptCountValue() != 0 || !cpuInterruptsEnabled()) {
         return;
     }
-    scheduleWhileWanted(queue);
+    scheduleWhileWanted(true);
 }
 
-void runQueuePreemptIrq(struct RunQueue *queue) {
-    scheduleWhileWanted(queue);
+void threadPreemptIrq(void) {
+    scheduleWhileWanted(true);
+}
+
+// Linux's ttwu_runnable: a thread still queued (delayed, or preempted before it slept) is only marked running, a
+// delayed one taking its place again; false when it had left the queue after all. Interrupts off.
+static bool wakeQueued(struct Thread *thread) {
+    struct RunQueue *queue = thread->queue;
+    spinLock(&queue->lock);
+    bool queued = thread->fair.onQueue;
+    if (queued) {
+        countWake(queue == runQueueThisCore() ? &queue->wakes.local : &queue->wakes.remote);
+        uint64_t now = timeNow(queue);
+        if (thread->fair.delayed) {
+            fairEnqueue(&queue->fair, &thread->fair, false, now);
+        }
+        if (queue->current != thread) {
+            wakeupPreempt(queue, thread, false, now);
+        }
+        setState(thread, THREAD_RUNNING);
+    }
+    spinUnlock(&queue->lock);
+    return queued;
+}
+
+// Linux's ttwu_queue_cond: the wake list for a core that shares no cache with this one (its queue's lines stay there),
+// or one idle or about to be (its own work, not the waker's); never this core.
+static bool wakeListWanted(const struct RunQueue *here, const struct RunQueue *target) {
+    if (here->cacheId != target->cacheId) {
+        return true;
+    }
+    if (target == here) {
+        return false;
+    }
+    return __atomic_load_n(&target->fair.queued, __ATOMIC_RELAXED) == 0;
+}
+
+// Linux's __ttwu_queue_wakelist: the first thread on an empty list kicks the core, which queues them all.
+static void wakeByList(struct RunQueue *target, struct Thread *thread) {
+    if (lockFreePush(&target->wakeList, &thread->wakeNode)) {
+        target->hooks.kick(target->hooks.context, target);
+    }
+}
+
+// Linux's ttwu_queue: by the wake list, or queued under the target's lock.
+static void wakeQueue(struct RunQueue *here, struct RunQueue *target, struct Thread *thread) {
+    if (wakeListWanted(here, target)) {
+        wakeByList(target, thread);
+        return;
+    }
+    spinLock(&target->lock);
+    countWake(target == here ? &target->wakes.local : &target->wakes.remote);
+    activate(target, thread, false);
+    spinUnlock(&target->lock);
+}
+
+// Linux's try_to_wake_up, in its order and with its barriers; each step's reason is Linux's comment there.
+bool threadWakeUp(struct Thread *thread, unsigned states) {
+    preemptDisable();
+    struct RunQueue *here = runQueueThisCore();
+    bool woken = false;
+    if (thread == here->current) {
+        // Waking the running thread (an interrupt over its sleep's set-up): queued, on this core, so only its state.
+        woken = (stateOf(thread) & states) != 0;
+        if (woken) {
+            setState(thread, THREAD_RUNNING);
+        }
+        preemptEnable();
+        return woken;
+    }
+    uint64_t flags = spinLockIrqSave(&thread->wakeLock);
+    // Pairs with the sleeper's threadSetState barrier: the condition was set before the state is read here.
+    __atomic_thread_fence(__ATOMIC_SEQ_CST);
+    woken = (stateOf(thread) & states) != 0;
+    if (!woken) {
+        goto unlock;
+    }
+    // The state before onQueue (smp_rmb): a sleep state seen means its queue's dequeue is what onQueue shows.
+    __atomic_thread_fence(__ATOMIC_ACQUIRE);
+    if (__atomic_load_n(&thread->fair.onQueue, __ATOMIC_RELAXED) && wakeQueued(thread)) {
+        goto unlock;
+    }
+    __atomic_thread_fence(__ATOMIC_ACQUIRE);
+    setState(thread, THREAD_WAKING);
+    struct RunQueue *target = thread->queue;
+    // Still switching away on its core: that core queues it itself, once off its stack, when its list fits.
+    if (__atomic_load_n(&thread->onCore, __ATOMIC_ACQUIRE) && wakeListWanted(here, target)) {
+        wakeByList(target, thread);
+        goto unlock;
+    }
+    while (__atomic_load_n(&thread->onCore, __ATOMIC_ACQUIRE)) {
+        cpuRelax();
+    }
+    wakeQueue(here, target, thread);
+unlock:
+    spinUnlockIrqRestore(&thread->wakeLock, flags);
+    preemptEnable();
+    return woken;
+}
+
+// Linux's sched_ttwu_pending and scheduler_ipi, in the kick's interrupt: the threads on the wake list queued in the
+// order woken, each once its old core is off its stack (always by now: that core is this one, out of its switch).
+void runQueueKicked(struct RunQueue *queue) {
+    struct LockFreeNode *node = lockFreeTakeAll(&queue->wakeList);
+    uint32_t kicks = __atomic_exchange_n(&queue->kicks, 0, __ATOMIC_ACQUIRE);
+    spinLock(&queue->lock);
+    while (node != nullptr) {
+        struct LockFreeNode *next = node->next;
+        struct Thread *thread = threadOfWake(node);
+        while (__atomic_load_n(&thread->onCore, __ATOMIC_ACQUIRE)) {
+            cpuRelax();
+        }
+        countWake(&queue->wakes.listed);
+        activate(queue, thread, false);
+        node = next;
+    }
+    if ((kicks & RUN_QUEUE_KICK_RESCHED) != 0) {
+        setNeedResched();
+    }
+    if ((kicks & RUN_QUEUE_KICK_SLICE) != 0) {
+        setSliceTimer(queue, timeNow(queue));
+    }
+    spinUnlock(&queue->lock);
 }
 
 // A new thread's first code on its own stack, Linux's schedule_tail: the lock and interrupts as the switch left them,
 // preemption held off twice (PREEMPT_SWITCH_COUNT); let go in Linux's order.
-[[noreturn, gnu::sysv_abi]] static void threadStart(void *, void *argument) {
+[[noreturn, gnu::sysv_abi]] static void threadStart(void *from, void *argument) {
     struct Thread *thread = argument;
     struct RunQueue *queue = thread->queue;
-    struct Thread *dead = finishSwitch(queue);
+    struct Thread *dead = finishSwitch(queue, from);
     spinUnlock(&queue->lock);
     cpuInterruptsOn();
     freeDead(queue, dead);

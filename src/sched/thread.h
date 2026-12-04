@@ -1,15 +1,18 @@
-// Kernel threads on one core and the scheduler choosing among them (docs/research/SCHEDULER.md): a thread is its own
+// Kernel threads on each core and the scheduler choosing among them (docs/research/SCHEDULER.md): a thread is its own
 // kernel stack plus this struct; a core's run queue holds its runnable threads in EEVDF's queue (sched/fair.h) and
-// runs the one it picks, or the core's idle thread when none is queued. A thread runs until it yields, exits, or is
-// preempted: the slice's timer, armed only while another thread waits, asks for a switch, taken where nothing holds
-// preemption off (arch/preempt.h). Pure: memory, the clock and the timer come through the caller's hooks, so the
-// Windows tests run real threads on heap stacks with a fake clock.
+// runs the one it picks, or the core's idle thread when none is queued. A thread runs until it yields, sleeps, exits,
+// or is preempted: the slice's timer, armed only while another thread waits, or a woken thread owed the core asks for
+// a switch, taken where nothing holds preemption off (arch/preempt.h). Pure: memory, the clock, the timer and the
+// interrupt to another core come through the caller's hooks, so the Windows tests run real threads on heap stacks
+// with a fake clock, Windows threads standing in for cores.
 //
-// A queue is its core's own: the reschedule a function asks for is the running core's, so each is called on the
-// queue's own core. Waking a thread from another core is the scheduler's next stage (ROADMAP.md).
+// Sleeping and waking are Linux's (kernel/sched/core.c's try_to_wake_up): a thread sets its sleep state, tests its
+// condition, then calls threadSchedule; a waker sets the condition, then wakes it. Each side's full barrier between
+// the two orders them, so a wake is never lost between the test and the sleep.
 #pragma once
 
 #include "arch/spinlock.h"
+#include "lib/lock_free_list.h"
 #include "mm/layout.h"
 #include "sched/fair.h"
 
@@ -29,13 +32,24 @@ static constexpr size_t STACK_CACHE_SIZE = 2;
 static constexpr uint64_t SLICE_TIMER_MIN_NS = 10'000;
 static constexpr uint64_t SLICE_TIMER_SLACK_NS = 5'000;
 
-enum ThreadState {
-    // Made, never queued: placed as new when first added.
-    THREAD_NEW,
-    THREAD_READY,
-    THREAD_RUNNING,
-    THREAD_DEAD,
-};
+// A thread's state, Linux's __state with Linux's values (include/linux/sched.h): what the thread wants, not where it
+// is. Running means runnable; whether it is queued is its fair entity's onQueue, whether a core is on its stack its
+// onCore.
+static constexpr unsigned THREAD_RUNNING = 0x0000;
+static constexpr unsigned THREAD_INTERRUPTIBLE = 0x0001;
+static constexpr unsigned THREAD_UNINTERRUPTIBLE = 0x0002;
+static constexpr unsigned THREAD_DEAD = 0x0080;
+// Being woken: off every queue, on its way to one.
+static constexpr unsigned THREAD_WAKING = 0x0200;
+// Made, never queued: placed as new when first added.
+static constexpr unsigned THREAD_NEW = 0x0800;
+// Linux's TASK_NORMAL: the states a plain wake ends.
+static constexpr unsigned THREAD_NORMAL = THREAD_INTERRUPTIBLE | THREAD_UNINTERRUPTIBLE;
+
+// What another core asks of a run queue by its interrupt (runQueueKicked): a switch, Linux's remote resched_curr; the
+// slice's timer looked at, as two now share the core (Linux's hrtick_start on another core).
+static constexpr uint32_t RUN_QUEUE_KICK_RESCHED = 1u << 0;
+static constexpr uint32_t RUN_QUEUE_KICK_SLICE = 1u << 1;
 
 typedef void ThreadFunction(void *argument);
 
@@ -46,10 +60,19 @@ struct Thread {
     uintptr_t stackPointer;
     // The stack's lowest byte, KERNEL_STACK_SIZE bytes below its top.
     void *stack;
-    enum ThreadState state;
+    // THREAD_RUNNING and the rest: read by wakers on other cores, so atomic.
+    unsigned state;
+    // A core is still on its stack, Linux's on_cpu: set before the switch into it, cleared with release by the next
+    // thread once the switch away is done. A waker waits for it before queueing the thread again.
+    bool onCore;
     // Its place in EEVDF's queue; the idle thread has none in use.
     struct FairEntity fair;
+    // Its core's queue, Linux's task_cpu.
     struct RunQueue *queue;
+    // Wakes of this thread one at a time, Linux's pi_lock.
+    struct SpinLock wakeLock;
+    // On a core's wake list while woken from another core.
+    struct LockFreeNode wakeNode;
     ThreadFunction *function;
     void *argument;
     char name[THREAD_NAME_SIZE];
@@ -76,7 +99,17 @@ struct RunQueueHooks {
     // expiry calls runQueueSliceExpired from its interrupt.
     void (*armSlice)(void *context, uint64_t deadlineNs);
     void (*disarmSlice)(void *context);
+    // Called from another core: the interrupt to this queue's core, whose handler calls runQueueKicked.
+    void (*kick)(void *context, struct RunQueue *queue);
     void *context;
+};
+
+// What the queue's wakes took, as Linux's schedstats (ttwu_count, ttwu_local): counted where the wake is queued.
+struct RunQueueWakes {
+    // Woken from this core; from another sharing its cache, queued under this lock; from the wake list.
+    uint64_t local;
+    uint64_t remote;
+    uint64_t listed;
 };
 
 struct RunQueue {
@@ -93,8 +126,21 @@ struct RunQueue {
     bool sliceArmed;
     void *cachedStacks[STACK_CACHE_SIZE];
     size_t cachedCount;
+    // Threads other cores woke for this one to queue itself, Linux's wake_list: the first pushed sends the kick.
+    struct LockFreeList wakeList;
+    // RUN_QUEUE_KICK_ bits other cores asked for, taken by runQueueKicked.
+    uint32_t kicks;
+    // The last-level cache this core shares (set by the caller once known; 0 until then): a waker sharing it takes the
+    // queue's lock, one that does not leaves the wake to the wake list, as Linux's ttwu_queue_cond.
+    unsigned cacheId;
+    struct RunQueueWakes wakes;
     struct RunQueueHooks hooks;
 };
+
+// Defined by the caller (the kernel's sched/kernel_sched.c, the tests' fake): the running core's queue, and the thread
+// running on it, Linux's this_rq and current. The thread is read in one instruction, so a preemption cannot split it.
+struct RunQueue *runQueueThisCore(void);
+struct Thread *currentThread(void);
 
 // The context already running (a core's boot stack, with stack its lowest byte) as a thread: the core's idle thread.
 void threadAdopt(struct Thread *thread, const char *name, void *stack);
@@ -106,9 +152,27 @@ void runQueueInit(struct RunQueue *queue, struct Thread *idle, struct RunQueueHo
 // with nothing kept. name is truncated to THREAD_NAME_SIZE - 1 characters.
 struct Thread *threadMake(struct RunQueue *queue, ThreadFunction *function, void *argument, const char *name);
 
-// Queued: a new thread at V with half a slice's deadline. The idle thread running is preempted at once, when
-// preemption allows; another thread gets the slice's timer, now that two share the core.
+// A new thread queued, on this core or another, Linux's wake_up_new_task: at V with half a slice's deadline. The idle
+// thread running is preempted at once, when preemption allows; another only by a shorter slice. A running thread now
+// sharing the core gets the slice's timer.
 void runQueueAdd(struct RunQueue *queue, struct Thread *thread);
+
+// Linux's set_current_state: the running thread's state with a full barrier after, so the condition it then tests is
+// read after a waker can see the state.
+static inline void threadSetState(struct Thread *thread, unsigned state) {
+    __atomic_store_n(&thread->state, state, __ATOMIC_RELAXED);
+    __atomic_thread_fence(__ATOMIC_SEQ_CST);
+}
+
+// Linux's schedule: the running thread, if its state is a sleep, leaves its queue (kept queued owing time, delayed
+// dequeue) until woken; the queue picks again. Called with nothing holding preemption off.
+void threadSchedule(void);
+
+// Linux's try_to_wake_up: wakes thread if its state is one of states, queueing it on its core again; true when it
+// woke it. From any core and from interrupts, never from an NMI. On another core the wake takes that core's lock if
+// both share a cache and it is busy, else goes on its wake list and kicks it; a thread still switching away there is
+// waited for (onCore).
+bool threadWakeUp(struct Thread *thread, unsigned states);
 
 // Linux's sched_yield: the running thread gives up the rest of its slice if owed none, and the queue picks again.
 // Interrupts off across the switch, as they were found after.
@@ -121,12 +185,16 @@ void runQueueYield(struct RunQueue *queue);
 // for, made on the interrupt's return.
 void runQueueSliceExpired(struct RunQueue *queue);
 
-// Linux's preempt_schedule, for arch/preempt.h's preemptSchedule: switches while a reschedule is wanted, if nothing
-// holds preemption off and interrupts are on; else the switch waits for the next chance.
-void runQueuePreempt(struct RunQueue *queue);
+// The kick's interrupt on the queue's own core, Linux's scheduler_ipi: the wake list's threads queued, what was
+// asked done; a switch it wants is made on the interrupt's return.
+void runQueueKicked(struct RunQueue *queue);
+
+// Linux's preempt_schedule, for arch/preempt.h's preemptSchedule, on this core's queue: switches while a reschedule
+// is wanted, if nothing holds preemption off and interrupts are on; else the switch waits for the next chance.
+void threadPreempt(void);
 
 // Linux's preempt_schedule_irq, for arch/preempt.h's preemptScheduleIrq: an interrupt returning, interrupts off.
-void runQueuePreemptIrq(struct RunQueue *queue);
+void threadPreemptIrq(void);
 
 // Whether only the idle thread is left: none queued, none running but it.
 bool runQueueOnlyIdle(const struct RunQueue *queue);

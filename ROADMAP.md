@@ -205,9 +205,12 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
   - [x] 2. EEVDF's queue, pure: weights, V, eligibility, the augmented tree, placement, delayed dequeue (`sched-eevdf`)
   - [x] 3. The scheduler on a core: the slice's timer only under contention, the preemption count, preempting on return (`sched-core`)
   - [ ] 4. Sleeping and waking: wait queues, `on_cpu`, wakes across cores by a wake list and IPI, wake-up preemption
-  - [ ] 5. Several cores: placement on wake (a whole idle core first), a pull before idling, threads exiting
+    - [x] 1. Built and unit-tested, 32 plants caught; `boot-wake-test` passes 29 boots in 30 (`sched-wake`)
+    - [ ] 2. The stall left: about 1 boot in 15, a new thread on an idle core never starts; diagnose, fix, then the suite
+  - [ ] 5. Several cores: the cache each shares, placement on wake (a whole idle core first), a pull before idling, exits
   - [ ] 6. The base slice a setting; a stress test of threads sleeping and waking on every core
 - [x] A hook blocks `make`'s output cut short or searched for `error` without its colon (`docs/MISTAKES.md`) (`make-output-hook`)
+- [ ] Sleeping with a timeout, Linux's `schedule_timeout`: a timer a sleeping thread, woken by whichever comes first
 - [ ] Kernel worker threads, as Linux's workqueues: the random reseed (~70 us of RDSEED) leaves the timer's interrupt
 - [ ] User mode, the `syscall` entry, Linux's numbers and error codes; unknown calls logged
 - [ ] FRED's entry where the CPU has it, kernel and user halves (no nested-NMI frames); tested in Bochs 3.1, not QEMU

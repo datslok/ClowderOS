@@ -60,6 +60,7 @@ void fairEntityInit(struct FairEntity *entity, int nice) {
 }
 
 void fairEntitySetIdlePolicy(struct FairEntity *entity) {
+    entity->idlePolicy = true;
     entity->weight = IDLE_WEIGHT;
     entity->inverseWeight = IDLE_INVERSE_WEIGHT;
 }
@@ -288,6 +289,32 @@ static bool sliceProtected(const struct FairEntity *entity) {
     return vruntimeBefore(entity->vruntime, entity->vprot);
 }
 
+// Linux's update_protect_slice: a thread joining shortens the running one's protection to the shortest queued slice
+// from where it stands (or V, if behind), and to where it stops being owed time when slices differ.
+static void updateProtectSlice(struct FairQueue *queue, struct FairEntity *entity) {
+    uint64_t vruntime = vruntimeMin(entity->vruntime, fairAverage(queue));
+    uint64_t slice = smallestSlice(queue);
+    uint64_t protectedTo = vruntimeMin(entity->vprot, vruntime + fairVirtualTime(entity, slice));
+    if (slice != entity->slice) {
+        protectedTo = vruntimeMin(protectedTo, ineligibleVruntime(queue));
+    }
+    entity->vprot = protectedTo;
+}
+
+// Linux's cancel_protect_slice.
+static void cancelProtectSlice(struct FairEntity *entity) {
+    if (sliceProtected(entity)) {
+        entity->vprot = entity->vruntime;
+    }
+}
+
+// Linux's clear_buddies.
+static void clearBuddy(struct FairQueue *queue, const struct FairEntity *entity) {
+    if (queue->next == entity) {
+        queue->next = nullptr;
+    }
+}
+
 // Linux's update_curr.
 bool fairUpdateCurrent(struct FairQueue *queue, uint64_t now) {
     struct FairEntity *current = queue->current;
@@ -305,7 +332,11 @@ bool fairUpdateCurrent(struct FairQueue *queue, uint64_t now) {
     if (queue->queued == 1) {
         return false;
     }
-    return used || !sliceProtected(current);
+    if (!used && sliceProtected(current)) {
+        return false;
+    }
+    clearBuddy(queue, current);
+    return true;
 }
 
 // Linux's requeue_delayed_entity: a delayed thread woken; placed again only if its lag was clamped.
@@ -334,7 +365,7 @@ void fairEnqueue(struct FairQueue *queue, struct FairEntity *entity, bool isNew,
         return;
     }
     place(queue, entity, isNew, queue->queued);
-    entity->onQueue = true;
+    __atomic_store_n(&entity->onQueue, true, __ATOMIC_RELAXED);
     queue->queued++;
     queue->runnable++;
     if (entity != queue->current) {
@@ -344,6 +375,7 @@ void fairEnqueue(struct FairQueue *queue, struct FairEntity *entity, bool isNew,
 
 // Linux's __dequeue_task: a thread going to sleep owing time (not eligible) is only marked, DELAY_DEQUEUE.
 static bool dequeue(struct FairQueue *queue, struct FairEntity *entity, bool sleep, bool wasDelayed, uint64_t now) {
+    clearBuddy(queue, entity);
     fairUpdateCurrent(queue, now);
     updateLag(queue, entity);
     if (!wasDelayed && sleep && !fairEligible(queue, entity)) {
@@ -358,8 +390,9 @@ static bool dequeue(struct FairQueue *queue, struct FairEntity *entity, bool sle
     if (entity != queue->current) {
         erase(queue, entity);
     }
-    entity->onQueue = false;
     entity->delayed = false;
+    // Linux's __block_task: release, so a waker seeing it off the queue sees the dequeue done.
+    __atomic_store_n(&entity->onQueue, false, __ATOMIC_RELEASE);
     queue->queued--;
     if (!wasDelayed) {
         queue->runnable--;
@@ -373,17 +406,22 @@ bool fairDequeue(struct FairQueue *queue, struct FairEntity *entity, bool sleep,
 
 // Linux's pick_eevdf: the leftmost if eligible; else down from the root, left whenever the left subtree holds an
 // eligible thread ("eligible entities in left subtree are always better choices, since they have earlier
-// deadlines"), this node if eligible, else right. O(log n).
-static struct FairEntity *pickEevdf(struct FairQueue *queue) {
+// deadlines"), this node if eligible, else right. O(log n). Unprotected (protect false), the running thread keeps no
+// slice and the buddy no turn: a shorter-sliced waker asking whether it would run.
+static struct FairEntity *pickEevdf(struct FairQueue *queue, bool protect) {
     struct FairEntity *current = queue->current;
     struct RbNode *first = rbFirst(&queue->tree);
     if (queue->queued == 1) {
         return current != nullptr && current->onQueue ? current : entityOf(first);
     }
+    // Linux: "picking the ->next buddy will affect latency but not fairness".
+    if (protect && queue->next != nullptr && fairEligible(queue, queue->next)) {
+        return queue->next;
+    }
     if (current != nullptr && (!current->onQueue || !fairEligible(queue, current))) {
         current = nullptr;
     }
-    if (current != nullptr && sliceProtected(current)) {
+    if (current != nullptr && protect && sliceProtected(current)) {
         return current;
     }
     struct FairEntity *best = nullptr;
@@ -405,17 +443,75 @@ static struct FairEntity *pickEevdf(struct FairQueue *queue) {
     return best;
 }
 
-// Linux's pick_task_fair: a delayed thread picked leaves the queue at last, and the pick runs again.
-struct FairEntity *fairPick(struct FairQueue *queue, uint64_t now) {
+// Linux's pick_next_entity, again until one is not delayed: a delayed thread picked leaves the queue at last.
+static struct FairEntity *pick(struct FairQueue *queue, bool protect, uint64_t now) {
     while (queue->queued != 0) {
         fairUpdateCurrent(queue, now);
-        struct FairEntity *entity = pickEevdf(queue);
+        struct FairEntity *entity = pickEevdf(queue, protect);
         if (!entity->delayed) {
             return entity;
         }
         dequeue(queue, entity, true, true, now);
     }
     return nullptr;
+}
+
+// Linux's pick_task_fair.
+struct FairEntity *fairPick(struct FairQueue *queue, uint64_t now) {
+    return pick(queue, true, now);
+}
+
+// Linux's set_short_buddy and set_next_buddy: the shortest slice keeps the turn, the earlier deadline on a tie.
+static void setShortBuddy(struct FairQueue *queue, struct FairEntity *entity) {
+    const struct FairEntity *buddy = queue->next;
+    if (buddy != nullptr && (buddy->slice < entity->slice ||
+                             (buddy->slice == entity->slice && vruntimeBefore(buddy->deadline, entity->deadline)))) {
+        return;
+    }
+    if (!entity->onQueue || entity->delayed || entity->idlePolicy) {
+        return;
+    }
+    queue->next = entity;
+}
+
+// Linux's wakeup_preempt_fair with its defaults: WAKEUP_PREEMPTION and PREEMPT_SHORT on, NEXT_BUDDY off, so only
+// the pick decides, and a new thread (WF_FORK) preempts only by a shorter slice. BATCH's never preempting comes with
+// the policies' roadmap step.
+bool fairWakeupPreempt(struct FairQueue *queue, struct FairEntity *entity, bool isNew, uint64_t now) {
+    struct FairEntity *current = queue->current;
+    if (current == nullptr || current == entity) {
+        return false;
+    }
+    bool shorter = false;
+    if (current->idlePolicy && !entity->idlePolicy) {
+        goto preempt;
+    }
+    fairUpdateCurrent(queue, now);
+    // An idle-policy waker never preempts; a delayed one is not owed time, and forcing it in would break EEVDF.
+    if (current->idlePolicy != entity->idlePolicy || entity->idlePolicy || entity->delayed) {
+        goto keep;
+    }
+    shorter = entity->slice < current->slice;
+    if (!shorter && isNew) {
+        goto keep;
+    }
+    if (pick(queue, !shorter, now) == entity) {
+        goto preempt;
+    }
+    // Linux: "if @p is eligible but not the next task to run then cancel protection to prevent large scheduling
+    // latency".
+    if (shorter && fairEligible(queue, entity)) {
+        goto preempt;
+    }
+keep:
+    updateProtectSlice(queue, current);
+    return false;
+preempt:
+    cancelProtectSlice(current);
+    if (shorter) {
+        setShortBuddy(queue, entity);
+    }
+    return true;
 }
 
 // Linux's put_prev_task_fair.
@@ -432,6 +528,7 @@ void fairPutPrevious(struct FairQueue *queue, uint64_t now) {
 
 // Linux's set_next_task_fair: the running thread is kept out of the tree.
 void fairSetNext(struct FairQueue *queue, struct FairEntity *entity, uint64_t now) {
+    clearBuddy(queue, entity);
     if (entity->onQueue) {
         erase(queue, entity);
     }
@@ -449,6 +546,7 @@ void fairYield(struct FairQueue *queue, uint64_t now) {
     if (queue->queued == 1) {
         return;
     }
+    clearBuddy(queue, current);
     fairUpdateCurrent(queue, now);
     if (fairEligible(queue, current)) {
         current->vruntime = current->deadline;

@@ -82,7 +82,7 @@ BOOT_TESTS := boot-test boot-panic-test boot-nested-panic-test boot-panic-screen
     boot-stop-test boot-stop-nmi-test boot-panic-stop-test boot-backtrace-test boot-panic-backtrace-test \
     boot-mce-poll-test boot-mce-panic-test boot-mce-twice-test boot-mce-intel-test boot-mce-broadcast-test \
     boot-mce-broadcast-panic-test boot-commands-test boot-noapictimer-test boot-noapictimer-smp-test \
-    boot-noapictimer-pit-test boot-threads-test boot-thread-panic-test boot-thread-overflow-test
+    boot-noapictimer-pit-test boot-threads-test boot-thread-panic-test boot-thread-overflow-test boot-wake-test
 boot-test_COMMAND_LINE := test-exit test-idle
 boot-test_RUN := --expect "[    0.000000] ClowderOS, kernel Whisker $(VERSION) (clang " --expect "] Hello!" \
     --expect "[    0.000000] boot: serial console on COM1 at 115200 baud" \
@@ -401,6 +401,13 @@ boot-threads-test_RUN := --smp 2 --expect "] smp: Brought up 1 node, 2 CPUs" \
     --expect "] test-threads: 3 threads, 3 turns each, exited, freed; 2 of 3 stacks cached" \
     --expect "] test-preempt: 2 threads never yielding took " --expect " turns in 50 ms of 1400 us slices" \
     --expect "] test-preempt: none while a spinlock was held; the slice's timer disarmed after"
+# Sleeping and waking across 4 cores (docs/architecture/sched.md): threads on CPUs 1 and 2 ping-pong on wait queues,
+# each wake crossing cores; a short-sliced thread woken from CPU 0 preempts CPU 3's spinner by the kick alone.
+boot-wake-test_COMMAND_LINE := test-exit test-wake
+boot-wake-test_RUN := --smp 4 --expect "] smp: Brought up 1 node, 4 CPUs" \
+    --expect "] test-wake: CPU 1's wakes: " --expect "] test-wake: CPU 3's wakes: " \
+    --expect "] test-wake: 10000 round trips between CPUs 1 and 2 in " --expect " ms, no wake lost" \
+    --expect "] test-wake: a short-sliced thread woken from CPU 0 preempted CPU 3's spinner in "
 # A panic in a thread: its call trace ends at the thread's first code, nothing past it.
 boot-thread-panic-test_COMMAND_LINE := test-exit test-thread-panic
 boot-thread-panic-test_RUN := --want panicked --expect "] Kernel panic - not syncing: test-thread-panic in test-panic" \

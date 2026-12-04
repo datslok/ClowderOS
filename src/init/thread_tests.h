@@ -15,3 +15,8 @@ void threadTestOverflow(void);
 // test-preempt: two threads that never yield take turns by the slice's timer alone, none while the other holds a
 // spinlock; the timer disarmed once they exit. A panic on anything else.
 void threadTestPreempt(void);
+
+// test-wake, on 4 CPUs: threads on CPUs 1 and 2 ping-pong 10000 times on wait queues, every wake across cores; a
+// thread with a short slice, woken from CPU 0, preempts CPU 3's long-sliced spinner within 50 ms, by the kick alone;
+// each core's wakes logged. A panic on anything else.
+void threadTestWake(void);

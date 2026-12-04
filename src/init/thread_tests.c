@@ -1,11 +1,16 @@
 // The boot's thread tests (init/thread_tests.h).
 #include "init/thread_tests.h"
 
+#include "arch/cpu.h"
+#include "arch/idle.h"
+#include "arch/interrupt_flag.h"
 #include "arch/preempt.h"
 #include "arch/spinlock.h"
 #include "log/log.h"
 #include "log/panic.h"
 #include "sched/kernel_sched.h"
+#include "sched/wait.h"
+#include "smp/kernel_stop.h"
 #include "time/kernel_clock.h"
 #include "time/kernel_timer.h"
 
@@ -38,7 +43,7 @@ static void runTurns(void **stacks) {
             panic("test-threads: no memory for a thread");
         }
         stacks[index] = thread->stack;
-        threadWake(thread);
+        threadWakeNew(thread);
     }
     for (unsigned yields = 0; yields < IDLE_YIELDS_MOST && !schedOnlyIdle(); yields++) {
         threadYield();
@@ -91,7 +96,7 @@ static void runAlone(ThreadFunction *function, const char *name) {
     if (thread == nullptr) {
         panic("%s: no memory for a thread", name);
     }
-    threadWake(thread);
+    threadWakeNew(thread);
     threadYield();
     panic("%s: the thread came back", name);
 }
@@ -177,7 +182,7 @@ void threadTestPreempt(void) {
         if (thread == nullptr) {
             panic("test-preempt: no memory for a thread");
         }
-        threadWake(thread);
+        threadWakeNew(thread);
     }
     // Back only once both exited: the idle thread runs when nothing else is queued.
     threadYield();
@@ -200,4 +205,161 @@ void threadTestPreempt(void) {
         panic("test-preempt: a timer's handler %s", probeInInterrupt < 0 ? "never ran" : "not counted in_interrupt");
     }
     logInfo("test-preempt: none while a spinlock was held; the slice's timer disarmed after");
+}
+
+static constexpr unsigned WAKE_CORES = 4;
+static constexpr unsigned ROUNDS = 10'000;
+// How long the whole test may take, and the woken thread's wait to preempt the spinner: far below the spinner's own
+// 100 ms slice, so only the kick's preemption meets it.
+static constexpr uint64_t WAKE_TEST_NS = 5'000'000'000;
+static constexpr uint64_t PREEMPT_WITHIN_NS = 50'000'000;
+// The woken thread's slice: shorter than the spinner's 100 ms, so it preempts (PREEMPT_SHORT), yet long enough for
+// its first steps under QEMU's emulation, which took 900 us: at 100 us its slice ran out before it could note that it
+// ran, and the spinner, rightly, had the core back to its deadline.
+static constexpr uint64_t WOKEN_SLICE_NS = 10'000'000;
+
+static struct WaitQueue pingQueue;
+static struct WaitQueue pongQueue;
+static struct WaitQueue doneQueue;
+static unsigned pinged;
+static unsigned ponged;
+static unsigned threadsDone;
+
+static void doneOne(void) {
+    __atomic_add_fetch(&threadsDone, 1, __ATOMIC_RELEASE);
+    wakeUp(&doneQueue);
+}
+
+static void pinger(void *) {
+    for (unsigned round = 1; round <= ROUNDS; round++) {
+        __atomic_store_n(&pinged, round, __ATOMIC_RELEASE);
+        wakeUp(&pongQueue);
+        waitEvent(&pingQueue, __atomic_load_n(&ponged, __ATOMIC_ACQUIRE) == round);
+    }
+    doneOne();
+}
+
+static void ponger(void *) {
+    for (unsigned round = 1; round <= ROUNDS; round++) {
+        waitEvent(&pongQueue, __atomic_load_n(&pinged, __ATOMIC_ACQUIRE) == round);
+        __atomic_store_n(&ponged, round, __ATOMIC_RELEASE);
+        wakeUp(&pingQueue);
+    }
+    doneOne();
+}
+
+static struct WaitQueue shortQueue;
+static bool shortWoken;
+static bool spinnerRunning;
+static bool spinnerDone;
+static uint64_t wokenAt;
+static uint64_t ranAt;
+static bool ranWhileSpinning;
+
+// Never yields, on a 100 ms slice, until the short-sliced thread ran or a second passed.
+static void longSpinner(void *) {
+    __atomic_store_n(&spinnerRunning, true, __ATOMIC_RELEASE);
+    uint64_t end = clockNow() + WAKE_TEST_NS / 5;
+    while (__atomic_load_n(&ranAt, __ATOMIC_ACQUIRE) == 0 && clockNow() <= end) {
+        cpuRelax();
+    }
+    __atomic_store_n(&spinnerDone, true, __ATOMIC_RELEASE);
+    doneOne();
+}
+
+static void shortSleeper(void *) {
+    waitEvent(&shortQueue, __atomic_load_n(&shortWoken, __ATOMIC_ACQUIRE));
+    ranWhileSpinning = !__atomic_load_n(&spinnerDone, __ATOMIC_ACQUIRE);
+    __atomic_store_n(&ranAt, clockNow(), __ATOMIC_RELEASE);
+    doneOne();
+}
+
+static struct Thread *startOn(unsigned core, ThreadFunction *function, const char *name, uint64_t slice) {
+    struct Thread *thread = threadCreateOn(core, function, nullptr, name);
+    if (thread == nullptr) {
+        panic("test-wake: no thread on CPU %u", core);
+    }
+    fairEntitySetSlice(&thread->fair, slice);
+    threadWakeNew(thread);
+    return thread;
+}
+
+// Set as the coordinator ends: the boot core's idle thread cannot tell from its queue alone, as the coordinator
+// asleep leaves it idle too.
+static bool coordinated;
+// How long the wake itself took on CPU 0: told apart from the wait for CPU 3 to switch.
+static uint64_t wakeTook;
+
+// Core 0's part, a thread of its own so it can sleep: the short sleeper started and asleep on CPU 3, the spinner
+// there, then the wake from here; then every thread's end waited for.
+static void coordinate(void *) {
+    struct Thread *sleeper = startOn(3, shortSleeper, "test-short", WOKEN_SLICE_NS);
+    while (__atomic_load_n(&sleeper->state, __ATOMIC_ACQUIRE) != THREAD_UNINTERRUPTIBLE ||
+           __atomic_load_n(&sleeper->onCore, __ATOMIC_ACQUIRE)) {
+        threadYield();
+    }
+    startOn(3, longSpinner, "test-long", SLICE_MAX_NS);
+    while (!__atomic_load_n(&spinnerRunning, __ATOMIC_ACQUIRE)) {
+        threadYield();
+    }
+    startOn(1, ponger, "test-pong", 0);
+    startOn(2, pinger, "test-ping", 0);
+    wokenAt = clockNow();
+    __atomic_store_n(&shortWoken, true, __ATOMIC_RELEASE);
+    wakeUp(&shortQueue);
+    wakeTook = clockNow() - wokenAt;
+    waitEvent(&doneQueue, __atomic_load_n(&threadsDone, __ATOMIC_ACQUIRE) == 4);
+    __atomic_store_n(&coordinated, true, __ATOMIC_RELEASE);
+}
+
+static volatile bool wakeTestTimedOut;
+
+static void wakeTestExpire(struct TimerEvent *, uint64_t) {
+    wakeTestTimedOut = true;
+}
+
+void threadTestWake(void) {
+    if (smpOnlineCount() < WAKE_CORES) {
+        panic("test-wake: %u CPUs online, %u wanted", smpOnlineCount(), WAKE_CORES);
+    }
+    waitQueueInit(&pingQueue);
+    waitQueueInit(&pongQueue);
+    waitQueueInit(&doneQueue);
+    waitQueueInit(&shortQueue);
+    uint64_t start = clockNow();
+    static struct TimerEvent limit = {.expire = wakeTestExpire};
+    timerArm(&limit, start + WAKE_TEST_NS);
+    struct Thread *coordinator = threadCreate(coordinate, nullptr, "test-wake");
+    if (coordinator == nullptr) {
+        panic("test-wake: no memory for a thread");
+    }
+    // The boot core idles with interrupts on, woken by the kicks to its coordinator, until every thread has ended.
+    cpuInterruptsOn();
+    threadWakeNew(coordinator);
+    while (!(__atomic_load_n(&coordinated, __ATOMIC_ACQUIRE) && schedOnlyIdle()) && !wakeTestTimedOut) {
+        cpuWaitForInterrupt();
+    }
+    cpuInterruptsOff();
+    timerDisarm(&limit);
+    uint64_t took = clockNow() - start;
+    // Before the timeout's panic too, so a stall shows which core's wakes stopped.
+    for (unsigned core = 1; core < WAKE_CORES; core++) {
+        struct RunQueueWakes wakes = schedWakes(core);
+        logInfo("test-wake: CPU %u's wakes: %llu local, %llu remote, %llu listed", core,
+                (unsigned long long)wakes.local, (unsigned long long)wakes.remote, (unsigned long long)wakes.listed);
+    }
+    if (wakeTestTimedOut) {
+        panic("test-wake: %u of 4 threads ended in %llu ms; %u rounds played", threadsDone,
+              (unsigned long long)(WAKE_TEST_NS / 1'000'000), ponged);
+    }
+    logInfo("test-wake: %u round trips between CPUs 1 and 2 in %llu ms, no wake lost", ponged,
+            (unsigned long long)(took / 1'000'000));
+    if (!ranWhileSpinning || ranAt - wokenAt > PREEMPT_WITHIN_NS) {
+        panic(
+            "test-wake: the short-sliced thread ran %llu us after its wake (which took %llu us), %s the spinner ended",
+            (unsigned long long)((ranAt - wokenAt) / 1000), (unsigned long long)(wakeTook / 1000),
+            ranWhileSpinning ? "before" : "after");
+    }
+    logInfo("test-wake: a short-sliced thread woken from CPU 0 preempted CPU 3's spinner in %llu us",
+            (unsigned long long)((ranAt - wokenAt) / 1000));
 }

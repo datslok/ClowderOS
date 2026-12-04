@@ -1,0 +1,145 @@
+// The scheduler tests' cores (tests/fake_core.h).
+#include "fake_core.h"
+
+#include "arch/interrupt_flag.h"
+#include "arch/preempt.h"
+#include "fake_preempt.h"
+
+#include <stdlib.h>
+
+static thread_local struct FakeCore *here;
+
+static void *allocateStack(void *context) {
+    struct FakeCore *core = context;
+    if (core->failStack) {
+        return nullptr;
+    }
+    core->stacksMade++;
+    return calloc(1, KERNEL_STACK_SIZE);
+}
+
+static void freeStack(void *context, void *stack) {
+    struct FakeCore *core = context;
+    core->stacksFreed++;
+    free(stack);
+}
+
+static struct Thread *allocateThread(void *context) {
+    struct FakeCore *core = context;
+    if (core->failThread) {
+        return nullptr;
+    }
+    core->threadsMade++;
+    return calloc(1, sizeof(struct Thread));
+}
+
+static void freeThread(void *context, struct Thread *thread) {
+    struct FakeCore *core = context;
+    core->threadsFreed++;
+    free(thread);
+}
+
+static void stackCorrupted(void *context, struct Thread *thread) {
+    struct FakeCore *core = context;
+    core->corrupted = thread;
+    // Repaired, as the kernel would have panicked: the test goes on.
+    *(uint64_t *)thread->stack = STACK_END_MAGIC;
+}
+
+static void schedulingWhileAtomic(void *context, struct Thread *thread, uint64_t count) {
+    struct FakeCore *core = context;
+    core->atomicThread = thread;
+    core->atomicCount = count;
+}
+
+static void running(void *context, struct Thread *thread) {
+    struct FakeCore *core = context;
+    core->runningLast = thread;
+    core->runningCount++;
+}
+
+static uint64_t now(void *context) {
+    return __atomic_load_n(&((struct FakeCore *)context)->nowNs, __ATOMIC_RELAXED);
+}
+
+static void armSlice(void *context, uint64_t) {
+    ((struct FakeCore *)context)->arms++;
+}
+
+static void disarmSlice(void *context) {
+    ((struct FakeCore *)context)->disarms++;
+}
+
+static void kick(void *context, struct RunQueue *) {
+    struct FakeCore *core = context;
+    __atomic_add_fetch(&core->kicksSent, 1, __ATOMIC_RELAXED);
+    __atomic_store_n(&core->kicksPending, 1, __ATOMIC_RELEASE);
+}
+
+static void preempt(void *) {
+    threadPreempt();
+}
+
+static void preemptIrq(void *) {
+    threadPreemptIrq();
+}
+
+struct RunQueue *runQueueThisCore(void) {
+    return &here->queue;
+}
+
+struct Thread *currentThread(void) {
+    return here->queue.current;
+}
+
+struct FakeCore *fakeCoreHere(void) {
+    return here;
+}
+
+void fakeCoreStart(struct FakeCore *core, uint64_t baseSlice, uint64_t nowNs) {
+    *core = (struct FakeCore){.nowNs = nowNs};
+    threadAdopt(&core->idle, "idle", core->idleStack);
+    runQueueInit(&core->queue, &core->idle,
+                 (struct RunQueueHooks){
+                     .allocateStack = allocateStack,
+                     .freeStack = freeStack,
+                     .allocateThread = allocateThread,
+                     .freeThread = freeThread,
+                     .stackCorrupted = stackCorrupted,
+                     .schedulingWhileAtomic = schedulingWhileAtomic,
+                     .running = running,
+                     .now = now,
+                     .armSlice = armSlice,
+                     .disarmSlice = disarmSlice,
+                     .kick = kick,
+                     .context = core,
+                 },
+                 baseSlice);
+    here = core;
+    fakeInterruptsOn = true;
+    fakePreemptCount = PREEMPT_ENABLED;
+    fakePreempt = (struct FakePreempt){.schedule = preempt, .scheduleIrq = preemptIrq};
+}
+
+// An interrupt on this core around handle: in a hard interrupt, out again, the switch if due on the return.
+static void interrupt(void (*handle)(struct RunQueue *queue)) {
+    bool wasOn = fakeInterruptsOn;
+    fakeInterruptsOn = false;
+    preemptCountAdd(HARDIRQ_OFFSET);
+    handle(&here->queue);
+    preemptCountAdd(-HARDIRQ_OFFSET);
+    preemptOnInterruptReturn(wasOn ? CPU_FLAGS_INTERRUPTS : 0);
+    fakeInterruptsOn = wasOn;
+}
+
+bool fakeCoreTakeKick(void) {
+    if (__atomic_exchange_n(&here->kicksPending, 0, __ATOMIC_ACQUIRE) == 0) {
+        return false;
+    }
+    interrupt(runQueueKicked);
+    return true;
+}
+
+void fakeCoreTimerInterrupt(void) {
+    interrupt(runQueueSliceExpired);
+}
