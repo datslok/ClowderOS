@@ -124,3 +124,8 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 - 8 area tests and 1 vmalloc test new, the vmalloc model test counting waiting pages; 13 unit plants and 1 boot plant caught. Two lines in `release` reset fields `carve` always overwrites, so no plant could catch them; removed.
 - Stage 3 needed no new code, only proof: a free with interrupts off already only queues, and a purge past the cap there either cannot flush and waits, or gives back through the slab and the buddy, whose locks shut interrupts out. A unit test (the fake has no `unreached` to call, so a free that tried to flush would crash it) and a boot check, each other core freeing a buffer in its call-function handler; 2 unit and 2 kernel plants caught.
 - clang-format split two new log lines' adjacent literals mid-word, one already committed in stage 2: the third time this mistake was logged (`docs/MISTAKES.md`), so a hook against it is proposed.
+
+### `split-literal-hook`: the format hook catches split string literals (Dec 4, 2026)
+
+- clang-format split adjacent string literals mid-word on lines past 120 columns three times (`docs/MISTAKES.md`), so by the mistakes rule a hook: the format check counts joins of literals before and after formatting, and more after exits 2, naming the file.
+- The first test's input did not make clang-format split; the real log line from `tlb-shootdowns` did, so it is the test. 2 tests new, 3 plants caught.

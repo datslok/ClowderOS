@@ -19,7 +19,7 @@ The event is read as UTF-8 with an optional byte-order mark, which a PowerShell 
 |---|---|---|
 | `commands` | PreToolUse, Bash and PowerShell | Blocks forbidden flags in a build, disk writes, QEMU started shown or unnamed, a heredoc with a backslash, breaks of the branch flow, and a commit on a feature branch changing code but not `ROADMAP.md`; asks before slow runs; reminds of the docs before a commit |
 | `build-files` | PreToolUse, Edit and Write | Blocks a forbidden flag written into the `Makefile` (or a `.mk` file) outside a `#` comment |
-| `format` | PostToolUse, Edit and Write | Formats the C file just written with `.clang-format` |
+| `format` | PostToolUse, Edit and Write | Formats the C file just written with `.clang-format`; tells Claude when it split a string literal |
 | `qemu` | Stop | Keeps the turn going while one of Claude's QEMUs runs |
 
 **Forbidden flags** (rule 5): `-DNDEBUG` removes the asserts, `-ffast-math` changes floating-point results, `-Ofast` turns `-ffast-math` on. A command is blocked only when it builds (its program is make, Clang, GCC or a linker) or sets a `FLAGS` variable, so searching for or writing about the flags passes.
@@ -45,7 +45,7 @@ It guards against Claude's mistakes; it is not a sandbox. A script Claude wrote 
 
 **Leftover QEMU** (rule 2): when Claude's turn ends, any running `qemu-system-*` whose command line carries Claude's name blocks the end, with how to stop it. The user's and other projects' QEMUs are never named, so never touched; a name merely starting with "claude", such as `claudette`, is not Claude's. `tasklist` looks first, as it is quick and almost always finds nothing; only then PowerShell reads the command lines, which is slower. It blocks every time, a Stop hook already fired or not: a QEMU Claude started, Claude can stop.
 
-**Formatting** (`.claude/rules/code-style.md`): a C file Claude wrote that is ours to format (`wants_format`, from `docs/architecture/format-check.md`) is formatted in place with the project's `.clang-format`. The project is found from `CLAUDE_PROJECT_DIR`, not the event's `cwd`, which a `cd` moves. A missing or failing `clang-format` is shown to Claude, never silent.
+**Formatting** (`.claude/rules/code-style.md`): a C file Claude wrote that is ours to format (`wants_format`, from `docs/architecture/format-check.md`) is formatted in place with the project's `.clang-format`. The project is found from `CLAUDE_PROJECT_DIR`, not the event's `cwd`, which a `cd` moves. A missing or failing `clang-format` is shown to Claude, never silent. On a line past 120 columns clang-format splits adjacent string literals mid-word (`"wai" "t"`), three times in this repo (`docs/MISTAKES.md`): when a file has more joins of literals (`"a" "b"`, on one line or across lines) after formatting than before, the hook exits 2, naming the file, so Claude puts the call between `// clang-format off` and `// clang-format on` or shortens it.
 
 ## Before a commit
 
