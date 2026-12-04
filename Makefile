@@ -92,7 +92,7 @@ boot-test_RUN := --expect "[    0.000000] ClowderOS, kernel Whisker $(VERSION) (
     --expect "] random: ChaCha20 generator seeded from " --expect "] boot: slab: " \
     --expect "] boot: vmalloc area: 32 TiB, 1 mapping of the boot's taken over, 4004 KiB in use" \
     --expect "] boot: TLB: flushed a page at a time up to 33 pages, whole above; both checked" \
-    --expect "] boot: vmalloc: 2 MiB pages where they fit, 4 KiB the rest; vzalloc and vfree checked" \
+    --expect "] boot: vmalloc: 2 MiB pages where they fit, 4 KiB the rest; vzalloc, vfree and the purge checked; freed ranges wait for up to 8192 pages" \
     --expect "] boot: ioUnmap: a second mapping of the screen's page taken back, checked" \
     --expect "] boot: IST: \#DF, NMI, \#DB, \#MC each on its own 8 KiB stack, a guard page below it" \
     --expect "] boot: NMI: Linux's nested-NMI entry; an NMI let in by an IRET in the handler runs after it" \

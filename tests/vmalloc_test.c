@@ -98,6 +98,24 @@ static void flushAll(void *) {
 
 static const struct TlbOps tlb = {.flushPage = flushPage, .flushAll = flushAll};
 
+// The kernel's wiring: a purge gives a buffer's pages back through vmalloc, and the buddy running out purges.
+static uint64_t giveBack(void *, enum VmallocUse use, void *owner) {
+    REQUIRE_EQUAL((unsigned)use, (unsigned)VMALLOC_USE_PAGES);
+    return vmallocGiveBack(&vm, owner);
+}
+
+static uint64_t waitingMost;
+
+static uint64_t mostWaiting(void *) {
+    return waitingMost;
+}
+
+static uint64_t purgeArea(void *) {
+    return vmallocAreaPurge(&area);
+}
+
+static struct BuddyReclaimer purger = {.reclaim = purgeArea};
+
 static void start(void) {
     const struct BootMemoryRegion regions[] = {{.base = RAM_BASE, .length = RAM_SIZE, .type = BOOT_MEMORY_USABLE}};
     memset(pages, 0, sizeof(pages));
@@ -106,6 +124,8 @@ static void start(void) {
         .pages = pages, .records = pageArrayRecords(regions, COUNT(regions)), .reach = reach, .badFree = buddyBadFree};
     buddyInit(&buddy, &buddySetup);
     buddyAdd(&buddy, RAM_BASE, RAM_BASE + RAM_SIZE);
+    buddyAddReclaimer(&buddy, &purger);
+    waitingMost = UINT64_MAX;
     fakePhysicalInit(&fake, FAKE_PHYSICAL_PAGES);
     tables = fakePhysicalMemory(&fake);
     REQUIRE_EQUAL(pageTableCreate(&tables, &root), 0);
@@ -115,6 +135,9 @@ static void start(void) {
         .allocateRecord = allocateRecord,
         .freeRecord = freeRecord,
         .badFree = areaBadFree,
+        .tlb = &tlb,
+        .giveBack = giveBack,
+        .waitingMost = mostWaiting,
     };
     REQUIRE_EQUAL(vmallocAreaInit(&area, &areaSetup), 0);
     vm = (struct Vmalloc){
@@ -122,7 +145,6 @@ static void start(void) {
         .buddy = &buddy,
         .tables = &tables,
         .root = root,
-        .tlb = &tlb,
         .allocateList = allocateList,
         .freeList = freeList,
         .badFree = recordBadFree,
@@ -231,6 +253,7 @@ TEST(aHugePageReplacesATableAFreedBufferLeft) {
     void *small = allocate(PAGE_SIZE, false);
     REQUIRE_EQUAL(addressOf(small), VMALLOC_START);
     vmallocFree(&vm, small);
+    vmallocAreaPurge(&area);
     unsigned flushesBefore = flushes;
     uint64_t virtual = addressOf(allocate(PAGE_SIZE_2M, false));
     CHECK_EQUAL(virtual, VMALLOC_START);
@@ -240,16 +263,22 @@ TEST(aHugePageReplacesATableAFreedBufferLeft) {
     CHECK_EQUAL(fake.freedCount, 1u);
 }
 
-// Unmapped and flushed while the pages are still taken; then pages, list and range all back.
-TEST(vfreeFlushesBeforeGivingAnythingBack) {
+// Unmapped, then waiting with its pages still taken; the purge flushes, and only then pages, list and range are back.
+TEST(vfreeWaitsForThePurgesFlushBeforeGivingAnythingBack) {
     start();
     uint64_t free = buddyFreePages(&buddy);
     uint64_t areaFree = area.freeBytes;
     void *buffer = allocate(5 * PAGE_SIZE, false);
     uint64_t taken = buddyFreePages(&buddy);
     vmallocFree(&vm, buffer);
-    CHECK_EQUAL(flushes, 5u);
-    CHECK_EQUAL(flushedBytes, 5 * PAGE_SIZE);
+    CHECK(!isMapped(addressOf(buffer)));
+    CHECK_EQUAL(flushes, 0u);
+    CHECK_EQUAL(buddyFreePages(&buddy), taken);
+    CHECK_EQUAL(liveLists, 1);
+    CHECK_EQUAL(area.waitingPages, 5u);
+    CHECK_EQUAL(vmallocAreaPurge(&area), 5u);
+    CHECK_EQUAL(flushes, 6u);
+    CHECK_EQUAL(flushedBytes, 6 * PAGE_SIZE);
     CHECK_EQUAL(freeAtFlush, taken);
     CHECK_EQUAL(buddyFreePages(&buddy), free);
     CHECK_EQUAL(area.freeBytes, areaFree);
@@ -264,6 +293,7 @@ TEST(vfreeOfHugePagesFlushesTheWholeTlb) {
     void *buffer = allocate(3 * PAGE_SIZE_2M, false);
     uint64_t taken = buddyFreePages(&buddy);
     vmallocFree(&vm, buffer);
+    CHECK_EQUAL(vmallocAreaPurge(&area), 3 * PAGE_SIZE_2M / PAGE_SIZE);
     CHECK_EQUAL(flushes, 1u);
     CHECK_EQUAL(flushedBytes, UINT64_MAX);
     CHECK_EQUAL(freeAtFlush, taken);
@@ -296,7 +326,22 @@ TEST(badVfreesAreRefused) {
     vmallocFree(&vm, buffer);
     vmallocFree(&vm, buffer);
     CHECK_EQUAL(badFrees, COUNT(bad) + 1);
-    CHECK_EQUAL(flushedBytes, 2 * PAGE_SIZE);
+    CHECK_EQUAL(area.waitingRanges, 1u);
+    vmallocAreaPurge(&area);
+    vmallocFree(&vm, buffer);
+    CHECK_EQUAL(badFrees, COUNT(bad) + 2);
+}
+
+// The buddy out of blocks while freed buffers wait: its reclaim purges them, and the request is had.
+TEST(theBuddyRunningOutPurgesTheWaitingBuffers) {
+    start();
+    void *buffer = allocate(RAM_SIZE - PAGE_SIZE_2M, false);
+    vmallocFree(&vm, buffer);
+    CHECK_EQUAL(area.waitingRanges, 1u);
+    void *again = allocate(RAM_SIZE - PAGE_SIZE_2M, false);
+    CHECK_EQUAL(area.waitingRanges, 0u);
+    CHECK_EQUAL(flushes, 1u);
+    vmallocFree(&vm, again);
 }
 
 // Out of lists, pages, addresses or table pages: nullptr, and every page, list and address taken given back.
@@ -329,6 +374,8 @@ TEST(vmallocAndVfreeUseTheNamedOne) {
     REQUIRE(other != nullptr);
     vfree(buffer);
     vfree(other);
+    CHECK_EQUAL(liveLists, 2);
+    vmallocAreaPurge(&area);
     CHECK_EQUAL(liveLists, 0);
     vmallocUse(nullptr);
     CHECK_EQUAL(vmalloc(PAGE_SIZE), nullptr);
@@ -457,10 +504,12 @@ static void stressFree(unsigned index) {
 // 100,000 random requests and frees against a model of the area and the RAM: each buffer page-aligned in the area,
 // its guard page unmapped, overlapping no other buffer or guard page; each page mapped writable, never executable,
 // into RAM no other buffer holds; zeroed when asked, its pattern intact when freed, unmapped after. A request never
-// fails while the buffers hold at most half the RAM; past that a buffer is freed instead. Pages and lists always add
-// up, and everything freed leaves the buddy whole.
+// fails while the buffers hold at most half the RAM; past that a buffer is freed instead. Freed buffers wait, at
+// most 64 pages, or until the buddy runs out. Pages and lists always add up, waiting ones counted, and everything
+// freed and purged leaves the buddy whole.
 TEST(randomVmallocsAndFreesMatchAModel) {
     start();
+    waitingMost = 64;
     memset(stressAreaHeld, 0, sizeof(stressAreaHeld));
     memset(stressRamHeld, 0, sizeof(stressRamHeld));
     stressBufferCount = 0;
@@ -480,13 +529,15 @@ TEST(randomVmallocsAndFreesMatchAModel) {
         } else {
             stressFree(randomBelow(&random, stressBufferCount));
         }
-        REQUIRE_EQUAL(buddyFreePages(&buddy) + stressHeldPages, RAM_PAGES);
-        REQUIRE_EQUAL(liveLists, (int)stressBufferCount);
+        REQUIRE(area.waitingPages <= waitingMost);
+        REQUIRE_EQUAL(buddyFreePages(&buddy) + stressHeldPages + area.waitingPages, RAM_PAGES);
+        REQUIRE_EQUAL(liveLists, (int)(stressBufferCount + area.waitingRanges));
         REQUIRE_EQUAL(badFrees, 0u);
     }
     while (stressBufferCount > 0) {
         stressFree(stressBufferCount - 1);
     }
+    vmallocAreaPurge(&area);
     CHECK_EQUAL(buddyFreePages(&buddy), RAM_PAGES);
     CHECK_EQUAL(liveLists, 0);
 }

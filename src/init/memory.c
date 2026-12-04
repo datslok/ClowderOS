@@ -549,6 +549,26 @@ static void panicOnBadVmallocFree(void *context, uint64_t address) {
     panic("bad free of %llx in the vmalloc area: no range handed out starts there", (unsigned long long)address);
 }
 
+// A waiting range's pages back after the purge's flush: vmalloc's buffers; a device's mapping holds none.
+static uint64_t giveBackWaiting(void *context, enum VmallocUse use, void *owner) {
+    struct KernelMemory *memory = context;
+    return use == VMALLOC_USE_PAGES ? vmallocGiveBack(&memory->vmalloc, owner) : 0;
+}
+
+// Linux's lazy_max_pages, by the cores online now.
+static uint64_t mostWaitingForCores(void *context) {
+    (void)context;
+    return vmallocWaitingMost(smpOnlineCount());
+}
+
+// The buddy out of blocks: freed buffers waiting for their flush are purged first, unless it cannot reach the cores.
+static struct BuddyReclaimer purger;
+
+static uint64_t purgeWaiting(void *context) {
+    struct KernelMemory *memory = context;
+    return vmallocAreaPurge(&memory->vmallocArea);
+}
+
 // The vmalloc area's addresses, records from kmalloc, the boot's mappings handed to it. Read back: a 2 MiB range,
 // aligned, reserved and released, restores the count.
 static void startVmallocArea(struct KernelMemory *memory) {
@@ -559,6 +579,10 @@ static void startVmallocArea(struct KernelMemory *memory) {
         .allocateRecord = allocateVmallocRecord,
         .freeRecord = freeVmallocRecord,
         .badFree = panicOnBadVmallocFree,
+        .tlb = &kernelTlb,
+        .giveBack = giveBackWaiting,
+        .waitingMost = mostWaitingForCores,
+        .context = memory,
     };
     int error = vmallocAreaInit(area, &setup);
     if (error == 0) {
@@ -748,12 +772,13 @@ static void startVmalloc(struct KernelMemory *memory) {
         .buddy = &memory->buddy,
         .tables = &memory->tables,
         .root = memory->pageTable,
-        .tlb = &kernelTlb,
         .allocateList = allocatePageList,
         .freeList = freePageList,
         .badFree = panicOnBadVfree,
     };
     vmallocUse(&memory->vmalloc);
+    purger = (struct BuddyReclaimer){.reclaim = purgeWaiting, .context = memory};
+    buddyAddReclaimer(&memory->buddy, &purger);
     // The page list and the range's record come from kmalloc, whose slab may keep a new slab's page; the tables made
     // stay after the unmap.
     uint64_t freePages = buddyFreePages(&memory->buddy) + slabPages(&memory->slab) + tablePagesHeld;
@@ -775,13 +800,20 @@ static void startVmalloc(struct KernelMemory *memory) {
         panic("vzalloc's buffer at %p does not hold what was written", (void *)words);
     }
     vfree((void *)words);
+    const uint64_t pages = size / PAGE_SIZE;
+    if (memory->vmallocArea.waitingPages != pages || vmallocAreaPurge(&memory->vmallocArea) != pages) {
+        panic("vfree's %llu pages did not wait for the purge, or the purge gave back other than them",
+              (unsigned long long)pages);
+    }
     uint64_t freeAfter = buddyFreePages(&memory->buddy) + slabPages(&memory->slab) + tablePagesHeld;
     if (freeAfter != freePages || memory->vmallocArea.freeBytes != freeBytes) {
         panic("after vfree %llu pages free or kept, %llu before; the vmalloc area %llu bytes free, %llu before",
               (unsigned long long)freeAfter, (unsigned long long)freePages,
               (unsigned long long)memory->vmallocArea.freeBytes, (unsigned long long)freeBytes);
     }
-    logInfo("vmalloc: 2 MiB pages where they fit, 4 KiB the rest; vzalloc and vfree checked");
+    logInfo(
+        "vmalloc: 2 MiB pages where they fit, 4 KiB the rest; vzalloc, vfree and the purge checked; freed ranges " "wai" "t " "for" " up" " to" " %" "llu" " pa" "ge" "s",
+        (unsigned long long)vmallocWaitingMost(smpOnlineCount()));
 }
 
 // The screen's first page mapped again, write-combining as its first mapping is, then taken back: unmapped, its range
@@ -799,8 +831,10 @@ static void checkIoUnmap(struct KernelMemory *memory) {
     }
     ioUnmap(&ioMapArea, address);
     struct PageTranslation translation = {};
+    uint64_t waiting = memory->vmallocArea.waitingRanges;
+    vmallocAreaPurge(&memory->vmallocArea);
     if (pageTableTranslate(&memory->tables, memory->pageTable, (uintptr_t)address, &translation) != -EFAULT ||
-        memory->vmallocArea.freeBytes != freeBytes) {
+        waiting != 1 || memory->vmallocArea.freeBytes != freeBytes) {
         panic("after ioUnmap the page at %p is still mapped or its range in use", address);
     }
     logInfo("ioUnmap: a second mapping of the screen's page taken back, checked");

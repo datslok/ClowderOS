@@ -176,6 +176,17 @@ static void areaBadFree(void *, uint64_t) {
     CHECK(false);
 }
 
+// A device's mapping holds no page of the buddy's: nothing to give back.
+static uint64_t giveBack(void *, enum VmallocUse use, void *owner) {
+    CHECK_EQUAL((unsigned)use, (unsigned)VMALLOC_USE_IO);
+    CHECK_EQUAL(owner, nullptr);
+    return 0;
+}
+
+static uint64_t mostWaiting(void *) {
+    return UINT64_MAX;
+}
+
 // The area takes over, with the same tables.
 static void useArea(void) {
     const struct VmallocSetup setup = {
@@ -184,6 +195,9 @@ static void useArea(void) {
         .allocateRecord = allocateRecord,
         .freeRecord = freeRecord,
         .badFree = areaBadFree,
+        .tlb = &tlb,
+        .giveBack = giveBack,
+        .waitingMost = mostWaiting,
     };
     liveRecords = 0;
     REQUIRE_EQUAL(vmallocAreaInit(&area, &setup), 0);
@@ -200,6 +214,7 @@ TEST(theCursorsMappingsAreHandedToTheArea) {
     CHECK_EQUAL(area.freeBytes, AREA_SIZE - (registers + 2 * PAGE_SIZE - screen));
     unmapDevice(registers);
     unmapDevice(screen);
+    CHECK_EQUAL(vmallocAreaPurge(&area), 0u);
     CHECK_EQUAL(area.freeBytes, AREA_SIZE);
     CHECK_EQUAL(liveRecords, 1);
     CHECK_EQUAL(badUnmaps, 0u);
@@ -258,14 +273,19 @@ TEST(aFailedMappingIsUndoneOnTheArea) {
     CHECK_EQUAL(liveRecords, 1);
 }
 
-// Unmapped and flushed by page while the range is in use; then the range back, the next mapping reusing it.
-TEST(ioUnmapGivesTheRangeBackAfterTheFlush) {
+// Unmapped and waiting, not flushed, the range not handed out; the purge flushes by page while the range is in use,
+// then the range is back, the next mapping reusing it.
+TEST(ioUnmapGivesTheRangeBackAfterThePurgesFlush) {
     start(VMALLOC_SIZE);
     useArea();
     uint64_t virtual = mapDevice(0xfee00020, 3 * PAGE_SIZE, PAGE_TYPE_UNCACHED);
     unmapDevice(virtual);
-    CHECK_EQUAL(flushes, 4u);
-    CHECK_EQUAL(flushedBytes, 4 * PAGE_SIZE);
+    CHECK(!isMapped(virtual));
+    CHECK_EQUAL(flushes, 0u);
+    CHECK_EQUAL(area.waitingPages, 4u);
+    vmallocAreaPurge(&area);
+    CHECK_EQUAL(flushes, 5u);
+    CHECK_EQUAL(flushedBytes, 5 * PAGE_SIZE);
     CHECK_EQUAL(busyAtFlush, 1u);
     CHECK_EQUAL(area.busyRanges, 0u);
     CHECK_EQUAL(area.freeBytes, AREA_SIZE);
@@ -317,7 +337,10 @@ TEST(badUnmapsAreRefused) {
     unmapDevice(virtual);
     ioUnmap(&map, nullptr);
     CHECK_EQUAL(badUnmaps, 5u);
-    CHECK_EQUAL(flushes, 2u);
+    CHECK_EQUAL(area.waitingRanges, 1u);
+    vmallocAreaPurge(&area);
+    unmapDevice(virtual);
+    CHECK_EQUAL(badUnmaps, 6u);
 }
 
 // The tables named at the hand-over map from then on.
