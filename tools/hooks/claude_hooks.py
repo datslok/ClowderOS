@@ -510,6 +510,24 @@ def check_build_files(event):
 
 # The format hook (PostToolUse, Edit and Write): formats a just-written C file in place with the repo's
 # .clang-format. A failure is shown to Claude (exit 2 after the tool ran), so an unformatted file is never silent.
+# Two string literals joined, on one line or across lines: "a" "b".
+LITERAL_JOIN = re.compile(r'"\s+"')
+
+
+# The joins of adjacent string literals in a C text.
+def literal_joins(text):
+    return len(LITERAL_JOIN.findall(text))
+
+
+# Why a formatted file needs a look, or None: clang-format splits adjacent string literals mid-word on a long line
+# ("wai" "t"), three times in this repo (docs/MISTAKES.md), so more joins after formatting than before are told.
+def split_literal_problem(name, before, after):
+    if literal_joins(after) <= literal_joins(before):
+        return None
+    return (f"clang-format split a string literal in {name} (more adjacent literals than were written): put the call "
+            "between // clang-format off and // clang-format on, or shorten its line.")
+
+
 def check_format(event):
     path = Path(event.get("tool_input", {}).get("file_path", ""))
     # The project's root, not the event's cwd: that is the shell's folder after a cd.
@@ -519,10 +537,14 @@ def check_format(event):
     program = clang_format()
     if program is None:
         block(f"clang-format was not found, so {path.name} is not formatted: install it with MSYS2 (pacman).")
+    before = path.read_text(encoding="utf-8", errors="replace")
     result = subprocess.run([program, "-i", f"--style=file:{root / '.clang-format'}", str(path)], capture_output=True,
                             text=True)
     if result.returncode != 0:
         block(f"clang-format failed on {path.name}: {result.stderr.strip()}")
+    problem = split_literal_problem(path.name, before, path.read_text(encoding="utf-8", errors="replace"))
+    if problem is not None:
+        block(problem)
 
 
 CHECKS = {"commands": check_commands, "build-files": check_build_files, "format": check_format, "qemu": check_qemu}

@@ -432,6 +432,26 @@ class Formatting(unittest.TestCase):
             self.assertEqual(source.read_bytes(),
                              b"int f(char *a) {\n    if (a) {\n        return 1;\n    }\n    return 2;\n}\n", path)
 
+    # clang-format splits adjacent string literals mid-word on a long line (docs/MISTAKES.md): the hook tells Claude,
+    # naming the file, with exit 2 so it is seen.
+    def test_a_split_literal_is_told(self):
+        long = (b'void f(void) {\n    logInfo("vmalloc: 2 MiB pages where they fit, 4 KiB the rest; vzalloc, vfree and '
+                b'the purge checked; freed ranges "\n            "wait for up to %llu pages", (unsigned long long)'
+                b"vmallocWaitingMost(smpOnlineCount()));\n}\n")
+        root, source = self.project("src/init/a.c", long)
+        result = run_hook("format", {"tool_name": "Write", "tool_input": {"file_path": str(source)}}, project=root)
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("a.c", result.stderr)
+        self.assertIn("clang-format off", result.stderr)
+
+    # Joins of literals counted: more after formatting than before means a split; the same number passes.
+    def test_literal_joins(self):
+        self.assertEqual(claude_hooks.literal_joins('a("x" "y");'), 1)
+        self.assertEqual(claude_hooks.literal_joins('a("x"\n      "y");'), 1)
+        self.assertEqual(claude_hooks.literal_joins('a("x", "y");'), 0)
+        self.assertIsNone(claude_hooks.split_literal_problem("f.c", 'g("ab" "c");', 'g("ab" "c");'))
+        self.assertIn("f.c", claude_hooks.split_literal_problem("f.c", 'g("abc");', 'g("ab" "c");'))
+
     # Files not ours to format are left exactly as written.
     def test_other_files_are_untouched(self):
         text = b"int   answer=42 ;\n"

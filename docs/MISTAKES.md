@@ -18,5 +18,5 @@ Counts before Dec 4 2026 weren't kept: those mistakes start at 1, noted "earlier
 | PowerShell 5.1's `Set-Content -Encoding utf8` adds a byte-order mark | 1 (earlier) | earlier | Append from Bash, or write through another tool |
 | `cmd /c` inside a `powershell -File` script opened a dialog on the user's screen | 1 (earlier) | earlier | `Start-Process -NoNewWindow -Wait -PassThru` (tooling rule) |
 | `gpg --verify` hung on its agent | 1 (earlier) | earlier | `gpgv --keyring <exported key file>` |
-| clang-format split adjacent string literals (asm, tests, two log lines in `init/memory.c`, one committed so) | 3 | Dec 4 2026 | `// clang-format off/on` around them; proposed at 3: the format hook warns when a formatted file gains a split literal |
+| clang-format split adjacent string literals (asm, tests, two log lines in `init/memory.c`, one committed so) | 3 | Dec 4 2026 | Hook (`split-literal-hook`): the format hook tells Claude when a formatted file gains a split literal; `// clang-format off/on` around the call |
 | Merging a branch that untracks a file deleted the working copy (`.vscode/settings.json`, restored from git) | 1 (earlier) | earlier | Before merging, list the files the branch deletes (`git diff --name-status main...`) |
