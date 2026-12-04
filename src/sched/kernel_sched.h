@@ -27,3 +27,7 @@ void threadYield(void);
 
 // Whether this core runs only its idle thread, none ready.
 bool schedOnlyIdle(void);
+
+// This core's EEVDF base slice, and whether its slice timer is armed: for the boot's checks.
+uint64_t schedBaseSlice(void);
+bool schedSliceArmed(void);

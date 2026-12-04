@@ -5,6 +5,7 @@
 #include "arch/cpu.h"
 #include "arch/io.h"
 #include "arch/per_core.h"
+#include "arch/preempt.h"
 #include "arch/spinlock.h"
 #include "irq/exceptions.h"
 #include "log/panic.h"
@@ -254,6 +255,8 @@ void nmiDispatch(struct InterruptFrame *frame) {
     if (!nmiEnter(core)) {
         return;
     }
+    // Linux's __nmi_enter: an NMI and a hard interrupt, so in_interrupt holds and nothing in it switches threads.
+    preemptCountAdd(NMI_OFFSET + HARDIRQ_OFFSET);
     uint64_t cr2 = cpuReadCr2();
     do {
         __atomic_add_fetch(&core->count, 1, __ATOMIC_RELAXED);
@@ -268,4 +271,5 @@ void nmiDispatch(struct InterruptFrame *frame) {
     if (deferredLogPending(&core->log)) {
         irqWorkQueue(&core->flush);
     }
+    preemptCountAdd(-(NMI_OFFSET + HARDIRQ_OFFSET));
 }

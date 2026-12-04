@@ -5,6 +5,7 @@
 
 #include "arch/cpu.h"
 #include "arch/interrupt_flag.h"
+#include "arch/preempt.h"
 
 #include <stdint.h>
 
@@ -64,16 +65,22 @@ void spinLockUseCores(const struct SpinCores *cores);
 // The waits: the lock seen taken by the first try.
 void spinLockSlow(struct SpinLock *lock, uint32_t value);
 
+// A held lock holds preemption off, as Linux's: a thread switched out holding one would stall every core spinning on
+// it. A failed try leaves the count as it was.
 static inline bool spinTryLock(struct SpinLock *lock) {
+    preemptDisable();
     uint32_t value = __atomic_load_n(&lock->value, __ATOMIC_RELAXED);
-    if (value != 0) {
-        return false;
+    if (value == 0 &&
+        __atomic_compare_exchange_n(&lock->value, &value, SPIN_LOCKED, false, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED)) {
+        return true;
     }
-    return __atomic_compare_exchange_n(&lock->value, &value, SPIN_LOCKED, false, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED);
+    preemptEnable();
+    return false;
 }
 
 // Inline, as Linux's: the uncontended lock is one compare-exchange and no call.
 static inline void spinLock(struct SpinLock *lock) {
+    preemptDisable();
     uint32_t value = 0;
     if (!__atomic_compare_exchange_n(&lock->value, &value, SPIN_LOCKED, false, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED)) {
         spinLockSlow(lock, value);
@@ -81,8 +88,14 @@ static inline void spinLock(struct SpinLock *lock) {
 }
 
 // A plain byte store: x86 orders it after every access made under the lock, so no locked instruction is needed.
-static inline void spinUnlock(struct SpinLock *lock) {
+static inline void spinRelease(struct SpinLock *lock) {
     __atomic_store_n(&lock->locked, 0, __ATOMIC_RELEASE);
+}
+
+// A switch wanted while the lock was held happens here.
+static inline void spinUnlock(struct SpinLock *lock) {
+    spinRelease(lock);
+    preemptEnable();
 }
 
 // For a lock an interrupt handler also takes: interrupts off first, or the handler would wait forever on the lock its
@@ -93,7 +106,10 @@ static inline uint64_t spinLockIrqSave(struct SpinLock *lock) {
     return flags;
 }
 
+// Linux's order: interrupts restored before preemption is enabled, so a switch wanted happens now, not at the next
+// chance.
 static inline void spinUnlockIrqRestore(struct SpinLock *lock, uint64_t flags) {
-    spinUnlock(lock);
+    spinRelease(lock);
     cpuInterruptsRestore(flags);
+    preemptEnable();
 }

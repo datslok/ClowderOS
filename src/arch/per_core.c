@@ -1,11 +1,13 @@
 #include "arch/per_core.h"
 
 #include "arch/cpu.h"
+#include "arch/preempt.h"
 #include "lib/errno.h"
 #include "lib/memory.h"
 
 PER_CORE uintptr_t perCoreOffset;
 PER_CORE unsigned perCoreNumber;
+PER_CORE uint64_t preemptCount = PREEMPT_ENABLED;
 
 // The template's bounds and the boot core's room in .bss, the template's size, from the linker script.
 extern char perCoreStart[];
