@@ -106,4 +106,4 @@ A counter in the chipset, at least 10 MHz, read through memory: about a microsec
 ## Not yet
 
 - **Deep sleep:** only `hlt` (C1) is used; deeper C-states on CPUs without ARAT would put those cores on the shared timer around deep idle, as Linux's broadcast.
-- **A comparator a core** by FSB where the HPET has one per core, with no IPI hop (`ROADMAP.md`).
+- **A comparator a core** by FSB where the HPET has one per core, with no IPI hop: not planned, as every machine we aim at has ARAT (the user's choice, Dec 4, 2026; `docs/research/TIMER_BROADCAST.md`).
