@@ -7,6 +7,7 @@ Counts before Dec 4 2026 weren't kept: those mistakes start at 1, noted "earlier
 | Mistake | Count | Last | What prevents it |
 |---|---|---|---|
 | A plant script read the test runner's last line from stderr only; with nothing there it crashed before reporting (the file was restored) | 1 | Dec 4 2026 | Read stdout and stderr together, and the exit code |
+| A rename by PowerShell's `-replace` on a file read with `Get-Content`: read as cp1252, it garbled the file's UTF-8, and `-replace` ignores case, so it renamed a second name; restored from git | 1 | Dec 4 2026 | Edit with Edit (tooling rule), even a rename |
 | The Bash tool turns `\n` inside a heredoc's body into a real line break (a `\0` into a null byte), so a replacement matched nothing or a file was damaged; 14 times in Caracal | 1 (earlier) | earlier | Hook (`mistakes-log`): a heredoc whose body holds a backslash is blocked; use Write or Edit |
 | The branch hook checks a command before it runs, so `git checkout -b x && … git commit` in one command was refused as a commit on `main`; 3 times in Caracal | 1 (earlier) | earlier | Hook (`mistakes-log`): a branch made earlier in the command, joined by `&&`, counts; otherwise the refusal says to join with `&&` |
 | `make \| grep -m` stopped early (every compile line holds `-Werror`), make died before linking and a stale exe ran | 1 (earlier) | earlier | Read build output whole (`.claude/rules/tooling.md`) |

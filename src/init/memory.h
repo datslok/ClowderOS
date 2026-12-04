@@ -95,3 +95,7 @@ void memoryStartPages(const struct BootInfo *info, struct KernelMemory *memory);
 // interrupt; then this core's slabDrain asks each to empty them, and none may be left. Panics when a core cannot be
 // asked or keeps slots.
 void memoryCheckCoresDrain(struct KernelMemory *memory);
+
+// Once every core runs, with interrupts on: each core reads a page, the page is remapped and flushed, and each must
+// read the new one, for a flush of one page and of everything (mm/tlb.h). Panics when a core keeps the old entry.
+void memoryCheckCoresFlush(struct KernelMemory *memory);

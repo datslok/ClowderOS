@@ -678,14 +678,16 @@ static void startTimers(void) {
     clockStartTimers();
 }
 
-// The boot core runs with interrupts off until it idles; the call across cores needs them on, as Linux's boot has.
+// The slab's drain and the TLB's flush across cores, checked. The boot core runs with interrupts off until it idles;
+// the call across cores needs them on, as Linux's boot has.
 // Not with test-stop-deaf: CPU 1 spins with interrupts off on purpose, so the call would wait for ever, as Linux's.
-static void checkCoresDrain(void) {
+static void checkCores(void) {
     if (testStopDeaf) {
         return;
     }
     cpuInterruptsOn();
     memoryCheckCoresDrain(&kernelMemory);
+    memoryCheckCoresFlush(&kernelMemory);
     cpuInterruptsOff();
 }
 
@@ -866,7 +868,7 @@ static bool screenStarted;
         .tscTest = testTscSync && clockOnTsc(),
     });
     mtrrKernelWarn();
-    checkCoresDrain();
+    checkCores();
     irqLinesCheckSerial(&com1);
     runNmiWaitTest();
     runMceWaitTest();

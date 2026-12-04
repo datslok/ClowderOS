@@ -51,7 +51,68 @@ static void flushAll(void *context) {
     cpuFlushAllTlb(cpuReadCr4());
 }
 
-static const struct TlbOps kernelTlb = {.flushPage = flushPage, .flushAll = flushAll};
+// INVLPGB for the host (ASID 0), every PCID, global entries too; the address compared, so only the range goes, as
+// FreeBSD's (Linux's leaves the address out, which flushes every address: docs/research/TLB.md).
+static void broadcastPages(void *context, uint64_t virtual, uint64_t pages) {
+    (void)context;
+    cpuInvlpgb(virtual | INVLPGB_VA | INVLPGB_INCLUDE_GLOBAL | INVLPGB_ASID, (uint32_t)(pages - 1), 0);
+}
+
+static void broadcastAll(void *context) {
+    (void)context;
+    cpuInvlpgb(INVLPGB_INCLUDE_GLOBAL | INVLPGB_ASID, 0, 0);
+}
+
+static bool syncTwice;
+
+// The INVLPGBs and their TLBSYNC on one core: nothing moves a thread between cores yet (phase 4's scheduler must not
+// in between, as Linux keeps preemption off).
+static void broadcastWait(void *context) {
+    (void)context;
+    cpuTlbsync();
+    if (syncTwice) {
+        cpuTlbsync();
+    }
+}
+
+// The fence orders the tables' change before the read of the online cores; a core coming online flushes after
+// setting its bit (smp/wake.c), so one of the two sees the other. Alone, nothing to ask, interrupts on or off.
+static bool runOnOthers(void *context, void (*run)(void *argument), void *argument) {
+    (void)context;
+    __atomic_thread_fence(__ATOMIC_SEQ_CST);
+    return smpOnlineCount() <= 1 || smpCallOthers(run, argument);
+}
+
+static void panicOnUnreached(void *context, uint64_t start, uint64_t size) {
+    (void)context;
+    panic("a TLB flush of %llx, %llu bytes, could not reach the other cores: interrupts are off",
+          (unsigned long long)start, (unsigned long long)size);
+}
+
+// Filled once by startTlb, before the first flush: INVLPGB is known only from CPUID.
+static struct TlbOps kernelTlb = {
+    .flushPage = flushPage,
+    .flushAll = flushAll,
+    .broadcastPages = broadcastPages,
+    .broadcastAll = broadcastAll,
+    .broadcastWait = broadcastWait,
+    .runOnOthers = runOnOthers,
+    .unreached = panicOnUnreached,
+};
+
+static void startTlb(void) {
+    struct TlbCpu cpu = {
+        .amd = cpuIsAmd(),
+        .family = cpuFamily(),
+        .model = cpuModel(),
+        .invlpgb = cpuHas(CPU_INVLPGB),
+        .invlpgbCount = cpuHas(CPU_INVLPGB) ? (uint16_t)cpuid(0x80000008, 0).edx : 0,
+        .tlbsyncFixed = cpuHas(CPU_TLBSYNC_FIXED),
+    };
+    struct TlbBroadcast broadcast = tlbBroadcastFor(cpu);
+    kernelTlb.broadcastMost = broadcast.mostPages;
+    syncTwice = broadcast.syncTwice;
+}
 
 static void panicOnBadIoUnmap(void *context, const void *address) {
     (void)context;
@@ -175,6 +236,7 @@ int memoryMapRegisters(uint64_t physical, uint64_t size, void **address) {
 }
 
 void memoryStart(const struct BootInfo *info, struct KernelMemory *memory) {
+    startTlb();
     earlyMemoryInit(&earlyMemory, info->memoryRegions, info->memoryRegionCount);
     logInfo("early allocator: %llu MiB above 1 MiB",
             (unsigned long long)(earlyMemoryFreeBytes(&earlyMemory) / BYTES_PER_MIB));
@@ -573,15 +635,38 @@ static struct PageTranslation translatedAt(const struct KernelMemory *memory, ui
     return translation;
 }
 
-// One page of a range points first at a page holding before, which a read puts in the TLB; then, remapped, at one
-// holding after, flushed over size bytes: a read must see after, as the TLB keeps the old entry until flushed (QEMU's
-// too). Panics otherwise.
+// The word every core reads at the check's page, and the cores that read one other than the one expected.
+static volatile uint64_t *checkWord;
+static uint64_t checkExpected;
+static unsigned checkStale;
+
+static void readCheckWord(void *) {
+    if (*checkWord != checkExpected) {
+        __atomic_add_fetch(&checkStale, 1, __ATOMIC_RELAXED);
+    }
+}
+
+// Every core reads the check's word, so each TLB holds the page's entry, and counts itself if it reads another
+// value; with others false, this core alone, before they start. Panics when they cannot be asked.
+static unsigned readOnCores(uint64_t expected, bool others) {
+    checkExpected = expected;
+    checkStale = 0;
+    readCheckWord(nullptr);
+    if (others && !smpCallOthers(readCheckWord, nullptr)) {
+        panic("TLB: the other cores could not be asked to read the check's page");
+    }
+    return __atomic_load_n(&checkStale, __ATOMIC_RELAXED);
+}
+
+// One page of a range points first at a page holding before, which a read on each core puts in its TLB; then,
+// remapped, at one holding after, flushed over size bytes: a read on each must see after, as a TLB keeps the old entry
+// until flushed (QEMU's too). With others, the other cores read too. Panics otherwise.
 static void checkRemapSeen(struct KernelMemory *memory, uint64_t virtual, uint64_t size, uint64_t before,
-                           uint64_t after) {
+                           uint64_t after, bool others) {
     const uint64_t flags = PAGE_WRITE | PAGE_GLOBAL | PAGE_NO_EXECUTE;
-    volatile uint64_t *word = (volatile uint64_t *)virtual;
+    checkWord = (volatile uint64_t *)virtual;
     if (pageTableMap(&memory->tables, memory->pageTable, virtual, before, PAGE_SIZE, flags, PAGE_SIZE) != 0 ||
-        *word != before) {
+        readOnCores(before, others) != 0) {
         panic("the TLB check's page not mapped at %llx", (unsigned long long)virtual);
     }
     if (pageTableUnmap(&memory->tables, memory->pageTable, virtual, PAGE_SIZE) != 0 ||
@@ -589,18 +674,19 @@ static void checkRemapSeen(struct KernelMemory *memory, uint64_t virtual, uint64
         panic("the TLB check's page not remapped at %llx", (unsigned long long)virtual);
     }
     tlbFlushKernelRange(&kernelTlb, virtual, size);
-    if (*word != after) {
+    unsigned stale = readOnCores(after, others);
+    if (stale != 0) {
         uint64_t pages = size / PAGE_SIZE;
-        panic("the TLB kept a page's old entry after a flush of %llu page%s", (unsigned long long)pages,
-              pages == 1 ? "" : "s");
+        panic("the TLB kept a page's old entry on %u core%s after a flush of %llu page%s", stale, stale == 1 ? "" : "s",
+              (unsigned long long)pages, pages == 1 ? "" : "s");
     }
     pageTableUnmap(&memory->tables, memory->pageTable, virtual, PAGE_SIZE);
     tlbFlushKernelRange(&kernelTlb, virtual, PAGE_SIZE);
 }
 
 // Both flushes checked: a page by itself, and a range past the ceiling flushed whole. Two pages from the buddy, each
-// holding its own physical address.
-static void checkTlbFlush(struct KernelMemory *memory) {
+// holding its own physical address. With others, on every core.
+static void checkTlbFlushOn(struct KernelMemory *memory, bool others) {
     uint64_t pages[2] = {};
     for (unsigned index = 0; index < 2; index++) {
         if (buddyAllocate(&memory->buddy, 0, 0, &pages[index]) != 0) {
@@ -613,13 +699,30 @@ static void checkTlbFlush(struct KernelMemory *memory) {
     if (vmallocAreaReserve(&memory->vmallocArea, wholeFlush, PAGE_SIZE, 0, &virtual) != 0) {
         panic("no range for the TLB check");
     }
-    checkRemapSeen(memory, virtual, PAGE_SIZE, pages[0], pages[1]);
-    checkRemapSeen(memory, virtual, wholeFlush, pages[1], pages[0]);
+    checkRemapSeen(memory, virtual, PAGE_SIZE, pages[0], pages[1], others);
+    checkRemapSeen(memory, virtual, wholeFlush, pages[1], pages[0], others);
     vmallocAreaRelease(&memory->vmallocArea, virtual);
     buddyFree(&memory->buddy, pages[0], 0);
     buddyFree(&memory->buddy, pages[1], 0);
+}
+
+static void checkTlbFlush(struct KernelMemory *memory) {
+    checkTlbFlushOn(memory, false);
     logInfo("TLB: flushed a page at a time up to %llu pages, whole above; both checked",
             (unsigned long long)TLB_SINGLE_PAGE_FLUSH_CEILING);
+    if (kernelTlb.broadcastMost != 0) {
+        logInfo("TLB: flushes reach every core by INVLPGB, %llu pages at most each%s",
+                (unsigned long long)kernelTlb.broadcastMost, syncTwice ? ", TLBSYNC twice (erratum 1718)" : "");
+    } else {
+        logInfo("TLB: flushes reach the other cores by the call-function interrupt");
+    }
+}
+
+void memoryCheckCoresFlush(struct KernelMemory *memory) {
+    checkTlbFlushOn(memory, true);
+    unsigned cores = smpOnlineCount();
+    logInfo("TLB: a remapped page seen anew on %u core%s after a flush of one page, and of all", cores,
+            cores == 1 ? "" : "s");
 }
 
 static void *allocatePageList(void *context, size_t bytes) {

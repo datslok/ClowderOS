@@ -56,7 +56,7 @@ Which cores share a core (threads), a die or a package, as Linux's `arch/x86/ker
 - **Online,** then idle: halted with interrupts on, no timer armed but the banks' 5-minute poll (Linux's too); only a due event or an interrupt sent to it wakes it.
 - **The boot core waits** Linux's 10 s for each to come online (`CPU#2 (APIC ID 0x2) never came online` otherwise), then logs Linux's lines (`smpLogBroughtUp`): `smpboot: x86: Booting SMP configuration:`, `.... node  #0, CPUs:      #1 #2 #3` (`announce_cpu`'s columns, one wider than the possible cores' digits), `smp: Brought up 1 node, 4 CPUs`. Linux continues the CPUs' line to its record's end; ours wraps past 100 columns, under the first line's numbers. Linux's `Total of 4 processors activated (... BogoMIPS)` is not logged: there is no delay loop to measure.
 - **In QEMU,** 3 cores are online within 4 ms of go.
-- **Not yet:** only the boot core changes mappings; the others never touch what it unmaps until the roadmap's TLB shootdowns.
+- **The TLB:** a core coming online flushes its whole TLB right after setting its online bit, so a flush across cores that missed it is covered (`docs/architecture/vmalloc.md`, "The TLB flush").
 
 ## The TSC across cores
 
