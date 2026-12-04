@@ -17,6 +17,7 @@
 #include "arch/qemu.h"
 #include "arch/sections.h"
 #include "boot/boot.h"
+#include "init/commands.h"
 #include "init/memory.h"
 #include "init/version.h"
 #include "irq/apic.h"
@@ -213,6 +214,10 @@ static void reportSettingNotice(void *context, const char *format, va_list argum
 
 static const struct SettingsReport settingsReport = {.error = reportSettingError, .notice = reportSettingNotice};
 
+// Every system's settings, filled by applySettings, kept for the serial command `settings`.
+static struct SettingsTable allSettings[16];
+static size_t allSettingsCount;
+
 // Every system's settings, each table named once (docs/architecture/settings.md). Before the screen console starts,
 // so its font and the log's level apply to it. 0, or -E2BIG past init's limits, a panic once the screen shows it.
 static int applySettings(const struct BootInfo *info) {
@@ -220,14 +225,17 @@ static int applySettings(const struct BootInfo *info) {
         logWarning("command line cut at %zu bytes, Linux's limit", COMMAND_LINE_SIZE - 1);
     }
     const struct SettingsTable tables[] = {
-        logSettings,  panicInfoSettings, fontSettings,         buddySettings, layoutSettings,
-        acpiSettings, apicSettings,      clockSettings,        hpetSettings,  nmiSettings,
-        mceSettings,  smpSettings,       smpBacktraceSettings, mtrrSettings,  SETTINGS_TABLE(TEST_SETTINGS)};
-    size_t tableCount = sizeof(tables) / sizeof(tables[0]);
-    if (settingsCheckTables(tables, tableCount) != 0) {
+        logSettings,          panicInfoSettings, fontSettings,    buddySettings,
+        layoutSettings,       acpiSettings,      apicSettings,    clockSettings,
+        hpetSettings,         nmiSettings,       mceSettings,     smpSettings,
+        smpBacktraceSettings, mtrrSettings,      commandSettings, SETTINGS_TABLE(TEST_SETTINGS)};
+    static_assert(sizeof(tables) == sizeof(allSettings));
+    allSettingsCount = sizeof(tables) / sizeof(tables[0]);
+    memcpy(allSettings, tables, sizeof(tables));
+    if (settingsCheckTables(allSettings, allSettingsCount) != 0) {
         panic("a setting's name is declared twice");
     }
-    return settingsApply(info->commandLine, tables, tableCount, &settingsReport, &unknownWords);
+    return settingsApply(info->commandLine, allSettings, allSettingsCount, &settingsReport, &unknownWords);
 }
 
 // Linux's panic past init's limits (init/main.c, start_kernel), naming the word as written, "name=value" for the
@@ -918,11 +926,20 @@ static bool screenStarted;
     runPanicTests();
     runFaultTest();
     runStressTest();
+    // Last, so no boot test's line comes between commands: listening, a boot test waits for `quit` or the runner's
+    // time limit.
+    bool listening = commandsStart(&(struct CommandsSetup){
+        .port = &com1,
+        .tables = allSettings,
+        .tableCount = allSettingsCount,
+        .memory = &kernelMemory,
+        .exitsQemu = panicSettings.exitsQemu,
+    });
     bool passed = serialStarted && screenStarted && panicSettings.exitsQemu;
-    if (passed && !testIdle) {
+    if (passed && !testIdle && !listening) {
         qemuPass();
     }
-    idleForever(passed);
+    idleForever(passed && !listening);
 }
 
 // The boot's first half, on the loader's stack: the log, the hand-over, the settings, the consoles and the kernel's

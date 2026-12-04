@@ -13,6 +13,7 @@ enum {
 static constexpr uint8_t DIVISOR_LATCH = 0x80;
 static constexpr uint8_t LOOPBACK = 0x10;
 static constexpr uint8_t TRANSMIT_EMPTY = 0x60; // holding register and shift register both empty
+static constexpr uint8_t DATA_READY = 0x01;
 static constexpr uint8_t NOTHING_ANSWERS = 0xFF;
 
 struct FakeUart fakeUart;
@@ -24,6 +25,24 @@ void fakeUartReset(uint16_t base) {
 
 static bool latched(void) {
     return (fakeUart.lineControl & DIVISOR_LATCH) != 0;
+}
+
+// The waiting byte's data-ready bit and its errors, as a 16550 shows those of the byte at its FIFO's head; the read
+// clears the errors, as the chip's.
+static uint8_t receiveStatus(void) {
+    if (fakeUart.receivedNext == fakeUart.receivedCount) {
+        return 0;
+    }
+    uint8_t errors = fakeUart.receivedErrors[fakeUart.receivedNext];
+    fakeUart.receivedErrors[fakeUart.receivedNext] = 0;
+    return DATA_READY | errors;
+}
+
+void fakeUartReceive(const char *text, uint8_t errors) {
+    for (; *text != '\0' && fakeUart.receivedCount < FAKE_UART_RECEIVE_MAX; text++) {
+        fakeUart.receivedErrors[fakeUart.receivedCount] = errors;
+        fakeUart.received[fakeUart.receivedCount++] = (uint8_t)*text;
+    }
 }
 
 bool fakeUartClaims(uint16_t port) {
@@ -39,6 +58,9 @@ uint8_t fakeUartRead(uint16_t port) {
         if (latched()) {
             return fakeUart.divisorLow;
         }
+        if ((fakeUart.modemControl & LOOPBACK) == 0 && fakeUart.receivedNext < fakeUart.receivedCount) {
+            return fakeUart.received[fakeUart.receivedNext++];
+        }
         int byte = fakeUart.loopbackStuckAt >= 0 ? fakeUart.loopbackStuckAt : fakeUart.loopbackByte;
         fakeUart.loopbackByte = -1;
         return byte < 0 ? 0 : (uint8_t)byte;
@@ -52,13 +74,13 @@ uint8_t fakeUartRead(uint16_t port) {
     case LINE_STATUS:
         fakeUart.lineStatusReads++;
         if (fakeUart.transmitStuck) {
-            return 0;
+            return receiveStatus();
         }
         if (fakeUart.busyLeft > 0) {
             fakeUart.busyLeft--;
-            return 0;
+            return receiveStatus();
         }
-        return TRANSMIT_EMPTY;
+        return TRANSMIT_EMPTY | receiveStatus();
     default:
         return 0;
     }

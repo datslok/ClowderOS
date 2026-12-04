@@ -7,6 +7,7 @@
 #include <stdint.h>
 
 static constexpr size_t FAKE_UART_SENT_MAX = 256;
+static constexpr size_t FAKE_UART_RECEIVE_MAX = 256;
 
 struct FakeUart {
     uint16_t base;
@@ -23,6 +24,12 @@ struct FakeUart {
     size_t lineStatusReads; // how often the driver polled
     int busyLeft;
     int loopbackByte; // the byte waiting in loopback, or -1
+    // Bytes received from the line, each with the line status error bits it came with (break, framing, parity,
+    // overrun); read in order through the data register.
+    uint8_t received[FAKE_UART_RECEIVE_MAX];
+    uint8_t receivedErrors[FAKE_UART_RECEIVE_MAX];
+    size_t receivedCount;
+    size_t receivedNext;
 };
 
 extern struct FakeUart fakeUart;
@@ -34,3 +41,6 @@ void fakeUartReset(uint16_t base);
 bool fakeUartClaims(uint16_t port);
 uint8_t fakeUartRead(uint16_t port);
 void fakeUartWrite(uint16_t port, uint8_t value);
+
+// Bytes arriving on the line, after any still waiting; errors: the line status bits they come with.
+void fakeUartReceive(const char *text, uint8_t errors);

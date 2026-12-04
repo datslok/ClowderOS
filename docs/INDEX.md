@@ -46,6 +46,7 @@ Every doc, one line each.
 | `docs/architecture/time.md` | The clock in `src/time/`: cycles to ns by one multiply behind a sequence counter, the TSC's rate from CPUID or the PM timer by Linux's rules and its refinement, the invariant bit and `tsc=reliable`, `wideDivide`; the timers: a queue a core, the TSC deadline or the APIC timer one-shot, idle without a tick |
 | `docs/architecture/acpi.md` | ACPI's tables in `src/acpi/`: the RSDP checked, the XSDT or RSDT, each table's header, Linux's log lines, checksums on first use, `acpi=` |
 | `docs/architecture/random.md` | Random numbers: ChaCha20 in `src/lib/`, the generator with fast key erasure and `randomBelow`, seeding at boot from RDSEED and RDRAND in `src/random/`, the panic without them |
+| `docs/architecture/commands.md` | Serial commands: lines typed over COM1 in `src/lib/`, checked as untrusted input, the command table and each command in `src/init/`, `serial_commands`, the runner's `--serial-when` |
 | `docs/architecture/text-format.md` | The kernel's own printf in `src/lib/`: conversions, flags, widths, lengths, bounds |
 | `docs/architecture/log.md` | The log in `src/log/`: writing a line, Linux's levels, the ring, consoles, the serial port, deferred lines (an NMI's), the panic and its call stack |
 | `docs/architecture/nmi.md` | The NMI: Linux's nested-NMI entry, the latch, the handlers, port 0x61's reasons, the unknown NMI and its settings; irq work and the rate limit |

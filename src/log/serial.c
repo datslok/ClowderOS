@@ -15,13 +15,18 @@ enum {
 
 static constexpr uint8_t LINE_DIVISOR_LATCH = 0x80;
 static constexpr uint8_t LINE_EIGHT_BITS_NO_PARITY_ONE_STOP = 0x03;
-// On, both queues cleared, the receive interrupt at 14 bytes: the OSDev wiki's and most drivers' choice.
-static constexpr uint8_t FIFO_ON_CLEARED_14_BYTES = 0xC7;
+// On, both queues cleared, the receive interrupt at 8 bytes, as Linux's uart_config for the 16550A: room for 8 more
+// before the 16-byte FIFO overruns, where 14 leaves 2.
+static constexpr uint8_t FIFO_ON_CLEARED_8_BYTES = 0x87;
 // Data terminal ready and request to send, as Linux's earlyprintk; OUT2, which lets the port interrupt on a PC, stays
 // off but while an interrupt is wanted.
 static constexpr uint8_t MODEM_READY = 0x03;
 static constexpr uint8_t MODEM_OUT2 = 0x08;
 static constexpr uint8_t INTERRUPT_TRANSMIT_EMPTY = 0x02;
+static constexpr uint8_t INTERRUPT_RECEIVED_DATA = 0x01;
+static constexpr uint8_t STATUS_DATA_READY = 0x01;
+// Overrun, parity, framing, break: Linux's UART_LSR_BRK_ERROR_BITS.
+static constexpr uint8_t STATUS_ERRORS = 0x1E;
 static constexpr uint8_t MODEM_LOOPBACK = 0x10 | MODEM_READY;
 static constexpr uint8_t STATUS_TRANSMIT_READY = 0x20;
 // Two bytes sent to itself: an empty bus reads 0xFF, and two opposite patterns rule out a line stuck at either value.
@@ -58,7 +63,7 @@ int serialStart(struct SerialPort *port, uint16_t base, uint32_t baud) {
     writeRegister(port, REGISTER_DATA, (uint8_t)divisor);
     writeRegister(port, REGISTER_INTERRUPT_ENABLE, (uint8_t)(divisor >> 8));
     writeRegister(port, REGISTER_LINE_CONTROL, LINE_EIGHT_BITS_NO_PARITY_ONE_STOP);
-    writeRegister(port, REGISTER_FIFO_CONTROL, FIFO_ON_CLEARED_14_BYTES);
+    writeRegister(port, REGISTER_FIFO_CONTROL, FIFO_ON_CLEARED_8_BYTES);
     if (!loopbackAnswers(port)) {
         return -ENODEV;
     }
@@ -66,10 +71,16 @@ int serialStart(struct SerialPort *port, uint16_t base, uint32_t baud) {
     return 0;
 }
 
-// Waits for room to send, at most SERIAL_TRANSMIT_POLLS reads; a port that never has room is turned off.
+// Waits for room to send, at most SERIAL_TRANSMIT_POLLS reads; a port that never has room is turned off. A read of
+// the line status clears its error bits, so they are kept for the received byte they belong to, as Linux's
+// lsr_saved_flags.
 static bool transmitterReady(struct SerialPort *port) {
     for (uint32_t poll = 0; poll < SERIAL_TRANSMIT_POLLS; poll++) {
-        if ((readRegister(port, REGISTER_LINE_STATUS) & STATUS_TRANSMIT_READY) != 0) {
+        uint8_t status = readRegister(port, REGISTER_LINE_STATUS);
+        if ((status & STATUS_ERRORS) != 0) {
+            __atomic_fetch_or(&port->savedErrors, status & STATUS_ERRORS, __ATOMIC_RELAXED);
+        }
+        if ((status & STATUS_TRANSMIT_READY) != 0) {
             return true;
         }
     }
@@ -98,6 +109,27 @@ void serialInterruptWhenEmpty(struct SerialPort *port, bool on) {
     }
     writeRegister(port, REGISTER_MODEM_CONTROL, on ? MODEM_READY | MODEM_OUT2 : MODEM_READY);
     writeRegister(port, REGISTER_INTERRUPT_ENABLE, on ? INTERRUPT_TRANSMIT_EMPTY : 0);
+}
+
+void serialInterruptOnReceive(struct SerialPort *port, bool on) {
+    if (!port->working) {
+        return;
+    }
+    writeRegister(port, REGISTER_MODEM_CONTROL, on ? MODEM_READY | MODEM_OUT2 : MODEM_READY);
+    writeRegister(port, REGISTER_INTERRUPT_ENABLE, on ? INTERRUPT_RECEIVED_DATA : 0);
+}
+
+enum SerialReceived serialRead(struct SerialPort *port, uint8_t *byte) {
+    if (!port->working) {
+        return SERIAL_NOTHING;
+    }
+    uint8_t status = readRegister(port, REGISTER_LINE_STATUS);
+    if ((status & STATUS_DATA_READY) == 0) {
+        return SERIAL_NOTHING;
+    }
+    *byte = readRegister(port, REGISTER_DATA);
+    uint8_t errors = (status | __atomic_exchange_n(&port->savedErrors, 0, __ATOMIC_RELAXED)) & STATUS_ERRORS;
+    return errors != 0 ? SERIAL_BAD : SERIAL_BYTE;
 }
 
 void serialConsoleWrite(void *port, const char *text, size_t length) {
