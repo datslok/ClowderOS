@@ -17,7 +17,7 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 | [docs/buildlog/phase-3-part-2.md](buildlog/phase-3-part-2.md) | Phase 3 from ACPI's tables to the machine checks: the MADT and FADT, the APIC and IOAPICs, the TSC clock, the one-shot timer, the NMI's entry, the machine checks |
 | [docs/buildlog/phase-3-part-3.md](buildlog/phase-3-part-3.md) | Phase 3's cores to the page caches: the locks, per-core data, the cores started, the topology, the vectors, the TSC across cores |
 | [docs/buildlog/phase-3-part-4.md](buildlog/phase-3-part-4.md) | Phase 3 from the corrected errors' interrupts to NMIs across cores: the HPET clock, the kernel's own trampoline, the MTRRs, the boot tests at once |
-| This file | Phase 3 from the slab's own drain on: the TLB shootdowns, KASLR, the reseed, serial commands, the shared timer, the laptop on both timers |
+| This file | Phase 3 from the slab's own drain on: the TLB shootdowns, KASLR, the reseed, serial commands, the shared timer, the laptop on both timers; phase 4 from the threads on |
 
 ---
 
@@ -115,3 +115,16 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 - `docs/LAYOUT.md`'s rows for `irq/`, `time/` and `smp/` name what grew in them; `smp.md` lost two QEMU measurements already in the build log.
 - Notes from Claude's memory that are rules moved to `.claude/rules/tooling.md` (`error:` in build output, the suite's QEMUs and the Stop hook, a merge untracking a file, Linux's source by `gh api`); the code style's unit example is one the code has (`timeout_ns`).
 - The docs check's 89 report lines otherwise left as before: Linux's names quoted on purpose, the user's choices' dates, budgets and costs, not history.
+
+## Phase 4: Processes and system calls
+
+### `sched-threads`: kernel threads and the switch, the scheduler's first stage (Dec 4, 2026)
+
+- Research first (`docs/research/SCHEDULER.md`), from Linux's master of Dec 2026, FreeBSD's ULE, Haiku, Managarm, Asterinas, scx_lavd, BORE and the EEVDF paper: Linux's EEVDF as it is since 7.3 (one flat queue a core), no periodic tick, full preemption. Six stages on the roadmap; real-time classes and MWAIT idle got lines of their own.
+- The switch is Linux's `__switch_to_asm`: six registers, the stack pointer swapped. A new thread's frame returns into `archThreadStart`, rbx and r12 carrying its function and argument, its frame pointer 0, so a thread's call trace ends there (`boot-thread-panic-test`).
+- The switch's assembly runs in the Windows tests too: declared `sysv_abi`, Clang calls it with the kernel's convention from Windows code, so a test thread on a heap stack switches back and forth with the test, and the thread tests run real threads through it.
+- A thread's stack is `KERNEL_STACK_SIZE`, the constant every core's stack already had, not a second one of the same value; vmalloc's guard page lies below it. The exceptions' `TASK` slot is now the running thread's, updated at each switch, so an overflow in a thread is named as the boot stack's (`boot-thread-overflow-test`; KASLR puts it anywhere in `ffff...`, so the test rejects the boot stack's `ffffffff`).
+- Each core's own context is adopted as its idle thread, `swapper/N`, its stack bounds read from that watch, so no new plumbing reaches the cores' starts.
+- An exited thread is freed by the next one once off its stack; two freed stacks are kept a core and cleared on reuse, as Linux's: `boot-threads-test` sees 2 of 3 new stacks come from the cache.
+- Turns go in the order threads became ready until EEVDF's stage; nothing preempts yet.
+- Planted bugs: 16 caught by the unit tests (list links, the switch's return value and register order, the frame's alignment and frame pointer, turn order, the cache, the stack end, interrupts on in a new thread, names, the running report) and 4 by the boot tests (the stack watch twice, the assembly's ELF types, the cache).

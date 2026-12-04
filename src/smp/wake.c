@@ -104,7 +104,7 @@ static void waitForGo(struct SmpCoreStart *start) {
     cpuTablesLoad(start->tables);
     perCoreUse(start->perCoreOffset);
     exceptionsStartCore(start->tables);
-    exceptionsWatchStack("TASK", start->stackBottom, start->stackTop);
+    exceptionsWatchTask(start->stackBottom, start->stackTop);
     mtrrKernelSyncThisCore(start->number);
     if (hasTscAdjust) {
         start->tscAdjust = readTscAdjust();

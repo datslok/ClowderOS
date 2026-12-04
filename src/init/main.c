@@ -19,6 +19,7 @@
 #include "boot/boot.h"
 #include "init/commands.h"
 #include "init/memory.h"
+#include "init/thread_tests.h"
 #include "init/version.h"
 #include "irq/apic.h"
 #include "irq/exceptions.h"
@@ -40,6 +41,7 @@
 #include "mm/memory_stress.h"
 #include "mm/mtrr.h"
 #include "random/kernel_random.h"
+#include "sched/kernel_sched.h"
 #include "settings/settings.h"
 #include "smp/cores.h"
 #include "smp/kernel_backtrace.h"
@@ -112,6 +114,11 @@ static constexpr uint64_t TEST_STOP_DEAF_NS = 20'000'000;
 // test-backtrace: once every core runs, the boot core asks every core for its NMI backtrace, as Linux's sysrq 'l'.
 static bool testBacktrace;
 
+// test-threads, test-thread-panic, test-thread-overflow: init/thread_tests.h.
+static bool testThreads;
+static bool testThreadPanic;
+static bool testThreadOverflow;
+
 // Linux's lkdtm cases (drivers/misc/lkdtm/perms.c) by its names, as its lkdtm.cpoint_type= takes them; "none" first.
 // Each must end in a page fault. The boot stack lies in the image's data, so EXEC_STACK covers lkdtm's EXEC_DATA; the
 // data read-only after init is boot-idt-write-test's.
@@ -143,6 +150,9 @@ static const struct Setting TEST_SETTINGS[] = {
     {.name = "test-stop", .type = SETTING_BOOL, .variable = &testStop},
     {.name = "test-stop-deaf", .type = SETTING_BOOL, .variable = &testStopDeaf},
     {.name = "test-backtrace", .type = SETTING_BOOL, .variable = &testBacktrace},
+    {.name = "test-threads", .type = SETTING_BOOL, .variable = &testThreads},
+    {.name = "test-thread-panic", .type = SETTING_BOOL, .variable = &testThreadPanic},
+    {.name = "test-thread-overflow", .type = SETTING_BOOL, .variable = &testThreadOverflow},
     {.name = "test-stress", .type = SETTING_BOOL, .variable = &testStress},
     {.name = "test-invalid-opcode", .type = SETTING_BOOL, .variable = &testInvalidOpcode},
     {.name = "test-null-read", .type = SETTING_BOOL, .variable = &testNullRead},
@@ -632,6 +642,7 @@ static void stopDeafExpire(struct TimerEvent *, uint64_t) {
 // state, its banks, its APIC in the boot core's mode, its irq work, its timer; then its banks' poll; then it takes
 // device lines. Its random generator needs nothing: it is keyed from the base on its first use.
 static void startCoreSystems(void) {
+    schedStartCore();
     nmiStart();
     mceStartThisCore();
     apicStartCore();
@@ -868,6 +879,18 @@ static void runNestedNmiTest(void) {
     logInfo("test-nested-nmi: a second NMI came inside the first and ran after it, never inside");
 }
 
+static void runThreadTests(void) {
+    if (testThreads) {
+        threadTestTurns();
+    }
+    if (testThreadPanic) {
+        threadTestPanic();
+    }
+    if (testThreadOverflow) {
+        threadTestOverflow();
+    }
+}
+
 static volatile bool idleTestWoke;
 
 static void idleTestExpire(struct TimerEvent *, uint64_t) {
@@ -917,7 +940,7 @@ static bool screenStarted;
 // test passes when the serial and screen consoles started, so the hand-over passed its checks and kept its screen: QEMU
 // always has both, so a lost one there is a check refusing a good one.
 [[noreturn]] static void kernelMainOnOwnStack(void) {
-    exceptionsWatchStack("TASK", kernelMemory.bootStackBottom, kernelMemory.bootStackTop);
+    exceptionsWatchTask(kernelMemory.bootStackBottom, kernelMemory.bootStackTop);
     panicSettings.stackTopOf = exceptionsStackTop;
     panicSetup(&panicSettings);
     ptrdiff_t screenOffset = (char *)kernelMemory.framebuffer - (char *)bootInfo.framebuffer.address;
@@ -932,6 +955,9 @@ static bool screenStarted;
     // Here, as memory's stats are its last lines to show: whatever starts later would push the banner off the screen.
     runScreenTest();
     startExceptionStacks();
+    schedStartCore();
+    logInfo("sched: %s the boot core's idle thread; threads on %llu KiB stacks, %zu freed ones kept a core",
+            currentThread()->name, (unsigned long long)KERNEL_STACK_SIZE / 1024, STACK_CACHE_SIZE);
     mceStart();
     memoryProtectAfterInit(&bootInfo, &kernelMemory);
     startClock();
@@ -963,6 +989,7 @@ static bool screenStarted;
     waitStopDeaf();
     runBacktraceTest();
     runStopTest();
+    runThreadTests();
     runPanicTests();
     runFaultTest();
     runStressTest();

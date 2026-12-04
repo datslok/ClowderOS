@@ -220,6 +220,8 @@ void exceptionsStart(void) {
 struct WatchedStacks {
     struct GuardedStack stacks[EXCEPTION_STACKS_WATCHED];
     size_t count;
+    // The running thread's stack's place plus 1, 0 before the first.
+    size_t taskPlace;
 };
 PER_CORE static struct WatchedStacks watched;
 
@@ -228,6 +230,17 @@ void exceptionsWatchStack(const char *name, uintptr_t bottom, uintptr_t top) {
     if (mine->count < EXCEPTION_STACKS_WATCHED) {
         mine->stacks[mine->count++] = (struct GuardedStack){.name = name, .bottom = bottom, .top = top};
     }
+}
+
+void exceptionsWatchTask(uintptr_t bottom, uintptr_t top) {
+    struct WatchedStacks *mine = THIS_CORE_POINTER(watched);
+    if (mine->taskPlace == 0) {
+        exceptionsWatchStack("TASK", bottom, top);
+        mine->taskPlace = mine->count;
+        return;
+    }
+    mine->stacks[mine->taskPlace - 1].bottom = bottom;
+    mine->stacks[mine->taskPlace - 1].top = top;
 }
 
 uintptr_t exceptionsStackTop(uintptr_t address) {
