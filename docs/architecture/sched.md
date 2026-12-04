@@ -2,7 +2,7 @@
 
 Covers: `src/sched/`, `src/arch/switch.c`, `src/arch/switch.h`, `src/arch/switch_stacks.S`, `src/lib/list.h`, `src/init/thread_tests.c`, `src/init/thread_tests.h`
 
-Kernel threads and the switch between them, the first stage of the scheduler (`ROADMAP.md`; the plan and its sources: `docs/research/SCHEDULER.md`). For now a thread stays on the core that woke it, and ready threads take turns in the order they became ready; EEVDF's choice, the slice's timer and preemption are the next stages. Tests: `tests/switch_test.c`, `tests/thread_test.c`, `tests/list_test.c`, and three boot tests (`docs/architecture/boot-tests.md`):
+Kernel threads, the switch between them and EEVDF's queue, the scheduler's first two stages (`ROADMAP.md`; the plan and its sources: `docs/research/SCHEDULER.md`). For now a thread stays on the core that woke it, and ready threads take turns in the order they became ready: EEVDF's queue is built and tested but not yet wired to the cores, which is the next stage with the slice's timer and preemption. Tests: `tests/switch_test.c`, `tests/thread_test.c`, `tests/list_test.c`, `tests/fair_test.c`, and three boot tests (`docs/architecture/boot-tests.md`):
 
 - **`boot-threads-test`**, on 2 cores so the other adopts its idle thread too: three threads take three turns each in order on the boot core, exit and are freed; three more take two stacks from the cache.
 - **`boot-thread-panic-test`:** a panic in a thread, its call trace `panicInThread`, `threadStart`, `archThreadStart` and nothing past it.
@@ -30,6 +30,24 @@ Kernel threads and the switch between them, the first stage of the scheduler (`R
 - **The stack watch:** once on a new thread's stack the scheduler names it to the exceptions' watch (`exceptionsWatchTask`, two stores), so an overflow into its guard page is reported as the boot stack's is: `BUG: TASK stack guard page was hit at`, and the panic's call trace is bounded by the thread's stack.
 - **Pure:** `sched/thread.c` takes its memory and reports through `struct ThreadMemory`, so the Windows tests run real threads on heap stacks through the same assembly (declared `sysv_abi`, the kernel's convention anyway); `sched/kernel_sched.c` gives it vmalloc, kmalloc, the panic and the watch.
 
+## EEVDF's queue
+
+`sched/fair.c`, Linux master's fair class on one flat queue a core, each function naming the Linux one it follows; Linux's features fixed at their defaults (`PLACE_LAG`, `PLACE_DEADLINE_INITIAL`, `PLACE_REL_DEADLINE`, `RUN_TO_PARITY`, `PREEMPT_SHORT`, `DELAY_DEQUEUE`, `DELAY_ZERO`). Pure: the caller passes the time and holds the lock.
+
+- **Weights:** Linux's table by nice, 1024 at nice 0, 88761 at -20, 15 at 19; SCHED_IDLE 3. Unscaled: Linux multiplies them by 1024 again for cgroup shares, which a flat queue does not need, so the sums keep 10 bits more room and Linux's overflow fallback (`PARANOID_AVG`) and its moving v0 to a heavy thread joining are not needed.
+- **Virtual time:** run time x 1024 / weight, as a multiply by Linux's 2^32 / weight in one 128-bit product (no divide); off by at most 1/48388 relative, as Linux's.
+- **V:** the weighted average of every queued v, the running thread's included, kept as the sum of (v - v0) w and the sum of w; reading it moves v0 to it (Linux's `avg_vruntime`), rounded down so a thread at V is eligible.
+- **Eligible:** lag >= 0, compared as sum >= (v - v0) x weights in 128 bits, no division.
+- **The tree:** by deadline, each node keeping its subtree's smallest v and smallest and largest slice (`lib/rbtree.h`'s augmentation). The pick takes the leftmost if eligible; else it walks down, left while the left subtree holds an eligible thread, this node if eligible, else right.
+- **The running thread** is out of the tree; it keeps the core to its deadline (`RUN_TO_PARITY`), or for the shortest queued slice if shorter and then only while owed time (`PREEMPT_SHORT`). Alone, it is never asked to stop.
+- **Placement:** a new thread at V with half a slice's deadline; a woken one with the lag it slept with, clamped to the largest queued slice plus 1 ms (Linux's tick at HZ 1000) and inflated by (W + w) / W so it comes out the same; one moved between queues keeps its deadline relative to its v.
+- **Delayed dequeue:** a thread sleeping while it owes time stays queued, marked, until the pick reaches it, then leaves; woken before, it comes back owing what it slept with, never more, and owed nothing.
+- **Slices:** the base 0.70 ms x (1 + log2(min(cores, 8))); a thread may ask for 100 us to 100 ms.
+- **Tested** against a brute-force pick by the definition over random runs, the tree's values after every change, and the paper's bound in a second of eight mixed threads: every lag, as an ideal fluid share less the run time had, within -r_max < lag < max(r_max, q).
+- **Not yet:** wake-up preemption and the next-buddy pick (stage 4), reweighting a queued thread (with `sched_setattr`).
+
 ## Cost
+
+A pick, wake or sleep is O(log n), n the core's queued threads: a walk down the tree and its rebalancing, each step a few multiplies. A thread's place costs its `struct FairEntity`, 120 bytes.
 
 A switch is twelve register moves, two stack-pointer moves and the bookkeeping, with interrupts off across it. A thread costs its 16 KiB stack, the guard page's address range and its struct; a core costs two cached stacks at most once threads have exited on it. Nothing runs while no thread is ready: the idle thread halts as before.

@@ -1,0 +1,120 @@
+// The fair class's queue, Linux's EEVDF (docs/research/SCHEDULER.md): of the threads owed time (eligible), the one
+// with the earliest virtual deadline runs. One queue a core, flat, as Linux since 7.3. Pure: no clock, no locks, no
+// hardware; the caller passes the time and holds the core's lock, so the Windows tests drive it with a fake clock.
+//
+// Each thread's virtual time v grows by its run time x 1024 / its weight; V is the weighted average of every queued
+// v. A thread's lag, w (V - v), is the time it is owed: the lags sum to zero, and a thread is eligible when its lag is
+// at least zero. Its deadline is v + slice x 1024 / w. The running thread is out of the tree, its term added where V
+// is read, as Linux's cfs_rq->curr.
+#pragma once
+
+#include "lib/rbtree.h"
+
+#include <stdint.h>
+
+// Linux's NICE_0_LOAD unscaled: Linux scales weights by 1024 more for its cgroups' shares, which a flat queue does not
+// need, so the sums keep 10 bits more room.
+static constexpr uint32_t NICE_0_WEIGHT = 1024;
+static constexpr int NICE_MIN = -20;
+static constexpr int NICE_MAX = 19;
+// Linux's normalized_sysctl_sched_base_slice, scaled by fairBaseSlice for the cores.
+static constexpr uint64_t BASE_SLICE_NS = 700'000;
+// The slice a thread may ask for, clamped silently, as Linux's __setparam_fair: 100 us to 100 ms.
+static constexpr uint64_t SLICE_MIN_NS = 100'000;
+static constexpr uint64_t SLICE_MAX_NS = 100'000'000;
+// Linux's TICK_NSEC in entity_lag's clamp, the timing granularity, at HZ 1000 ("the preferred choice for desktop
+// systems"): we have no tick, so its value is Linux's desktop one.
+static constexpr uint64_t LAG_TICK_NS = 1'000'000;
+
+// A thread's place in the fair class, Linux's sched_entity. Times in nanoseconds; v values wrap, compared by their
+// signed difference.
+struct FairEntity {
+    struct RbNode node;
+    uint64_t vruntime;
+    uint64_t deadline;
+    // V - v when last taken off the queue (virtual, not weighted), restored on placement.
+    int64_t vlag;
+    // The running thread keeps the core until its v reaches this (RUN_TO_PARITY), as Linux's vprot.
+    uint64_t vprot;
+    uint64_t slice;
+    // The smallest v and slice and the largest slice in this node's subtree: the augmented tree's values.
+    uint64_t minVruntime;
+    uint64_t minSlice;
+    uint64_t maxSlice;
+    // When it last started running or was last accounted, and its run time in all.
+    uint64_t execStart;
+    uint64_t sumExecRuntime;
+    uint32_t weight;
+    // 2^32 / weight, Linux's sched_prio_to_wmult: the virtual step multiplies instead of dividing.
+    uint32_t inverseWeight;
+    // Queued: in the tree, or the running thread while runnable or delayed.
+    bool onQueue;
+    // Asleep while owing time, kept queued until picked (Linux's DELAY_DEQUEUE).
+    bool delayed;
+    bool customSlice;
+    // The deadline kept relative to v while off the queue but not asleep (moved between cores).
+    bool relativeDeadline;
+};
+
+struct FairQueue {
+    // The queued threads but the running one, by deadline.
+    struct RbTree tree;
+    struct FairEntity *current;
+    // V without overflow, as Linux's: v0 (zeroVruntime) follows V, and the tree keeps the sum of (v - v0) w and the
+    // sum of w.
+    uint64_t zeroVruntime;
+    int64_t weightedKeys;
+    uint64_t weights;
+    // Queued threads, the running one and delayed ones included (Linux's h_nr_queued); runnable ones, not delayed.
+    unsigned queued;
+    unsigned runnable;
+    uint64_t baseSlice;
+};
+
+// 0.70 ms x (1 + log2(min(cores, 8))), Linux's SCHED_TUNABLESCALING_LOG.
+uint64_t fairBaseSlice(unsigned cores);
+
+void fairQueueInit(struct FairQueue *queue, uint64_t baseSlice);
+
+// A thread off any queue, its weight from nice (clamped to NICE_MIN-NICE_MAX), the base slice. Its weight changes
+// only while off a queue until sched_setattr's roadmap step reweights a queued one.
+void fairEntityInit(struct FairEntity *entity, int nice);
+// SCHED_IDLE's weight, 3, Linux's WEIGHT_IDLEPRIO.
+void fairEntitySetIdlePolicy(struct FairEntity *entity);
+// The slice a thread asked for (sched_attr's sched_runtime), clamped; 0 for the base slice. Takes effect at its next
+// deadline or placement.
+void fairEntitySetSlice(struct FairEntity *entity, uint64_t slice);
+
+// delta x 1024 / the weight: real time to the thread's virtual time, Linux's calc_delta_fair.
+uint64_t fairVirtualTime(const struct FairEntity *entity, uint64_t delta);
+
+// V, rounded down so a thread at V is eligible; moves v0 to it, as Linux's avg_vruntime.
+uint64_t fairAverage(struct FairQueue *queue);
+
+// Whether entity is owed time: lag >= 0, compared without division.
+bool fairEligible(const struct FairQueue *queue, const struct FairEntity *entity);
+
+// Accounts the running thread's time up to now; true when another queued thread should run (its slice is used, or
+// its protected part).
+bool fairUpdateCurrent(struct FairQueue *queue, uint64_t now);
+
+// Queues entity: a new thread (isNew) at V with half a slice's deadline; a woken one with the lag it slept with; a
+// delayed one only takes its place again.
+void fairEnqueue(struct FairQueue *queue, struct FairEntity *entity, bool isNew, uint64_t now);
+
+// Takes entity off: asleep (sleep) or moved to another queue. Returns false when it sleeps owing time: it stays
+// queued and delayed until it would be picked, then leaves (onQueue false).
+bool fairDequeue(struct FairQueue *queue, struct FairEntity *entity, bool sleep, uint64_t now);
+
+// The thread to run: the running one while its slice is protected, else the eligible one with the earliest deadline;
+// nullptr when none is queued. Delayed threads it meets leave the queue.
+struct FairEntity *fairPick(struct FairQueue *queue, uint64_t now);
+
+// The running thread stops: its time accounted, back in the tree if still queued.
+void fairPutPrevious(struct FairQueue *queue, uint64_t now);
+
+// entity runs from now: out of the tree, its slice protected.
+void fairSetNext(struct FairQueue *queue, struct FairEntity *entity, uint64_t now);
+
+// sched_yield: the running thread gives up the rest of its slice if eligible, as Linux's yield_task_fair.
+void fairYield(struct FairQueue *queue, uint64_t now);
