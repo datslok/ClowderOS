@@ -50,7 +50,7 @@ Tests: `tests/layout_test.c` (the fixed layout, sizes, the lowest and highest pi
 
 ## The per-page array
 
-`mm/page_array.c` keeps one record (`struct Page`) for each 4 KiB page of RAM, page number `n` at `PAGE_ARRAY_START + n * sizeof(struct Page)`, as Linux's vmemmap and Asterinas: a lookup is a multiply and an add. Tests: `tests/page_array_test.c`.
+`mm/page_array.c` keeps one record (`struct Page`) for each 4 KiB page of RAM, page number `n` at the layout's `pageArrayStart + n * sizeof(struct Page)`, as Linux's vmemmap and Asterinas: a lookup is a multiply and an add. Tests: `tests/page_array_test.c`.
 
 - **The record:** 64 bytes, at its 64-byte cap (a `static_assert`): the free lists' two links (full pointers, the user's choice), the state and a block's order; a block's owner and a slab's fields (`docs/architecture/slab.md`).
 - **Only RAM's blocks mapped:** the RAM kinds are the direct map's (`directMapHolds`); touching regions are one run (`directMapNextRun`, shared with the direct map). Each run is widened to whole 4 MiB blocks (`PAGE_BLOCK_PAGES`, the buddy's largest), so any block's buddy has a mapped record and the buddy needs no range check. The array's own pages grow with RAM alone (at most 48 KiB more a run).
