@@ -28,6 +28,9 @@ enum : uint8_t {
     VECTOR_THRESHOLD = 0xf9,
     // A function to run for another core, waited for (smp/call.h), Linux's CALL_FUNCTION_VECTOR.
     VECTOR_CALL_FUNCTION = 0xfc,
+    // The scheduler's kick (sched/thread.h's runQueueKicked), Linux's RESCHEDULE_VECTOR: a switch asked for, the
+    // slice's timer, and the threads on the core's wake list, which Linux before 5.8 also took on this vector.
+    VECTOR_RESCHEDULE = 0xfd,
     VECTOR_ERROR = 0xfe,
     // The APIC's spurious interrupt: its low four bits must be 1 on old CPUs, and it never takes an EOI.
     VECTOR_SPURIOUS = 0xff,

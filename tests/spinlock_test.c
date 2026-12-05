@@ -22,12 +22,14 @@ static uint32_t lockValue(struct SpinLock *lock) {
     return __atomic_load_n(&lock->value, __ATOMIC_ACQUIRE);
 }
 
-// A thread as a core: takes the lock, notes its turn, holds the lock until let go if asked to, releases it.
+// A thread as a core: takes the lock, notes its turn, holds the lock until let go if asked to, releases it, and notes
+// its preemption count after, which must be back to none.
 struct Waiter {
     struct SpinLock *lock;
     unsigned core;
     bool holdUntilLetGo;
     bool letGo;
+    uint64_t countAfter;
 };
 
 static struct Waiter waiters[CORES];
@@ -49,6 +51,7 @@ static void waiterRun(void *argument) {
         testThreadYield();
     }
     spinUnlock(waiter->lock);
+    waiter->countAfter = preemptCountValue();
 }
 
 static void startFresh(void) {
@@ -178,6 +181,31 @@ TEST(aWaiterFindingAQueueAfterSettingPendingUndoesIt) {
     CHECK_EQUAL(lockValue(&staleLock), 0u);
 }
 
+// A waiter about to queue finds the owner gone and takes the lock at once, holding preemption off once, as spinLock
+// already did: Linux's slow path tries without counting (queued_spin_trylock). The race is made by calling the slow
+// path with a word naming a queue that has since left.
+static struct SpinLock goneLock;
+static uint64_t goneCountAfter;
+
+static void slowPathFindingTheOwnerGone(void *argument) {
+    threadCore = (unsigned)(uintptr_t)argument;
+    preemptDisable();
+    spinLockSlow(&goneLock, SPIN_LOCKED | tailOf(5, 0));
+    __atomic_store_n(&taken, 1, __ATOMIC_RELEASE);
+    spinUnlock(&goneLock);
+    goneCountAfter = preemptCountValue();
+}
+
+TEST(aWaiterFindingTheOwnerGoneAsItQueuesHoldsPreemptionOffOnce) {
+    startFresh();
+    REQUIRE((threads[0] = testThreadStart(slowPathFindingTheOwnerGone, (void *)(uintptr_t)6)) != nullptr);
+    REQUIRE(testThreadJoin(threads[0]));
+    CHECK_EQUAL(takenSoFar(), 1u);
+    CHECK_EQUAL(goneCountAfter, 0u);
+    CHECK_EQUAL(lockValue(&goneLock), 0u);
+    CHECK_EQUAL(nodes[6].node[0].count, 0);
+}
+
 // A waiter interrupted on its core queues the interrupt's wait on the core's next node, as Linux's qnodes; past the
 // four nodes, it spins on the trylock and queues nowhere.
 TEST(aNestedWaiterQueuesOnTheCoresNextNode) {
@@ -213,6 +241,7 @@ TEST(pastTheFourNodesAWaiterSpinsWithoutQueuing) {
     REQUIRE(testThreadJoin(threads[0]));
     REQUIRE(testThreadJoin(threads[1]));
     CHECK_EQUAL(takenSoFar(), 2u);
+    CHECK_EQUAL(waiters[1].countAfter, 0u);
     CHECK_EQUAL(nodes[4].node[0].count, (int32_t)SPIN_NODES);
     nodes[4].node[0].count = 0;
 }

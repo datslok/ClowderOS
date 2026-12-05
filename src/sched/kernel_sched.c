@@ -3,18 +3,24 @@
 
 #include "arch/per_core.h"
 #include "arch/preempt.h"
+#include "irq/apic.h"
 #include "irq/exceptions.h"
+#include "irq/vectors.h"
 #include "lib/format.h"
 #include "log/panic.h"
 #include "mm/slab.h"
 #include "mm/vmalloc.h"
 #include "smp/cores.h"
+#include "smp/kernel_stop.h"
 #include "time/kernel_clock.h"
 #include "time/kernel_timer.h"
 
 PER_CORE static struct RunQueue runQueue;
 PER_CORE static struct Thread idleThread;
 PER_CORE static struct TimerEvent sliceTimer;
+
+// Each core's queue by number, Linux's cpu_rq: possible entries, from the boot core's start.
+static struct RunQueue **runQueues;
 
 static void *allocateStack(void *) {
     return vzalloc(KERNEL_STACK_SIZE);
@@ -62,18 +68,43 @@ static void disarmSlice(void *) {
     timerDisarm(THIS_CORE_POINTER(sliceTimer));
 }
 
+// The context is the queue's core number.
+static void kick(void *context, struct RunQueue *) {
+    apicSendIpi(smpCoresKnown().apicIds[(uintptr_t)context], VECTOR_RESCHEDULE);
+}
+
+// Linux's sysvec_reschedule_ipi: the EOI first, so a kick sent while the list is taken has its own interrupt come.
+static void kickInterrupt(struct InterruptFrame *) {
+    apicEoi();
+    runQueueKicked(THIS_CORE_POINTER(runQueue));
+}
+
+// The boot core's first: the table of queues and the kick's vector, shared by every core.
+static void startTable(void) {
+    runQueues = kzalloc(smpCores.possible * sizeof(*runQueues), GFP_KERNEL);
+    if (runQueues == nullptr) {
+        panic("sched: no memory for %u cores' run queues", smpCores.possible);
+    }
+    irqSetHandler(VECTOR_RESCHEDULE, kickInterrupt);
+}
+
 // EEVDF's base slice scales with the cores the boot starts, as Linux's with those online once all are up.
 void schedStartCore(void) {
     uintptr_t top = exceptionsStackTop((uintptr_t)__builtin_frame_address(0));
     if (top == 0) {
         panic("sched: this core's stack is not watched");
     }
+    unsigned core = thisCoreNumber();
+    if (core == 0) {
+        startTable();
+    }
     char name[THREAD_NAME_SIZE];
-    formatText(name, sizeof(name), "swapper/%u", thisCoreNumber());
+    formatText(name, sizeof(name), "swapper/%u", core);
     struct Thread *idle = THIS_CORE_POINTER(idleThread);
     threadAdopt(idle, name, (void *)(top - KERNEL_STACK_SIZE));
     *THIS_CORE_POINTER(sliceTimer) = (struct TimerEvent){.expire = sliceExpire};
-    runQueueInit(THIS_CORE_POINTER(runQueue), idle,
+    struct RunQueue *queue = THIS_CORE_POINTER(runQueue);
+    runQueueInit(queue, idle,
                  (struct RunQueueHooks){
                      .allocateStack = allocateStack,
                      .freeStack = freeStack,
@@ -85,12 +116,19 @@ void schedStartCore(void) {
                      .now = now,
                      .armSlice = armSlice,
                      .disarmSlice = disarmSlice,
+                     .kick = kick,
+                     .context = (void *)(uintptr_t)core,
                  },
                  fairBaseSlice(smpCores.started));
+    __atomic_store_n(&runQueues[core], queue, __ATOMIC_RELEASE);
 }
 
 uint64_t schedBaseSlice(void) {
     return THIS_CORE_POINTER(runQueue)->fair.baseSlice;
+}
+
+struct RunQueue *runQueueThisCore(void) {
+    return THIS_CORE_POINTER(runQueue);
 }
 
 struct Thread *currentThread(void) {
@@ -101,8 +139,13 @@ struct Thread *threadCreate(ThreadFunction *function, void *argument, const char
     return threadMake(THIS_CORE_POINTER(runQueue), function, argument, name);
 }
 
-void threadWake(struct Thread *thread) {
-    runQueueAdd(THIS_CORE_POINTER(runQueue), thread);
+struct Thread *threadCreateOn(unsigned core, ThreadFunction *function, void *argument, const char *name) {
+    struct RunQueue *queue = core < smpCores.possible ? __atomic_load_n(&runQueues[core], __ATOMIC_ACQUIRE) : nullptr;
+    return queue != nullptr ? threadMake(queue, function, argument, name) : nullptr;
+}
+
+void threadWakeNew(struct Thread *thread) {
+    runQueueAdd(thread->queue, thread);
 }
 
 void threadYield(void) {
@@ -121,10 +164,22 @@ bool schedSliceArmed(void) {
     return THIS_CORE_POINTER(runQueue)->sliceArmed;
 }
 
+struct RunQueueWakes schedWakes(unsigned core) {
+    struct RunQueue *queue = core < smpCores.possible ? __atomic_load_n(&runQueues[core], __ATOMIC_ACQUIRE) : nullptr;
+    if (queue == nullptr) {
+        return (struct RunQueueWakes){};
+    }
+    return (struct RunQueueWakes){
+        .local = __atomic_load_n(&queue->wakes.local, __ATOMIC_RELAXED),
+        .remote = __atomic_load_n(&queue->wakes.remote, __ATOMIC_RELAXED),
+        .listed = __atomic_load_n(&queue->wakes.listed, __ATOMIC_RELAXED),
+    };
+}
+
 void preemptSchedule(void) {
-    runQueuePreempt(THIS_CORE_POINTER(runQueue));
+    threadPreempt();
 }
 
 void preemptScheduleIrq(void) {
-    runQueuePreemptIrq(THIS_CORE_POINTER(runQueue));
+    threadPreemptIrq();
 }

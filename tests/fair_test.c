@@ -680,3 +680,139 @@ TEST(lagStaysWithinThePapersBound) {
     CHECK(highest < (double)(largestSlice > quantum ? largestSlice : quantum));
     CHECK(queue.zeroVruntime < (1ULL << 62));
 }
+
+// A running thread at 0 and the protected slice it starts with: the start of each wake-up preemption test.
+static void startRunning(struct FairQueue *queue, struct FairEntity *running) {
+    fairQueueInit(queue, BASE_SLICE_NS);
+    fairEntityInit(running, 0);
+    fairEnqueue(queue, running, true, 0);
+    fairSetNext(queue, running, 0);
+}
+
+// RUN_TO_PARITY: a waker with the same slice, owed no more, waits for the running thread's protected slice.
+TEST(aWakerWithTheSameSliceWaitsForTheProtectedSlice) {
+    struct FairQueue queue;
+    struct FairEntity running;
+    struct FairEntity waker;
+    startRunning(&queue, &running);
+    fairEntityInit(&waker, 0);
+    uint64_t protectedTo = running.vprot;
+    fairEnqueue(&queue, &waker, false, 100 * US);
+    CHECK(!fairWakeupPreempt(&queue, &waker, false, 100 * US));
+    CHECK_EQUAL(running.vprot, protectedTo);
+}
+
+// PREEMPT_SHORT: a waker with a shorter slice and an earlier deadline takes the core, picked next as the buddy.
+TEST(aWakerWithAShorterSliceTakesTheCoreAndIsPickedNext) {
+    struct FairQueue queue;
+    struct FairEntity running;
+    struct FairEntity waker;
+    startRunning(&queue, &running);
+    fairEntityInit(&waker, 0);
+    fairEntitySetSlice(&waker, SLICE_MIN_NS);
+    fairEnqueue(&queue, &waker, false, 100 * US);
+    CHECK(fairWakeupPreempt(&queue, &waker, false, 100 * US));
+    CHECK_EQUAL(running.vprot, running.vruntime);
+    CHECK_EQUAL(queue.next, &waker);
+    fairPutPrevious(&queue, 100 * US);
+    CHECK_EQUAL(fairPick(&queue, 100 * US), &waker);
+    fairSetNext(&queue, &waker, 100 * US);
+    CHECK_EQUAL(queue.next, nullptr);
+}
+
+// A waker owed time, against a running thread owed none: the running one keeps no protection, the pick is the waker.
+TEST(aWakerOwedTimeTakesTheCoreFromAThreadOwedNone) {
+    struct FairQueue queue;
+    struct FairEntity running;
+    struct FairEntity waker;
+    startRunning(&queue, &running);
+    fairEntityInit(&waker, 0);
+    fairEnqueue(&queue, &waker, true, 0);
+    fairUpdateCurrent(&queue, 1 * MS);
+    CHECK(fairDequeue(&queue, &waker, true, 1 * MS));
+    CHECK(waker.vlag > 0);
+    fairUpdateCurrent(&queue, 2 * MS);
+    fairEnqueue(&queue, &waker, false, 2 * MS);
+    CHECK(!fairEligible(&queue, &running));
+    CHECK(fairWakeupPreempt(&queue, &waker, false, 2 * MS));
+}
+
+// A running thread owed none, another waiting owed more than a newcomer: the queue's state for WF_FORK's tests.
+static void startBehind(struct FairQueue *queue, struct FairEntity *running, struct FairEntity *waiting) {
+    startRunning(queue, running);
+    fairEntityInit(waiting, 0);
+    fairEnqueue(queue, waiting, true, 0);
+    fairUpdateCurrent(queue, 1 * MS);
+}
+
+// WF_FORK: a new thread with the same slice never preempts, though here the pick would be it: the running thread is
+// past its protected slice, and the newcomer's half-slice deadline is the earlier.
+TEST(aNewThreadWithTheSameSliceNeverPreempts) {
+    struct FairQueue queue;
+    struct FairEntity running;
+    struct FairEntity fresh;
+    startRunning(&queue, &running);
+    fairUpdateCurrent(&queue, 500 * US);
+    fairEntityInit(&fresh, 0);
+    fairEnqueue(&queue, &fresh, true, 500 * US);
+    CHECK(!fairWakeupPreempt(&queue, &fresh, true, 500 * US));
+    fairPutPrevious(&queue, 500 * US);
+    CHECK_EQUAL(fairPick(&queue, 500 * US), &fresh);
+}
+
+// A shorter-sliced waker owed nothing does not preempt, but the running thread's protection shrinks to the shortest
+// slice from where it stands.
+TEST(aShorterSlicedWakerOwedNothingShortensTheProtection) {
+    struct FairQueue queue;
+    struct FairEntity running;
+    struct FairEntity waker;
+    startRunning(&queue, &running);
+    fairEntityInit(&waker, 0);
+    fairEntitySetSlice(&waker, SLICE_MIN_NS);
+    waker.vlag = -(int64_t)(200 * US);
+    fairEnqueue(&queue, &waker, false, 100 * US);
+    CHECK(!fairEligible(&queue, &waker));
+    CHECK(!fairWakeupPreempt(&queue, &waker, false, 100 * US));
+    CHECK_EQUAL(running.vprot, running.vruntime + SLICE_MIN_NS);
+}
+
+// A shorter slice, owed time though not the pick: the protection is cancelled so it runs soon.
+TEST(aNewThreadWithAShorterSliceOwedTimePreemptsThoughNotThePick) {
+    struct FairQueue queue;
+    struct FairEntity running;
+    struct FairEntity waiting;
+    struct FairEntity fresh;
+    startBehind(&queue, &running, &waiting);
+    fairEntityInit(&fresh, 0);
+    fairEntitySetSlice(&fresh, SLICE_MIN_NS);
+    fairEnqueue(&queue, &fresh, true, 1 * MS);
+    CHECK(fairWakeupPreempt(&queue, &fresh, true, 1 * MS));
+    // The buddy runs next, before the waiting thread with the earlier deadline.
+    CHECK_EQUAL(queue.next, &fresh);
+    fairPutPrevious(&queue, 1 * MS);
+    CHECK_EQUAL(fairPick(&queue, 1 * MS), &fresh);
+}
+
+TEST(anyThreadPreemptsAnIdlePolicyOne) {
+    struct FairQueue queue;
+    struct FairEntity running;
+    struct FairEntity waker;
+    startRunning(&queue, &running);
+    fairEntitySetIdlePolicy(&running);
+    fairEntityInit(&waker, 0);
+    fairEnqueue(&queue, &waker, false, 100 * US);
+    CHECK(fairWakeupPreempt(&queue, &waker, false, 100 * US));
+}
+
+TEST(anIdlePolicyThreadNeverPreempts) {
+    struct FairQueue queue;
+    struct FairEntity running;
+    struct FairEntity waker;
+    startRunning(&queue, &running);
+    fairEntityInit(&waker, 0);
+    fairEntitySetIdlePolicy(&waker);
+    fairEntitySetSlice(&waker, SLICE_MIN_NS);
+    fairEnqueue(&queue, &waker, false, 100 * US);
+    CHECK(!fairWakeupPreempt(&queue, &waker, false, 100 * US));
+    CHECK_EQUAL(queue.next, nullptr);
+}

@@ -1,23 +1,24 @@
 // The kernel's threads (sched/thread.h) on each core's own run queue: stacks from vmalloc with their guard page,
-// threads from kmalloc, the running thread's stack watched for guard hits. Kernel glue, not built into the Windows
-// tests. A thread stays on the core that woke it, until the scheduler's stage of several cores (ROADMAP.md).
+// threads from kmalloc, the running thread's stack watched for guard hits, other cores kicked by VECTOR_RESCHEDULE.
+// Kernel glue, not built into the Windows tests. A thread stays on the core it was made for, until the scheduler's
+// stage of several cores (ROADMAP.md). currentThread is sched/thread.h's.
 #pragma once
 
 #include "sched/thread.h"
 
 // This core's context, on its boot or start stack, adopted as its idle thread, Linux's "swapper/N". Once vmalloc and
-// kmalloc run and the stack is watched (irq/exceptions.h): its bounds come from there.
+// kmalloc run and the stack is watched (irq/exceptions.h): its bounds come from there. The boot core's first.
 void schedStartCore(void);
 
-// The thread running on this core, Linux's current.
-struct Thread *currentThread(void);
-
-// A thread that will run function(argument), then exit; nullptr when memory runs out. Not run until threadWake, as
-// Linux's kthread_create.
+// A thread that will run function(argument), then exit, on this core or on core (once that core has started its
+// scheduler); nullptr when memory runs out or the core has none. Not run until threadWakeNew, as Linux's
+// kthread_create and kthread_create_on_cpu.
 struct Thread *threadCreate(ThreadFunction *function, void *argument, const char *name);
+struct Thread *threadCreateOn(unsigned core, ThreadFunction *function, void *argument, const char *name);
 
-// Ready on this core, behind those ready already.
-void threadWake(struct Thread *thread);
+// A new thread ready on its core, behind those ready already, Linux's wake_up_new_task. Sleeping threads are woken by
+// threadWakeUp (sched/thread.h).
+void threadWakeNew(struct Thread *thread);
 
 // The running thread steps aside for the next ready one on this core.
 void threadYield(void);
@@ -31,3 +32,6 @@ bool schedOnlyIdle(void);
 // This core's EEVDF base slice, and whether its slice timer is armed: for the boot's checks.
 uint64_t schedBaseSlice(void);
 bool schedSliceArmed(void);
+
+// Core's wakes so far, for the boot's checks; zeros for a core without a queue.
+struct RunQueueWakes schedWakes(unsigned core);

@@ -79,7 +79,8 @@ The paper's rule: "A new quantum is allocated to the client that has the eligibl
 - **The waiter:** state set, with a barrier, before testing its condition, then schedule; the waker sets the condition and wakes, with a full barrier before reading the state, so no wakeup is lost [read]. A lockless waker needs `smp_mb()` before `waitqueue_active` [read].
 - **The old core's stack:** a thread may not run on another core while the old one is still on its stack: Linux spins on `on_cpu` (`smp_cond_load_acquire`), cleared by `smp_store_release` after the switch [read]; FreeBSD spins on `blocked_lock` in `cpu_switch` [read].
 - **Remote wakes:** where cores share no cache, or the target is idle, Linux queues the wake on the target's list and sends an IPI rather than take its run queue's lock [read]. A core idling in MWAIT on its own flags line wakes on the write, no IPI [read].
-- **Ours:** Linux's ordering and `on_cpu`; wait queues with Linux's semantics; a wake list a core and an IPI when the target is idle; MWAIT idle later, with the C-state choice [inf].
+- **One vector:** Linux 5.7's `scheduler_ipi` drained the wake list on the reschedule vector; 5.8 moved it to the call-single queue, shared with Linux's other cross-core calls [read].
+- **Ours:** Linux's ordering and `on_cpu`; wait queues with Linux's semantics; a wake list a core, kicked on the reschedule vector as 5.7 (our call machinery carries no threads), when the target is idle or shares no cache; MWAIT idle later, with the C-state choice [inf].
 
 ## Cores sharing the work
 

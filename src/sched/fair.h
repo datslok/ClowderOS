@@ -47,11 +47,14 @@ struct FairEntity {
     uint32_t weight;
     // 2^32 / weight, Linux's sched_prio_to_wmult: the virtual step multiplies instead of dividing.
     uint32_t inverseWeight;
-    // Queued: in the tree, or the running thread while runnable or delayed.
+    // Queued: in the tree, or the running thread while runnable or delayed. Linux's on_rq: a waker on another core
+    // reads it without the queue's lock (sched/thread.c), so it is written atomically, cleared with release.
     bool onQueue;
     // Asleep while owing time, kept queued until picked (Linux's DELAY_DEQUEUE).
     bool delayed;
     bool customSlice;
+    // SCHED_IDLE: never preempts a thread of another policy, and any of them preempts it.
+    bool idlePolicy;
     // The deadline kept relative to v while off the queue but not asleep (moved between cores).
     bool relativeDeadline;
 };
@@ -60,6 +63,8 @@ struct FairQueue {
     // The queued threads but the running one, by deadline.
     struct RbTree tree;
     struct FairEntity *current;
+    // Picked first while eligible, Linux's next buddy: a waking thread with a shorter slice that preempted.
+    struct FairEntity *next;
     // V without overflow, as Linux's: v0 (zeroVruntime) follows V, and the tree keeps the sum of (v - v0) w and the
     // sum of w.
     uint64_t zeroVruntime;
@@ -115,6 +120,12 @@ void fairPutPrevious(struct FairQueue *queue, uint64_t now);
 
 // entity runs from now: out of the tree, its slice protected.
 void fairSetNext(struct FairQueue *queue, struct FairEntity *entity, uint64_t now);
+
+// Whether entity, just queued by a wake (or new, isNew), should take the core from the running thread, as Linux's
+// wakeup_preempt_fair: when the pick would now be entity, or entity has a shorter slice and is owed time; never an
+// idle-policy thread, nor a new one without a shorter slice. The running thread's protected slice is cut short when
+// it should, kept otherwise.
+bool fairWakeupPreempt(struct FairQueue *queue, struct FairEntity *entity, bool isNew, uint64_t now);
 
 // sched_yield: the running thread gives up the rest of its slice if eligible, as Linux's yield_task_fair.
 void fairYield(struct FairQueue *queue, uint64_t now);

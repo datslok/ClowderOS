@@ -204,11 +204,16 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
   - [x] 1. Threads and the switch: guarded stacks, a new thread's frame, `current`, an idle thread a core, yields (`sched-threads`)
   - [x] 2. EEVDF's queue, pure: weights, V, eligibility, the augmented tree, placement, delayed dequeue (`sched-eevdf`)
   - [x] 3. The scheduler on a core: the slice's timer only under contention, the preemption count, preempting on return (`sched-core`)
-  - [ ] 4. Sleeping and waking: wait queues, `on_cpu`, wakes across cores by a wake list and IPI, wake-up preemption
-  - [ ] 5. Several cores: placement on wake (a whole idle core first), a pull before idling, threads exiting
+  - [x] 4. Sleeping and waking: wait queues, `on_cpu`, wakes across cores by a wake list and IPI, wake-up preemption (`sched-wake`)
+    - [x] 1. Built and unit-tested, 32 plants caught; `boot-wake-test` passes 29 boots in 30 (`sched-wake`)
+    - [x] 2. The stall: the spinlock's slow path raised the preemption count twice; fixed, 360 boots clean (`sched-wake`)
+    - [x] 3. A thread made for another core takes a stack from that core's cache, unguarded: the maker's own, as Linux's (`sched-wake`)
+  - [ ] 5. Several cores: the cache each shares, placement on wake (a whole idle core first), a pull before idling, exits
   - [ ] 6. The base slice a setting; a stress test of threads sleeping and waking on every core
 - [x] A hook blocks `make`'s output cut short or searched for `error` without its colon (`docs/MISTAKES.md`) (`make-output-hook`)
 - [x] A hook blocks any heredoc writing or feeding Python, not only one holding a backslash (`docs/MISTAKES.md`, at 3) (`heredoc-hook`)
+- [ ] The heredoc hook's pattern sees a heredoc with an empty body, now missed (`docs/MISTAKES.md`)
+- [ ] Sleeping with a timeout, Linux's `schedule_timeout`: a timer a sleeping thread, woken by whichever comes first
 - [ ] Kernel worker threads, as Linux's workqueues: the random reseed (~70 us of RDSEED) leaves the timer's interrupt
 - [ ] User mode, the `syscall` entry, Linux's numbers and error codes; unknown calls logged
 - [ ] FRED's entry where the CPU has it, kernel and user halves (no nested-NMI frames); tested in Bochs 3.1, not QEMU

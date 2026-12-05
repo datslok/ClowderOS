@@ -114,11 +114,12 @@ static constexpr uint64_t TEST_STOP_DEAF_NS = 20'000'000;
 // test-backtrace: once every core runs, the boot core asks every core for its NMI backtrace, as Linux's sysrq 'l'.
 static bool testBacktrace;
 
-// test-threads, test-thread-panic, test-thread-overflow, test-preempt: init/thread_tests.h.
+// test-threads, test-thread-panic, test-thread-overflow, test-preempt, test-wake: init/thread_tests.h.
 static bool testThreads;
 static bool testThreadPanic;
 static bool testThreadOverflow;
 static bool testPreempt;
+static bool testWake;
 
 // Linux's lkdtm cases (drivers/misc/lkdtm/perms.c) by its names, as its lkdtm.cpoint_type= takes them; "none" first.
 // Each must end in a page fault. The boot stack lies in the image's data, so EXEC_STACK covers lkdtm's EXEC_DATA; the
@@ -155,6 +156,7 @@ static const struct Setting TEST_SETTINGS[] = {
     {.name = "test-thread-panic", .type = SETTING_BOOL, .variable = &testThreadPanic},
     {.name = "test-thread-overflow", .type = SETTING_BOOL, .variable = &testThreadOverflow},
     {.name = "test-preempt", .type = SETTING_BOOL, .variable = &testPreempt},
+    {.name = "test-wake", .type = SETTING_BOOL, .variable = &testWake},
     {.name = "test-stress", .type = SETTING_BOOL, .variable = &testStress},
     {.name = "test-invalid-opcode", .type = SETTING_BOOL, .variable = &testInvalidOpcode},
     {.name = "test-null-read", .type = SETTING_BOOL, .variable = &testNullRead},
@@ -893,6 +895,9 @@ static void runThreadTests(void) {
     }
     if (testPreempt) {
         threadTestPreempt();
+    }
+    if (testWake) {
+        threadTestWake();
     }
 }
 

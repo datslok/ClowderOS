@@ -3,136 +3,26 @@
 // slice timer whose "interrupt" a spinning thread raises itself once the clock passes its deadline.
 #include "arch/interrupt_flag.h"
 #include "arch/preempt.h"
-#include "fake_preempt.h"
+#include "fake_core.h"
 #include "sched/thread.h"
 #include "test.h"
 
 #include <stdlib.h>
 #include <string.h>
 
-// The hooks behind the queue: heap stacks and threads, each allocation and free counted, one failure planted on
-// demand; the clock; the slice's timer; what the queue reported.
-struct FakeHooks {
-    unsigned stacksMade;
-    unsigned stacksFreed;
-    unsigned threadsMade;
-    unsigned threadsFreed;
-    bool failStack;
-    bool failThread;
-    struct Thread *corrupted;
-    struct Thread *atomicThread;
-    uint64_t atomicCount;
-    struct Thread *runningLast;
-    unsigned runningCount;
-    uint64_t nowNs;
-    unsigned arms;
-    unsigned disarms;
-};
-
-static void *allocateStack(void *context) {
-    struct FakeHooks *hooks = context;
-    if (hooks->failStack) {
-        return nullptr;
-    }
-    hooks->stacksMade++;
-    return calloc(1, KERNEL_STACK_SIZE);
-}
-
-static void freeStack(void *context, void *stack) {
-    struct FakeHooks *hooks = context;
-    hooks->stacksFreed++;
-    free(stack);
-}
-
-static struct Thread *allocateThread(void *context) {
-    struct FakeHooks *hooks = context;
-    if (hooks->failThread) {
-        return nullptr;
-    }
-    hooks->threadsMade++;
-    return calloc(1, sizeof(struct Thread));
-}
-
-static void freeThread(void *context, struct Thread *thread) {
-    struct FakeHooks *hooks = context;
-    hooks->threadsFreed++;
-    free(thread);
-}
-
-static void stackCorrupted(void *context, struct Thread *thread) {
-    struct FakeHooks *hooks = context;
-    hooks->corrupted = thread;
-    // Repaired, as the kernel would have panicked: the test goes on.
-    *(uint64_t *)thread->stack = STACK_END_MAGIC;
-}
-
-static void schedulingWhileAtomic(void *context, struct Thread *thread, uint64_t count) {
-    struct FakeHooks *hooks = context;
-    hooks->atomicThread = thread;
-    hooks->atomicCount = count;
-}
-
-static void running(void *context, struct Thread *thread) {
-    struct FakeHooks *hooks = context;
-    hooks->runningLast = thread;
-    hooks->runningCount++;
-}
-
-static uint64_t now(void *context) {
-    return ((struct FakeHooks *)context)->nowNs;
-}
-
-static void armSlice(void *context, uint64_t) {
-    ((struct FakeHooks *)context)->arms++;
-}
-
-static void disarmSlice(void *context) {
-    ((struct FakeHooks *)context)->disarms++;
-}
-
-static struct FakeHooks fake;
-static struct RunQueue queue;
-static struct Thread idle;
-static alignas(16) uint8_t idleStack[64];
+static struct FakeCore core;
 // Linux's base slice on 4 cores: 2.1 ms.
 static const uint64_t BASE_SLICE = 2'100'000;
 static const uint64_t START_NS = 1'000'000'000;
 
-static void preempt(void *) {
-    runQueuePreempt(&queue);
-}
-
-static void preemptIrq(void *) {
-    runQueuePreemptIrq(&queue);
-}
-
 static void setUp(void) {
-    fake = (struct FakeHooks){.nowNs = START_NS};
-    threadAdopt(&idle, "idle", idleStack);
-    runQueueInit(&queue, &idle,
-                 (struct RunQueueHooks){
-                     .allocateStack = allocateStack,
-                     .freeStack = freeStack,
-                     .allocateThread = allocateThread,
-                     .freeThread = freeThread,
-                     .stackCorrupted = stackCorrupted,
-                     .schedulingWhileAtomic = schedulingWhileAtomic,
-                     .running = running,
-                     .now = now,
-                     .armSlice = armSlice,
-                     .disarmSlice = disarmSlice,
-                     .context = &fake,
-                 },
-                 BASE_SLICE);
-    fakeInterruptsOn = true;
-    fakePreemptCount = PREEMPT_ENABLED;
-    fakePreempt = (struct FakePreempt){.schedule = preempt, .scheduleIrq = preemptIrq};
+    fakeCoreStart(&core, BASE_SLICE, START_NS);
 }
 
 // The idle thread yields until every other thread has exited.
 static void runUntilAllExit(void) {
-    for (unsigned turn = 0; turn < 100 && !runQueueOnlyIdle(&queue); turn++) {
-        runQueueYield(&queue);
+    for (unsigned turn = 0; turn < 100 && !runQueueOnlyIdle(&core.queue); turn++) {
+        runQueueYield(&core.queue);
     }
 }
 
@@ -141,7 +31,7 @@ static void runUntilAllExit(void) {
 static void addHeld(struct Thread **threads, size_t count) {
     preemptDisable();
     for (size_t index = 0; index < count; index++) {
-        runQueueAdd(&queue, threads[index]);
+        runQueueAdd(&core.queue, threads[index]);
     }
     preemptEnableNoResched();
 }
@@ -165,12 +55,12 @@ static void twoTurns(void *argument) {
     interruptsOnInThread = fakeInterruptsOn;
     countInThread = preemptCountValue();
     record(tag);
-    runQueueYield(&queue);
+    runQueueYield(&core.queue);
     record(tag);
 }
 
 static struct Thread *make(int *tag) {
-    return threadMake(&queue, twoTurns, tag, "two-turns");
+    return threadMake(&core.queue, twoTurns, tag, "two-turns");
 }
 
 TEST(threadsYieldingTakeTurnsInTheOrderTheyWereAdded) {
@@ -189,18 +79,18 @@ TEST(threadsYieldingTakeTurnsInTheOrderTheyWereAdded) {
     for (size_t index = 0; index < 6; index++) {
         CHECK_EQUAL(steps[index], expected[index]);
     }
-    CHECK_EQUAL(queue.current, &idle);
-    CHECK_EQUAL(queue.fair.queued, 0);
+    CHECK_EQUAL(core.queue.current, &core.idle);
+    CHECK_EQUAL(core.queue.fair.queued, 0);
 }
 
 TEST(aThreadAddedWhileTheIdleThreadRunsPreemptsItAtOnce) {
     setUp();
     stepCount = 0;
     int tag = 1;
-    runQueueAdd(&queue, make(&tag));
+    runQueueAdd(&core.queue, make(&tag));
     // It ran before the add returned, through its yield (nothing else queued) to its end.
     CHECK_EQUAL(stepCount, 2);
-    CHECK(runQueueOnlyIdle(&queue));
+    CHECK(runQueueOnlyIdle(&core.queue));
     CHECK(!needResched());
 }
 
@@ -209,14 +99,14 @@ TEST(aSwitchWantedWithInterruptsOffWaitsForThemAndTheNextChance) {
     stepCount = 0;
     int tag = 1;
     fakeInterruptsOn = false;
-    runQueueAdd(&queue, make(&tag));
+    runQueueAdd(&core.queue, make(&tag));
     CHECK_EQUAL(stepCount, 0);
     CHECK(needResched());
     cpuInterruptsOn();
     preemptDisable();
     preemptEnable();
     CHECK_EQUAL(stepCount, 2);
-    CHECK(runQueueOnlyIdle(&queue));
+    CHECK(runQueueOnlyIdle(&core.queue));
 }
 
 TEST(aNewThreadRunsWithInterruptsOnAndNothingHoldingPreemptionOff) {
@@ -237,18 +127,18 @@ TEST(theQueueIsToldOfEachThreadOnceItRuns) {
     int tag = 1;
     struct Thread *thread = make(&tag);
     addHeld(&thread, 1);
-    runQueueYield(&queue);
+    runQueueYield(&core.queue);
     // The thread ran once and yielded back: told of it, then of the idle thread.
-    CHECK_EQUAL(fake.runningCount, 2);
-    CHECK_EQUAL(fake.runningLast, &idle);
+    CHECK_EQUAL(core.runningCount, 2);
+    CHECK_EQUAL(core.runningLast, &core.idle);
     runUntilAllExit();
 }
 
 TEST(yieldingWithNothingElseQueuedKeepsRunning) {
     setUp();
-    runQueueYield(&queue);
-    CHECK_EQUAL(queue.current, &idle);
-    CHECK_EQUAL(fake.runningCount, 0);
+    runQueueYield(&core.queue);
+    CHECK_EQUAL(core.queue.current, &core.idle);
+    CHECK_EQUAL(core.runningCount, 0);
     CHECK(fakeInterruptsOn);
     CHECK_EQUAL(preemptCountRead(), PREEMPT_ENABLED);
 }
@@ -256,11 +146,11 @@ TEST(yieldingWithNothingElseQueuedKeepsRunning) {
 TEST(anExitedThreadIsFreedItsStackCached) {
     setUp();
     int tag = 1;
-    runQueueAdd(&queue, make(&tag));
+    runQueueAdd(&core.queue, make(&tag));
     runUntilAllExit();
-    CHECK_EQUAL(fake.threadsFreed, 1);
-    CHECK_EQUAL(fake.stacksFreed, 0);
-    CHECK_EQUAL(queue.cachedCount, 1);
+    CHECK_EQUAL(core.threadsFreed, 1);
+    CHECK_EQUAL(core.stacksFreed, 0);
+    CHECK_EQUAL(core.queue.cachedCount, 1);
 }
 
 TEST(stacksPastTheCacheAreFreed) {
@@ -272,20 +162,20 @@ TEST(stacksPastTheCacheAreFreed) {
     }
     addHeld(threads, 3);
     runUntilAllExit();
-    CHECK_EQUAL(fake.threadsFreed, 3);
-    CHECK_EQUAL(queue.cachedCount, STACK_CACHE_SIZE);
-    CHECK_EQUAL(fake.stacksFreed, 3 - STACK_CACHE_SIZE);
+    CHECK_EQUAL(core.threadsFreed, 3);
+    CHECK_EQUAL(core.queue.cachedCount, STACK_CACHE_SIZE);
+    CHECK_EQUAL(core.stacksFreed, 3 - STACK_CACHE_SIZE);
 }
 
 TEST(aCachedStackIsReusedCleared) {
     setUp();
     int tag = 1;
-    runQueueAdd(&queue, make(&tag));
+    runQueueAdd(&core.queue, make(&tag));
     runUntilAllExit();
     struct Thread *again = make(&tag);
     REQUIRE(again != nullptr);
-    CHECK_EQUAL(fake.stacksMade, 1);
-    CHECK_EQUAL(queue.cachedCount, 0);
+    CHECK_EQUAL(core.stacksMade, 1);
+    CHECK_EQUAL(core.queue.cachedCount, 0);
     // Cleared up to the new frame, as Linux clears a reused stack: no stale pointers from the thread before.
     const uint8_t *bytes = again->stack;
     size_t dirty = 0;
@@ -293,7 +183,7 @@ TEST(aCachedStackIsReusedCleared) {
         dirty += bytes[index] != 0;
     }
     CHECK_EQUAL(dirty, 0);
-    runQueueAdd(&queue, again);
+    runQueueAdd(&core.queue, again);
     runUntilAllExit();
 }
 
@@ -303,52 +193,120 @@ TEST(aNewThreadsStackEndsInTheMagic) {
     struct Thread *thread = make(&tag);
     REQUIRE(thread != nullptr);
     CHECK_EQUAL(*(const uint64_t *)thread->stack, STACK_END_MAGIC);
-    CHECK_EQUAL(*(const uint64_t *)idleStack, STACK_END_MAGIC);
-    runQueueAdd(&queue, thread);
+    CHECK_EQUAL(*(const uint64_t *)core.idleStack, STACK_END_MAGIC);
+    runQueueAdd(&core.queue, thread);
     runUntilAllExit();
 }
 
 static void overwriteStackEnd(void *) {
-    *(uint64_t *)queue.current->stack = 0;
-    runQueueYield(&queue);
+    *(uint64_t *)core.queue.current->stack = 0;
+    runQueueYield(&core.queue);
 }
 
 TEST(anOverwrittenStackEndIsReportedAtTheSwitch) {
     setUp();
-    struct Thread *thread = threadMake(&queue, overwriteStackEnd, nullptr, "overwrite");
+    struct Thread *thread = threadMake(&core.queue, overwriteStackEnd, nullptr, "overwrite");
     REQUIRE(thread != nullptr);
-    runQueueAdd(&queue, thread);
+    runQueueAdd(&core.queue, thread);
     runUntilAllExit();
-    CHECK_EQUAL(fake.corrupted, thread);
+    CHECK_EQUAL(core.corrupted, thread);
 }
 
 TEST(aThreadIsNamedTruncatedAsLinux) {
     setUp();
     int tag = 1;
-    struct Thread *thread = threadMake(&queue, twoTurns, &tag, "a-name-longer-than-fifteen");
+    struct Thread *thread = threadMake(&core.queue, twoTurns, &tag, "a-name-longer-than-fifteen");
     REQUIRE(thread != nullptr);
     CHECK_EQUAL(strlen(thread->name), THREAD_NAME_SIZE - 1);
     CHECK(strncmp(thread->name, "a-name-longer-t", THREAD_NAME_SIZE) == 0);
-    runQueueAdd(&queue, thread);
+    runQueueAdd(&core.queue, thread);
     runUntilAllExit();
 }
 
 TEST(noStackMeansNoThread) {
     setUp();
-    fake.failStack = true;
+    core.failStack = true;
     int tag = 1;
     CHECK_EQUAL(make(&tag), nullptr);
-    CHECK_EQUAL(fake.threadsMade, 0);
+    CHECK_EQUAL(core.threadsMade, 0);
 }
 
 TEST(noThreadGivesItsStackBack) {
     setUp();
-    fake.failThread = true;
+    core.failThread = true;
     int tag = 1;
     CHECK_EQUAL(make(&tag), nullptr);
-    CHECK_EQUAL(fake.stacksMade, 1);
+    CHECK_EQUAL(core.stacksMade, 1);
     // Back to the cache, not lost.
-    CHECK_EQUAL(queue.cachedCount + fake.stacksFreed, 1);
+    CHECK_EQUAL(core.queue.cachedCount + core.stacksFreed, 1);
+}
+
+// A second core whose queue threads are made for; this Windows thread stays core's.
+static struct FakeCore other;
+
+// other started with one stack in its cache, left by a thread run there; then core started, this thread's core again.
+static void setUpOtherWithACachedStack(void) {
+    fakeCoreStart(&other, BASE_SLICE, START_NS);
+    int tag = 1;
+    runQueueAdd(&other.queue, threadMake(&other.queue, twoTurns, &tag, "other"));
+    for (unsigned turn = 0; turn < 100 && !runQueueOnlyIdle(&other.queue); turn++) {
+        runQueueYield(&other.queue);
+    }
+    setUp();
+}
+
+static void freeUnrun(struct Thread *thread) {
+    free(thread->stack);
+    free(thread);
+}
+
+static void freeCached(struct FakeCore *fake) {
+    while (fake->queue.cachedCount != 0) {
+        free(fake->queue.cachedStacks[--fake->queue.cachedCount]);
+    }
+}
+
+// The cache is guarded only by its own core's preemption, as Linux's cached_stacks: a thread made for another core
+// takes from the maker's, as Linux's fork, never from the other core's, which that core may be giving back to.
+TEST(aThreadMadeForAnotherCoreTakesTheMakersCachedStack) {
+    setUpOtherWithACachedStack();
+    int tag = 1;
+    runQueueAdd(&core.queue, make(&tag));
+    runUntilAllExit();
+    REQUIRE(core.queue.cachedCount == 1);
+    struct Thread *thread = threadMake(&other.queue, twoTurns, &tag, "for-other");
+    REQUIRE(thread != nullptr);
+    CHECK_EQUAL(thread->queue, &other.queue);
+    CHECK_EQUAL(core.queue.cachedCount, 0);
+    CHECK_EQUAL(other.queue.cachedCount, 1);
+    CHECK_EQUAL(core.stacksMade + other.stacksMade, 2);
+    freeUnrun(thread);
+    freeCached(&other);
+}
+
+TEST(aThreadMadeForAnotherCoreIsAllocatedByTheMaker) {
+    setUpOtherWithACachedStack();
+    freeCached(&other);
+    int tag = 1;
+    struct Thread *thread = threadMake(&other.queue, twoTurns, &tag, "for-other");
+    REQUIRE(thread != nullptr);
+    CHECK_EQUAL(core.stacksMade, 1);
+    CHECK_EQUAL(core.threadsMade, 1);
+    CHECK_EQUAL(other.stacksMade, 1);
+    CHECK_EQUAL(other.threadsMade, 1);
+    freeUnrun(thread);
+}
+
+TEST(aThreadMadeForAnotherCoreFailingGivesTheStackToTheMakersCache) {
+    setUpOtherWithACachedStack();
+    core.failThread = true;
+    int tag = 1;
+    CHECK_EQUAL(threadMake(&other.queue, twoTurns, &tag, "for-other"), nullptr);
+    CHECK_EQUAL(core.stacksMade, 1);
+    CHECK_EQUAL(core.queue.cachedCount + core.stacksFreed, 1);
+    CHECK_EQUAL(other.queue.cachedCount, 1);
+    freeCached(&core);
+    freeCached(&other);
 }
 
 // The slice's timer as each running thread saw it, by the index its argument points at.
@@ -357,8 +315,8 @@ static uint64_t deadlineInThread[2];
 
 static void noteTimer(void *argument) {
     int index = *(int *)argument;
-    armedInThread[index] = queue.sliceArmed;
-    deadlineInThread[index] = queue.sliceDeadline;
+    armedInThread[index] = core.queue.sliceArmed;
+    deadlineInThread[index] = core.queue.sliceDeadline;
 }
 
 static int timerIndexes[2] = {0, 1};
@@ -366,20 +324,20 @@ static int timerIndexes[2] = {0, 1};
 static void addTimerNoters(void) {
     armedInThread[0] = armedInThread[1] = false;
     struct Thread *threads[2] = {
-        threadMake(&queue, noteTimer, &timerIndexes[0], "first"),
-        threadMake(&queue, noteTimer, &timerIndexes[1], "second"),
+        threadMake(&core.queue, noteTimer, &timerIndexes[0], "first"),
+        threadMake(&core.queue, noteTimer, &timerIndexes[1], "second"),
     };
     addHeld(threads, 2);
 }
 
 TEST(aThreadAloneGetsNoSliceTimer) {
     setUp();
-    struct Thread *thread = threadMake(&queue, noteTimer, &timerIndexes[0], "alone");
+    struct Thread *thread = threadMake(&core.queue, noteTimer, &timerIndexes[0], "alone");
     addHeld(&thread, 1);
     armedInThread[0] = true;
     runUntilAllExit();
     CHECK(!armedInThread[0]);
-    CHECK_EQUAL(fake.arms, 0);
+    CHECK_EQUAL(core.arms, 0);
 }
 
 TEST(twoThreadsArmTheTimerForTheRunningOnesDeadline) {
@@ -397,16 +355,16 @@ static uint64_t ranBeforeYield;
 static void runThenYield(void *argument) {
     noteTimer(argument);
     if (*(int *)argument == 0) {
-        fake.nowNs += ranBeforeYield;
-        runQueueYield(&queue);
+        core.nowNs += ranBeforeYield;
+        runQueueYield(&core.queue);
     }
 }
 
 static void runTwoYielding(uint64_t ran) {
     ranBeforeYield = ran;
     struct Thread *threads[2] = {
-        threadMake(&queue, runThenYield, &timerIndexes[0], "first"),
-        threadMake(&queue, runThenYield, &timerIndexes[1], "second"),
+        threadMake(&core.queue, runThenYield, &timerIndexes[0], "first"),
+        threadMake(&core.queue, runThenYield, &timerIndexes[1], "second"),
     };
     addHeld(threads, 2);
     runUntilAllExit();
@@ -417,14 +375,14 @@ TEST(aSwitchMovesTheTimerToTheNextThreadsDeadline) {
     runTwoYielding(10'000);
     CHECK_EQUAL(deadlineInThread[0], START_NS + BASE_SLICE / 2);
     CHECK_EQUAL(deadlineInThread[1], START_NS + 10'000 + BASE_SLICE / 2);
-    CHECK_EQUAL(fake.arms, 2);
+    CHECK_EQUAL(core.arms, 2);
 }
 
 TEST(aSwitchLeavesTheTimerWhereItWouldMoveByFiveMicrosecondsOrLess) {
     setUp();
     runTwoYielding(SLICE_TIMER_SLACK_NS);
     CHECK_EQUAL(deadlineInThread[1], START_NS + BASE_SLICE / 2);
-    CHECK_EQUAL(fake.arms, 1);
+    CHECK_EQUAL(core.arms, 1);
 }
 
 TEST(theTimerIsDisarmedOnceOneThreadIsLeft) {
@@ -432,22 +390,10 @@ TEST(theTimerIsDisarmedOnceOneThreadIsLeft) {
     addTimerNoters();
     runUntilAllExit();
     // The first exited: the second ran alone, its timer gone.
-    CHECK_EQUAL(fake.arms, 1);
+    CHECK_EQUAL(core.arms, 1);
     CHECK(!armedInThread[1]);
-    CHECK_EQUAL(fake.disarms, 1);
-    CHECK(!queue.sliceArmed);
-}
-
-// What the fake timer's interrupt does, in the kernel's order (irq/exceptions.c): in a hard interrupt, the expiry,
-// out again, the switch if due on the return.
-static void timerInterrupt(void) {
-    bool wasOn = fakeInterruptsOn;
-    fakeInterruptsOn = false;
-    preemptCountAdd(HARDIRQ_OFFSET);
-    runQueueSliceExpired(&queue);
-    preemptCountAdd(-HARDIRQ_OFFSET);
-    preemptOnInterruptReturn(wasOn ? CPU_FLAGS_INTERRUPTS : 0);
-    fakeInterruptsOn = wasOn;
+    CHECK_EQUAL(core.disarms, 1);
+    CHECK(!core.queue.sliceArmed);
 }
 
 static constexpr uint64_t SPIN_STEP_NS = 50'000;
@@ -461,27 +407,27 @@ static unsigned turnsTaken;
 // its deadline has passed.
 static void spin(void *argument) {
     int tag = *(int *)argument;
-    while (fake.nowNs < spinEnd) {
+    while (core.nowNs < spinEnd) {
         if (lastRunner != tag) {
             lastRunner = tag;
             turnsTaken++;
         }
-        fake.nowNs += SPIN_STEP_NS;
+        core.nowNs += SPIN_STEP_NS;
         ranNs[tag] += SPIN_STEP_NS;
-        if (queue.sliceArmed && fake.nowNs >= queue.sliceDeadline) {
-            timerInterrupt();
+        if (core.queue.sliceArmed && core.nowNs >= core.queue.sliceDeadline) {
+            fakeCoreTimerInterrupt();
         }
     }
 }
 
 static void startSpinners(int *tags) {
-    spinEnd = fake.nowNs + SPIN_NS;
+    spinEnd = core.nowNs + SPIN_NS;
     lastRunner = 0;
     turnsTaken = 0;
     memset(ranNs, 0, sizeof(ranNs));
     struct Thread *threads[2] = {
-        threadMake(&queue, spin, &tags[0], "spin-1"),
-        threadMake(&queue, spin, &tags[1], "spin-2"),
+        threadMake(&core.queue, spin, &tags[0], "spin-1"),
+        threadMake(&core.queue, spin, &tags[1], "spin-2"),
     };
     addHeld(threads, 2);
 }
@@ -506,9 +452,9 @@ static void spinHolding(void *) {
     spinLock(&heldLock);
     unsigned turnsBefore = turnsTaken;
     for (unsigned step = 0; step < 3 * BASE_SLICE / SPIN_STEP_NS; step++) {
-        fake.nowNs += SPIN_STEP_NS;
-        if (queue.sliceArmed && fake.nowNs >= queue.sliceDeadline) {
-            timerInterrupt();
+        core.nowNs += SPIN_STEP_NS;
+        if (core.queue.sliceArmed && core.nowNs >= core.queue.sliceDeadline) {
+            fakeCoreTimerInterrupt();
         }
     }
     turnsWhileHeld = turnsTaken - turnsBefore;
@@ -528,8 +474,8 @@ TEST(aHeldSpinlockDefersPreemptionToItsRelease) {
     turnsTaken = 0;
     turnsWhileHeld = UINT32_MAX;
     struct Thread *threads[2] = {
-        threadMake(&queue, spinHolding, nullptr, "holder"),
-        threadMake(&queue, countTurn, nullptr, "other"),
+        threadMake(&core.queue, spinHolding, nullptr, "holder"),
+        threadMake(&core.queue, countTurn, nullptr, "other"),
     };
     addHeld(threads, 2);
     runUntilAllExit();
@@ -539,23 +485,23 @@ TEST(aHeldSpinlockDefersPreemptionToItsRelease) {
 
 static void yieldHolding(void *) {
     spinLock(&heldLock);
-    runQueueYield(&queue);
+    runQueueYield(&core.queue);
     spinUnlock(&heldLock);
 }
 
 TEST(yieldingWhileHoldingALockIsReportedAsSchedulingWhileAtomic) {
     setUp();
     heldLock = (struct SpinLock){};
-    struct Thread *thread = threadMake(&queue, yieldHolding, nullptr, "holder");
+    struct Thread *thread = threadMake(&core.queue, yieldHolding, nullptr, "holder");
     addHeld(&thread, 1);
     runUntilAllExit();
-    CHECK_EQUAL(fake.atomicThread, thread);
+    CHECK_EQUAL(core.atomicThread, thread);
     // Its lock and the scheduler's own hold.
-    CHECK_EQUAL(fake.atomicCount, 2);
+    CHECK_EQUAL(core.atomicCount, 2);
 }
 
 TEST(theSliceExpiringWithOnlyTheIdleThreadAsksForNothing) {
     setUp();
-    runQueueSliceExpired(&queue);
+    runQueueSliceExpired(&core.queue);
     CHECK(!needResched());
 }
