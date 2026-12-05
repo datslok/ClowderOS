@@ -127,7 +127,7 @@ static void randomThread(uint8_t seedByte, uint64_t weight) {
             uint64_t unitsBefore = (now - START_NS) / UNIT_NS;
             now += span;
             referenceRun(&reference, (now - START_NS) / UNIT_NS - unitsBefore, queued, queued, running);
-            if (peltUpdateThread(&average, now, queued, running, weight)) {
+            if (peltUpdateThread(&average, now, queued, queued, running, weight)) {
                 checkAgainst(&average, &reference, (double)weight);
                 checked++;
             }
@@ -175,7 +175,7 @@ TEST(aThreadAlwaysRunningReachesTheWholeCore) {
     uint64_t now = START_NS;
     for (unsigned step = 0; step < 2000; step++) {
         now += 333 * UNIT_NS;
-        peltUpdateThread(&average, now, true, true, 1024);
+        peltUpdateThread(&average, now, true, true, true, 1024);
     }
     CHECK(average.utilAvg >= 1022 && average.utilAvg <= 1024);
     CHECK(average.runnableAvg >= 1022 && average.runnableAvg <= 1024);
@@ -186,13 +186,13 @@ TEST(aThreadAlwaysRunningReachesTheWholeCore) {
 TEST(aSleepingThreadHalvesEvery32Periods) {
     struct PeltAverage average = {.lastUpdate = START_NS};
     uint64_t now = START_NS + 1000 * PERIOD_NS;
-    peltUpdateThread(&average, now, true, true, 1024);
+    peltUpdateThread(&average, now, true, true, true, 1024);
     uint64_t full = average.utilAvg;
     now += 32 * PERIOD_NS;
-    peltUpdateThread(&average, now, false, false, 1024);
+    peltUpdateThread(&average, now, false, false, false, 1024);
     CHECK(average.utilAvg >= full / 2 - 2 && average.utilAvg <= full / 2 + 2);
     now += 2016 * PERIOD_NS;
-    peltUpdateThread(&average, now, false, false, 1024);
+    peltUpdateThread(&average, now, false, false, false, 1024);
     CHECK_EQUAL(average.utilSum, 0u);
     CHECK_EQUAL(average.loadSum, 0ull);
     CHECK_EQUAL(average.runnableSum, 0ull);
@@ -202,10 +202,10 @@ TEST(aSleepingThreadHalvesEvery32Periods) {
 // The sums grow within a period but the averages wait for its end, as Linux's; the update says which happened.
 TEST(averagesChangeOnlyWhenAPeriodEnds) {
     struct PeltAverage average = {.lastUpdate = START_NS};
-    CHECK(!peltUpdateThread(&average, START_NS + 100 * UNIT_NS, true, true, 1024));
+    CHECK(!peltUpdateThread(&average, START_NS + 100 * UNIT_NS, true, true, true, 1024));
     CHECK_EQUAL(average.utilSum, 100u * 1024);
     CHECK_EQUAL(average.utilAvg, 0ull);
-    CHECK(peltUpdateThread(&average, START_NS + 1100 * UNIT_NS, true, true, 1024));
+    CHECK(peltUpdateThread(&average, START_NS + 1100 * UNIT_NS, true, true, true, 1024));
     CHECK(average.utilAvg > 0);
     CHECK_EQUAL(average.periodContrib, 76u);
 }
@@ -216,20 +216,20 @@ TEST(timeUnderAUnitIsKeptForLater) {
     uint64_t now = START_NS;
     for (unsigned step = 0; step < 8; step++) {
         now += 512;
-        peltUpdateThread(&average, now, true, true, 1024);
+        peltUpdateThread(&average, now, true, true, true, 1024);
     }
     CHECK_EQUAL(average.utilSum, 4u * 1024);
     CHECK_EQUAL(average.lastUpdate, START_NS + 4 * UNIT_NS);
-    CHECK(!peltUpdateThread(&average, now + 1023, true, true, 1024));
+    CHECK(!peltUpdateThread(&average, now + 1023, true, true, true, 1024));
     CHECK_EQUAL(average.lastUpdate, START_NS + 4 * UNIT_NS);
 }
 
 // A clock going backwards (Linux's TSC swap at boot) moves lastUpdate back and counts nothing.
 TEST(timeGoingBackwardsOnlyMovesLastUpdate) {
     struct PeltAverage average = {.lastUpdate = START_NS};
-    peltUpdateThread(&average, START_NS + 2 * PERIOD_NS, true, true, 1024);
+    peltUpdateThread(&average, START_NS + 2 * PERIOD_NS, true, true, true, 1024);
     struct PeltAverage before = average;
-    CHECK(!peltUpdateThread(&average, START_NS, true, true, 1024));
+    CHECK(!peltUpdateThread(&average, START_NS, true, true, true, 1024));
     CHECK_EQUAL(average.lastUpdate, START_NS);
     CHECK_EQUAL(average.utilSum, before.utilSum);
     CHECK_EQUAL(average.utilAvg, before.utilAvg);

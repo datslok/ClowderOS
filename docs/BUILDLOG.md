@@ -111,3 +111,13 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 - Linux's arithmetic followed in `sched/pelt.c`: its table and `LOAD_AVG_MAX` (47742), each worked out again in the tests from the generator's formula; a 128-bit product for its `mul_u64_u32_shr`.
 - The tests compare with the definition in floating point, unit by unit, over random threads and a random queue: within 4 and 0.5%. The decay's first bound (2^-31 of the value) was too tight: the table loses up to 2^-32 twice, against entries at least half of 2^32.
 - Planted bugs: 20 of 20 caught (one first failed to build on an unused parameter).
+
+### `pelt-track`: the averages kept at each event, the load tracking's second stage (Dec 5, 2026)
+
+- Linux's hooks followed in `sched/fair.c` (`update_load_avg` and its flags, `attach`/`detach_entity_load_avg`, `util_est_update`, `post_init_entity_util_avg`, `migrate_task_rq_fair`), each read in Linux's source before the design was shown.
+- Read as of now needs a queue's inputs unchanged between events, so each event brings the averages to now before its change and publishes average and inputs after, under a new sequence count (`arch/seqcount.h`). A private copy written under the lock and published at the end keeps the write section to 12 stores.
+- Ours where Linux makes do: a thread woken onto another core is aged to now exactly (Linux guesses an idle core's missed time); readers take off what moved away at once (Linux shows it until its next stats kick); running counts a queued thread only, as our pull before idling runs while Linux's `h_curr` still names the sleeper; an exiting thread is detached under the lock at once. The removed sums are atomics, not Linux's small lock.
+- No update at the slice's end: one long step or many short ones give the same sums.
+- A first test compared averages and failed by up to 1.4%: averages are only worked out at a period's end, so a queue updated often runs a period ahead of a thread. The sums match within two average units a thread; the test compares those.
+- A `FairEntity` grows from 136 to 200 bytes.
+- Planted bugs: 46 of 46 caught, after 5 first missed (the sum floor, the attach's load per weight, util_est's flag, its delayed cases) and the tests were sharpened; 12 first failed to build on unused names, rerun once the script rebuilt them with those as warnings. The new cross-core check and the seqcount race passed 200 runs of 200.

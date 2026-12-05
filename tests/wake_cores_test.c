@@ -229,12 +229,16 @@ TEST(aThreadWokenFromAnIdleCoreSharingTheCacheMovesThere) {
     struct Thread *thread = sleepOnCore1(false, true);
     struct SchedCores *placed = placeCores();
     sleeperWokeOn = CORES;
+    // The clocks stand still: the sleeper started with half the idle core's util, 512, the spinner half the rest.
+    CHECK_EQUAL(fairLoadAt(&cores[1].queue.fair, START_NS).average.utilAvg, 768ull);
     wakeFromCore0(thread);
     CHECK_EQUAL(sleeperWokeOn, 0u);
     CHECK_EQUAL(cores[0].queue.wakes.local, 1);
     CHECK_EQUAL(cores[1].queue.wakes.remote + cores[1].queue.wakes.listed, 0);
     __atomic_store_n(&releaseSpinner, true, __ATOMIC_RELEASE);
     finish();
+    // The spinner exited there; the sleeper's load left with it (fairMoveAsleep), or 512 would stay for good.
+    CHECK_EQUAL(fairLoadAt(&cores[1].queue.fair, START_NS).average.utilAvg, 0ull);
     free(placed->topology.memory);
 }
 

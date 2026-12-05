@@ -118,8 +118,8 @@ static void checkTree(const struct FairQueue *queue) {
 }
 
 // A thread's place costs what the docs say (docs/architecture/sched.md).
-TEST(anEntityTakes136Bytes) {
-    CHECK_EQUAL(sizeof(struct FairEntity), 136ULL);
+TEST(anEntityTakes200Bytes) {
+    CHECK_EQUAL(sizeof(struct FairEntity), 200ULL);
 }
 
 TEST(weightsFollowLinuxsTableByNice) {
