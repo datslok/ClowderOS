@@ -155,7 +155,7 @@ boot-xapic-test_RUN := --smp 2 --expect "] APIC: Switched APIC routing to: physi
     --reject "APIC never delivered" --reject "APIC delivery error" --reject "failed to report alive"
 # QEMU's MADT with 4 CPUs and 4 hotplug slots, which QEMU lists disabled; debug shows Linux's debug lines too. Four
 # packages of one core and two threads: the 4 present CPUs are 2 packages' threads, from Intel's leaf 0xb (QEMU's AMD
-# CPUs warn of threads without topoext).
+# CPUs warn of threads without topoext); each package's L3 by leaf 4, so 2 caches of one core each.
 boot-smp-test_COMMAND_LINE := test-exit debug test-tsc-sync
 boot-smp-test_RUN := --cpu Skylake-Client,+x2apic,-pcid,-tsc-deadline,-hle,-invpcid,-rtm,-xsavec \
     --smp 4,maxcpus=8,sockets=4,cores=1,threads=2 --expect "] ACPI: no legacy devices present" \
@@ -168,6 +168,7 @@ boot-smp-test_RUN := --cpu Skylake-Client,+x2apic,-pcid,-tsc-deadline,-hle,-invp
     --expect "] CPU topo: Allowing 4 present CPUs plus 4 hotplug CPUs" \
     --expect "] setup_percpu: NR_CPUS:8192 nr_cpumask_bits:4 nr_cpu_ids:4 nr_node_ids:1" \
     --expect "] CPU topo: Max. logical packages:   2" --expect "] CPU topo: Max. threads per core:   2" \
+    --expect "] sched: 4 CPUs online; cores: 2, last-level caches: 2" \
     --expect "] CPU topo: Num. cores per package:     1" --expect "] CPU topo: Num. threads per package:   2" \
     --reject "Firmware Bug" --reject "MTRRs disabled" \
     --expect "] smp: trampoline: code at 0x" --expect "] smp: 3 cores woken through the trampoline in " \

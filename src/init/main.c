@@ -990,6 +990,7 @@ static bool screenStarted;
         .tscTest = testTscSync && clockOnTsc(),
     });
     mtrrKernelWarn();
+    schedStartCores();
     checkCores();
     irqLinesCheckSerial(&com1);
     runNmiWaitTest();

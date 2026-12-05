@@ -172,3 +172,9 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 - A flaky test from stage 3 found on the way: it expected no preemption of a 100 ms spinner by a 2.1 ms thread, which `PREEMPT_SHORT` rightly preempts; now 0 failures in 300 runs.
 - Stage 3: a thread made for another core took a stack from that core's cache, guarded only by the maker's preemption, racing that core's own give. Now only the running core's cache is touched, and stack and thread come from the maker, as Linux's fork; three tests, each failing before.
 - Planted bugs: 32 caught at stage 1, the spinlock's two paths by two tests, 3 of 3 at stage 3.
+
+### `sched-cores`: threads across cores, the scheduler's fifth stage (Dec 5, 2026)
+
+- Stage 1, the cache each core shares: each core's last-level cache ID from its own CPUID as it arrives, as Linux's `llc_id` (Intel's leaf 4; AMD's by family, 0x8000001D from Zen 2; the die without TOPOEXT or an L3), then once all are up, Linux's `sched_init_smp`: one bitmap a cache and one a core's threads, shared by their members, in one allocation.
+- QEMU's TCG reports no TOPOEXT on its AMD models, so they fall back to the die: `qemu64` on 2 packages gave 2 caches, `EPYC` 1. `boot-smp-test` (Skylake, leaf 4) checks 2 cores under 2 caches.
+- Planted bugs: 11 in the cache ID and 6 in the maps, all caught; at first 2 were missed in each, the tests' numbers too kind (powers of two hide a count off by one; an offline core 4 led nothing), so the tests changed. Two plants first failed to build, a name left unused.

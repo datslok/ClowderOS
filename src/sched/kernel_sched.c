@@ -6,12 +6,15 @@
 #include "irq/apic.h"
 #include "irq/exceptions.h"
 #include "irq/vectors.h"
+#include "lib/bitmap.h"
 #include "lib/format.h"
 #include "log/panic.h"
 #include "mm/slab.h"
 #include "mm/vmalloc.h"
+#include "sched/topology.h"
 #include "smp/cores.h"
 #include "smp/kernel_stop.h"
+#include "smp/wake.h"
 #include "time/kernel_clock.h"
 #include "time/kernel_timer.h"
 
@@ -21,6 +24,9 @@ PER_CORE static struct TimerEvent sliceTimer;
 
 // Each core's queue by number, Linux's cpu_rq: possible entries, from the boot core's start.
 static struct RunQueue **runQueues;
+
+// Which cores share a core and a cache, once every core is up (schedStartCores).
+static struct SchedTopology topology;
 
 static void *allocateStack(void *) {
     return vzalloc(KERNEL_STACK_SIZE);
@@ -121,6 +127,48 @@ void schedStartCore(void) {
                  },
                  fairBaseSlice(smpCores.started));
     __atomic_store_n(&runQueues[core], queue, __ATOMIC_RELEASE);
+}
+
+static void *allocateTopology(void *, size_t size) {
+    return kzalloc(size, GFP_KERNEL);
+}
+
+// Linux's sched_init_smp: each online core's place from its APIC ID and cache ID, the maps built, each queue told its
+// cache. Every core is idle yet, so a wake reading the old ID only takes the other path for a while.
+void schedStartCores(void) {
+    struct SmpCoresKnown known = smpCoresKnown();
+    unsigned possible = smpCores.possible;
+    struct SchedPlace *places = kzalloc(possible * sizeof(*places), GFP_KERNEL);
+    if (places == nullptr) {
+        panic("sched: no memory for %u cores' topology", possible);
+    }
+    // Without the stop's room (known.possible 0) only the boot core is known: it alone is placed.
+    for (unsigned number = 0; number < possible; number++) {
+        bool online = known.possible != 0 ? bitmapTest(known.online, number) : number == 0;
+        uint32_t apicId = known.possible != 0 ? known.apicIds[number] : 0;
+        places[number] = (struct SchedPlace){
+            .core = topologyUnit(smpTopology(), TOPOLOGY_CORE, apicId),
+            .cache = smpCacheId(number),
+            .online = online,
+        };
+    }
+    bool built = schedTopologyBuild(&topology, places, possible, allocateTopology, nullptr);
+    kfree(places);
+    if (!built) {
+        panic("sched: no memory for %u cores' topology", possible);
+    }
+    unsigned caches = 0;
+    unsigned cores = 0;
+    for (unsigned number = 0; number < possible; number++) {
+        struct RunQueue *queue = __atomic_load_n(&runQueues[number], __ATOMIC_ACQUIRE);
+        if (topology.caches[number] == nullptr || queue == nullptr) {
+            continue;
+        }
+        __atomic_store_n(&queue->cacheId, topology.caches[number]->id, __ATOMIC_RELAXED);
+        caches += bitmapNext(topology.caches[number]->cores, possible, 0) == number;
+        cores += bitmapNext(topology.siblings[number], possible, 0) == number;
+    }
+    logInfo("sched: %u CPUs online; cores: %u, last-level caches: %u", smpOnlineCount(), cores, caches);
 }
 
 uint64_t schedBaseSlice(void) {

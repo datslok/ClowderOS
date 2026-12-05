@@ -130,8 +130,8 @@ struct RunQueue {
     struct LockFreeList wakeList;
     // RUN_QUEUE_KICK_ bits other cores asked for, taken by runQueueKicked.
     uint32_t kicks;
-    // The last-level cache this core shares (set by the caller once known; 0 until then): a waker sharing it takes the
-    // queue's lock, one that does not leaves the wake to the wake list, as Linux's ttwu_queue_cond.
+    // The last-level cache this core shares (set by the caller once known, atomically; 0 until then): a waker sharing
+    // it takes the queue's lock, one that does not leaves the wake to the wake list, as Linux's ttwu_queue_cond.
     unsigned cacheId;
     struct RunQueueWakes wakes;
     struct RunQueueHooks hooks;

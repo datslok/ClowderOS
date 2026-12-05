@@ -10,6 +10,10 @@
 // kmalloc run and the stack is watched (irq/exceptions.h): its bounds come from there. The boot core's first.
 void schedStartCore(void);
 
+// Once every core is up, on the boot core, Linux's sched_init_smp: which cores share a core and a last-level cache,
+// each queue told its cache; logs the counts.
+void schedStartCores(void);
+
 // A thread that will run function(argument), then exit, on this core or on core (once that core has started its
 // scheduler); nullptr when memory runs out or the core has none. Not run until threadWakeNew, as Linux's
 // kthread_create and kthread_create_on_cpu.

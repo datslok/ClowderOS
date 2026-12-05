@@ -4,6 +4,7 @@
 #pragma once
 
 #include "acpi/madt.h"
+#include "smp/topology.h"
 
 #include <stddef.h>
 #include <stdint.h>
@@ -46,3 +47,10 @@ void smpStartCores(const struct SmpStartSetup *setup);
 // From idle, on any core once started: its TSC_ADJUST put back if firmware moved it, at most once a second (Linux's
 // tsc_verify_tsc_adjust).
 void smpIdleCheck(void);
+
+// The boot core's topology, read by smpWakeCores.
+const struct Topology *smpTopology(void);
+
+// Core number's last-level cache ID (smp/topology.h's topologyCacheId), from its own CPUID as it arrived; 0 for a
+// core never arrived, or when there was no memory to keep them.
+uint32_t smpCacheId(unsigned number);

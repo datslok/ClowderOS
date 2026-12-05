@@ -373,7 +373,8 @@ static bool wakeQueued(struct Thread *thread) {
 // Linux's ttwu_queue_cond: the wake list for a core that shares no cache with this one (its queue's lines stay there),
 // or one idle or about to be (its own work, not the waker's); never this core.
 static bool wakeListWanted(const struct RunQueue *here, const struct RunQueue *target) {
-    if (here->cacheId != target->cacheId) {
+    // Atomic: set once every core is up (schedStartCores), while wakes may read it.
+    if (__atomic_load_n(&here->cacheId, __ATOMIC_RELAXED) != __atomic_load_n(&target->cacheId, __ATOMIC_RELAXED)) {
         return true;
     }
     if (target == here) {
