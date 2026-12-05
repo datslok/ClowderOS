@@ -69,6 +69,13 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 - Perl, Node and Ruby were never seen in a mistake: blocked as the same failure, for no extra cost.
 - Planted bugs: 6 of 7 caught at first; the missed one (reading the whole line, not the holder's chain) got a test, then was caught. The hook blocked a `cat >>` to this log while it was being written.
 
+### `heredoc-empty`: the heredoc hook sees an empty body and an unclosed one (Dec 5, 2026)
+
+- The pattern needed a line between `<<'EOF'` and `EOF`, so `python - <<'EOF'` with an empty body passed the hook and Python hung at its prompt for 2 minutes, twice (`docs/MISTAKES.md`).
+- The body is now optional, and a heredoc without its closing word ends at the command's end, as bash reads it. `<<<` (a here-string, one word) is kept out: with an open end it would otherwise read as a heredoc.
+- The backslash check reads the body with `partition`, as a heredoc with no line break has no second part to index.
+- Planted bugs: 4 of 4 caught (the here-string, the required body, the required closing word, the index).
+
 ### `sched-wake`: sleeping and waking across cores, the scheduler's fourth stage (Dec 4-5, 2026)
 
 - Linux's `try_to_wake_up` in its order and with its barriers: a thread's state, on-queue and on-core kept apart, a wake lock a thread. A wake runs under the other core's lock when that core is busy and shares the cache, else goes on its lock-free wake list, kicked on the reschedule vector (0xfd), as Linux 5.7 did.
