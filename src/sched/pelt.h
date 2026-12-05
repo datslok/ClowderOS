@@ -16,6 +16,9 @@ static constexpr uint64_t SCHED_CAPACITY_SCALE = 1 << SCHED_CAPACITY_SHIFT;
 // recurrence gives it (its Documentation/scheduler/sched-pelt.c): the most a sum can hold.
 static constexpr unsigned LOAD_AVG_PERIOD = 32;
 static constexpr uint32_t LOAD_AVG_MAX = 47742;
+// The least a sum is divided by, at a period's start (Linux's PELT_MIN_DIVIDER): a sum is kept at least its average
+// times it when threads' shares are taken off.
+static constexpr uint32_t PELT_MIN_DIVIDER = LOAD_AVG_MAX - 1024;
 
 // 2^32 y^n for n below LOAD_AVG_PERIOD, rounded down from (2^32 - 1) y^n, Linux's runnable_avg_yN_inv.
 extern const uint32_t peltDecayTable[LOAD_AVG_PERIOD];
@@ -48,8 +51,10 @@ uint32_t peltDivider(const struct PeltAverage *average);
 bool peltUpdate(struct PeltAverage *average, uint64_t now, uint64_t load, uint64_t runnable, bool running,
                 uint64_t avgWeight);
 
-// A thread's average (Linux's __update_load_avg_se): queued or not, running or not, its weight.
-bool peltUpdateThread(struct PeltAverage *average, uint64_t now, bool queued, bool running, uint64_t weight);
+// A thread's average (Linux's __update_load_avg_se): queued or not, runnable or not (a thread asleep but kept queued,
+// delayed, is queued but not runnable), running or not, its weight.
+bool peltUpdateThread(struct PeltAverage *average, uint64_t now, bool queued, bool runnable, bool running,
+                      uint64_t weight);
 
 // A queue's average (Linux's __update_load_avg_cfs_rq): its queued threads' weights (Linux's scale_load_down of
 // cfs_rq->load), how many are runnable, whether one runs.

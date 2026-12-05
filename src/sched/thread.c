@@ -516,8 +516,12 @@ bool threadWakeUp(struct Thread *thread, unsigned states) {
         cpuRelax();
     }
     // Linux's select_task_rq and set_task_cpu: off every queue and every core, the thread may move; its lag is kept
-    // relative to its queue's V (sched/fair.h), so it carries over.
-    target = placeWake(here, here->current, thread, timeNow(here));
+    // relative to its queue's V (sched/fair.h), so it carries over, and its load leaves the old queue's.
+    uint64_t now = timeNow(here);
+    target = placeWake(here, here->current, thread, now);
+    if (target != thread->queue) {
+        fairMoveAsleep(&thread->queue->fair, &thread->fair, now);
+    }
     thread->queue = target;
     wakeQueue(here, target, thread);
 unlock:

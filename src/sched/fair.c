@@ -343,8 +343,237 @@ bool fairUpdateCurrent(struct FairQueue *queue, uint64_t now) {
     return true;
 }
 
+// Linux's update_load_avg flags: the thread's average added to the queue's (it arrived), taken off (it leaves), its
+// util_est sampled (it sleeps).
+enum { LOAD_ATTACH = 1 << 0, LOAD_DETACH = 1 << 1, LOAD_UTIL_EST = 1 << 2 };
+// Linux's UTIL_AVG_UNCHANGED, UTIL_EST_WEIGHT_SHIFT (a new sample weighs 1/4) and UTIL_EST_MARGIN (1%).
+static constexpr uint32_t UTIL_AVG_UNCHANGED = 0x80000000;
+static constexpr unsigned UTIL_EST_WEIGHT_SHIFT = 2;
+static constexpr uint32_t UTIL_EST_MARGIN = SCHED_CAPACITY_SCALE / 100;
+
+// Linux's add_positive and __update_sa: an average and its sum moved together, neither below 0, the sum kept at least
+// the average times the least divider, so a sum rounded down by shares taken off still holds its average.
+static void moveShare(uint64_t *average, uint64_t *sum, int64_t averageDelta, int64_t sumDelta) {
+    *average = averageDelta < 0 && (uint64_t)-averageDelta > *average ? 0 : *average + (uint64_t)averageDelta;
+    *sum = sumDelta < 0 && (uint64_t)-sumDelta > *sum ? 0 : *sum + (uint64_t)sumDelta;
+    *sum = *sum > *average * PELT_MIN_DIVIDER ? *sum : *average * PELT_MIN_DIVIDER;
+}
+
+// util's sum is 32 bits, as Linux's.
+static void moveUtil(struct PeltAverage *average, int64_t averageDelta, int64_t sumDelta) {
+    uint64_t sum = average->utilSum;
+    moveShare(&average->utilAvg, &sum, averageDelta, sumDelta);
+    average->utilSum = (uint32_t)sum;
+}
+
+// Linux's update_cfs_rq_load_avg's removed part: the averages of threads moved off by wakes elsewhere, their sums
+// taken as the average times the divider.
+static void takeRemoved(struct PeltAverage *average, struct FairRemoved *removed) {
+    int64_t divider = peltDivider(average);
+    int64_t load = (int64_t)__atomic_exchange_n(&removed->load, 0, __ATOMIC_RELAXED);
+    int64_t runnable = (int64_t)__atomic_exchange_n(&removed->runnable, 0, __ATOMIC_RELAXED);
+    int64_t util = (int64_t)__atomic_exchange_n(&removed->util, 0, __ATOMIC_RELAXED);
+    moveShare(&average->loadAvg, &average->loadSum, -load, -load * divider);
+    moveShare(&average->runnableAvg, &average->runnableSum, -runnable, -runnable * divider);
+    moveUtil(average, -util, -util * divider);
+}
+
+// The queue's inputs to its average. Running is a queued thread running: Linux counts its h_curr, which still names a
+// thread just gone to sleep until the switch; our pull before idling runs between the two, its time not the sleeper's.
+static void queueAverageAt(struct PeltAverage *average, const struct FairQueue *queue, uint64_t now) {
+    peltUpdateQueue(average, now, queue->load, queue->runnable, runningQueued(queue) != nullptr);
+}
+
+// Linux's __update_load_avg_se: the thread's time since its last update, as queued, runnable and running were then;
+// once its util changed, util_est may take a new sample (cfs_se_util_change).
+static void updateEntityAverage(const struct FairQueue *queue, struct FairEntity *entity, uint64_t now) {
+    bool queued = entity->onQueue;
+    if (peltUpdateThread(&entity->average, now, queued, queued && !entity->delayed, queue->current == entity,
+                         entity->weight)) {
+        entity->utilEst &= ~UTIL_AVG_UNCHANGED;
+    }
+}
+
+// Linux's attach_entity_load_avg: the thread's period lined up with the queue's (else the two decay at different
+// moments), its sums worked out again from its averages for the queue's divider, then added to the queue's.
+static void attach(struct FairQueue *queue, struct FairEntity *entity) {
+    struct PeltAverage *average = &entity->average;
+    uint32_t divider = peltDivider(&queue->average);
+    average->lastUpdate = queue->average.lastUpdate;
+    average->periodContrib = queue->average.periodContrib;
+    average->utilSum = (uint32_t)(average->utilAvg * divider);
+    average->runnableSum = average->runnableAvg * divider;
+    average->loadSum = average->loadAvg * divider;
+    average->loadSum = entity->weight < average->loadSum ? average->loadSum / entity->weight : 1;
+    moveShare(&queue->average.loadAvg, &queue->average.loadSum, (int64_t)average->loadAvg,
+              (int64_t)(entity->weight * average->loadSum));
+    queue->average.utilAvg += average->utilAvg;
+    queue->average.utilSum += average->utilSum;
+    queue->average.runnableAvg += average->runnableAvg;
+    queue->average.runnableSum += average->runnableSum;
+    entity->attached = true;
+}
+
+// Linux's detach_entity_load_avg.
+static void detach(struct FairQueue *queue, struct FairEntity *entity) {
+    const struct PeltAverage *average = &entity->average;
+    moveShare(&queue->average.loadAvg, &queue->average.loadSum, -(int64_t)average->loadAvg,
+              -(int64_t)(entity->weight * average->loadSum));
+    moveUtil(&queue->average, -(int64_t)average->utilAvg, -(int64_t)average->utilSum);
+    moveShare(&queue->average.runnableAvg, &queue->average.runnableSum, -(int64_t)average->runnableAvg,
+              -(int64_t)average->runnableSum);
+    entity->attached = false;
+}
+
+// Linux's util_est_update, at a sleep: a rise taken whole, a drop a quarter at a time; skipped when util has not
+// changed since the last sample, within 1%, or when the thread waited more than it ran (it did not get the time it
+// wanted, so its util understates it).
+static void utilEstUpdate(struct FairEntity *entity) {
+    uint32_t estimate = entity->utilEst;
+    if ((estimate & UTIL_AVG_UNCHANGED) != 0) {
+        return;
+    }
+    uint32_t dequeued = (uint32_t)entity->average.utilAvg;
+    if (estimate <= dequeued) {
+        estimate = dequeued;
+    } else if (estimate - dequeued >= UTIL_EST_MARGIN && dequeued + UTIL_EST_MARGIN >= entity->average.runnableAvg) {
+        estimate = ((estimate << UTIL_EST_WEIGHT_SHIFT) - (estimate - dequeued)) >> UTIL_EST_WEIGHT_SHIFT;
+    }
+    entity->utilEst = estimate | UTIL_AVG_UNCHANGED;
+}
+
+// Linux's util_est_enqueue and util_est_dequeue: the queue's sum of its runnable threads' estimates.
+static void utilEstEnqueue(struct FairQueue *queue, const struct FairEntity *entity) {
+    queue->utilEst += entity->utilEst & ~UTIL_AVG_UNCHANGED;
+}
+
+static void utilEstDequeue(struct FairQueue *queue, const struct FairEntity *entity) {
+    uint32_t estimate = entity->utilEst & ~UTIL_AVG_UNCHANGED;
+    queue->utilEst -= estimate < queue->utilEst ? estimate : queue->utilEst;
+}
+
+// Linux's init_entity_runnable_average and post_init_entity_util_avg: a new thread's load starts at its weight, "seen
+// as heavy tasks until they get a chance to stabilize"; its util at the queue's util per unit of load times its
+// weight, at most half the core's unused capacity, so successive threads on an idle core get 512, 256, 128...
+static void initNewAverage(const struct FairQueue *queue, struct FairEntity *entity) {
+    struct PeltAverage *average = &entity->average;
+    *average = (struct PeltAverage){.loadAvg = entity->weight};
+    const struct PeltAverage *queued = &queue->average;
+    int64_t cap = ((int64_t)SCHED_CAPACITY_SCALE - (int64_t)queued->utilAvg) / 2;
+    if (cap > 0) {
+        uint64_t util = (uint64_t)cap;
+        if (queued->utilAvg != 0) {
+            util = queued->utilAvg * entity->weight / (queued->loadAvg + 1);
+            util = util < (uint64_t)cap ? util : (uint64_t)cap;
+        }
+        average->utilAvg = util;
+    }
+    average->runnableAvg = average->utilAvg;
+}
+
+// Linux's update_load_avg: the thread and the queue brought to now as they were, then the thread attached, detached
+// or sampled.
+static void updateLoad(struct FairQueue *queue, struct FairEntity *entity, uint64_t now, unsigned flags) {
+    if (entity->attached) {
+        updateEntityAverage(queue, entity, now);
+    }
+    takeRemoved(&queue->average, &queue->removed);
+    queueAverageAt(&queue->average, queue, now);
+    if (!entity->attached && (flags & LOAD_ATTACH) != 0) {
+        attach(queue, entity);
+    } else if ((flags & LOAD_DETACH) != 0) {
+        detach(queue, entity);
+    }
+    if ((flags & LOAD_UTIL_EST) != 0) {
+        utilEstUpdate(entity);
+    }
+}
+
+// One field at a time, each atomic, for either side of the sequence count.
+static void copyAverage(struct PeltAverage *to, const struct PeltAverage *from) {
+    __atomic_store_n(&to->lastUpdate, __atomic_load_n(&from->lastUpdate, __ATOMIC_RELAXED), __ATOMIC_RELAXED);
+    __atomic_store_n(&to->loadSum, __atomic_load_n(&from->loadSum, __ATOMIC_RELAXED), __ATOMIC_RELAXED);
+    __atomic_store_n(&to->runnableSum, __atomic_load_n(&from->runnableSum, __ATOMIC_RELAXED), __ATOMIC_RELAXED);
+    __atomic_store_n(&to->utilSum, __atomic_load_n(&from->utilSum, __ATOMIC_RELAXED), __ATOMIC_RELAXED);
+    __atomic_store_n(&to->periodContrib, __atomic_load_n(&from->periodContrib, __ATOMIC_RELAXED), __ATOMIC_RELAXED);
+    __atomic_store_n(&to->loadAvg, __atomic_load_n(&from->loadAvg, __ATOMIC_RELAXED), __ATOMIC_RELAXED);
+    __atomic_store_n(&to->runnableAvg, __atomic_load_n(&from->runnableAvg, __ATOMIC_RELAXED), __ATOMIC_RELAXED);
+    __atomic_store_n(&to->utilAvg, __atomic_load_n(&from->utilAvg, __ATOMIC_RELAXED), __ATOMIC_RELAXED);
+}
+
+static void copyLoad(struct FairLoad *to, const struct FairLoad *from) {
+    copyAverage(&to->average, &from->average);
+    __atomic_store_n(&to->weights, __atomic_load_n(&from->weights, __ATOMIC_RELAXED), __ATOMIC_RELAXED);
+    __atomic_store_n(&to->runnable, __atomic_load_n(&from->runnable, __ATOMIC_RELAXED), __ATOMIC_RELAXED);
+    __atomic_store_n(&to->running, __atomic_load_n(&from->running, __ATOMIC_RELAXED), __ATOMIC_RELAXED);
+    __atomic_store_n(&to->utilEst, __atomic_load_n(&from->utilEst, __ATOMIC_RELAXED), __ATOMIC_RELAXED);
+}
+
+// At the end of each event, the lock held: the average and the queue's inputs from now on, for fairLoadAt. A reader
+// before it reads the last event's, still true up to now. Shares taken off at this event's update and not yet
+// published are missed by a reader for that moment, as Linux's always are until its next update.
+static void publish(struct FairQueue *queue) {
+    struct FairLoad load = {
+        .average = queue->average,
+        .weights = queue->load,
+        .runnable = queue->runnable,
+        .running = runningQueued(queue) != nullptr,
+        .utilEst = queue->utilEst,
+    };
+    seqWriteBegin(&queue->publishedSequence);
+    copyLoad(&queue->published, &load);
+    seqWriteEnd(&queue->publishedSequence);
+}
+
+static uint64_t publishedLastUpdate(const struct FairQueue *queue) {
+    unsigned sequence;
+    uint64_t lastUpdate;
+    do {
+        sequence = seqReadBegin(&queue->publishedSequence);
+        lastUpdate = __atomic_load_n(&queue->published.average.lastUpdate, __ATOMIC_RELAXED);
+    } while (seqReadRetry(&queue->publishedSequence, sequence));
+    return lastUpdate;
+}
+
+// Linux's migrate_task_rq_fair and remove_entity_load_avg: the thread's average aged to its queue's last update, as
+// it sits in the queue's sums (sync_entity_load_avg), and put out for the queue to take off. Then aged to now.
+void fairMoveAsleep(struct FairQueue *from, struct FairEntity *entity, uint64_t now) {
+    if (!entity->attached) {
+        return;
+    }
+    struct PeltAverage *average = &entity->average;
+    // Never before its own last update, which the time going backwards would move: the queue's was published at the
+    // same dequeue, before the switch away this wake waited out.
+    uint64_t queueUpdate = publishedLastUpdate(from);
+    if ((int64_t)(queueUpdate - average->lastUpdate) > 0) {
+        peltUpdateThread(average, queueUpdate, false, false, false, entity->weight);
+    }
+    __atomic_fetch_add(&from->removed.load, average->loadAvg, __ATOMIC_RELAXED);
+    __atomic_fetch_add(&from->removed.runnable, average->runnableAvg, __ATOMIC_RELAXED);
+    __atomic_fetch_add(&from->removed.util, average->utilAvg, __ATOMIC_RELAXED);
+    peltUpdateThread(average, now, false, false, false, entity->weight);
+    entity->attached = false;
+}
+
+struct FairLoad fairLoadAt(const struct FairQueue *queue, uint64_t now) {
+    struct FairLoad load;
+    unsigned sequence;
+    do {
+        sequence = seqReadBegin(&queue->publishedSequence);
+        copyLoad(&load, &queue->published);
+    } while (seqReadRetry(&queue->publishedSequence, sequence));
+    struct FairRemoved removed = {
+        .load = __atomic_load_n(&queue->removed.load, __ATOMIC_RELAXED),
+        .runnable = __atomic_load_n(&queue->removed.runnable, __ATOMIC_RELAXED),
+        .util = __atomic_load_n(&queue->removed.util, __ATOMIC_RELAXED),
+    };
+    takeRemoved(&load.average, &removed);
+    load.average = peltQueueAt(&load.average, now, load.weights, load.runnable, load.running);
+    return load;
+}
+
 // Linux's requeue_delayed_entity: a delayed thread woken; placed again only if its lag was clamped.
-static void requeueDelayed(struct FairQueue *queue, struct FairEntity *entity) {
+static void requeueDelayed(struct FairQueue *queue, struct FairEntity *entity, uint64_t now) {
     if (updateLag(queue, entity)) {
         bool inTree = entity != queue->current;
         queue->queued--;
@@ -357,17 +586,26 @@ static void requeueDelayed(struct FairQueue *queue, struct FairEntity *entity) {
         }
         queue->queued++;
     }
+    updateLoad(queue, entity, now, 0);
     entity->delayed = false;
     queue->runnable++;
 }
 
-// Linux's enqueue_task_fair.
+// Linux's enqueue_task_fair; a new thread's average set from the queue's brought to now, where Linux's
+// wake_up_new_task reads it as last updated.
 void fairEnqueue(struct FairQueue *queue, struct FairEntity *entity, bool isNew, uint64_t now) {
+    utilEstEnqueue(queue, entity);
     fairUpdateCurrent(queue, now);
     if (entity->delayed) {
-        requeueDelayed(queue, entity);
+        requeueDelayed(queue, entity, now);
+        publish(queue);
         return;
     }
+    if (isNew) {
+        updateLoad(queue, entity, now, 0);
+        initNewAverage(queue, entity);
+    }
+    updateLoad(queue, entity, now, LOAD_ATTACH);
     place(queue, entity, isNew, queue->queued);
     __atomic_store_n(&entity->onQueue, true, __ATOMIC_RELAXED);
     __atomic_store_n(&queue->load, queue->load + entity->weight, __ATOMIC_RELAXED);
@@ -379,20 +617,28 @@ void fairEnqueue(struct FairQueue *queue, struct FairEntity *entity, bool isNew,
     if (entity != queue->current) {
         insert(queue, entity);
     }
+    publish(queue);
 }
 
 // Linux's __dequeue_task: a thread going to sleep owing time (not eligible) is only marked, DELAY_DEQUEUE. A thread
-// migrating keeps onQueue set, as it is queued again at once elsewhere.
+// migrating keeps onQueue set, as it is queued again at once elsewhere. Its util_est sampled as it sleeps, delayed or
+// not; its average taken off the queue's when it leaves for another queue or exits (not asleep).
 static bool dequeue(struct FairQueue *queue, struct FairEntity *entity, bool sleep, bool wasDelayed, bool migrating,
                     uint64_t now) {
+    if (!entity->delayed) {
+        utilEstDequeue(queue, entity);
+    }
     clearBuddy(queue, entity);
     fairUpdateCurrent(queue, now);
     updateLag(queue, entity);
     if (!wasDelayed && sleep && !fairEligible(queue, entity)) {
+        updateLoad(queue, entity, now, LOAD_UTIL_EST);
         entity->delayed = true;
         queue->runnable--;
+        publish(queue);
         return false;
     }
+    updateLoad(queue, entity, now, (sleep && !wasDelayed ? LOAD_UTIL_EST : 0) | (sleep ? 0 : LOAD_DETACH));
     if (!sleep) {
         entity->deadline -= entity->vruntime;
         entity->relativeDeadline = true;
@@ -411,6 +657,7 @@ static bool dequeue(struct FairQueue *queue, struct FairEntity *entity, bool sle
     if (!wasDelayed) {
         __atomic_store_n(&queue->runnable, queue->runnable - 1, __ATOMIC_RELAXED);
     }
+    publish(queue);
     return true;
 }
 
@@ -531,19 +778,22 @@ preempt:
 // Linux's put_prev_task_fair.
 void fairPutPrevious(struct FairQueue *queue, uint64_t now) {
     struct FairEntity *previous = queue->current;
-    if (previous->onQueue) {
-        fairUpdateCurrent(queue, now);
+    if (!previous->onQueue) {
+        queue->current = nullptr;
+        return;
     }
+    fairUpdateCurrent(queue, now);
+    updateLoad(queue, previous, now, 0);
     queue->current = nullptr;
-    if (previous->onQueue) {
-        insert(queue, previous);
-    }
+    insert(queue, previous);
+    publish(queue);
 }
 
 // Linux's set_next_task_fair: the running thread is kept out of the tree.
 void fairSetNext(struct FairQueue *queue, struct FairEntity *entity, uint64_t now) {
     clearBuddy(queue, entity);
     if (entity->onQueue) {
+        updateLoad(queue, entity, now, 0);
         erase(queue, entity);
     }
     queue->current = entity;
@@ -552,6 +802,7 @@ void fairSetNext(struct FairQueue *queue, struct FairEntity *entity, uint64_t no
         protectSlice(queue, entity);
         // Linux's set_next_task_fair: "move the next running task to the front of the list", an MRU list.
         fairRequeueTried(queue, entity);
+        publish(queue);
     }
 }
 

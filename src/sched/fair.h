@@ -8,8 +8,10 @@
 // is read, as Linux's cfs_rq->curr.
 #pragma once
 
+#include "arch/seqcount.h"
 #include "lib/list.h"
 #include "lib/rbtree.h"
+#include "sched/pelt.h"
 
 #include <stdint.h>
 
@@ -47,6 +49,12 @@ struct FairEntity {
     // When it last started running or was last accounted, and its run time in all.
     uint64_t execStart;
     uint64_t sumExecRuntime;
+    // How busy it has been (sched/pelt.h), kept by its queue's events.
+    struct PeltAverage average;
+    // Linux's util_est: its util at its last sleeps, rises taken whole and drops a quarter at a time, so a thread back
+    // from a long sleep counts at its size. The top bit, UTIL_AVG_UNCHANGED, is set from a sleep's sample until its
+    // util changes again.
+    uint32_t utilEst;
     uint32_t weight;
     // 2^32 / weight, Linux's sched_prio_to_wmult: the virtual step multiplies instead of dividing.
     uint32_t inverseWeight;
@@ -60,6 +68,30 @@ struct FairEntity {
     bool idlePolicy;
     // The deadline kept relative to v while off the queue but not asleep (moved between cores).
     bool relativeDeadline;
+    // Its average is in its queue's: false while new or moved off a queue, attached at its next enqueue (Linux's
+    // last_update_time of 0).
+    bool attached;
+};
+
+// A queue's load tracking as of its last event, and what the queue held since, which is what its average grows by
+// until the next: other cores read it without the lock (fairLoadAt).
+struct FairLoad {
+    struct PeltAverage average;
+    // The queued threads' weights, the runnable ones, whether a queued thread runs: peltUpdateQueue's inputs.
+    uint64_t weights;
+    unsigned runnable;
+    bool running;
+    // The runnable threads' util_est summed, Linux's cfs_rq util_est.
+    uint32_t utilEst;
+};
+
+// Averages of threads moved off a queue by a wake on another core, which holds no lock of the queue's: taken off at
+// the queue's next event (Linux's cfs_rq->removed). Atomic, each sum on its own: a sum taken a step late is all a
+// torn read costs, so no lock.
+struct FairRemoved {
+    uint64_t load;
+    uint64_t runnable;
+    uint64_t util;
 };
 
 struct FairQueue {
@@ -83,6 +115,13 @@ struct FairQueue {
     // cores' placement (sched/place.h) without the lock, so written atomically.
     uint64_t load;
     uint64_t baseSlice;
+    // Its threads' averages summed, sleeping ones included as they fade, and the runnable ones' util_est: kept under
+    // the lock at each event, then published with the queue's inputs for other cores under the sequence count.
+    struct PeltAverage average;
+    uint32_t utilEst;
+    struct FairLoad published;
+    struct SeqCount publishedSequence;
+    struct FairRemoved removed;
 };
 
 // The slice set (sched_base_slice_ns=, sched/kernel_sched.h) as given, else 0.70 ms x (1 + log2(min(cores, 8))),
@@ -149,3 +188,17 @@ void fairRequeueTried(struct FairQueue *queue, struct FairEntity *entity);
 // with its lag, at now; both queues' locks held. Queued throughout (onQueue never clears, as Linux's
 // TASK_ON_RQ_MIGRATING), so a waker reading it without a lock never takes it for asleep.
 void fairMigrate(struct FairQueue *from, struct FairQueue *to, struct FairEntity *entity, uint64_t now);
+
+// Load tracking (sched/pelt.h, docs/architecture/sched-pelt.md), kept at each event above as Linux's update_load_avg:
+// a queue's average and the thread's brought to now before the queue changes, a thread's added to its new queue's
+// at its first enqueue there (a new one starting at its weight and a share of the queue's util), taken off when it
+// leaves for another queue or exits.
+//
+// A thread asleep, off every queue, woken onto another queue than from: its average taken off that queue's without
+// its lock, as Linux's migrate_task_rq_fair, at that queue's next event; then aged to now, which Linux can only guess
+// (migrate_se_pelt_lag). The wake lock held.
+void fairMoveAsleep(struct FairQueue *from, struct FairEntity *entity, uint64_t now);
+
+// A queue's load tracking as of now, without its lock, from any core: as published at its last event, threads moved
+// off since taken off, aged to now. Exact, as nothing changes between events.
+struct FairLoad fairLoadAt(const struct FairQueue *queue, uint64_t now);

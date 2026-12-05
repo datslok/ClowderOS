@@ -22,7 +22,7 @@ uint64_t peltDecay(uint64_t value, uint64_t periods) {
 }
 
 uint32_t peltDivider(const struct PeltAverage *average) {
-    return LOAD_AVG_MAX - PERIOD_UNITS + average->periodContrib;
+    return PELT_MIN_DIVIDER + average->periodContrib;
 }
 
 // What the units since the last update add, when they cross into periods newer: the rest of the old period (d1)
@@ -87,8 +87,9 @@ bool peltUpdate(struct PeltAverage *average, uint64_t now, uint64_t load, uint64
     return true;
 }
 
-bool peltUpdateThread(struct PeltAverage *average, uint64_t now, bool queued, bool running, uint64_t weight) {
-    return peltUpdate(average, now, queued, queued, running, weight);
+bool peltUpdateThread(struct PeltAverage *average, uint64_t now, bool queued, bool runnable, bool running,
+                      uint64_t weight) {
+    return peltUpdate(average, now, queued, runnable, running, weight);
 }
 
 bool peltUpdateQueue(struct PeltAverage *average, uint64_t now, uint64_t load, unsigned runnable, bool running) {

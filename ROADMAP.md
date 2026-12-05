@@ -222,7 +222,7 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
 - [x] The heredoc hook's pattern sees a heredoc with an empty body, or none closed (`docs/MISTAKES.md`) (`heredoc-empty`)
 - [ ] Linux's PELT load averages, for balancing (now the queued weights) and later the frequency's choice (`docs/research/PELT.md`)
   - [x] 1. PELT's arithmetic, pure: the decay, the sums and averages over time, a queue's averages read as of now (`pelt-math`)
-  - [ ] 2. Each thread's and queue's averages kept: queued, dequeued, switched, moved, new; util_est; read through a seqcount
+  - [x] 2. Each thread's and queue's averages kept: queued, dequeued, switched, moved, new; util_est; read through a seqcount (`pelt-track`)
   - [ ] 3. Placement and the balance weigh PELT's load, util and runnable, as Linux's `cpu_load`, `cpu_util`
 - [ ] Interrupt time kept out of the threads' clock and PELT (Linux's `IRQ_TIME_ACCOUNTING`, `avg_irq`)
 - [ ] With PELT: a new thread on the idlest core (Linux's fork placement), the idle scan bounded by the cache's use (`SIS_UTIL`)

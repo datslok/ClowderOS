@@ -1,6 +1,6 @@
 # Locks
 
-Covers: `src/arch/spinlock.c`, `src/arch/spinlock.h`, `src/arch/interrupt_flag.h`, `tests/thread_helpers.c`, `tests/thread_helpers.h`, `tests/fake/arch/interrupt_flag.h`, `tests/fake_interrupt_flag.c`
+Covers: `src/arch/spinlock.c`, `src/arch/spinlock.h`, `src/arch/seqcount.h`, `src/arch/interrupt_flag.h`, `tests/seqcount_test.c`, `tests/thread_helpers.c`, `tests/thread_helpers.h`, `tests/fake/arch/interrupt_flag.h`, `tests/fake_interrupt_flag.c`
 
 The kernel's spinlock, Linux's qspinlock, and what each shared structure holds while cores run at once. The research, the ticket lock it was weighed against and the sources: `docs/research/SMP.md`. Tests: `tests/spinlock_test.c`, and a `*_cores_test.c` beside each structure's tests.
 
@@ -19,6 +19,15 @@ A `struct SpinLock` is one 32-bit word, Linux's layout for fewer than 16K cores:
 - **Fair:** first come, first served (tested with seven waiters).
 - **Cost** grows with contention on a lock, not with how many locks exist: 4 bytes a lock, a line a core.
 
+## Sequence counts
+
+`arch/seqcount.h`, Linux's `seqcount_t`: data one writer changes under a lock it holds, read by other cores without it. The count is odd while a write is under way; a reader copies the data, then tries again if the count was odd or has moved.
+
+- **Why not a lock for readers:** a reader writes nothing, so it bounces no cache line back to the writer, and many cores may read at once.
+- **The data** is read and written with relaxed atomics, one field at a time; the fences are Boehm's for seqlocks in C11's model, compiler barriers only on x86.
+- **Never on the writer's own core:** a reader interrupting its writer would spin forever. Where that can happen (a machine check reading the clock), Linux's two-copy latch is used instead (`time/clock.h`).
+- **Tests:** a read across a write retries, one without does not, and a reader racing a writer on another thread over 2 million writes never keeps a torn pair.
+
 ## The interrupt flag
 
 `arch/interrupt_flag.h` holds `cli`, `sti`, the save and restore, and whether interrupts are on (`cpuInterruptsEnabled`, Linux's `!irqs_disabled()`, which the call across cores checks), apart from `arch/cpu.h` (the idle wait lives in `arch/idle.h`, its own section, `docs/architecture/stop.md`), so the Windows tests, which cannot run `cli`, put `tests/fake/arch/interrupt_flag.h` in its place: a flag a thread, which tests read to check a lock turned interrupts off.
@@ -35,6 +44,7 @@ A `struct SpinLock` is one 32-bit word, Linux's layout for fewer than 16K cores:
 | The slab | a lock a class (lists, free lists, store); magazines none, interrupts off; a slot's bit atomic | `slab.md` |
 | The vmalloc area | one lock for both trees; a free claims its range first | `vmalloc.md` |
 | The kernel's page tables | none: ranges differ; a missing table hooked in by compare-exchange | `paging.md` |
+| A run queue's load averages | the queue's lock to write; readers on other cores by a sequence count; threads woken elsewhere put their share in atomic sums | `sched-pelt.md` |
 
 Lock order, where two are held: a buddy cache's before the buddy's; a slab class's before the buddy's; the vmalloc area's before a slab class's (its records). No class's lock is held while another's is taken.
 
