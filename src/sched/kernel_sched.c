@@ -6,12 +6,17 @@
 #include "irq/apic.h"
 #include "irq/exceptions.h"
 #include "irq/vectors.h"
+#include "lib/bitmap.h"
 #include "lib/format.h"
+#include "log/log.h"
 #include "log/panic.h"
 #include "mm/slab.h"
 #include "mm/vmalloc.h"
+#include "sched/nohz.h"
+#include "sched/place.h"
 #include "smp/cores.h"
 #include "smp/kernel_stop.h"
+#include "smp/wake.h"
 #include "time/kernel_clock.h"
 #include "time/kernel_timer.h"
 
@@ -21,6 +26,9 @@ PER_CORE static struct TimerEvent sliceTimer;
 
 // Each core's queue by number, Linux's cpu_rq: possible entries, from the boot core's start.
 static struct RunQueue **runQueues;
+
+// Which cores share a core and a cache, and each one's queue, once every core is up (schedStartCores).
+static struct SchedCores cores;
 
 static void *allocateStack(void *) {
     return vzalloc(KERNEL_STACK_SIZE);
@@ -41,6 +49,14 @@ static void freeThread(void *, struct Thread *thread) {
 // Linux's words, from schedule_debug.
 static void stackCorrupted(void *, struct Thread *thread) {
     panic("corrupted stack end detected inside scheduler (%s)", thread->name);
+}
+
+// Linux's refcount_warn_saturate, its WARN_ONCE: the first misuse logged, the thread leaked.
+static void referenceBroken(void *, struct Thread *thread, const char *problem) {
+    static bool warned;
+    if (!__atomic_exchange_n(&warned, true, __ATOMIC_RELAXED)) {
+        logWarning("refcount_t: %s (thread %s)", problem, thread->name);
+    }
 }
 
 // Linux's __schedule_bug, its "BUG: scheduling while atomic: comm/pid/count" without the pid, until processes.
@@ -111,6 +127,7 @@ void schedStartCore(void) {
                      .allocateThread = allocateThread,
                      .freeThread = freeThread,
                      .stackCorrupted = stackCorrupted,
+                     .referenceBroken = referenceBroken,
                      .schedulingWhileAtomic = schedulingWhileAtomic,
                      .running = running,
                      .now = now,
@@ -120,7 +137,64 @@ void schedStartCore(void) {
                      .context = (void *)(uintptr_t)core,
                  },
                  fairBaseSlice(smpCores.started));
+    queue->number = core;
     __atomic_store_n(&runQueues[core], queue, __ATOMIC_RELEASE);
+}
+
+static void *allocateTopology(void *, size_t size) {
+    return kzalloc(size, GFP_KERNEL);
+}
+
+// Linux's sched_init_smp: each online core's place from its APIC ID and cache ID, the maps built, each queue told its
+// cache. Every core is idle yet, so a wake reading the old ID only takes the other path for a while.
+void schedStartCores(void) {
+    struct SmpCoresKnown known = smpCoresKnown();
+    unsigned possible = smpCores.possible;
+    struct SchedPlace *places = kzalloc(possible * sizeof(*places), GFP_KERNEL);
+    if (places == nullptr) {
+        panic("sched: no memory for %u cores' topology", possible);
+    }
+    // Without the stop's room (known.possible 0) only the boot core is known: it alone is placed.
+    for (unsigned number = 0; number < possible; number++) {
+        bool online = known.possible != 0 ? bitmapTest(known.online, number) : number == 0;
+        uint32_t apicId = known.possible != 0 ? known.apicIds[number] : 0;
+        places[number] = (struct SchedPlace){
+            .core = topologyUnit(smpTopology(), TOPOLOGY_CORE, apicId),
+            .cache = smpCacheId(number),
+            .online = online,
+        };
+    }
+    bool built = schedTopologyBuild(&cores.topology, places, possible, allocateTopology, nullptr);
+    kfree(places);
+    if (!built) {
+        panic("sched: no memory for %u cores' topology", possible);
+    }
+    cores.queues = runQueues;
+    cores.balanceMasks = kzalloc(possible * bitmapWords(possible) * sizeof(uint64_t), GFP_KERNEL);
+    cores.idleCores = kzalloc(bitmapWords(possible) * sizeof(uint64_t), GFP_KERNEL);
+    if (cores.balanceMasks == nullptr || cores.idleCores == nullptr) {
+        panic("sched: no memory for %u cores' balance masks", possible);
+    }
+    unsigned cacheCount = 0;
+    unsigned coreCount = 0;
+    for (unsigned number = 0; number < possible; number++) {
+        struct RunQueue *queue = __atomic_load_n(&runQueues[number], __ATOMIC_ACQUIRE);
+        const struct SchedCache *cache = cores.topology.caches[number];
+        if (cache == nullptr || queue == nullptr) {
+            continue;
+        }
+        __atomic_store_n(&queue->cacheId, cache->id, __ATOMIC_RELAXED);
+        // Every core idle yet, so each starts in the idle map, as Linux's idle loops mark theirs once their domains
+        // are attached: a core that never ran a thread would otherwise never be marked, nor kicked. Its own fields,
+        // set before it can read them: nothing reads them until the cores are published below.
+        queue->balance.idleMarked = true;
+        bitmapSet(cores.idleCores, number);
+        // Release: a wake reading the cores sees them built.
+        __atomic_store_n(&queue->cores, &cores, __ATOMIC_RELEASE);
+        cacheCount += bitmapNext(cache->cores, possible, 0) == number;
+        coreCount += bitmapNext(cores.topology.siblings[number], possible, 0) == number;
+    }
+    logInfo("sched: %u CPUs online; cores: %u, last-level caches: %u", smpOnlineCount(), coreCount, cacheCount);
 }
 
 uint64_t schedBaseSlice(void) {
@@ -141,19 +215,20 @@ struct Thread *threadCreate(ThreadFunction *function, void *argument, const char
 
 struct Thread *threadCreateOn(unsigned core, ThreadFunction *function, void *argument, const char *name) {
     struct RunQueue *queue = core < smpCores.possible ? __atomic_load_n(&runQueues[core], __ATOMIC_ACQUIRE) : nullptr;
-    return queue != nullptr ? threadMake(queue, function, argument, name) : nullptr;
+    struct Thread *thread = queue != nullptr ? threadMake(queue, function, argument, name) : nullptr;
+    // Linux's kthread_create_on_cpu binds it there.
+    if (thread != nullptr) {
+        thread->pinned = true;
+    }
+    return thread;
 }
 
 void threadWakeNew(struct Thread *thread) {
     runQueueAdd(thread->queue, thread);
 }
 
-void threadYield(void) {
-    runQueueYield(THIS_CORE_POINTER(runQueue));
-}
-
-void threadExit(void) {
-    runQueueExit(THIS_CORE_POINTER(runQueue));
+void schedIdle(void) {
+    nohzIdle(THIS_CORE_POINTER(runQueue));
 }
 
 bool schedOnlyIdle(void) {

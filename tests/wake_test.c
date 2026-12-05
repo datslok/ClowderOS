@@ -30,7 +30,7 @@ static void record(int value) {
 
 static void runUntilAllExit(void) {
     for (unsigned turn = 0; turn < 100 && !runQueueOnlyIdle(&core.queue); turn++) {
-        runQueueYield(&core.queue);
+        threadYield();
     }
 }
 
@@ -72,7 +72,7 @@ TEST(aSleepingThreadRunsAgainOnlyOnceWoken) {
     CHECK(!thread->onCore);
     CHECK(core.idle.onCore);
     CHECK(runQueueOnlyIdle(&core.queue));
-    runQueueYield(&core.queue);
+    threadYield();
     CHECK_EQUAL(stepCount, 1);
     condition = true;
     // The idle thread gives way at once: the thread runs to its end before the wake returns.

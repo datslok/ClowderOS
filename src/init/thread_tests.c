@@ -4,6 +4,7 @@
 #include "arch/cpu.h"
 #include "arch/idle.h"
 #include "arch/interrupt_flag.h"
+#include "arch/per_core.h"
 #include "arch/preempt.h"
 #include "arch/spinlock.h"
 #include "log/log.h"
@@ -34,11 +35,13 @@ static void takeTurns(void *argument) {
     }
 }
 
-// TURN_THREADS threads taking turns, their stacks in stacks; the idle thread yields until they have exited.
+// TURN_THREADS threads taking turns, their stacks in stacks; the idle thread yields until they have exited. Bound to
+// this core: the turns and the stack cache are one core's, and an idle core kicked would take a thread (sched/nohz.h).
 static void runTurns(void **stacks) {
     turnCount = 0;
     for (unsigned index = 0; index < TURN_THREADS; index++) {
-        struct Thread *thread = threadCreate(takeTurns, (void *)(uintptr_t)(index + 1), "test-turns");
+        struct Thread *thread =
+            threadCreateOn(thisCoreNumber(), takeTurns, (void *)(uintptr_t)(index + 1), "test-turns");
         if (thread == nullptr) {
             panic("test-threads: no memory for a thread");
         }
@@ -177,8 +180,9 @@ void threadTestPreempt(void) {
     spinEnd = clockNow() + SPIN_NS;
     probe = (struct TimerEvent){.expire = probeExpire};
     timerArm(&probe, clockNow() + SPIN_NS / 2);
+    // Bound to this core: the test is of preemption on one core, and an idle core kicked would take a spinner.
     for (unsigned index = 0; index < SPINNERS; index++) {
-        struct Thread *thread = threadCreate(spinner, (void *)(uintptr_t)index, "test-spin");
+        struct Thread *thread = threadCreateOn(thisCoreNumber(), spinner, (void *)(uintptr_t)index, "test-spin");
         if (thread == nullptr) {
             panic("test-preempt: no memory for a thread");
         }
@@ -208,6 +212,8 @@ void threadTestPreempt(void) {
 }
 
 static constexpr unsigned WAKE_CORES = 4;
+// The pinger, ponger, short sleeper and spinner; then the mover and its holder.
+static constexpr unsigned WAKE_THREADS = 6;
 static constexpr unsigned ROUNDS = 10'000;
 // How long the whole test may take, and the woken thread's wait to preempt the spinner: far below the spinner's own
 // 100 ms slice, so only the kick's preemption meets it.
@@ -274,6 +280,28 @@ static void shortSleeper(void *) {
     doneOne();
 }
 
+static struct WaitQueue moveQueue;
+static bool moveWoken;
+static bool holderRunning;
+static unsigned movedTo = UINT32_MAX;
+
+// Bound to CPU 3, keeps it busy until the mover woke or a second passed.
+static void holder(void *) {
+    __atomic_store_n(&holderRunning, true, __ATOMIC_RELEASE);
+    uint64_t end = clockNow() + WAKE_TEST_NS / 5;
+    while (__atomic_load_n(&movedTo, __ATOMIC_ACQUIRE) == UINT32_MAX && clockNow() <= end) {
+        cpuRelax();
+    }
+    doneOne();
+}
+
+// Free to move, asleep on CPU 3: notes the core it woke on (nothing moves a running thread yet).
+static void mover(void *) {
+    waitEvent(&moveQueue, __atomic_load_n(&moveWoken, __ATOMIC_ACQUIRE));
+    __atomic_store_n(&movedTo, thisCoreNumber(), __ATOMIC_RELEASE);
+    doneOne();
+}
+
 static struct Thread *startOn(unsigned core, ThreadFunction *function, const char *name, uint64_t slice) {
     struct Thread *thread = threadCreateOn(core, function, nullptr, name);
     if (thread == nullptr) {
@@ -290,14 +318,39 @@ static bool coordinated;
 // How long the wake itself took on CPU 0: told apart from the wait for CPU 3 to switch.
 static uint64_t wakeTook;
 
-// Core 0's part, a thread of its own so it can sleep: the short sleeper started and asleep on CPU 3, the spinner
-// there, then the wake from here; then every thread's end waited for.
-static void coordinate(void *) {
-    struct Thread *sleeper = startOn(3, shortSleeper, "test-short", WOKEN_SLICE_NS);
-    while (__atomic_load_n(&sleeper->state, __ATOMIC_ACQUIRE) != THREAD_UNINTERRUPTIBLE ||
-           __atomic_load_n(&sleeper->onCore, __ATOMIC_ACQUIRE)) {
+// Yields until thread is asleep and off its core's stack.
+static void waitAsleep(const struct Thread *thread) {
+    while (__atomic_load_n(&thread->state, __ATOMIC_ACQUIRE) != THREAD_UNINTERRUPTIBLE ||
+           __atomic_load_n(&thread->onCore, __ATOMIC_ACQUIRE)) {
         threadYield();
     }
+}
+
+// Placement (sched/place.h), once the others ended and CPUs 1 to 3 idle: a thread free to move asleep on CPU 3 while
+// a bound one holds it, woken from here (busy, so only weighed: the previous core keeps it). The scan of the one
+// cache from the core after CPU 3 meets this core, busy, then idle CPU 1, Linux's select_idle_cpu.
+static void moveFromBusyCore(void) {
+    struct Thread *moving = threadCreateOn(3, mover, nullptr, "test-move");
+    if (moving == nullptr) {
+        panic("test-wake: no thread on CPU 3");
+    }
+    // As threadCreate's would be on that core.
+    moving->pinned = false;
+    threadWakeNew(moving);
+    waitAsleep(moving);
+    startOn(3, holder, "test-hold", SLICE_MAX_NS);
+    while (!__atomic_load_n(&holderRunning, __ATOMIC_ACQUIRE)) {
+        threadYield();
+    }
+    __atomic_store_n(&moveWoken, true, __ATOMIC_RELEASE);
+    wakeUp(&moveQueue);
+}
+
+// Core 0's part, a thread of its own so it can sleep: the short sleeper started and asleep on CPU 3, the spinner
+// there, then the wake from here; then every thread's end waited for, and the placement's part.
+static void coordinate(void *) {
+    struct Thread *sleeper = startOn(3, shortSleeper, "test-short", WOKEN_SLICE_NS);
+    waitAsleep(sleeper);
     startOn(3, longSpinner, "test-long", SLICE_MAX_NS);
     while (!__atomic_load_n(&spinnerRunning, __ATOMIC_ACQUIRE)) {
         threadYield();
@@ -309,6 +362,8 @@ static void coordinate(void *) {
     wakeUp(&shortQueue);
     wakeTook = clockNow() - wokenAt;
     waitEvent(&doneQueue, __atomic_load_n(&threadsDone, __ATOMIC_ACQUIRE) == 4);
+    moveFromBusyCore();
+    waitEvent(&doneQueue, __atomic_load_n(&threadsDone, __ATOMIC_ACQUIRE) == WAKE_THREADS);
     __atomic_store_n(&coordinated, true, __ATOMIC_RELEASE);
 }
 
@@ -326,6 +381,7 @@ void threadTestWake(void) {
     waitQueueInit(&pongQueue);
     waitQueueInit(&doneQueue);
     waitQueueInit(&shortQueue);
+    waitQueueInit(&moveQueue);
     uint64_t start = clockNow();
     static struct TimerEvent limit = {.expire = wakeTestExpire};
     timerArm(&limit, start + WAKE_TEST_NS);
@@ -337,6 +393,7 @@ void threadTestWake(void) {
     cpuInterruptsOn();
     threadWakeNew(coordinator);
     while (!(__atomic_load_n(&coordinated, __ATOMIC_ACQUIRE) && schedOnlyIdle()) && !wakeTestTimedOut) {
+        schedIdle();
         cpuWaitForInterrupt();
     }
     cpuInterruptsOff();
@@ -349,7 +406,7 @@ void threadTestWake(void) {
                 (unsigned long long)wakes.local, (unsigned long long)wakes.remote, (unsigned long long)wakes.listed);
     }
     if (wakeTestTimedOut) {
-        panic("test-wake: %u of 4 threads ended in %llu ms; %u rounds played", threadsDone,
+        panic("test-wake: %u of %u threads ended in %llu ms; %u rounds played", threadsDone, WAKE_THREADS,
               (unsigned long long)(WAKE_TEST_NS / 1'000'000), ponged);
     }
     logInfo("test-wake: %u round trips between CPUs 1 and 2 in %llu ms, no wake lost", ponged,
@@ -362,4 +419,74 @@ void threadTestWake(void) {
     }
     logInfo("test-wake: a short-sliced thread woken from CPU 0 preempted CPU 3's spinner in %llu us",
             (unsigned long long)((ranAt - wokenAt) / 1000));
+    logInfo("test-wake: a thread free to move, asleep on busy CPU 3, woke on CPU %u", movedTo);
+}
+
+static constexpr unsigned SPREAD_THREADS = 4;
+// Long enough for many kicks (one a millisecond at most) and short for the boot test.
+static constexpr uint64_t SPREAD_SPIN_NS = 300'000'000;
+// Each move waits for a kick and a level's interval (4 ms across 4 cores, doubled while balanced), and a first step
+// under QEMU's TCG can take a millisecond: 100 ms is far more than the few kicks needed.
+static constexpr uint64_t SPREAD_WITHIN_NS = 100'000'000;
+
+// Each spinner's core as last seen, and when it moved there; the common end, and how many ended.
+static unsigned spreadCore[SPREAD_THREADS];
+static uint64_t spreadAt[SPREAD_THREADS];
+static uint64_t spreadEnd;
+static unsigned spreadDone;
+
+static void spreadSpinner(void *argument) {
+    unsigned index = (unsigned)(uintptr_t)argument;
+    while (clockNow() < spreadEnd) {
+        preemptDisable();
+        unsigned core = thisCoreNumber();
+        preemptEnable();
+        if (core != __atomic_load_n(&spreadCore[index], __ATOMIC_RELAXED)) {
+            __atomic_store_n(&spreadAt[index], clockNow(), __ATOMIC_RELAXED);
+            __atomic_store_n(&spreadCore[index], core, __ATOMIC_RELEASE);
+        }
+        cpuRelax();
+    }
+    __atomic_add_fetch(&spreadDone, 1, __ATOMIC_RELEASE);
+}
+
+void threadTestBalance(void) {
+    if (smpOnlineCount() < SPREAD_THREADS) {
+        panic("test-balance: %u CPUs online, %u wanted", smpOnlineCount(), SPREAD_THREADS);
+    }
+    uint64_t start = clockNow();
+    spreadEnd = start + SPREAD_SPIN_NS;
+    struct Thread *spinners[SPREAD_THREADS];
+    for (unsigned index = 0; index < SPREAD_THREADS; index++) {
+        spreadAt[index] = start;
+        spinners[index] = threadCreate(spreadSpinner, (void *)(uintptr_t)index, "test-spread");
+        if (spinners[index] == nullptr) {
+            panic("test-balance: no memory for a thread");
+        }
+    }
+    // The boot core idles, as test-wake's, until the spinners end: its idle loop's part balances when it is kicked.
+    // All woken before any runs: the first would preempt this idle thread at once and spin alone, the rest unwoken.
+    cpuInterruptsOn();
+    preemptDisable();
+    for (unsigned index = 0; index < SPREAD_THREADS; index++) {
+        threadWakeNew(spinners[index]);
+    }
+    preemptEnable();
+    while (__atomic_load_n(&spreadDone, __ATOMIC_ACQUIRE) < SPREAD_THREADS || !schedOnlyIdle()) {
+        schedIdle();
+        cpuWaitForInterrupt();
+    }
+    cpuInterruptsOff();
+    uint64_t seen = 0;
+    uint64_t spread = 0;
+    for (unsigned index = 0; index < SPREAD_THREADS; index++) {
+        seen |= 1ull << spreadCore[index];
+        spread = spreadAt[index] - start > spread ? spreadAt[index] - start : spread;
+    }
+    if (seen != (1ull << SPREAD_THREADS) - 1 || spread > SPREAD_WITHIN_NS) {
+        panic("test-balance: the threads ended on CPUs %u, %u, %u and %u, the last moved after %llu ms", spreadCore[0],
+              spreadCore[1], spreadCore[2], spreadCore[3], (unsigned long long)(spread / 1'000'000));
+    }
+    logInfo("test-balance: %u threads made on CPU 0 ran on CPUs 0-%u, spread in %llu ms", SPREAD_THREADS,
+            SPREAD_THREADS - 1, (unsigned long long)(spread / 1'000'000));
 }

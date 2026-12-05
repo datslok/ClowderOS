@@ -1,7 +1,7 @@
 // The kernel's threads (sched/thread.h) on each core's own run queue: stacks from vmalloc with their guard page,
 // threads from kmalloc, the running thread's stack watched for guard hits, other cores kicked by VECTOR_RESCHEDULE.
-// Kernel glue, not built into the Windows tests. A thread stays on the core it was made for, until the scheduler's
-// stage of several cores (ROADMAP.md). currentThread is sched/thread.h's.
+// Kernel glue, not built into the Windows tests. Once every core is up, a woken thread may move to another core
+// (sched/place.h). currentThread is sched/thread.h's.
 #pragma once
 
 #include "sched/thread.h"
@@ -10,9 +10,14 @@
 // kmalloc run and the stack is watched (irq/exceptions.h): its bounds come from there. The boot core's first.
 void schedStartCore(void);
 
+// Once every core is up, on the boot core, Linux's sched_init_smp: which cores share a core and a last-level cache,
+// each queue told its cache; logs the counts.
+void schedStartCores(void);
+
 // A thread that will run function(argument), then exit, on this core or on core (once that core has started its
 // scheduler); nullptr when memory runs out or the core has none. Not run until threadWakeNew, as Linux's
-// kthread_create and kthread_create_on_cpu.
+// kthread_create and kthread_create_on_cpu: the first starts here and may move when it wakes (sched/place.h), the
+// second is bound to its core.
 struct Thread *threadCreate(ThreadFunction *function, void *argument, const char *name);
 struct Thread *threadCreateOn(unsigned core, ThreadFunction *function, void *argument, const char *name);
 
@@ -20,11 +25,9 @@ struct Thread *threadCreateOn(unsigned core, ThreadFunction *function, void *arg
 // threadWakeUp (sched/thread.h).
 void threadWakeNew(struct Thread *thread);
 
-// The running thread steps aside for the next ready one on this core.
-void threadYield(void);
-
-// The running thread ends, as a thread function returning does.
-[[noreturn]] void threadExit(void);
+// The scheduler's part of a core's idle loop, Linux's do_idle and the softirq after a kick: a balance for the idle
+// cores, if this core was kicked for one (sched/nohz.h). From the idle thread, interrupts off, before it halts.
+void schedIdle(void);
 
 // Whether this core runs only its idle thread, none ready.
 bool schedOnlyIdle(void);

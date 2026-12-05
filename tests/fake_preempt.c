@@ -4,8 +4,12 @@
 
 #include "arch/preempt.h"
 
-thread_local uint64_t fakePreemptCount = PREEMPT_ENABLED;
+static thread_local uint64_t preemptCount = PREEMPT_ENABLED;
 struct FakePreempt fakePreempt;
+
+uint64_t *fakePreemptCountHere(void) {
+    return &preemptCount;
+}
 
 void preemptSchedule(void) {
     fakePreempt.schedules++;

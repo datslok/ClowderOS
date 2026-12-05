@@ -4,6 +4,7 @@
 #pragma once
 
 #include "acpi/madt.h"
+#include "smp/topology.h"
 
 #include <stddef.h>
 #include <stdint.h>
@@ -26,8 +27,10 @@ struct SmpWakeSetup {
 size_t smpWakeCores(const struct SmpWakeSetup *setup);
 
 struct SmpStartSetup {
-    // Each core's systems (its own NMI state, generator, banks, APIC, timer), run on go.
+    // Each core's systems (its own NMI state, generator, banks, APIC, timer), run on go; then, in its idle loop before
+    // each halt with interrupts off, the scheduler's idle work (sched's, a layer above).
     void (*systems)(void);
+    void (*idle)(void);
     // The clock, in ns, and the TSC's rate, for the waits and the warp test's length.
     uint64_t (*now)(void);
     uint64_t tscHz;
@@ -46,3 +49,10 @@ void smpStartCores(const struct SmpStartSetup *setup);
 // From idle, on any core once started: its TSC_ADJUST put back if firmware moved it, at most once a second (Linux's
 // tsc_verify_tsc_adjust).
 void smpIdleCheck(void);
+
+// The boot core's topology, read by smpWakeCores.
+const struct Topology *smpTopology(void);
+
+// Core number's last-level cache ID (smp/topology.h's topologyCacheId), from its own CPUID as it arrived; 0 for a
+// core never arrived, or when there was no memory to keep them.
+uint32_t smpCacheId(unsigned number);

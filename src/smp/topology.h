@@ -47,6 +47,14 @@ static inline bool topologyIsPrimaryThread(const struct Topology *topology, uint
     return (apicId & ((1u << topology->shifts[TOPOLOGY_THREAD]) - 1)) == 0;
 }
 
+// The core's last-level cache, Linux's llc_id from the core's own CPUID: cores with one ID share that cache, the
+// scheduler's unit of placement. Intel's (and a vendor Linux reads as Intel's) by leaf 4, the L3 else the L2: the
+// APIC ID with the sharing threads' bits cleared; without leaf 4, the package. AMD's with TOPOEXT and an L3: before
+// Zen the node, Zen 1 and Hygon the core complex (APIC ID bit 3 up), later the APIC ID above 0x8000001D's last
+// level's sharing threads; else the die (Linux's legacy_set_llc). Family 0x10's node MSR is not read: its die
+// stands.
+uint32_t topologyCacheId(TopologyCpuid *cpuid, void *context, const struct Topology *topology, uint32_t apicId);
+
 // A core's own shifts against the boot core's: Linux's FW_BUG line for each level that differs; how many did.
 unsigned topologyCompare(struct Log *log, unsigned core, const struct Topology *own, const struct Topology *boot);
 

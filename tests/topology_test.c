@@ -321,3 +321,127 @@ TEST(oneCoreIsOneOfEach) {
     CHECK(logged("Max. threads per core:   1\n"));
     CHECK(logged("Num. cores per package:     1\n"));
 }
+
+// The cache ID, Linux's llc_id, on simulated CPUs. CPUID 4's and 0x8000001D's EAX: the cache's type (1 data, 2
+// instructions, 3 unified) and level, and the threads sharing it less one in bits 14-25.
+static constexpr struct CpuidResult INTEL_TO_0x3 = {
+    .eax = 0x3, .ebx = 0x756e6547, .edx = 0x49656e69, .ecx = 0x6c65746e};
+static constexpr struct CpuidResult HYGON_TO_0xD = {
+    .eax = 0xd, .ebx = 0x6f677948, .edx = 0x6e65476e, .ecx = 0x656e6975};
+
+static struct CpuidResult cache(uint32_t type, uint32_t level, uint32_t sharing) {
+    return (struct CpuidResult){.eax = type | level << 5 | (sharing - 1) << 14};
+}
+
+// CPUID 1's EAX for a family and model, the extended fields as both vendors encode them.
+static struct CpuidResult signature(unsigned family, unsigned model) {
+    uint32_t base = family >= 0xf ? 0xf : family;
+    uint32_t extended = family >= 0xf ? family - 0xf : 0;
+    return (struct CpuidResult){.eax = extended << 20 | (model >> 4) << 16 | base << 8 | (model & 0xf) << 4};
+}
+
+// AMD's extended leaves: the highest, TOPOEXT (0x80000001 ECX bit 22), an L3 (0x80000006 EDX non-zero).
+static constexpr struct CpuidResult AMD_EXTENDED_TO_0x8000001E = {.eax = 0x8000001e};
+static constexpr struct CpuidResult AMD_TOPOEXT = {.ecx = 1u << 22};
+static constexpr struct CpuidResult AMD_HAS_L3 = {.edx = 0x02002140};
+
+#define CACHE_ID(leaves, topology, apicId)                                                                             \
+    topologyCacheId(fakeCpuid, &(struct FakeCpu){(leaves), sizeof(leaves) / sizeof((leaves)[0])}, (topology), (apicId))
+
+// Intel's leaf 4: the L3, shared by 16 threads, names the APIC ID with its 4 low bits cleared, as Linux's
+// calc_cache_topo_id; the L2 shared by 2 is not the last level.
+TEST(intelsLastLevelCacheIsItsL3ByLeaf4) {
+    const struct Leaf leaves[] = {
+        {0, 0, INTEL_TO_0x1F},  {4, 0, cache(1, 1, 2)},  {4, 1, cache(2, 1, 2)},
+        {4, 2, cache(3, 2, 2)}, {4, 3, cache(3, 3, 16)},
+    };
+    struct Topology topology = {.shifts = {1, 6, 6, 6, 6, 6, 6}};
+    CHECK_EQUAL(CACHE_ID(leaves, &topology, 0x13), 0x10u);
+    CHECK_EQUAL(CACHE_ID(leaves, &topology, 0x2f), 0x20u);
+    CHECK_EQUAL(CACHE_ID(leaves, &topology, 0x0f), 0x00u);
+}
+
+// Without an L3 the L2 is the last level: a core's 2 threads share it (an old Atom), so the count's order is 1, where
+// a count off by one would give 0.
+TEST(intelsLastLevelCacheIsItsL2WithoutAnL3) {
+    const struct Leaf leaves[] = {
+        {0, 0, INTEL_TO_0x1F},
+        {4, 0, cache(1, 1, 2)},
+        {4, 1, cache(2, 1, 2)},
+        {4, 2, cache(3, 2, 2)},
+    };
+    struct Topology topology = {.shifts = {1, 4, 4, 4, 4, 4, 4}};
+    CHECK_EQUAL(CACHE_ID(leaves, &topology, 0x7), 0x6u);
+}
+
+// Before leaf 4 (Linux's intel_cacheinfo_done): only threads could share, so the package is the cache, not the core.
+TEST(intelWithoutLeaf4SharesItsPackage) {
+    const struct Leaf leaves[] = {{0, 0, INTEL_TO_0x3}};
+    struct Topology topology = {.shifts = {1, 2, 2, 2, 2, 2, 2}};
+    CHECK_EQUAL(CACHE_ID(leaves, &topology, 0x5), 0x1u);
+}
+
+// AMD from Zen 2 (family 0x19 here): 0x8000001D's last leaf, the L3, shared by 16 threads, so the APIC ID shifted
+// by 4, as Linux's get_cache_id.
+TEST(amdsLastLevelCacheIsItsL3By0x8000001D) {
+    const struct Leaf leaves[] = {
+        {0, 0, AMD_TO_0x10},
+        {1, 0, signature(0x19, 0x61)},
+        {0x80000000, 0, AMD_EXTENDED_TO_0x8000001E},
+        {0x80000001, 0, AMD_TOPOEXT},
+        {0x80000006, 0, AMD_HAS_L3},
+        {0x8000001d, 0, cache(1, 1, 2)},
+        {0x8000001d, 1, cache(2, 1, 2)},
+        {0x8000001d, 2, cache(3, 2, 2)},
+        {0x8000001d, 3, cache(3, 3, 16)},
+    };
+    struct Topology topology = {.shifts = {1, 4, 4, 4, 4, 4, 4}};
+    CHECK_EQUAL(CACHE_ID(leaves, &topology, 0x1b), 0x1u);
+    CHECK_EQUAL(CACHE_ID(leaves, &topology, 0x0b), 0x0u);
+}
+
+// Zen 1 (family 0x17, models to 0x1f): the core complex, APIC ID bit 3 up, whatever 0x8000001D says.
+TEST(zen1sLastLevelCacheIsItsCoreComplex) {
+    const struct Leaf leaves[] = {
+        {0, 0, AMD_TO_0x10},          {1, 0, signature(0x17, 0x08)}, {0x80000000, 0, AMD_EXTENDED_TO_0x8000001E},
+        {0x80000001, 0, AMD_TOPOEXT}, {0x80000006, 0, AMD_HAS_L3},   {0x8000001d, 0, cache(3, 3, 16)},
+    };
+    struct Topology topology = {.shifts = {1, 4, 4, 4, 4, 4, 4}};
+    CHECK_EQUAL(CACHE_ID(leaves, &topology, 0x0b), 0x1u);
+    CHECK_EQUAL(CACHE_ID(leaves, &topology, 0x13), 0x2u);
+}
+
+// Before Zen (family 0x15): the node, 0x8000001E ECX's low byte.
+TEST(preZensLastLevelCacheIsItsNode) {
+    const struct Leaf leaves[] = {
+        {0, 0, AMD_TO_0x10},          {1, 0, signature(0x15, 0x02)}, {0x80000000, 0, AMD_EXTENDED_TO_0x8000001E},
+        {0x80000001, 0, AMD_TOPOEXT}, {0x80000006, 0, AMD_HAS_L3},   {0x8000001e, 0, {.ecx = 0x103}},
+    };
+    struct Topology topology = {.shifts = {0, 3, 3, 3, 3, 3, 3}};
+    CHECK_EQUAL(CACHE_ID(leaves, &topology, 0x2), 0x3u);
+}
+
+// Without TOPOEXT, or without an L3, Linux's legacy_set_llc: the APIC ID above the core level, the die.
+TEST(amdWithoutTopoextOrL3SharesItsDie) {
+    const struct Leaf noTopoext[] = {
+        {0, 0, AMD_TO_0x10},         {1, 0, signature(0x19, 0x61)},   {0x80000000, 0, AMD_EXTENDED_TO_0x8000001E},
+        {0x80000006, 0, AMD_HAS_L3}, {0x8000001d, 0, cache(3, 3, 2)},
+    };
+    const struct Leaf noL3[] = {
+        {0, 0, AMD_TO_0x10},          {1, 0, signature(0x19, 0x61)},   {0x80000000, 0, AMD_EXTENDED_TO_0x8000001E},
+        {0x80000001, 0, AMD_TOPOEXT}, {0x8000001d, 0, cache(3, 3, 2)},
+    };
+    struct Topology topology = {.shifts = {1, 3, 3, 3, 3, 3, 3}};
+    CHECK_EQUAL(CACHE_ID(noTopoext, &topology, 0x0d), 0x1u);
+    CHECK_EQUAL(CACHE_ID(noL3, &topology, 0x0d), 0x1u);
+}
+
+// Hygon (with TOPOEXT and an L3): the core complex, as Zen 1.
+TEST(hygonsLastLevelCacheIsItsCoreComplex) {
+    const struct Leaf leaves[] = {
+        {0, 0, HYGON_TO_0xD},         {1, 0, signature(0x18, 0x01)}, {0x80000000, 0, AMD_EXTENDED_TO_0x8000001E},
+        {0x80000001, 0, AMD_TOPOEXT}, {0x80000006, 0, AMD_HAS_L3},
+    };
+    struct Topology topology = {.shifts = {1, 4, 4, 4, 4, 4, 4}};
+    CHECK_EQUAL(CACHE_ID(leaves, &topology, 0x1a), 0x3u);
+}

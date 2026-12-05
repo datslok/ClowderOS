@@ -44,9 +44,14 @@ PER_CORE static struct CpuTables coreTables;
 
 // Each core's systems, set before any go: the boot core's order (init/main.c), from a layer above.
 static void (*startSystems)(void);
+static void (*idleWork)(void);
 
 // The boot core's topology: every core's place follows from its APIC ID by these shifts, as Linux's.
 static struct Topology bootTopology;
+
+// Each core's last-level cache ID by number, from its own CPUID as it arrives, as Linux's per-core llc_id; nullptr
+// when memory ran out, every core then read as sharing one.
+static uint32_t *cacheIds;
 
 static struct CpuidResult readCpuid(void *, uint32_t leaf, uint32_t subleaf) {
     return cpuid(leaf, subleaf);
@@ -116,6 +121,9 @@ static void waitForGo(struct SmpCoreStart *start) {
     // Linux's cpu_parse_topology: the core's own CPUID against the boot core's shifts.
     struct Topology own = topologyRead(readCpuid, nullptr, &kernelLog);
     topologyCompare(&kernelLog, start->number, &own, &bootTopology);
+    if (cacheIds != nullptr) {
+        cacheIds[start->number] = topologyCacheId(readCpuid, nullptr, &own, start->apicId);
+    }
     startSystems();
     smpStopCoreOnline(start->number);
     // A flush across cores asks only the online ones (mm/tlb.h): one that missed this core read the online cores
@@ -124,6 +132,7 @@ static void waitForGo(struct SmpCoreStart *start) {
     cpuFlushAllTlb(cpuReadCr4());
     __atomic_store_n(&start->step, SMP_STEP_ONLINE, __ATOMIC_RELEASE);
     while (true) {
+        idleWork();
         smpIdleCheck();
         cpuWaitForInterrupt();
     }
@@ -307,6 +316,10 @@ size_t smpWakeCores(const struct SmpWakeSetup *setup) {
     hasTscAdjust = cpuHas(CPU_TSC_ADJUST);
     bootTscAdjust = hasTscAdjust ? readTscAdjust() : 0;
     bootApicId = apicCoreId();
+    cacheIds = kzalloc(smpCores.possible * sizeof(*cacheIds), GFP_KERNEL);
+    if (cacheIds != nullptr) {
+        cacheIds[0] = topologyCacheId(readCpuid, nullptr, &bootTopology, bootApicId);
+    }
     kernelPageTable = setup->pageTable;
     kernelCr4 = setup->cr4;
     clockNs = setup->now;
@@ -471,6 +484,7 @@ static void syncTscs(const struct SmpStartSetup *setup) {
 void smpStartCores(const struct SmpStartSetup *setup) {
     logInfo("Bringing up secondary CPUs ...");
     startSystems = setup->systems;
+    idleWork = setup->idle;
     clockNs = setup->now;
     *THIS_CORE_POINTER(tscKeep) = (struct TscAdjustKeep){.adjusted = bootTscAdjust};
     syncTscs(setup);
@@ -504,4 +518,12 @@ void smpStartCores(const struct SmpStartSetup *setup) {
     }
     smpLogBroughtUp(&kernelLog, smpCores.possible, online, onlineCount);
     kfree(online);
+}
+
+const struct Topology *smpTopology(void) {
+    return &bootTopology;
+}
+
+uint32_t smpCacheId(unsigned number) {
+    return cacheIds != nullptr && number < smpCores.possible ? cacheIds[number] : 0;
 }

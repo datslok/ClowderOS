@@ -13,6 +13,7 @@
 
 #include "arch/spinlock.h"
 #include "lib/lock_free_list.h"
+#include "lib/refcount.h"
 #include "mm/layout.h"
 #include "sched/fair.h"
 
@@ -47,13 +48,16 @@ static constexpr unsigned THREAD_NEW = 0x0800;
 static constexpr unsigned THREAD_NORMAL = THREAD_INTERRUPTIBLE | THREAD_UNINTERRUPTIBLE;
 
 // What another core asks of a run queue by its interrupt (runQueueKicked): a switch, Linux's remote resched_curr; the
-// slice's timer looked at, as two now share the core (Linux's hrtick_start on another core).
+// slice's timer looked at, as two now share the core (Linux's hrtick_start on another core); a balance for the idle
+// cores, if this one is idle (Linux's NOHZ_BALANCE_KICK, sched/nohz.h).
 static constexpr uint32_t RUN_QUEUE_KICK_RESCHED = 1u << 0;
 static constexpr uint32_t RUN_QUEUE_KICK_SLICE = 1u << 1;
+static constexpr uint32_t RUN_QUEUE_KICK_BALANCE = 1u << 2;
 
 typedef void ThreadFunction(void *argument);
 
 struct RunQueue;
+struct SchedCores;
 
 struct Thread {
     // Where the switch left the stack, while the thread is not running.
@@ -69,10 +73,21 @@ struct Thread {
     struct FairEntity fair;
     // Its core's queue, Linux's task_cpu.
     struct RunQueue *queue;
+    // Holders of this struct, Linux's usage (threadGet): the thread itself until its exit's switch, and each other.
+    struct Refcount references;
     // Wakes of this thread one at a time, Linux's pi_lock.
     struct SpinLock wakeLock;
     // On a core's wake list while woken from another core.
     struct LockFreeNode wakeNode;
+    // Bound to its core, Linux's kthread_bind: made for one core, or a core's idle thread; a wake never moves it.
+    bool pinned;
+    // The core it ran on before its last, Linux's recent_used_cpu: a wake tries it.
+    unsigned recentCore;
+    // Linux's record_wakee, kept by this thread as a waker: the thread it last woke, how often it woke another than
+    // the last (halved once a second, from wakeeFlipDecay), read by a wake's wake_wide.
+    struct Thread *lastWakee;
+    unsigned wakeeFlips;
+    uint64_t wakeeFlipDecay;
     ThreadFunction *function;
     void *argument;
     char name[THREAD_NAME_SIZE];
@@ -88,6 +103,8 @@ struct RunQueueHooks {
     void (*freeThread)(void *context, struct Thread *thread);
     // A thread's stack end found overwritten as it switched away: the kernel panics.
     void (*stackCorrupted)(void *context, struct Thread *thread);
+    // A thread's reference count misused, now saturated (lib/refcount.h), problem in Linux's words: the kernel warns.
+    void (*referenceBroken)(void *context, struct Thread *thread, const char *problem);
     // The scheduler entered while something else holds preemption off (count, without the reschedule bit, is not
     // PREEMPT_OFFSET): the kernel panics, Linux's "scheduling while atomic".
     void (*schedulingWhileAtomic)(void *context, struct Thread *thread, uint64_t count);
@@ -112,6 +129,38 @@ struct RunQueueWakes {
     uint64_t listed;
 };
 
+// The levels a core balances over, Linux's sched domains SMT, MC and PKG (sched/balance.h).
+enum SchedLevel { SCHED_LEVEL_SMT, SCHED_LEVEL_CACHE, SCHED_LEVEL_MACHINE, SCHED_LEVELS };
+
+// A core's state for the pull before idling, Linux's rq avg_idle, idle_stamp and max_idle_balance_cost and each
+// domain's max_newidle_lb_cost and last_decay_max_lb_cost (per core, as Linux's domains are): kept by sched/balance.c.
+struct RunQueueIdle {
+    // The average time idle once a pull found nothing; when it began, 0 when not idle so.
+    uint64_t average;
+    uint64_t stamp;
+    // The worst time a whole pull took, and each level's, decayed from levelDecay on.
+    uint64_t maxCost;
+    uint64_t levelCost[SCHED_LEVELS];
+    uint64_t levelDecay[SCHED_LEVELS];
+};
+
+// A core's periodic balance, done for it by the idle core kicked while it idles (sched/nohz.h): Linux's rq
+// next_balance and each domain's last_balance, balance_interval (in ms, 0 until first changed: the level's least) and
+// nr_balance_failed. Written by whichever core balances for it, so read and written atomically; kept by
+// sched/balance.c.
+struct RunQueueBalance {
+    uint64_t next;
+    uint64_t last[SCHED_LEVELS];
+    uint32_t interval[SCHED_LEVELS];
+    uint32_t failed[SCHED_LEVELS];
+    // In the machine's idle map, Linux's nohz_tick_stopped: set going idle, cleared by its own kick check; this core's
+    // alone, with interrupts off.
+    bool idleMarked;
+    // Kicked to balance for the idle cores, Linux's nohz_idle_balance: set by the kick's interrupt on an idle core,
+    // taken by its idle loop.
+    bool kicked;
+};
+
 struct RunQueue {
     // Linux's rq->lock: taken with interrupts off, held across a switch and released by the thread switched to.
     struct SpinLock lock;
@@ -130,9 +179,15 @@ struct RunQueue {
     struct LockFreeList wakeList;
     // RUN_QUEUE_KICK_ bits other cores asked for, taken by runQueueKicked.
     uint32_t kicks;
-    // The last-level cache this core shares (set by the caller once known; 0 until then): a waker sharing it takes the
-    // queue's lock, one that does not leaves the wake to the wake list, as Linux's ttwu_queue_cond.
+    // The last-level cache this core shares (set by the caller once known, atomically; 0 until then): a waker sharing
+    // it takes the queue's lock, one that does not leaves the wake to the wake list, as Linux's ttwu_queue_cond.
     unsigned cacheId;
+    // Its core's number, and every core's queue and topology once all are up (sched/place.h; nullptr until then,
+    // set with release): set by the caller.
+    unsigned number;
+    struct SchedCores *cores;
+    struct RunQueueIdle newIdle;
+    struct RunQueueBalance balance;
     struct RunQueueWakes wakes;
     struct RunQueueHooks hooks;
 };
@@ -175,12 +230,21 @@ void threadSchedule(void);
 // waited for (onCore).
 bool threadWakeUp(struct Thread *thread, unsigned states);
 
-// Linux's sched_yield: the running thread gives up the rest of its slice if owed none, and the queue picks again.
-// Interrupts off across the switch, as they were found after.
-void runQueueYield(struct RunQueue *queue);
+// Linux's sched_yield: the running thread gives up the rest of its slice if owed none, and this core's queue picks
+// again. Interrupts off across the switch, as they were found after.
+void threadYield(void);
 
-// The running thread ends; the next one, or the idle thread, frees it.
-[[noreturn]] void runQueueExit(struct RunQueue *queue);
+// The running thread ends, as a thread function returning does: its state set dead under its wake lock, as Linux's
+// set_special_state, so a waker that read an older sleep state cannot overwrite it; the next thread, or the idle one,
+// gives back its stack and lets go of its own reference.
+[[noreturn]] void threadExit(void);
+
+// Linux's get_task_struct and put_task_struct: a thread's struct (not its stack) kept past its exit, for whoever keeps
+// a pointer to it, a waker's above all; the last put frees it. threadMake hands out no reference, as Linux's
+// kthread_create: a caller keeping the pointer past the thread's start gets one before queueing it. A misused count is
+// reported (referenceBroken) and the thread leaks.
+void threadGet(struct Thread *thread);
+void threadPut(struct Thread *thread);
 
 // The slice's timer fired, from its interrupt (Linux's hrtick): the running thread's time counted, a switch asked
 // for, made on the interrupt's return.
@@ -196,6 +260,13 @@ void threadPreempt(void);
 
 // Linux's preempt_schedule_irq, for arch/preempt.h's preemptScheduleIrq: an interrupt returning, interrupts off.
 void threadPreemptIrq(void);
+
+// The interrupt to queue's core for what (RUN_QUEUE_KICK_ bits), sent only for what it was not yet asked.
+void runQueueKick(struct RunQueue *queue, uint32_t what);
+
+// Linux's attach_task after a balance moved thread to queue for an idle core, queue's lock held: its running thread
+// (the idle one) asked to give way, the machine marked overloaded at two threads, a shared core's slice timed.
+void runQueueAttach(struct RunQueue *queue, struct Thread *thread);
 
 // Whether only the idle thread is left: none queued, none running but it.
 bool runQueueOnlyIdle(const struct RunQueue *queue);

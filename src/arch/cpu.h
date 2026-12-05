@@ -257,11 +257,14 @@ static inline unsigned cpuFamily(void) {
 }
 
 // The model from CPUID 1 EAX, the extended model above it for families 6 and 0xf, as both vendors define it.
-static inline unsigned cpuModel(void) {
-    uint32_t signature = cpuid(1, 0).eax;
+static inline unsigned cpuModelOf(uint32_t signature) {
     unsigned model = signature >> 4 & 0xf;
     unsigned family = signature >> 8 & 0xf;
     return family == 6 || family == 0xf ? model | (signature >> 16 & 0xf) << 4 : model;
+}
+
+static inline unsigned cpuModel(void) {
+    return cpuModelOf(cpuid(1, 0).eax);
 }
 
 static inline unsigned cpuStepping(void) {

@@ -46,6 +46,12 @@ static void stackCorrupted(void *context, struct Thread *thread) {
     *(uint64_t *)thread->stack = STACK_END_MAGIC;
 }
 
+static void referenceBroken(void *context, struct Thread *thread, const char *problem) {
+    struct FakeCore *core = context;
+    core->brokenReference = thread;
+    core->brokenProblem = problem;
+}
+
 static void schedulingWhileAtomic(void *context, struct Thread *thread, uint64_t count) {
     struct FakeCore *core = context;
     core->atomicThread = thread;
@@ -84,12 +90,18 @@ static void preemptIrq(void *) {
     threadPreemptIrq();
 }
 
+static thread_local struct RunQueue *queueHere;
+
 struct RunQueue *runQueueThisCore(void) {
-    return &here->queue;
+    return queueHere != nullptr ? queueHere : &here->queue;
 }
 
 struct Thread *currentThread(void) {
-    return here->queue.current;
+    return runQueueThisCore()->current;
+}
+
+void fakeCoreUseQueue(struct RunQueue *queue) {
+    queueHere = queue;
 }
 
 struct FakeCore *fakeCoreHere(void) {
@@ -106,6 +118,7 @@ void fakeCoreStart(struct FakeCore *core, uint64_t baseSlice, uint64_t nowNs) {
                      .allocateThread = allocateThread,
                      .freeThread = freeThread,
                      .stackCorrupted = stackCorrupted,
+                     .referenceBroken = referenceBroken,
                      .schedulingWhileAtomic = schedulingWhileAtomic,
                      .running = running,
                      .now = now,
@@ -116,6 +129,7 @@ void fakeCoreStart(struct FakeCore *core, uint64_t baseSlice, uint64_t nowNs) {
                  },
                  baseSlice);
     here = core;
+    queueHere = nullptr;
     fakeInterruptsOn = true;
     fakePreemptCount = PREEMPT_ENABLED;
     fakePreempt = (struct FakePreempt){.schedule = preempt, .scheduleIrq = preemptIrq};

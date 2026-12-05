@@ -48,6 +48,7 @@ uint64_t fairBaseSlice(unsigned cores) {
 
 void fairQueueInit(struct FairQueue *queue, uint64_t baseSlice) {
     *queue = (struct FairQueue){.zeroVruntime = FIRST_VRUNTIME, .baseSlice = baseSlice};
+    listInit(&queue->threads);
 }
 
 void fairEntityInit(struct FairEntity *entity, int nice) {
@@ -366,15 +367,21 @@ void fairEnqueue(struct FairQueue *queue, struct FairEntity *entity, bool isNew,
     }
     place(queue, entity, isNew, queue->queued);
     __atomic_store_n(&entity->onQueue, true, __ATOMIC_RELAXED);
-    queue->queued++;
-    queue->runnable++;
+    __atomic_store_n(&queue->load, queue->load + entity->weight, __ATOMIC_RELAXED);
+    // Atomic, as load: other cores' balancing counts them without the lock.
+    __atomic_store_n(&queue->queued, queue->queued + 1, __ATOMIC_RELAXED);
+    __atomic_store_n(&queue->runnable, queue->runnable + 1, __ATOMIC_RELAXED);
+    // Linux's account_entity_enqueue: list_add, the newest first.
+    listAdd(&queue->threads, &entity->listNode);
     if (entity != queue->current) {
         insert(queue, entity);
     }
 }
 
-// Linux's __dequeue_task: a thread going to sleep owing time (not eligible) is only marked, DELAY_DEQUEUE.
-static bool dequeue(struct FairQueue *queue, struct FairEntity *entity, bool sleep, bool wasDelayed, uint64_t now) {
+// Linux's __dequeue_task: a thread going to sleep owing time (not eligible) is only marked, DELAY_DEQUEUE. A thread
+// migrating keeps onQueue set, as it is queued again at once elsewhere.
+static bool dequeue(struct FairQueue *queue, struct FairEntity *entity, bool sleep, bool wasDelayed, bool migrating,
+                    uint64_t now) {
     clearBuddy(queue, entity);
     fairUpdateCurrent(queue, now);
     updateLag(queue, entity);
@@ -391,17 +398,21 @@ static bool dequeue(struct FairQueue *queue, struct FairEntity *entity, bool sle
         erase(queue, entity);
     }
     entity->delayed = false;
-    // Linux's __block_task: release, so a waker seeing it off the queue sees the dequeue done.
-    __atomic_store_n(&entity->onQueue, false, __ATOMIC_RELEASE);
-    queue->queued--;
+    listRemove(&entity->listNode);
+    if (!migrating) {
+        // Linux's __block_task: release, so a waker seeing it off the queue sees the dequeue done.
+        __atomic_store_n(&entity->onQueue, false, __ATOMIC_RELEASE);
+    }
+    __atomic_store_n(&queue->load, queue->load - entity->weight, __ATOMIC_RELAXED);
+    __atomic_store_n(&queue->queued, queue->queued - 1, __ATOMIC_RELAXED);
     if (!wasDelayed) {
-        queue->runnable--;
+        __atomic_store_n(&queue->runnable, queue->runnable - 1, __ATOMIC_RELAXED);
     }
     return true;
 }
 
 bool fairDequeue(struct FairQueue *queue, struct FairEntity *entity, bool sleep, uint64_t now) {
-    return dequeue(queue, entity, sleep, false, now);
+    return dequeue(queue, entity, sleep, false, false, now);
 }
 
 // Linux's pick_eevdf: the leftmost if eligible; else down from the root, left whenever the left subtree holds an
@@ -451,7 +462,7 @@ static struct FairEntity *pick(struct FairQueue *queue, bool protect, uint64_t n
         if (!entity->delayed) {
             return entity;
         }
-        dequeue(queue, entity, true, true, now);
+        dequeue(queue, entity, true, true, false, now);
     }
     return nullptr;
 }
@@ -536,6 +547,8 @@ void fairSetNext(struct FairQueue *queue, struct FairEntity *entity, uint64_t no
     entity->execStart = now;
     if (entity->onQueue) {
         protectSlice(queue, entity);
+        // Linux's set_next_task_fair: "move the next running task to the front of the list", an MRU list.
+        fairRequeueTried(queue, entity);
     }
 }
 
@@ -552,4 +565,24 @@ void fairYield(struct FairQueue *queue, uint64_t now) {
         current->vruntime = current->deadline;
         updateDeadline(queue, current);
     }
+}
+
+struct FairEntity *fairColdest(const struct FairQueue *queue) {
+    if (listEmpty(&queue->threads)) {
+        return nullptr;
+    }
+    return LIST_ENTRY(queue->threads.prev, struct FairEntity, listNode);
+}
+
+// Linux's list_move to the head.
+void fairRequeueTried(struct FairQueue *queue, struct FairEntity *entity) {
+    listRemove(&entity->listNode);
+    listAdd(&queue->threads, &entity->listNode);
+}
+
+// Taken off as a move (its deadline kept relative to v), queued on to as a woken thread with its lag. onQueue kept
+// set across both: only a waker racing the move sees it, no single-threaded test.
+void fairMigrate(struct FairQueue *from, struct FairQueue *to, struct FairEntity *entity, uint64_t now) {
+    dequeue(from, entity, false, false, true, now);
+    fairEnqueue(to, entity, false, now);
 }

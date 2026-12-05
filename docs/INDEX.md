@@ -20,6 +20,7 @@ Every doc, one line each.
 | `docs/buildlog/phase-3-part-2.md` | The build log's seventh part: phase 3 from ACPI's tables to the machine checks, the MADT and FADT, the APIC and IOAPICs, the TSC clock, the one-shot timer, the NMI's entry, the machine checks |
 | `docs/buildlog/phase-3-part-3.md` | The build log's eighth part: phase 3's cores to the page caches, the locks, per-core data, the cores started, the topology, the vectors, the TSC across cores |
 | `docs/buildlog/phase-3-part-4.md` | The build log's ninth part: phase 3 from the corrected errors' interrupts to NMIs across cores, the HPET clock, the kernel's own trampoline, the MTRRs, the boot tests at once |
+| `docs/buildlog/phase-3-part-5.md` | The build log's tenth part: phase 3 from the slab's own drain to its close, the TLB shootdowns, KASLR, the reseed, serial commands, the shared timer, the laptop on both timers, the review |
 | `docs/architecture/boot.md` | The boot hand-over behind `src/boot/`, Limine's requests and checks, the command line |
 | `docs/architecture/boot-tests.md` | The boot tests: QEMU's exit device and pass code, each test's command line and the lines it wants |
 | `docs/architecture/boot-tests-cores.md` | The boot tests of the clock, timers, cores, NMIs, stops and machine checks |
@@ -46,6 +47,7 @@ Every doc, one line each.
 | `docs/architecture/interrupts.md` | Exceptions in `src/arch/`: the GDT in Linux's layout and the TSS, loaded first in the boot; the interrupt table, its stubs and the fault report as they land |
 | `docs/architecture/apic.md` | The local APIC in `src/irq/`: x2APIC or xAPIC chosen as FreeBSD, the bring-up in Linux's order, LINT pins from the MADT, vectors 32-255, their handlers and maps, the self-IPI check; the IOAPICs registered and cleared as Linux, the ISA table, routed lines, the COM1 check; the 8259s silenced; the DMAR's opt-out |
 | `docs/architecture/time.md` | The clock in `src/time/`: cycles to ns by one multiply behind a sequence counter, the TSC's rate from CPUID or the PM timer by Linux's rules and its refinement, the invariant bit and `tsc=reliable`, `wideDivide`; the timers: a queue a core, the TSC deadline or the APIC timer one-shot, idle without a tick |
+| `docs/architecture/sched-cores.md` | Threads across cores: which cores share a core and a last-level cache, built once all are up; placement, the pull and the kick as stage 5 is built |
 | `docs/architecture/sched.md` | Threads in `src/sched/`: a thread's stack and struct, the switch between stacks and a new thread's first frame, each core's idle thread and run queue, exiting, the stack cache, the stack watch |
 | `docs/architecture/acpi.md` | ACPI's tables in `src/acpi/`: the RSDP checked, the XSDT or RSDT, each table's header, Linux's log lines, checksums on first use, `acpi=` |
 | `docs/architecture/random.md` | Random numbers: ChaCha20 in `src/lib/`, the generator with fast key erasure and `randomBelow`, seeding at boot from RDSEED and RDRAND in `src/random/`, the panic without them |

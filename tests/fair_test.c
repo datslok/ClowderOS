@@ -118,8 +118,8 @@ static void checkTree(const struct FairQueue *queue) {
 }
 
 // A thread's place costs what the docs say (docs/architecture/sched.md).
-TEST(anEntityTakes120Bytes) {
-    CHECK_EQUAL(sizeof(struct FairEntity), 120ULL);
+TEST(anEntityTakes136Bytes) {
+    CHECK_EQUAL(sizeof(struct FairEntity), 136ULL);
 }
 
 TEST(weightsFollowLinuxsTableByNice) {
@@ -441,17 +441,19 @@ TEST(sleepingLagIsClampedToTheLargestSliceAndATick) {
 }
 
 // A thread sleeping while owed time leaves at once; one sleeping while owing stays queued and delayed (it cannot wipe
-// its debt by a short sleep) until the pick reaches it, which then takes it off and picks again.
+// its debt by a short sleep) until the pick reaches it, which then takes it off and picks again. The queue's load,
+// Linux's cfs_rq->load, counts it until then.
 TEST(aThreadSleepingWhileOwingStaysQueuedUntilPicked) {
     struct FairQueue queue;
     fairQueueInit(&queue, BASE_SLICE_NS);
     struct FairEntity owing;
     struct FairEntity other;
     fairEntityInit(&owing, 0);
-    fairEntityInit(&other, 0);
+    fairEntityInit(&other, 5);
     uint64_t now = 0;
     fairEnqueue(&queue, &owing, true, now);
     fairEnqueue(&queue, &other, true, now);
+    CHECK_EQUAL(queue.load, (uint64_t)owing.weight + other.weight);
     fairSetNext(&queue, &owing, now);
     now += 1 * MS;
     CHECK(!fairDequeue(&queue, &owing, true, now));
@@ -459,6 +461,7 @@ TEST(aThreadSleepingWhileOwingStaysQueuedUntilPicked) {
     CHECK(owing.delayed);
     CHECK_EQUAL(queue.queued, 2U);
     CHECK_EQUAL(queue.runnable, 1U);
+    CHECK_EQUAL(queue.load, (uint64_t)owing.weight + other.weight);
     fairPutPrevious(&queue, now);
     checkTree(&queue);
     CHECK_EQUAL(fairPick(&queue, now), &other);
@@ -470,6 +473,7 @@ TEST(aThreadSleepingWhileOwingStaysQueuedUntilPicked) {
     CHECK(!owing.delayed);
     CHECK_EQUAL(queue.queued, 1U);
     CHECK_EQUAL(queue.runnable, 1U);
+    CHECK_EQUAL(queue.load, (uint64_t)other.weight);
     checkTree(&queue);
 }
 
@@ -576,6 +580,87 @@ TEST(aMovedThreadKeepsItsRelativeDeadline) {
     fairEnqueue(&to, &moving, false, now);
     CHECK_EQUAL(moving.deadline - moving.vruntime, distance);
     CHECK(!moving.relativeDeadline);
+}
+
+// The queued threads from the least recently run, as Linux's cfs_tasks walked from its tail: a thread joins newest,
+// and moves to the front as it starts running.
+TEST(theColdestThreadIsTheLeastRecentlyRun) {
+    struct FairQueue queue;
+    fairQueueInit(&queue, BASE_SLICE_NS);
+    struct FairEntity first;
+    struct FairEntity second;
+    struct FairEntity third;
+    fairEntityInit(&first, 0);
+    fairEntityInit(&second, 0);
+    fairEntityInit(&third, 0);
+    CHECK(fairColdest(&queue) == nullptr);
+    uint64_t now = 0;
+    fairEnqueue(&queue, &first, true, now);
+    fairEnqueue(&queue, &second, true, now);
+    fairEnqueue(&queue, &third, true, now);
+    CHECK(fairColdest(&queue) == &first);
+    run(&queue, &first, &now, 100 * US);
+    CHECK(fairColdest(&queue) == &second);
+    fairRequeueTried(&queue, &second);
+    CHECK(fairColdest(&queue) == &third);
+    CHECK(fairDequeue(&queue, &third, false, now));
+    CHECK(fairColdest(&queue) == &first);
+}
+
+// A thread asleep owing time stays listed while delayed, and leaves the list with the queue.
+TEST(aDelayedThreadStaysListedUntilItLeaves) {
+    struct FairQueue queue;
+    fairQueueInit(&queue, BASE_SLICE_NS);
+    struct FairEntity sleeper;
+    struct FairEntity other;
+    fairEntityInit(&sleeper, 0);
+    fairEntityInit(&other, 0);
+    uint64_t now = 0;
+    fairEnqueue(&queue, &sleeper, true, now);
+    fairEnqueue(&queue, &other, true, now);
+    run(&queue, &sleeper, &now, 2 * MS);
+    fairSetNext(&queue, &sleeper, now);
+    CHECK(!fairDequeue(&queue, &sleeper, true, now));
+    fairPutPrevious(&queue, now);
+    CHECK(fairColdest(&queue) == &other);
+    fairRequeueTried(&queue, &other);
+    CHECK(fairColdest(&queue) == &sleeper);
+    CHECK(fairDequeue(&queue, &other, false, now));
+    CHECK(fairPick(&queue, now) == nullptr);
+    CHECK(!sleeper.onQueue);
+    CHECK(fairColdest(&queue) == nullptr);
+}
+
+// A thread moved between queues as a waker would never see it off both, Linux's TASK_ON_RQ_MIGRATING: queued all
+// along, its load and list place on the new queue, its deadline's distance from its v kept.
+TEST(aMigratedThreadMovesItsLoadAndKeepsItsLag) {
+    struct FairQueue from;
+    struct FairQueue to;
+    fairQueueInit(&from, BASE_SLICE_NS);
+    fairQueueInit(&to, BASE_SLICE_NS);
+    struct FairEntity moving;
+    struct FairEntity other;
+    fairEntityInit(&moving, 0);
+    fairEntityInit(&other, -5);
+    uint64_t now = 0;
+    fairEnqueue(&from, &moving, true, now);
+    fairEnqueue(&from, &other, true, now);
+    run(&from, &other, &now, 300 * US);
+    uint64_t distance = moving.deadline - moving.vruntime;
+    fairMigrate(&from, &to, &moving, now);
+    CHECK(moving.onQueue && !moving.relativeDeadline);
+    CHECK_EQUAL(from.queued, 1u);
+    CHECK_EQUAL(from.runnable, 1u);
+    CHECK_EQUAL(from.load, (uint64_t)other.weight);
+    CHECK_EQUAL(to.queued, 1u);
+    CHECK_EQUAL(to.runnable, 1u);
+    CHECK_EQUAL(to.load, (uint64_t)NICE_0_WEIGHT);
+    CHECK(fairColdest(&from) == &other);
+    CHECK(fairColdest(&to) == &moving);
+    CHECK_EQUAL(moving.deadline - moving.vruntime, distance);
+    CHECK(fairPick(&to, now) == &moving);
+    checkTree(&from);
+    checkTree(&to);
 }
 
 // Random runs, moves out and back and new threads over up to 40 threads of mixed weights and slices; after each,

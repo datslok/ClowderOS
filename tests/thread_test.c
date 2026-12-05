@@ -7,6 +7,7 @@
 #include "sched/thread.h"
 #include "test.h"
 
+#include <limits.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -22,7 +23,7 @@ static void setUp(void) {
 // The idle thread yields until every other thread has exited.
 static void runUntilAllExit(void) {
     for (unsigned turn = 0; turn < 100 && !runQueueOnlyIdle(&core.queue); turn++) {
-        runQueueYield(&core.queue);
+        threadYield();
     }
 }
 
@@ -55,7 +56,7 @@ static void twoTurns(void *argument) {
     interruptsOnInThread = fakeInterruptsOn;
     countInThread = preemptCountValue();
     record(tag);
-    runQueueYield(&core.queue);
+    threadYield();
     record(tag);
 }
 
@@ -127,7 +128,7 @@ TEST(theQueueIsToldOfEachThreadOnceItRuns) {
     int tag = 1;
     struct Thread *thread = make(&tag);
     addHeld(&thread, 1);
-    runQueueYield(&core.queue);
+    threadYield();
     // The thread ran once and yielded back: told of it, then of the idle thread.
     CHECK_EQUAL(core.runningCount, 2);
     CHECK_EQUAL(core.runningLast, &core.idle);
@@ -136,7 +137,7 @@ TEST(theQueueIsToldOfEachThreadOnceItRuns) {
 
 TEST(yieldingWithNothingElseQueuedKeepsRunning) {
     setUp();
-    runQueueYield(&core.queue);
+    threadYield();
     CHECK_EQUAL(core.queue.current, &core.idle);
     CHECK_EQUAL(core.runningCount, 0);
     CHECK(fakeInterruptsOn);
@@ -151,6 +152,64 @@ TEST(anExitedThreadIsFreedItsStackCached) {
     CHECK_EQUAL(core.threadsFreed, 1);
     CHECK_EQUAL(core.stacksFreed, 0);
     CHECK_EQUAL(core.queue.cachedCount, 1);
+}
+
+// Linux's put_task_stack at the switch away, the struct kept by a reference as get_task_struct's.
+TEST(anExitedThreadStillHeldGivesBackItsStackButKeepsItsStruct) {
+    setUp();
+    int tag = 1;
+    struct Thread *thread = make(&tag);
+    threadGet(thread);
+    runQueueAdd(&core.queue, thread);
+    runUntilAllExit();
+    CHECK_EQUAL(core.queue.cachedCount, 1);
+    CHECK_EQUAL(core.threadsFreed, 0);
+    CHECK_EQUAL(thread->state, THREAD_DEAD);
+    threadPut(thread);
+    CHECK_EQUAL(core.threadsFreed, 1);
+}
+
+TEST(onlyTheLastPutFreesAnExitedThread) {
+    setUp();
+    int tag = 1;
+    struct Thread *thread = make(&tag);
+    threadGet(thread);
+    threadGet(thread);
+    runQueueAdd(&core.queue, thread);
+    runUntilAllExit();
+    threadPut(thread);
+    CHECK_EQUAL(core.threadsFreed, 0);
+    threadPut(thread);
+    CHECK_EQUAL(core.threadsFreed, 1);
+}
+
+// A waker holding a reference to a thread that exited meanwhile: its dead state is no sleep, so nothing is queued.
+TEST(wakingAnExitedThreadStillHeldWakesNothing) {
+    setUp();
+    int tag = 1;
+    struct Thread *thread = make(&tag);
+    threadGet(thread);
+    runQueueAdd(&core.queue, thread);
+    runUntilAllExit();
+    CHECK(!threadWakeUp(thread, THREAD_NORMAL));
+    CHECK(runQueueOnlyIdle(&core.queue));
+    threadPut(thread);
+}
+
+// A count misused is reported, as Linux's refcount_warn_saturate, and the thread then leaks rather than being freed
+// while someone may still hold it.
+TEST(aMisusedCountIsReportedAndTheThreadNeverFreed) {
+    setUp();
+    int tag = 1;
+    struct Thread *thread = make(&tag);
+    thread->references.refs = INT_MAX;
+    threadGet(thread);
+    CHECK_EQUAL(core.brokenReference, thread);
+    CHECK(strcmp(core.brokenProblem, "saturated; leaking memory") == 0);
+    runQueueAdd(&core.queue, thread);
+    runUntilAllExit();
+    CHECK_EQUAL(core.threadsFreed, 0);
+    free(thread);
 }
 
 TEST(stacksPastTheCacheAreFreed) {
@@ -200,7 +259,7 @@ TEST(aNewThreadsStackEndsInTheMagic) {
 
 static void overwriteStackEnd(void *) {
     *(uint64_t *)core.queue.current->stack = 0;
-    runQueueYield(&core.queue);
+    threadYield();
 }
 
 TEST(anOverwrittenStackEndIsReportedAtTheSwitch) {
@@ -250,7 +309,7 @@ static void setUpOtherWithACachedStack(void) {
     int tag = 1;
     runQueueAdd(&other.queue, threadMake(&other.queue, twoTurns, &tag, "other"));
     for (unsigned turn = 0; turn < 100 && !runQueueOnlyIdle(&other.queue); turn++) {
-        runQueueYield(&other.queue);
+        threadYield();
     }
     setUp();
 }
@@ -356,7 +415,7 @@ static void runThenYield(void *argument) {
     noteTimer(argument);
     if (*(int *)argument == 0) {
         core.nowNs += ranBeforeYield;
-        runQueueYield(&core.queue);
+        threadYield();
     }
 }
 
@@ -485,7 +544,7 @@ TEST(aHeldSpinlockDefersPreemptionToItsRelease) {
 
 static void yieldHolding(void *) {
     spinLock(&heldLock);
-    runQueueYield(&core.queue);
+    threadYield();
     spinUnlock(&heldLock);
 }
 

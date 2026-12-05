@@ -177,6 +177,101 @@ struct Topology topologyRead(TopologyCpuid *cpuid, void *context, struct Log *lo
     return topology;
 }
 
+// CPUID 4's and 0x8000001D's EAX: the cache's type (0 ends the list) and level, the threads sharing it less one.
+static unsigned cacheType(uint32_t eax) {
+    return eax & 0x1f;
+}
+
+static unsigned cacheLevel(uint32_t eax) {
+    return eax >> 5 & 0x7;
+}
+
+// Linux's get_count_order of the sharing threads: the APIC ID's bits that differ within the cache.
+static uint8_t cacheSharingShift(uint32_t eax) {
+    return countOrder((eax >> 14 & 0xfff) + 1);
+}
+
+// More subleaves than any CPU lists, so a CPUID that never ends its list cannot hang the boot.
+static constexpr unsigned CACHE_LEAVES_MOST = 64;
+
+// Linux's intel_cacheinfo_0x4 and intel_cacheinfo_done: the L3's ID, else the L2's, as calc_cache_topo_id; else
+// (no leaf 4, or neither level listed) the package's.
+static uint32_t intelCacheId(const struct Reader *reader, const struct Topology *topology, uint32_t apicId) {
+    uint32_t l2 = UINT32_MAX;
+    uint32_t l3 = UINT32_MAX;
+    for (unsigned subleaf = 0; reader->highestLeaf >= 4 && subleaf < CACHE_LEAVES_MOST; subleaf++) {
+        uint32_t eax = readLeaf(reader, 4, subleaf).eax;
+        if (cacheType(eax) == 0) {
+            break;
+        }
+        uint32_t id = apicId & ~((1u << cacheSharingShift(eax)) - 1);
+        if (cacheLevel(eax) == 2) {
+            l2 = id;
+        } else if (cacheLevel(eax) == 3) {
+            l3 = id;
+        }
+    }
+    if (l3 != UINT32_MAX) {
+        return l3;
+    }
+    return l2 != UINT32_MAX ? l2 : topologyUnit(topology, TOPOLOGY_PACKAGE, apicId);
+}
+
+// Linux's cacheinfo_amd_init_llc_id from Zen 2: the APIC ID above the last 0x8000001D leaf's sharing threads, as
+// get_cache_id; false when the leaf lists none.
+static bool amdLeafCacheId(const struct Reader *reader, uint32_t apicId, uint32_t *id) {
+    uint32_t last = 0;
+    unsigned count = 0;
+    for (; count < CACHE_LEAVES_MOST; count++) {
+        uint32_t eax = readLeaf(reader, 0x8000001d, count).eax;
+        if (cacheType(eax) == 0) {
+            break;
+        }
+        last = eax;
+    }
+    if (count == 0) {
+        return false;
+    }
+    *id = apicId >> cacheSharingShift(last);
+    return true;
+}
+
+// Linux's parse_8000_001e's part on the cache, for AMD and Hygon: only with TOPOEXT and an L3 (0x80000006 EDX);
+// false leaves it to legacy_set_llc.
+static bool amdCacheId(const struct Reader *reader, enum CpuVendor vendor, uint32_t apicId, uint32_t *id) {
+    if (reader->highestExtended < 0x80000006 || (readLeaf(reader, 0x80000001, 0).ecx & 1u << 22) == 0 ||
+        readLeaf(reader, 0x80000006, 0).edx == 0) {
+        return false;
+    }
+    uint32_t signature = readLeaf(reader, 1, 0).eax;
+    unsigned family = cpuFamilyOf(signature);
+    if (vendor == CPU_VENDOR_HYGON || (family == 0x17 && cpuModelOf(signature) <= 0x1f)) {
+        *id = apicId >> 3;
+        return true;
+    }
+    if (family < 0x17) {
+        *id = readLeaf(reader, 0x8000001e, 0).ecx & 0xff;
+        return true;
+    }
+    return amdLeafCacheId(reader, apicId, id);
+}
+
+uint32_t topologyCacheId(TopologyCpuid *cpuid, void *context, const struct Topology *topology, uint32_t apicId) {
+    struct CpuidResult leaf0 = cpuid(context, 0, 0);
+    struct Reader reader = {
+        .cpuid = cpuid,
+        .context = context,
+        .highestLeaf = leaf0.eax,
+        .highestExtended = cpuid(context, 0x80000000, 0).eax,
+    };
+    enum CpuVendor vendor = cpuVendorOf(leaf0);
+    if (vendor != CPU_VENDOR_AMD && vendor != CPU_VENDOR_HYGON) {
+        return intelCacheId(&reader, topology, apicId);
+    }
+    uint32_t id;
+    return amdCacheId(&reader, vendor, apicId, &id) ? id : apicId >> topology->shifts[TOPOLOGY_CORE];
+}
+
 unsigned topologyCompare(struct Log *log, unsigned core, const struct Topology *own, const struct Topology *boot) {
     unsigned differ = 0;
     for (unsigned level = 0; level < TOPOLOGY_LEVELS; level++) {
