@@ -209,6 +209,8 @@ static struct SchedCores *placeCores(void) {
     }
     REQUIRE(schedTopologyBuild(&placed.topology, places, CORES, allocate, nullptr));
     placed.queues = queues;
+    static uint64_t masks[CORES];
+    placed.balanceMasks = masks;
     for (unsigned core = 0; core < CORES; core++) {
         cores[core].queue.number = core;
         __atomic_store_n(&cores[core].queue.cores, &placed, __ATOMIC_RELEASE);
@@ -227,6 +229,58 @@ TEST(aThreadWokenFromAnIdleCoreSharingTheCacheMovesThere) {
     CHECK_EQUAL(sleeperWokeOn, 0u);
     CHECK_EQUAL(cores[0].queue.wakes.local, 1);
     CHECK_EQUAL(cores[1].queue.wakes.remote + cores[1].queue.wakes.listed, 0);
+    __atomic_store_n(&releaseSpinner, true, __ATOMIC_RELEASE);
+    finish();
+    free(placed->topology.memory);
+}
+
+static unsigned waiterRanOn;
+
+static void waiter(void *) {
+    waiterRanOn = (unsigned)(fakeCoreHere() - cores);
+}
+
+// A thread made and queued on core 0, from core 0.
+static struct Thread *threadCreateHere(ThreadFunction *function) {
+    struct Thread *thread = threadMake(&cores[0].queue, function, nullptr, "own");
+    if (thread != nullptr) {
+        runQueueAdd(&cores[0].queue, thread);
+    }
+    return thread;
+}
+
+// Core 0, its pick finding nothing, pulls the thread waiting behind core 1's spinner and runs it (sched/balance.h),
+// as Linux's pick_next_task_fair calls sched_balance_newidle; without the pull it would wait there for the spinner.
+TEST(anIdlingCorePullsAThreadWaitingOnABusyCore) {
+    startCores();
+    sleeperDone = false;
+    spinnerStopped = false;
+    spinnerRunning = false;
+    releaseSpinner = false;
+    struct SchedCores *placed = placeCores();
+    struct Thread *spin = threadMake(&cores[1].queue, spinner, nullptr, "spinner");
+    REQUIRE(spin != nullptr);
+    fairEntitySetSlice(&spin->fair, SLICE_MAX_NS);
+    runQueueAdd(&cores[1].queue, spin);
+    TEST_WAIT_FOR(__atomic_load_n(&spinnerRunning, __ATOMIC_ACQUIRE));
+    waiterRanOn = CORES;
+    struct Thread *waiting = threadMake(&cores[1].queue, waiter, nullptr, "waiter");
+    REQUIRE(waiting != nullptr);
+    // As long a slice as the spinner's, so it waits rather than preempt it by a shorter one (PREEMPT_SHORT).
+    fairEntitySetSlice(&waiting->fair, SLICE_MAX_NS);
+    runQueueAdd(&cores[1].queue, waiting);
+    CHECK(placed->overloaded);
+    threadSchedule();
+    CHECK_EQUAL(waiterRanOn, 0u);
+    CHECK(!__atomic_load_n(&spinnerStopped, __ATOMIC_ACQUIRE));
+    // Its exit found nothing to pull, so core 0 idled from then: 200 us later a thread of its own ends the idle, and
+    // the average moves an eighth of the way from 1 ms (Linux's put_prev_task_idle).
+    CHECK(cores[0].queue.newIdle.stamp != 0);
+    cores[0].nowNs += 200'000;
+    struct Thread *own = threadCreateHere(waiter);
+    threadSchedule();
+    CHECK(own != nullptr);
+    CHECK_EQUAL(cores[0].queue.newIdle.average, 900'000ULL);
     __atomic_store_n(&releaseSpinner, true, __ATOMIC_RELEASE);
     finish();
     free(placed->topology.memory);

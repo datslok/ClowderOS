@@ -159,6 +159,10 @@ void schedStartCores(void) {
         panic("sched: no memory for %u cores' topology", possible);
     }
     cores.queues = runQueues;
+    cores.balanceMasks = kzalloc(possible * bitmapWords(possible) * sizeof(uint64_t), GFP_KERNEL);
+    if (cores.balanceMasks == nullptr) {
+        panic("sched: no memory for %u cores' balance masks", possible);
+    }
     unsigned cacheCount = 0;
     unsigned coreCount = 0;
     for (unsigned number = 0; number < possible; number++) {

@@ -7,6 +7,7 @@
 #include "arch/preempt.h"
 #include "arch/switch.h"
 #include "lib/memory.h"
+#include "sched/balance.h"
 #include "sched/place.h"
 
 static void copyName(struct Thread *thread, const char *name) {
@@ -56,6 +57,7 @@ void runQueueInit(struct RunQueue *queue, struct Thread *idle, struct RunQueueHo
     *queue = (struct RunQueue){.current = idle, .idle = idle, .hooks = hooks};
     fairQueueInit(&queue->fair, baseSlice);
     idle->queue = queue;
+    balanceInit(queue);
 }
 
 // A stack from this core's cache, cleared as Linux clears a reused one, else a new one by this core's hooks. Only
@@ -190,6 +192,9 @@ static void wakeupPreempt(struct RunQueue *queue, struct Thread *thread, bool is
 static void activate(struct RunQueue *queue, struct Thread *thread, bool isNew) {
     uint64_t now = timeNow(queue);
     fairEnqueue(&queue->fair, &thread->fair, isNew, now);
+    if (queue->fair.queued == 2) {
+        balanceQueuedSecond(queue);
+    }
     wakeupPreempt(queue, thread, isNew, now);
     setState(thread, THREAD_RUNNING);
     timeSharedSlice(queue, now);
@@ -206,20 +211,28 @@ bool runQueueOnlyIdle(const struct RunQueue *queue) {
     return queue->fair.queued == 0 && queue->current == queue->idle;
 }
 
-// Linux's pick_next_task and put_prev_set_next_task: the fair class's choice, else the idle thread. A thread picked
-// again stays as it is, as Linux's same-task repick; another is marked on the core before the switch (prepare_task).
-static struct Thread *pickNext(struct RunQueue *queue, uint64_t now) {
+// Linux's pick_next_task and put_prev_set_next_task: the fair class's choice; none, a pull from a busier core
+// (sched_balance_newidle, which lets the lock go and so moves now on); else the idle thread. A thread picked again
+// stays as it is, as Linux's same-task repick; another is marked on the core before the switch (prepare_task).
+static struct Thread *pickNext(struct RunQueue *queue, uint64_t *now) {
     struct Thread *previous = queue->current;
-    struct FairEntity *picked = fairPick(&queue->fair, now);
+    struct FairEntity *picked = fairPick(&queue->fair, *now);
+    if (picked == nullptr && balanceNewIdle(queue)) {
+        *now = timeNow(queue);
+        picked = fairPick(&queue->fair, *now);
+    }
     struct Thread *next = picked != nullptr ? threadOf(picked) : queue->idle;
     if (next == previous) {
         return next;
     }
-    if (previous != queue->idle) {
-        fairPutPrevious(&queue->fair, now);
+    if (previous == queue->idle) {
+        // Linux's put_prev_task_idle.
+        balanceIdleEnds(queue, *now);
+    } else {
+        fairPutPrevious(&queue->fair, *now);
     }
     if (next != queue->idle) {
-        fairSetNext(&queue->fair, &next->fair, now);
+        fairSetNext(&queue->fair, &next->fair, *now);
     }
     __atomic_store_n(&next->onCore, true, __ATOMIC_RELAXED);
     // Atomic: other cores' placement reads it without the lock.
@@ -293,7 +306,7 @@ static void schedule(struct RunQueue *queue, bool preempted) {
     if (state != THREAD_RUNNING && !preempted) {
         blockPrevious(queue, previous, state, now);
     }
-    struct Thread *next = pickNext(queue, now);
+    struct Thread *next = pickNext(queue, &now);
     clearNeedResched();
     setSliceTimer(queue, now);
     struct Thread *dead = next != previous ? switchTo(&queue, previous, next) : nullptr;
@@ -363,10 +376,18 @@ void threadPreemptIrq(void) {
 }
 
 // Linux's ttwu_runnable: a thread still queued (delayed, or preempted before it slept) is only marked running, a
-// delayed one taking its place again; false when it had left the queue after all. Interrupts off.
+// delayed one taking its place again; false when it had left the queue after all. Interrupts off. Its queue is
+// locked as Linux's __task_rq_lock: a pull (sched/balance.h) may move a queued thread meanwhile, writing its queue
+// under both locks, so the queue read is checked again under the lock, and read again until it holds. Only a pull
+// racing the wake shows it, no single-threaded test.
 static bool wakeQueued(struct Thread *thread) {
-    struct RunQueue *queue = thread->queue;
+    struct RunQueue *queue = __atomic_load_n(&thread->queue, __ATOMIC_RELAXED);
     spinLock(&queue->lock);
+    while (__atomic_load_n(&thread->queue, __ATOMIC_RELAXED) != queue) {
+        spinUnlock(&queue->lock);
+        queue = __atomic_load_n(&thread->queue, __ATOMIC_RELAXED);
+        spinLock(&queue->lock);
+    }
     bool queued = thread->fair.onQueue;
     if (queued) {
         countWake(queue == runQueueThisCore() ? &queue->wakes.local : &queue->wakes.remote);

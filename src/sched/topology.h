@@ -32,6 +32,8 @@ struct SchedTopology {
     // for a core not online.
     struct SchedCache **caches;
     const uint64_t **siblings;
+    // The cores online (possible bits), Linux's cpu_online_mask: the whole machine's span, balanced last.
+    const uint64_t *online;
     // Some core has more than one thread online, Linux's sched_smt_active.
     bool smt;
     // The one allocation holding all of it.

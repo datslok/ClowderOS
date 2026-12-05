@@ -27,7 +27,7 @@ bool schedTopologyBuild(struct SchedTopology *topology, const struct SchedPlace 
         }
     }
     size_t pointers = 2 * possible * sizeof(void *);
-    char *memory = allocate(context, pointers + cacheCount * cacheSize + coreCount * mapSize);
+    char *memory = allocate(context, pointers + mapSize + cacheCount * cacheSize + coreCount * mapSize);
     if (memory == nullptr) {
         return false;
     }
@@ -35,13 +35,16 @@ bool schedTopologyBuild(struct SchedTopology *topology, const struct SchedPlace 
         .possible = possible,
         .caches = (struct SchedCache **)memory,
         .siblings = (const uint64_t **)(memory + possible * sizeof(void *)),
+        .online = (const uint64_t *)(memory + pointers),
         .memory = memory,
     };
-    char *next = memory + pointers;
+    uint64_t *online = (uint64_t *)(memory + pointers);
+    char *next = memory + pointers + mapSize;
     for (unsigned number = 0; number < possible; number++) {
         if (!places[number].online) {
             continue;
         }
+        bitmapSet(online, number);
         unsigned cacheLeader = leader(places, number, true);
         if (cacheLeader == number) {
             topology->caches[number] = (struct SchedCache *)next;

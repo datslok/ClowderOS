@@ -122,6 +122,21 @@ struct RunQueueWakes {
     uint64_t listed;
 };
 
+// The levels a core balances over, Linux's sched domains SMT, MC and PKG (sched/balance.h).
+enum SchedLevel { SCHED_LEVEL_SMT, SCHED_LEVEL_CACHE, SCHED_LEVEL_MACHINE, SCHED_LEVELS };
+
+// A core's state for the pull before idling, Linux's rq avg_idle, idle_stamp and max_idle_balance_cost and each
+// domain's max_newidle_lb_cost and last_decay_max_lb_cost (per core, as Linux's domains are): kept by sched/balance.c.
+struct RunQueueIdle {
+    // The average time idle once a pull found nothing; when it began, 0 when not idle so.
+    uint64_t average;
+    uint64_t stamp;
+    // The worst time a whole pull took, and each level's, decayed from levelDecay on.
+    uint64_t maxCost;
+    uint64_t levelCost[SCHED_LEVELS];
+    uint64_t levelDecay[SCHED_LEVELS];
+};
+
 struct RunQueue {
     // Linux's rq->lock: taken with interrupts off, held across a switch and released by the thread switched to.
     struct SpinLock lock;
@@ -146,7 +161,8 @@ struct RunQueue {
     // Its core's number, and every core's queue and topology once all are up (sched/place.h; nullptr until then,
     // set with release): set by the caller.
     unsigned number;
-    const struct SchedCores *cores;
+    struct SchedCores *cores;
+    struct RunQueueIdle newIdle;
     struct RunQueueWakes wakes;
     struct RunQueueHooks hooks;
 };

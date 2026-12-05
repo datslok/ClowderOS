@@ -6,9 +6,7 @@
 
 static constexpr unsigned NO_CORE = UINT32_MAX;
 
-// Linux's idle_rq, available_idle_cpu without a hypervisor's preempted vCPU: its idle thread running, nothing queued,
-// nothing on its wake list.
-static bool coreIdle(const struct SchedCores *cores, unsigned core) {
+bool schedCoreIdle(const struct SchedCores *cores, unsigned core) {
     const struct RunQueue *queue = cores->queues[core];
     return __atomic_load_n(&queue->current, __ATOMIC_RELAXED) == queue->idle &&
            __atomic_load_n(&queue->fair.queued, __ATOMIC_RELAXED) == 0 && lockFreeEmpty(&queue->wakeList);
@@ -54,10 +52,10 @@ static bool wakeWide(const struct Thread *waker, const struct Thread *wakee, uns
 // Linux's wake_affine_idle without sync wakes: an idle waker's core sharing the cache (an interrupt's wake) takes it
 // unless the previous one is idle too; else an idle previous core.
 static unsigned wakeAffineIdle(const struct SchedCores *cores, unsigned here, unsigned previous) {
-    if (coreIdle(cores, here) && sharesCache(cores, here, previous)) {
-        return coreIdle(cores, previous) ? previous : here;
+    if (schedCoreIdle(cores, here) && sharesCache(cores, here, previous)) {
+        return schedCoreIdle(cores, previous) ? previous : here;
     }
-    return coreIdle(cores, previous) ? previous : NO_CORE;
+    return schedCoreIdle(cores, previous) ? previous : NO_CORE;
 }
 
 // Linux's wake_affine_weight (WA_BIAS) with the queued weights for load: the waker's core with the thread against the
@@ -93,7 +91,7 @@ static bool stacksWithBoundWaker(const struct SchedCores *cores, const struct Th
 // seen busy, so Linux's skip of it is left out: were it idle now, it would do as well.
 static unsigned selectIdleSmt(const struct SchedCores *cores, unsigned core) {
     BITMAP_FOR_EACH(sibling, cores->topology.siblings[core], cores->topology.possible) {
-        if (coreIdle(cores, sibling)) {
+        if (schedCoreIdle(cores, sibling)) {
             return (unsigned)sibling;
         }
     }
@@ -123,7 +121,7 @@ static bool coreScanned(const struct SchedCores *cores, unsigned start, unsigned
 static bool selectIdleCore(const struct SchedCores *cores, unsigned core, unsigned *idleCore) {
     bool idle = true;
     BITMAP_FOR_EACH(sibling, cores->topology.siblings[core], cores->topology.possible) {
-        if (!coreIdle(cores, (unsigned)sibling)) {
+        if (!schedCoreIdle(cores, (unsigned)sibling)) {
             idle = false;
             if (*idleCore == NO_CORE) {
                 continue;
@@ -150,7 +148,7 @@ static unsigned selectIdleCpu(const struct SchedCores *cores, struct SchedCache 
             continue;
         }
         if (!idleCores) {
-            if (coreIdle(cores, core)) {
+            if (schedCoreIdle(cores, core)) {
                 return core;
             }
             continue;
@@ -170,10 +168,10 @@ static unsigned selectIdleCpu(const struct SchedCores *cores, struct SchedCache 
 // previous core busy, so its test matters only when that core idled since, as in Linux, whose reads take no lock.
 static unsigned selectIdleSibling(const struct SchedCores *cores, struct Thread *waker, struct Thread *thread,
                                   unsigned here, unsigned previous, unsigned target) {
-    if (coreIdle(cores, target)) {
+    if (schedCoreIdle(cores, target)) {
         return target;
     }
-    if (previous != target && sharesCache(cores, previous, target) && coreIdle(cores, previous)) {
+    if (previous != target && sharesCache(cores, previous, target) && schedCoreIdle(cores, previous)) {
         return previous;
     }
     if (stacksWithBoundWaker(cores, waker, here, previous)) {
@@ -181,7 +179,7 @@ static unsigned selectIdleSibling(const struct SchedCores *cores, struct Thread 
     }
     unsigned recent = thread->recentCore;
     thread->recentCore = previous;
-    if (recent != previous && recent != target && sharesCache(cores, recent, target) && coreIdle(cores, recent)) {
+    if (recent != previous && recent != target && sharesCache(cores, recent, target) && schedCoreIdle(cores, recent)) {
         return recent;
     }
     struct SchedCache *cache = cores->topology.caches[target];
@@ -227,7 +225,7 @@ void placeCoreIdle(const struct RunQueue *queue) {
         return;
     }
     BITMAP_FOR_EACH(sibling, cores->topology.siblings[queue->number], cores->topology.possible) {
-        if (sibling != queue->number && !coreIdle(cores, (unsigned)sibling)) {
+        if (sibling != queue->number && !schedCoreIdle(cores, (unsigned)sibling)) {
             return;
         }
     }

@@ -8,6 +8,7 @@
 // is read, as Linux's cfs_rq->curr.
 #pragma once
 
+#include "lib/list.h"
 #include "lib/rbtree.h"
 
 #include <stdint.h>
@@ -30,6 +31,8 @@ static constexpr uint64_t LAG_TICK_NS = 1'000'000;
 // signed difference.
 struct FairEntity {
     struct RbNode node;
+    // On its queue's list while queued, Linux's group_node.
+    struct ListNode listNode;
     uint64_t vruntime;
     uint64_t deadline;
     // V - v when last taken off the queue (virtual, not weighted), restored on placement.
@@ -62,6 +65,9 @@ struct FairEntity {
 struct FairQueue {
     // The queued threads but the running one, by deadline.
     struct RbTree tree;
+    // Every queued thread, the running and delayed ones included, the most recently run or queued first: Linux's
+    // cfs_tasks, which balancing walks from its coldest end.
+    struct ListNode threads;
     struct FairEntity *current;
     // Picked first while eligible, Linux's next buddy: a waking thread with a shorter slice that preempted.
     struct FairEntity *next;
@@ -132,3 +138,13 @@ bool fairWakeupPreempt(struct FairQueue *queue, struct FairEntity *entity, bool 
 
 // sched_yield: the running thread gives up the rest of its slice if eligible, as Linux's yield_task_fair.
 void fairYield(struct FairQueue *queue, uint64_t now);
+
+// The queued thread least recently run or queued, nullptr when none: where balancing starts (Linux's detach_tasks).
+struct FairEntity *fairColdest(const struct FairQueue *queue);
+// A queued thread balancing looked at and left: to the list's front, so the next look starts past it.
+void fairRequeueTried(struct FairQueue *queue, struct FairEntity *entity);
+
+// Linux's detach_task and attach_task: a queued thread, neither running nor delayed, moved from one queue to another
+// with its lag, at now; both queues' locks held. Queued throughout (onQueue never clears, as Linux's
+// TASK_ON_RQ_MIGRATING), so a waker reading it without a lock never takes it for asleep.
+void fairMigrate(struct FairQueue *from, struct FairQueue *to, struct FairEntity *entity, uint64_t now);

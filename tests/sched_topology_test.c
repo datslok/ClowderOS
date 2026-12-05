@@ -48,6 +48,7 @@ TEST(eachCoreKnowsItsSiblingsAndItsCache) {
     CHECK_EQUAL(topology.caches[6]->id, 8u);
     CHECK_EQUAL(topology.caches[6]->size, 4u);
     CHECK(topology.smt);
+    CHECK(HOLDS(topology.online, 8, 0, 1, 2, 3, 4, 5, 6, 7));
     free(topology.memory);
 }
 
@@ -80,6 +81,7 @@ TEST(aCoreOfflineIsInNoMap) {
     CHECK(HOLDS(topology.caches[1]->cores, 8, 1, 4, 5));
     CHECK(!schedSharesCache(&topology, 0, 4));
     CHECK(schedSharesCache(&topology, 4, 1));
+    CHECK(HOLDS(topology.online, 8, 1, 2, 3, 4, 5, 6, 7));
     free(topology.memory);
 }
 
@@ -110,6 +112,7 @@ TEST(mapsSpanSeveralWords) {
     CHECK_EQUAL(bitmapCount(topology.caches[0]->cores, 130), 65u);
     CHECK_EQUAL(topology.caches[0]->size, 65u);
     CHECK(!topology.smt);
+    CHECK_EQUAL(bitmapCount(topology.online, 130), 130u);
     for (size_t core = 0; core < 130; core++) {
         CHECK(HOLDS(topology.siblings[core], 130, core));
     }

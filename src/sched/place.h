@@ -16,7 +16,17 @@ struct SchedCores {
     struct SchedTopology topology;
     // Each core's queue by number, Linux's cpu_rq.
     struct RunQueue **queues;
+    // Some queue holds two threads or more, Linux's root domain overloaded: set as one reaches two, rewritten by a
+    // balance scanning the whole machine (sched/balance.h). A hint, read and written without a lock.
+    bool overloaded;
+    // Each core's scratch map of possible bits, by number: the cores its balance has ruled out, Linux's
+    // load_balance_mask.
+    uint64_t *balanceMasks;
 };
+
+// Linux's idle_rq, available_idle_cpu without a hypervisor's preempted vCPU: its idle thread running, nothing queued,
+// nothing on its wake list. Read without the queue's lock.
+bool schedCoreIdle(const struct SchedCores *cores, unsigned core);
 
 // Linux's half-imbalance a domain allows before wake_affine_weight moves a thread (imbalance_pct, from sd_init):
 // 110 between a core's threads, 117 under a cache and above.
