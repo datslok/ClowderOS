@@ -8,6 +8,7 @@
 #include "irq/vectors.h"
 #include "lib/bitmap.h"
 #include "lib/format.h"
+#include "log/log.h"
 #include "log/panic.h"
 #include "mm/slab.h"
 #include "mm/vmalloc.h"
@@ -48,6 +49,14 @@ static void freeThread(void *, struct Thread *thread) {
 // Linux's words, from schedule_debug.
 static void stackCorrupted(void *, struct Thread *thread) {
     panic("corrupted stack end detected inside scheduler (%s)", thread->name);
+}
+
+// Linux's refcount_warn_saturate, its WARN_ONCE: the first misuse logged, the thread leaked.
+static void referenceBroken(void *, struct Thread *thread, const char *problem) {
+    static bool warned;
+    if (!__atomic_exchange_n(&warned, true, __ATOMIC_RELAXED)) {
+        logWarning("refcount_t: %s (thread %s)", problem, thread->name);
+    }
 }
 
 // Linux's __schedule_bug, its "BUG: scheduling while atomic: comm/pid/count" without the pid, until processes.
@@ -118,6 +127,7 @@ void schedStartCore(void) {
                      .allocateThread = allocateThread,
                      .freeThread = freeThread,
                      .stackCorrupted = stackCorrupted,
+                     .referenceBroken = referenceBroken,
                      .schedulingWhileAtomic = schedulingWhileAtomic,
                      .running = running,
                      .now = now,

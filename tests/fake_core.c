@@ -46,6 +46,12 @@ static void stackCorrupted(void *context, struct Thread *thread) {
     *(uint64_t *)thread->stack = STACK_END_MAGIC;
 }
 
+static void referenceBroken(void *context, struct Thread *thread, const char *problem) {
+    struct FakeCore *core = context;
+    core->brokenReference = thread;
+    core->brokenProblem = problem;
+}
+
 static void schedulingWhileAtomic(void *context, struct Thread *thread, uint64_t count) {
     struct FakeCore *core = context;
     core->atomicThread = thread;
@@ -112,6 +118,7 @@ void fakeCoreStart(struct FakeCore *core, uint64_t baseSlice, uint64_t nowNs) {
                      .allocateThread = allocateThread,
                      .freeThread = freeThread,
                      .stackCorrupted = stackCorrupted,
+                     .referenceBroken = referenceBroken,
                      .schedulingWhileAtomic = schedulingWhileAtomic,
                      .running = running,
                      .now = now,

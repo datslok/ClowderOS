@@ -13,6 +13,7 @@
 
 #include "arch/spinlock.h"
 #include "lib/lock_free_list.h"
+#include "lib/refcount.h"
 #include "mm/layout.h"
 #include "sched/fair.h"
 
@@ -72,6 +73,8 @@ struct Thread {
     struct FairEntity fair;
     // Its core's queue, Linux's task_cpu.
     struct RunQueue *queue;
+    // Holders of this struct, Linux's usage (threadGet): the thread itself until its exit's switch, and each other.
+    struct Refcount references;
     // Wakes of this thread one at a time, Linux's pi_lock.
     struct SpinLock wakeLock;
     // On a core's wake list while woken from another core.
@@ -100,6 +103,8 @@ struct RunQueueHooks {
     void (*freeThread)(void *context, struct Thread *thread);
     // A thread's stack end found overwritten as it switched away: the kernel panics.
     void (*stackCorrupted)(void *context, struct Thread *thread);
+    // A thread's reference count misused, now saturated (lib/refcount.h), problem in Linux's words: the kernel warns.
+    void (*referenceBroken)(void *context, struct Thread *thread, const char *problem);
     // The scheduler entered while something else holds preemption off (count, without the reschedule bit, is not
     // PREEMPT_OFFSET): the kernel panics, Linux's "scheduling while atomic".
     void (*schedulingWhileAtomic)(void *context, struct Thread *thread, uint64_t count);
@@ -229,8 +234,17 @@ bool threadWakeUp(struct Thread *thread, unsigned states);
 // again. Interrupts off across the switch, as they were found after.
 void threadYield(void);
 
-// The running thread ends, as a thread function returning does; the next one, or the idle thread, frees it.
+// The running thread ends, as a thread function returning does: its state set dead under its wake lock, as Linux's
+// set_special_state, so a waker that read an older sleep state cannot overwrite it; the next thread, or the idle one,
+// gives back its stack and lets go of its own reference.
 [[noreturn]] void threadExit(void);
+
+// Linux's get_task_struct and put_task_struct: a thread's struct (not its stack) kept past its exit, for whoever keeps
+// a pointer to it, a waker's above all; the last put frees it. threadMake hands out no reference, as Linux's
+// kthread_create: a caller keeping the pointer past the thread's start gets one before queueing it. A misused count is
+// reported (referenceBroken) and the thread leaks.
+void threadGet(struct Thread *thread);
+void threadPut(struct Thread *thread);
 
 // The slice's timer fired, from its interrupt (Linux's hrtick): the running thread's time counted, a switch asked
 // for, made on the interrupt's return.

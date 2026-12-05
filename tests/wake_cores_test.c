@@ -347,6 +347,40 @@ TEST(aThreadStillOnAnIdleCoreIsLeftToThatCoresList) {
     finish();
 }
 
+static bool mayExit;
+static bool exiting;
+
+static void exitWhenLetGo(void *) {
+    __atomic_store_n(&exiting, true, __ATOMIC_RELEASE);
+    while (!__atomic_load_n(&mayExit, __ATOMIC_ACQUIRE)) {
+        testThreadYield();
+    }
+}
+
+// Linux's set_special_state: the dead state is set under the thread's wake lock, so a waker holding it (which may
+// have read an older sleep state, and would write its own over the dead one) is waited for.
+TEST(anExitWaitsForAWakerHoldingTheThreadsWakeLock) {
+    startCores();
+    mayExit = false;
+    exiting = false;
+    struct Thread *thread = threadMake(&cores[1].queue, exitWhenLetGo, nullptr, "exiter");
+    REQUIRE(thread != nullptr);
+    threadGet(thread);
+    runQueueAdd(&cores[1].queue, thread);
+    TEST_WAIT_FOR(__atomic_load_n(&exiting, __ATOMIC_ACQUIRE));
+    uint64_t flags = spinLockIrqSave(&thread->wakeLock);
+    __atomic_store_n(&mayExit, true, __ATOMIC_RELEASE);
+    uint64_t started = testThreadNow_ms();
+    while (testThreadNow_ms() - started < OLD_CORE_LEAVES_MS) {
+        testThreadYield();
+    }
+    CHECK(__atomic_load_n(&thread->state, __ATOMIC_ACQUIRE) != THREAD_DEAD);
+    spinUnlockIrqRestore(&thread->wakeLock, flags);
+    TEST_WAIT_FOR(__atomic_load_n(&thread->state, __ATOMIC_ACQUIRE) == THREAD_DEAD);
+    finish();
+    threadPut(thread);
+}
+
 static constexpr unsigned ROUNDS = 5'000;
 
 static struct WaitQueue pingQueue;

@@ -208,12 +208,12 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
     - [x] 1. Built and unit-tested, 32 plants caught; `boot-wake-test` passes 29 boots in 30 (`sched-wake`)
     - [x] 2. The stall: the spinlock's slow path raised the preemption count twice; fixed, 360 boots clean (`sched-wake`)
     - [x] 3. A thread made for another core takes a stack from that core's cache, unguarded: the maker's own, as Linux's (`sched-wake`)
-  - [ ] 5. Several cores: the cache each shares, placement on wake (a whole idle core first), a pull before idling, exits
+  - [x] 5. Several cores: the cache each shares, placement on wake (a whole idle core first), a pull before idling, exits
     - [x] 1. The cache each core shares, by CPUID (Intel's leaf 4, AMD's 0x8000001D), and its threads' siblings (`sched-cores`)
     - [x] 2. Placement on wake, Linux's `select_idle_sibling` and `wake_wide`: the thread moved with its lag (`sched-cores`)
     - [x] 3. A pull before idling, Linux's `sched_balance_newidle`: both queues locked in order, bounded by its measured cost (`sched-cores`)
     - [x] 4. An overloaded core kicks an idle one to pull, a whole idle core first, Linux's `nohz_balancer_kick` (`sched-cores`)
-    - [ ] 5. A thread's reference count, Linux's `get_task_struct`: a waker on another core never touches a freed thread
+    - [x] 5. A thread's reference count, Linux's `get_task_struct`: a waker never touches a freed thread (`sched-cores`)
   - [ ] 6. The base slice a setting; a stress test of threads sleeping and waking on every core
 - [x] A hook blocks `make`'s output cut short or searched for `error` without its colon (`docs/MISTAKES.md`) (`make-output-hook`)
 - [x] A hook blocks any heredoc writing or feeding Python, not only one holding a backslash (`docs/MISTAKES.md`, at 3) (`heredoc-hook`)
@@ -223,6 +223,7 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
 - [ ] Busy cores' own periodic balance (Linux's `CPU_NOT_IDLE`), its interval times the busy factor, at the slice's expiry
 - [ ] Active balance: a running thread moved by a per-core stopper thread; the kick when 2+ cores in a cache are busy
 - [ ] A delayed thread moved when a balance moves load, as Linux's `can_migrate_task` (`migrate_load`), kept delayed
+- [ ] With process IDs: a thread's last free after an RCU grace period, Linux's `delayed_put_task_struct`, for lookups
 - [ ] Sleeping with a timeout, Linux's `schedule_timeout`: a timer a sleeping thread, woken by whichever comes first
 - [ ] Kernel worker threads, as Linux's workqueues: the random reseed (~70 us of RDSEED) leaves the timer's interrupt
 - [ ] User mode, the `syscall` entry, Linux's numbers and error codes; unknown calls logged

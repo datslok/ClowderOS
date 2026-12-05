@@ -19,6 +19,9 @@ struct FakeCore {
     bool failStack;
     bool failThread;
     struct Thread *corrupted;
+    // The thread whose reference count was last reported misused, and how.
+    struct Thread *brokenReference;
+    const char *brokenProblem;
     struct Thread *atomicThread;
     uint64_t atomicCount;
     struct Thread *runningLast;

@@ -50,6 +50,7 @@ static void countWake(uint64_t *counter) {
 
 void threadAdopt(struct Thread *thread, const char *name, void *stack) {
     *thread = (struct Thread){.stack = stack, .state = THREAD_RUNNING, .onCore = true, .pinned = true};
+    refcountInit(&thread->references, 1);
     copyName(thread, name);
     markStackEnd(stack);
 }
@@ -112,6 +113,7 @@ struct Thread *threadMake(struct RunQueue *queue, ThreadFunction *function, void
         .function = function,
         .argument = argument,
     };
+    refcountInit(&thread->references, 1);
     fairEntityInit(&thread->fair, 0);
     copyName(thread, name);
     markStackEnd(stack);
@@ -264,13 +266,36 @@ static struct Thread *finishSwitch(struct RunQueue *queue, struct Thread *from) 
     return dead;
 }
 
-// Linux's finish_task_switch's put_task_stack, after the lock.
-static void freeDead(struct RunQueue *queue, struct Thread *dead) {
+// Linux's finish_task_switch after the lock: put_task_stack, the stack given back at once, and
+// put_task_struct_rcu_user, the thread's own reference let go.
+static void freeDead(struct Thread *dead) {
     if (dead == nullptr) {
         return;
     }
     giveStack(dead->stack);
-    queue->hooks.freeThread(queue->hooks.context, dead);
+    threadPut(dead);
+}
+
+static void reportReference(struct Thread *thread, enum RefcountResult result) {
+    struct RunQueueHooks *hooks = &thread->queue->hooks;
+    hooks->referenceBroken(hooks->context, thread, refcountProblem(result));
+}
+
+void threadGet(struct Thread *thread) {
+    enum RefcountResult result = refcountGet(&thread->references);
+    if (result != REFCOUNT_HELD) {
+        reportReference(thread, result);
+    }
+}
+
+// Freed by its own queue's hooks: a dead thread's queue no longer changes, and the hooks are the same on every core.
+void threadPut(struct Thread *thread) {
+    enum RefcountResult result = refcountPut(&thread->references);
+    if (result == REFCOUNT_LAST) {
+        thread->queue->hooks.freeThread(thread->queue->hooks.context, thread);
+    } else if (result != REFCOUNT_HELD) {
+        reportReference(thread, result);
+    }
 }
 
 // Linux's context_switch, the lock held and interrupts off; schedule_debug checks the stack end of the thread
@@ -321,7 +346,7 @@ static void schedule(struct RunQueue *queue, bool preempted) {
     setSliceTimer(queue, now);
     struct Thread *dead = next != previous ? switchTo(&queue, previous, next) : nullptr;
     spinUnlockIrqRestore(&queue->lock, flags);
-    freeDead(queue, dead);
+    freeDead(dead);
 }
 
 // Linux's schedule and preempt_schedule's loop: again while a reschedule is still wanted. The queue is this core's,
@@ -352,11 +377,15 @@ void threadYield(void) {
     scheduleWhileWanted(false);
 }
 
-// Linux's do_task_dead, on this core's queue, looked up with preemption off as threadYield's.
+// Linux's do_task_dead, on this core's queue, looked up with preemption off as threadYield's; the state under the
+// wake lock, as its set_special_state.
 void threadExit(void) {
     preemptDisable();
     struct RunQueue *queue = runQueueThisCore();
-    setState(queue->current, THREAD_DEAD);
+    struct Thread *thread = queue->current;
+    uint64_t flags = spinLockIrqSave(&thread->wakeLock);
+    setState(thread, THREAD_DEAD);
+    spinUnlockIrqRestore(&thread->wakeLock, flags);
     schedule(queue, false);
     __builtin_unreachable();
 }
@@ -533,7 +562,7 @@ void runQueueKicked(struct RunQueue *queue) {
     struct Thread *dead = finishSwitch(queue, from);
     spinUnlock(&queue->lock);
     cpuInterruptsOn();
-    freeDead(queue, dead);
+    freeDead(dead);
     preemptEnable();
     thread->function(thread->argument);
     // Not queue: the thread may have moved since it started.
