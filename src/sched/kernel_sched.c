@@ -11,7 +11,7 @@
 #include "log/panic.h"
 #include "mm/slab.h"
 #include "mm/vmalloc.h"
-#include "sched/topology.h"
+#include "sched/place.h"
 #include "smp/cores.h"
 #include "smp/kernel_stop.h"
 #include "smp/wake.h"
@@ -25,8 +25,8 @@ PER_CORE static struct TimerEvent sliceTimer;
 // Each core's queue by number, Linux's cpu_rq: possible entries, from the boot core's start.
 static struct RunQueue **runQueues;
 
-// Which cores share a core and a cache, once every core is up (schedStartCores).
-static struct SchedTopology topology;
+// Which cores share a core and a cache, and each one's queue, once every core is up (schedStartCores).
+static struct SchedCores cores;
 
 static void *allocateStack(void *) {
     return vzalloc(KERNEL_STACK_SIZE);
@@ -126,6 +126,7 @@ void schedStartCore(void) {
                      .context = (void *)(uintptr_t)core,
                  },
                  fairBaseSlice(smpCores.started));
+    queue->number = core;
     __atomic_store_n(&runQueues[core], queue, __ATOMIC_RELEASE);
 }
 
@@ -152,23 +153,27 @@ void schedStartCores(void) {
             .online = online,
         };
     }
-    bool built = schedTopologyBuild(&topology, places, possible, allocateTopology, nullptr);
+    bool built = schedTopologyBuild(&cores.topology, places, possible, allocateTopology, nullptr);
     kfree(places);
     if (!built) {
         panic("sched: no memory for %u cores' topology", possible);
     }
-    unsigned caches = 0;
-    unsigned cores = 0;
+    cores.queues = runQueues;
+    unsigned cacheCount = 0;
+    unsigned coreCount = 0;
     for (unsigned number = 0; number < possible; number++) {
         struct RunQueue *queue = __atomic_load_n(&runQueues[number], __ATOMIC_ACQUIRE);
-        if (topology.caches[number] == nullptr || queue == nullptr) {
+        const struct SchedCache *cache = cores.topology.caches[number];
+        if (cache == nullptr || queue == nullptr) {
             continue;
         }
-        __atomic_store_n(&queue->cacheId, topology.caches[number]->id, __ATOMIC_RELAXED);
-        caches += bitmapNext(topology.caches[number]->cores, possible, 0) == number;
-        cores += bitmapNext(topology.siblings[number], possible, 0) == number;
+        __atomic_store_n(&queue->cacheId, cache->id, __ATOMIC_RELAXED);
+        // Release: a wake reading the cores sees them built.
+        __atomic_store_n(&queue->cores, &cores, __ATOMIC_RELEASE);
+        cacheCount += bitmapNext(cache->cores, possible, 0) == number;
+        coreCount += bitmapNext(cores.topology.siblings[number], possible, 0) == number;
     }
-    logInfo("sched: %u CPUs online; cores: %u, last-level caches: %u", smpOnlineCount(), cores, caches);
+    logInfo("sched: %u CPUs online; cores: %u, last-level caches: %u", smpOnlineCount(), coreCount, cacheCount);
 }
 
 uint64_t schedBaseSlice(void) {
@@ -189,19 +194,16 @@ struct Thread *threadCreate(ThreadFunction *function, void *argument, const char
 
 struct Thread *threadCreateOn(unsigned core, ThreadFunction *function, void *argument, const char *name) {
     struct RunQueue *queue = core < smpCores.possible ? __atomic_load_n(&runQueues[core], __ATOMIC_ACQUIRE) : nullptr;
-    return queue != nullptr ? threadMake(queue, function, argument, name) : nullptr;
+    struct Thread *thread = queue != nullptr ? threadMake(queue, function, argument, name) : nullptr;
+    // Linux's kthread_create_on_cpu binds it there.
+    if (thread != nullptr) {
+        thread->pinned = true;
+    }
+    return thread;
 }
 
 void threadWakeNew(struct Thread *thread) {
     runQueueAdd(thread->queue, thread);
-}
-
-void threadYield(void) {
-    runQueueYield(THIS_CORE_POINTER(runQueue));
-}
-
-void threadExit(void) {
-    runQueueExit(THIS_CORE_POINTER(runQueue));
 }
 
 bool schedOnlyIdle(void) {

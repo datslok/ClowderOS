@@ -5,8 +5,10 @@
 
 #include <stdint.h>
 
-// PREEMPT_ENABLED in every thread, as on a core; tests/fake_preempt.c.
-extern thread_local uint64_t fakePreemptCount;
+// PREEMPT_ENABLED in every thread, as on a core; tests/fake_preempt.c. Reached afresh at each use, as the fake
+// interrupt flag (tests/fake/arch/interrupt_flag.h says why): a thread moved between cores must count on its new one.
+[[gnu::noinline]] uint64_t *fakePreemptCountHere(void);
+#define fakePreemptCount (*fakePreemptCountHere())
 
 static inline uint64_t preemptCountRead(void) {
     return fakePreemptCount;

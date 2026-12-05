@@ -441,17 +441,19 @@ TEST(sleepingLagIsClampedToTheLargestSliceAndATick) {
 }
 
 // A thread sleeping while owed time leaves at once; one sleeping while owing stays queued and delayed (it cannot wipe
-// its debt by a short sleep) until the pick reaches it, which then takes it off and picks again.
+// its debt by a short sleep) until the pick reaches it, which then takes it off and picks again. The queue's load,
+// Linux's cfs_rq->load, counts it until then.
 TEST(aThreadSleepingWhileOwingStaysQueuedUntilPicked) {
     struct FairQueue queue;
     fairQueueInit(&queue, BASE_SLICE_NS);
     struct FairEntity owing;
     struct FairEntity other;
     fairEntityInit(&owing, 0);
-    fairEntityInit(&other, 0);
+    fairEntityInit(&other, 5);
     uint64_t now = 0;
     fairEnqueue(&queue, &owing, true, now);
     fairEnqueue(&queue, &other, true, now);
+    CHECK_EQUAL(queue.load, (uint64_t)owing.weight + other.weight);
     fairSetNext(&queue, &owing, now);
     now += 1 * MS;
     CHECK(!fairDequeue(&queue, &owing, true, now));
@@ -459,6 +461,7 @@ TEST(aThreadSleepingWhileOwingStaysQueuedUntilPicked) {
     CHECK(owing.delayed);
     CHECK_EQUAL(queue.queued, 2U);
     CHECK_EQUAL(queue.runnable, 1U);
+    CHECK_EQUAL(queue.load, (uint64_t)owing.weight + other.weight);
     fairPutPrevious(&queue, now);
     checkTree(&queue);
     CHECK_EQUAL(fairPick(&queue, now), &other);
@@ -470,6 +473,7 @@ TEST(aThreadSleepingWhileOwingStaysQueuedUntilPicked) {
     CHECK(!owing.delayed);
     CHECK_EQUAL(queue.queued, 1U);
     CHECK_EQUAL(queue.runnable, 1U);
+    CHECK_EQUAL(queue.load, (uint64_t)other.weight);
     checkTree(&queue);
 }
 

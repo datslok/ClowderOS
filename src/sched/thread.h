@@ -54,6 +54,7 @@ static constexpr uint32_t RUN_QUEUE_KICK_SLICE = 1u << 1;
 typedef void ThreadFunction(void *argument);
 
 struct RunQueue;
+struct SchedCores;
 
 struct Thread {
     // Where the switch left the stack, while the thread is not running.
@@ -73,6 +74,15 @@ struct Thread {
     struct SpinLock wakeLock;
     // On a core's wake list while woken from another core.
     struct LockFreeNode wakeNode;
+    // Bound to its core, Linux's kthread_bind: made for one core, or a core's idle thread; a wake never moves it.
+    bool pinned;
+    // The core it ran on before its last, Linux's recent_used_cpu: a wake tries it.
+    unsigned recentCore;
+    // Linux's record_wakee, kept by this thread as a waker: the thread it last woke, how often it woke another than
+    // the last (halved once a second, from wakeeFlipDecay), read by a wake's wake_wide.
+    struct Thread *lastWakee;
+    unsigned wakeeFlips;
+    uint64_t wakeeFlipDecay;
     ThreadFunction *function;
     void *argument;
     char name[THREAD_NAME_SIZE];
@@ -133,6 +143,10 @@ struct RunQueue {
     // The last-level cache this core shares (set by the caller once known, atomically; 0 until then): a waker sharing
     // it takes the queue's lock, one that does not leaves the wake to the wake list, as Linux's ttwu_queue_cond.
     unsigned cacheId;
+    // Its core's number, and every core's queue and topology once all are up (sched/place.h; nullptr until then,
+    // set with release): set by the caller.
+    unsigned number;
+    const struct SchedCores *cores;
     struct RunQueueWakes wakes;
     struct RunQueueHooks hooks;
 };
@@ -175,12 +189,12 @@ void threadSchedule(void);
 // waited for (onCore).
 bool threadWakeUp(struct Thread *thread, unsigned states);
 
-// Linux's sched_yield: the running thread gives up the rest of its slice if owed none, and the queue picks again.
-// Interrupts off across the switch, as they were found after.
-void runQueueYield(struct RunQueue *queue);
+// Linux's sched_yield: the running thread gives up the rest of its slice if owed none, and this core's queue picks
+// again. Interrupts off across the switch, as they were found after.
+void threadYield(void);
 
-// The running thread ends; the next one, or the idle thread, frees it.
-[[noreturn]] void runQueueExit(struct RunQueue *queue);
+// The running thread ends, as a thread function returning does; the next one, or the idle thread, frees it.
+[[noreturn]] void threadExit(void);
 
 // The slice's timer fired, from its interrupt (Linux's hrtick): the running thread's time counted, a switch asked
 // for, made on the interrupt's return.

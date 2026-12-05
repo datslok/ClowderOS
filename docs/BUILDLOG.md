@@ -17,104 +17,10 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 | [docs/buildlog/phase-3-part-2.md](buildlog/phase-3-part-2.md) | Phase 3 from ACPI's tables to the machine checks: the MADT and FADT, the APIC and IOAPICs, the TSC clock, the one-shot timer, the NMI's entry, the machine checks |
 | [docs/buildlog/phase-3-part-3.md](buildlog/phase-3-part-3.md) | Phase 3's cores to the page caches: the locks, per-core data, the cores started, the topology, the vectors, the TSC across cores |
 | [docs/buildlog/phase-3-part-4.md](buildlog/phase-3-part-4.md) | Phase 3 from the corrected errors' interrupts to NMIs across cores: the HPET clock, the kernel's own trampoline, the MTRRs, the boot tests at once |
-| This file | Phase 3 from the slab's own drain on: the TLB shootdowns, KASLR, the reseed, serial commands, the shared timer, the laptop on both timers; phase 4 from the threads on |
+| [docs/buildlog/phase-3-part-5.md](buildlog/phase-3-part-5.md) | Phase 3 from the slab's own drain to its close: the TLB shootdowns, KASLR, the reseed, serial commands, the shared timer, the laptop on both timers, the review |
+| This file | Phase 4 from the threads on |
 
 ---
-
-## Phase 3: Interrupts, time, cores
-
-### `slab-own-drain`: each core empties its own slab magazines (Dec 3, 2026)
-
-- Research first (`docs/research/MEMORY.md`, "Draining across cores"): illumos locks each core's magazines, Haiku takes a read-write lock on every request, FreeBSD binds its drain thread to each core in turn. The user chose Linux's call-function interrupt (0xfc), so the fast path keeps no lock.
-- Stage 1, `smp/call.c`: one request a core and an inbox of senders a core, a send only when the inbox word was empty, a wait that ends when each target answers or goes offline; refused with interrupts off, where two cores calling each other would wait for ever. 6 unit tests, 8 threads calling each other 2,000 times each; 9 plants caught, two as hangs.
-- Stage 2: `slabDrain` empties its own core's magazines, asks the others, then the stores and the empty slabs. The threaded slab test now runs in 2 MiB, so 8 cores run out about 19,000 times a run, answering each other while they churn. 4 unit tests new, 8 plants caught.
-- Stage 3: a boot check, every core filling its magazines by the call and emptying them when the boot core drains. Its first boot panicked by design: the boot core runs with interrupts off until it idles, so the call was refused; the check now turns them on for its span. 6 kernel plants caught by `boot-smp-test`, the first two only after rewrites that built.
-
-### `mistakes-log`: mistakes counted, three of Caracal's hooks (Dec 4, 2026)
-
-- The user asked to see how Caracal handles mistakes: a log in which each one is counted, and at 3 a rule, skill or hook against it (the user's rule there, Dec 3). Taken here as `docs/MISTAKES.md`, its rule in `.claude/rules/working.md` since the root `CLAUDE.md` sat 3 bytes under its 8 KB budget. Mistakes already known here, from the tooling rule and Claude's notes, start at 1, "earlier".
-- Three of Caracal's hook checks ported with their tests, all earned there by repeats: a heredoc with a backslash blocked (14 times in Caracal), a branch made earlier in the same command counted for its commit through `&&` (3), a code commit on a feature branch without `ROADMAP.md` blocked (2).
-- 12 tests new; 5 planted bugs caught. Not tested: the roadmap check's wiring into the commands check end to end, which needs a repository with changes.
-
-### `tlb-shootdowns`: a TLB flush on every core (Dec 4, 2026)
-
-- Research first (`docs/research/TLB.md`): Linux's `flush_tlb_kernel_range` flushes kernel ranges on every online core, lazy ones too. AMD's manual (vol. 3) could not be had, so INVLPGB's encoding comes from Linux's `tlb.h` and FreeBSD's quote of the manual. FreeBSD's April 2026 fix: its 2 MiB-step INVLPGB skipped small pages and corrupted memory on Zen 4 and 5, so ours steps 4 KiB only.
-- Linux's kernel-range INVLPGB passes no "address valid" bit, which by Linux's own comment matches every address. FreeBSD's passes it, and so does ours: the narrow match.
-- The plan changed twice while reading the code. A core coming online now flushes its whole TLB after setting its online bit, since a flush asks only online cores. And stage 3 shrank: a free will only queue once stage 2 is in, so no deferred work is needed.
-- Stage 1: 13 unit tests (one core, three other cores played in turn, INVLPGB pieces, the Zen 2 and Zen 5 rules); 12 plants caught, one only after a rewrite that built. The boot check, every core reading a remapped page, panicked with "the TLB kept a page's old entry on 3 cores" for both kernel plants, so QEMU's TCG keeps stale entries per core as hardware does.
-- Stage 2: freed vmalloc and device ranges wait, pages and addresses both, for one flush over all of them, as Linux's lazy purge; Linux frees the pages at once. A purge runs past Linux's cap (`fls(cores) × 32 MiB`), when addresses run out, and as the buddy's reclaimer. A purge from the buddy could have met the area's lock held around its own record allocation, so records are now had before the lock, as Linux's preload; a test fake refuses any allocation under it.
-- The record went from 64 to 72 bytes with the list link, into kmalloc's 96-byte class; the link now shares `largestBelow`'s place, unused in the busy tree, back to 64 (checked by a `static_assert`). The doc's "40 bytes" had been stale since the owner field.
-- 8 area tests and 1 vmalloc test new, the vmalloc model test counting waiting pages; 13 unit plants and 1 boot plant caught. Two lines in `release` reset fields `carve` always overwrites, so no plant could catch them; removed.
-- Stage 3 needed no new code, only proof: a free with interrupts off already only queues, and a purge past the cap there either cannot flush and waits, or gives back through the slab and the buddy, whose locks shut interrupts out. A unit test (the fake has no `unreached` to call, so a free that tried to flush would crash it) and a boot check, each other core freeing a buffer in its call-function handler; 2 unit and 2 kernel plants caught.
-- clang-format split two new log lines' adjacent literals mid-word, one already committed in stage 2: the third time this mistake was logged (`docs/MISTAKES.md`), so a hook against it is proposed.
-
-### `split-literal-hook`: the format hook catches split string literals (Dec 4, 2026)
-
-- clang-format split adjacent string literals mid-word on lines past 120 columns three times (`docs/MISTAKES.md`), so by the mistakes rule a hook: the format check counts joins of literals before and after formatting, and more after exits 2, naming the file.
-- The first test's input did not make clang-format split; the real log line from `tlb-shootdowns` did, so it is the test. 2 tests new, 3 plants caught.
-
-### `kaslr`: the kernel and its regions at random places (Dec 4, 2026)
-
-- Research first (`docs/research/KASLR.md`): Linux slides its image in 2 MiB steps within 1 GiB (9 bits) and moves the direct map, vmalloc and vmemmap in 1 GiB steps (about 15 bits each). Limine slides a position-independent kernel with `kaslr: yes`, from RDSEED or RDRAND, in 4 KiB steps. The user chose Limine's slide; the kernel moving itself would leave every pointer stored before the move stale.
-- Stage 1: built position-independent, the kernel's code grew 0.35% (168,537 to 169,129 bytes); Limine fixes 338 stored addresses, 160 bytes of RELR. The first link put constant tables of addresses (`.data.rel.ro`) in writable data; the linker script now keeps them read-only.
-- Booted slid, the kernel ran until the check of its link address refused it, and the call stack had no names: both now follow the slide, and a panic prints Linux's `Kernel Offset`, on the panic screen too, for photos of real machines. `%#llx` prints 0 as `0`, so the line spells `0x` as Linux's does.
-- 5 unit tests new, 3 changed; 7 plants caught. Boot tests had expected kernel addresses to start `ffffffff8`; slid, the ninth digit is anything from 8 to f.
-- Stage 2: the direct map, vmalloc and page array at random 1 GiB steps, Linux's walk in a pure function whose picks come through a callback, so tests force the lowest and highest. Linux's pool leaves out the steps between regions, so its last could end 2 GiB past the space; ours counts them, and a test ends exactly at the space's end.
-- The bases are one `kernelLayout`, read-only after init; the fixed constants were renamed (`DIRECT_MAP_FIXED_START` and others), so no kernel code kept a fixed address unseen. The random generator now starts before memory. In QEMU: 93 TiB of room, about 31,000 places a region.
-- `nokaslr` keeps the fixed places; the Makefile gives a test with it Limine's `kaslr: no` too. 8 unit tests new; 11 unit plants and 2 kernel plants caught, after one rewrite: a plant dropping only the room's division kept every rule, so the highest picks now check Linux's shares.
-
-### `random-reseed`: one base generator, reseeded on Linux's schedule (Dec 4, 2026)
-
-- Read from Linux master's `drivers/char/random.c`: `base_crng` with a generation, per-core crngs rekeyed by fast key erasure on their next use when the generation moved, `crng_reseed` from a delayed work every 60 s (`CRNG_RESEED_INTERVAL`), early half the uptime, at least 1 s, until 120 s. Ours follows it; each core no longer seeds itself from its own RDSEED at start, as Linux's do not.
-- Linux's new key hashes its input pool with RDSEED words by BLAKE2s. With no pool until there are devices, ours is a block under the old key XORed with the fresh words: as hard to guess as the harder of the two. The pool is on the roadmap for phase 6.
-- `random/` sits below `time/` in the layers, so the timer event lives in `init/main.c` and only calls `kernelRandomReseed`. The reseed runs in the boot core's timer interrupt, about 70 us of RDSEED on Zen 4 once a minute; a roadmap line moves it to a worker thread with phase 4.
-- The boot's check reseeds, then has every core draw: a core's generation may be later than the check's (the timer may reseed meanwhile), never earlier. A plant dropping the reseed passed it at first, so the check also requires the generation to move.
-- `NS_PER_SECOND` and `NS_PER_US` were defined in five files; now once, in `lib/time_units.h`.
-- 7 unit tests new; 9 of 10 unit plants caught (the tenth, `>=` against `>` at 120 s, gives the same interval: Linux's boundary changes nothing), 3 kernel plants caught, one of them the timer's reseed firing at 1.26 s in `boot-test`'s idle.
-
-### `serial-commands`: commands typed into the running kernel over COM1 (Dec 4, 2026)
-
-- Linux has no command shell in its kernel; the nearest is magic SysRq on a serial line, run from the port's receive path. Ours runs each line from COM1's interrupt the same way, a table of commands in `init/`, the line building and lookup pure in `lib/` for the unit tests. Off unless `serial_commands`: on a real machine the port is a way in.
-- Read from Linux master: the 16550A's receive FIFO triggers at 8 bytes (`UART_FCR_R_TRIG_10`), not the 14 the port had used; the receive path reads at most 256 bytes an interrupt. One more of Linux's: a read of the line status clears its error bits, and our transmit poll reads it, so the poll keeps them for the byte (`lsr_saved_flags`).
-- COM1's ISA line is edge-triggered: past the 256-byte bound the interrupt is turned off and on so the chip raises its line anew, or a line left high would never interrupt again.
-- The runner puts the serial port on a socket with `logfile=`, so QEMU still writes the log the checks read; a thread drains the socket so it never fills. `boot-commands-test` passed on its first run, each command sent once the reply before it was logged.
-- `memory` runs while other cores allocate, so the counts are read under the buddy's lock, as Linux's `/proc/buddyinfo`, through two new buddy calls.
-- 18 kernel unit tests and 4 runner tests new; 13 unit plants and 5 kernel plants caught, after one rewrite: a plant dropping `isBlank`'s last use failed `-Werror`, the mistake the add-test skill's new line names.
-
-### `timer-broadcast`: one shared timer when no core's APIC timer can be used (Dec 4, 2026)
-
-- Read from Linux, FreeBSD, Haiku, Managarm and Asterinas master (`docs/research/TIMER_BROADCAST.md`). Linux keeps the APIC timer as a dummy and runs every core on a periodic tick from the HPET or the PIT, idle or not, without high resolution; FreeBSD keeps one global HPET comparator armed for the earliest event of all CPUs and wakes the due ones by IPI. Ours is FreeBSD's, as the tick would wake idle cores; Haiku, Managarm and Asterinas have no fallback.
-- The slots are pure (`time/broadcast.c`), the HPET's arming too: Linux's check (the counter read again after the comparator is written, under 128 cycles left counts as missed) with FreeBSD's doubling instead of Linux's raised minimum. A later deadline leaves the hardware, as Linux's: one early interrupt instead of a walk over the cores at each change.
-- The first 4-core boot panicked on a corrupt slab, then on another run no other core's event fired: the slots were sized by `smpCoresKnown()`, which says 0 cores until the others start, after the timers. A log of the size found it; now `smpCores.possible`, and each APIC ID asked at the wake-up.
-- Then the boot hung: COM1's check gave back CPU 1's 0x20 and erased CPU 0's, the HPET's, as device handlers sat in one table by vector though vectors are taken per core. Fixed as Linux's per-CPU `vector_irq`, a table a core for the device vectors (1.6 KiB a core); its own roadmap stage.
-- A boot check new to every SMP boot: each other core's event 1 ms ahead fires (`boot: timer: an event 1 ms ahead fired on each of 3 other cores`).
-- The 1 ms event on the HPET fires 0.5 to 2 ms late in QEMU, as on the APIC timer: emulation's cost.
-- The PIT where there is no HPET with a legacy route, stopped as Linux's `clockevent_i8253_disable` (mode, a count of 0, mode again), as QEMU's PIT heeds the mode only at its next interrupt. So the slots no longer stop the hardware again when a stray interrupt finds it stopped: that would load the count and fire for ever. The runner's `--no-hpet` gives q35 without its HPET; `boot-noapictimer-pit-test` passed on its first run. 3 PIT unit tests; 8 PIT plants caught, after two rewrites (a parameter's and a function's last use dropped); mode 0 for mode 4 passes in QEMU, which fires once at a count's end either way, so only the unit test guards the mode byte.
-- 9 broadcast, 8 HPET and 4 vector unit tests new; 9 + 5 unit plants caught (two vector plants missed at first: a table overrun and a fallback no one needed, now checked and dropped), 6 of 7 kernel plants caught; the legacy-route bit left off still passes in QEMU, which wires channel 0 the same either way, so only its unit test guards it.
-
-### `laptop-boot-timers`: the test laptop booted on today's kernel, twice (Dec 4, 2026)
-
-- The user asked for it, as the laptop "might be less forgiving than the VM". Both boots were clean to the end of the boot's checks, read from the user's photos; no code changed.
-- Default boot: `smp: 3 cores woken through the trampoline in 1524 us`, the kernel's own trampoline's first run on hardware. `TSC deadline timer available` with no `[Firmware Bug]: TSC_DEADLINE disabled`, so the laptop's microcode passes Linux's Kaby Lake check; its 1 ms event fired 0 us after its time, and the cross-core check fired on each of the 3 other cores.
-- Corrected errors by interrupt on hardware for the first time: `mce: CPU n: 8 banks, 6 by interrupt, 2 polled every 300 s` on all 4 CPUs (CMCI; QEMU has none).
-- The TSC: 2399.992 MHz from the HPET in three 10 ms windows, refined to 2400.000 MHz a second later, the chip's rated 2.4 GHz.
-- Second boot with `cmdline: noapictimer` added to the stick's `limine.conf`: `Disabling APIC timer`, then `every core's events on the HPET's comparator 0, IRQ 0 on CPU 0's vector 0x20; others woken by 0xec`. The HPET was accepted, so the PIT fallback was not needed.
-- Its 1 ms event fired 6 us after its time (QEMU: 0.5 to 2 ms), and the cross-core check fired on each of the 3 other cores through the wake-up IPI.
-- The laptop's HPET: 8 comparators, a 64-bit counter at 23.999999 MHz. Every path waiting on hardware has now run there but AMD's INVLPGB, which needs the dev PC.
-
-### `drop-hpet-per-core`: no comparator a core (Dec 4, 2026)
-
-- Read from Linux, FreeBSD and QEMU master: Linux gives cores their own HPET comparator by FSB only on CPUs without ARAT (`hpet_select_clockevents`). The test laptop and the dev PC both have ARAT and a working APIC timer, so it would only speed up a fallback they never take (6 us late on the laptop's shared timer).
-- The user's choice: off the roadmap, the plan kept in `docs/research/TIMER_BROADCAST.md` for a machine without ARAT. Phase 3's work is done but the dev PC's boot, which waits for the user.
-
-### `docs-review-phase-3`: phase 3 closed (Dec 4, 2026)
-
-- Phase 3 closed with the `docs-review` skill: the heading `(done, Dec 1-4 2026)`, the milestone ticked (checked by the user on the laptop's photos), phase 4 current, the status line and README's status; the OS guide's chapter 3, from the first real boot to the shared timer.
-- The docs check caught two code comments still placing ACPI's tables "in phase 3" (`init/memory.c`, `mm/io_map.h`); rewritten as the code is now.
-- The test laptop's exact CPU model left a test comment and two research lines, as the laptop's specs are private; it stays in git's history.
-- `docs/LAYOUT.md`'s rows for `irq/`, `time/` and `smp/` name what grew in them; `smp.md` lost two QEMU measurements already in the build log.
-- Notes from Claude's memory that are rules moved to `.claude/rules/tooling.md` (`error:` in build output, the suite's QEMUs and the Stop hook, a merge untracking a file, Linux's source by `gh api`); the code style's unit example is one the code has (`timeout_ns`).
-- The docs check's 89 report lines otherwise left as before: Linux's names quoted on purpose, the user's choices' dates, budgets and costs, not history.
 
 ## Phase 4: Processes and system calls
 
@@ -178,3 +84,7 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 - Stage 1, the cache each core shares: each core's last-level cache ID from its own CPUID as it arrives, as Linux's `llc_id` (Intel's leaf 4; AMD's by family, 0x8000001D from Zen 2; the die without TOPOEXT or an L3), then once all are up, Linux's `sched_init_smp`: one bitmap a cache and one a core's threads, shared by their members, in one allocation.
 - QEMU's TCG reports no TOPOEXT on its AMD models, so they fall back to the die: `qemu64` on 2 packages gave 2 caches, `EPYC` 1. `boot-smp-test` (Skylake, leaf 4) checks 2 cores under 2 caches.
 - Planted bugs: 11 in the cache ID and 6 in the maps, all caught; at first 2 were missed in each, the tests' numbers too kind (powers of two hide a count off by one; an offline core 4 led nothing), so the tests changed. Two plants first failed to build, a name left unused.
+- Stage 2, placement on wake: Linux's `select_task_rq_fair` wake path step by step (`wake_wide`, `wake_affine`, `select_idle_sibling` with its whole-idle-core flag), load as the queue's weights (`cfs_rq->load`, added to `fair.c`) until PELT, threads by `threadCreateOn` bound. A new thread's first core (Linux's fork placement) went on the roadmap with PELT.
+- The first thread to move found two kernel bugs, each a hang: a thread resumed inside the `schedule` it slept in let go of its old core's lock (now the core is looked up after the switch, as Linux's `finish_task_switch`), and `threadStart` exited through its first queue (yield and exit now take this core's queue). And one in the tests' fakes: the compiler kept a `thread_local`'s address across a call, so a thread waking on another Windows thread wrote its old one's preemption count (15 hangs in 20 runs, then 0 in 30, once reached through a call).
+- `boot-wake-test`: a thread free to move, asleep on busy CPU 3, wakes on idle CPU 1; with placement planted out, on CPU 3.
+- Planted bugs: 20 in placement caught (11 missed at first: 6 tests added, 2 untestable checks of Linux's kept with a comment, 1 redundant one dropped), 3 in the load, 3 in the new topology fields, 4 in the move itself (the two bugs among them).

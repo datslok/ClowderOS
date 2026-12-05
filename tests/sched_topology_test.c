@@ -46,6 +46,8 @@ TEST(eachCoreKnowsItsSiblingsAndItsCache) {
     CHECK(HOLDS(topology.caches[7]->cores, 8, 2, 3, 6, 7));
     CHECK_EQUAL(topology.caches[1]->id, 0u);
     CHECK_EQUAL(topology.caches[6]->id, 8u);
+    CHECK_EQUAL(topology.caches[6]->size, 4u);
+    CHECK(topology.smt);
     free(topology.memory);
 }
 
@@ -106,6 +108,8 @@ TEST(mapsSpanSeveralWords) {
     CHECK_EQUAL(bitmapCount(topology.caches[129]->cores, 130), 65u);
     CHECK(bitmapTest(topology.caches[129]->cores, 65) && !bitmapTest(topology.caches[129]->cores, 64));
     CHECK_EQUAL(bitmapCount(topology.caches[0]->cores, 130), 65u);
+    CHECK_EQUAL(topology.caches[0]->size, 65u);
+    CHECK(!topology.smt);
     for (size_t core = 0; core < 130; core++) {
         CHECK(HOLDS(topology.siblings[core], 130, core));
     }

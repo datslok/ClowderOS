@@ -20,6 +20,7 @@ Every doc, one line each.
 | `docs/buildlog/phase-3-part-2.md` | The build log's seventh part: phase 3 from ACPI's tables to the machine checks, the MADT and FADT, the APIC and IOAPICs, the TSC clock, the one-shot timer, the NMI's entry, the machine checks |
 | `docs/buildlog/phase-3-part-3.md` | The build log's eighth part: phase 3's cores to the page caches, the locks, per-core data, the cores started, the topology, the vectors, the TSC across cores |
 | `docs/buildlog/phase-3-part-4.md` | The build log's ninth part: phase 3 from the corrected errors' interrupts to NMIs across cores, the HPET clock, the kernel's own trampoline, the MTRRs, the boot tests at once |
+| `docs/buildlog/phase-3-part-5.md` | The build log's tenth part: phase 3 from the slab's own drain to its close, the TLB shootdowns, KASLR, the reseed, serial commands, the shared timer, the laptop on both timers, the review |
 | `docs/architecture/boot.md` | The boot hand-over behind `src/boot/`, Limine's requests and checks, the command line |
 | `docs/architecture/boot-tests.md` | The boot tests: QEMU's exit device and pass code, each test's command line and the lines it wants |
 | `docs/architecture/boot-tests-cores.md` | The boot tests of the clock, timers, cores, NMIs, stops and machine checks |

@@ -366,6 +366,7 @@ void fairEnqueue(struct FairQueue *queue, struct FairEntity *entity, bool isNew,
     }
     place(queue, entity, isNew, queue->queued);
     __atomic_store_n(&entity->onQueue, true, __ATOMIC_RELAXED);
+    __atomic_store_n(&queue->load, queue->load + entity->weight, __ATOMIC_RELAXED);
     queue->queued++;
     queue->runnable++;
     if (entity != queue->current) {
@@ -393,6 +394,7 @@ static bool dequeue(struct FairQueue *queue, struct FairEntity *entity, bool sle
     entity->delayed = false;
     // Linux's __block_task: release, so a waker seeing it off the queue sees the dequeue done.
     __atomic_store_n(&entity->onQueue, false, __ATOMIC_RELEASE);
+    __atomic_store_n(&queue->load, queue->load - entity->weight, __ATOMIC_RELAXED);
     queue->queued--;
     if (!wasDelayed) {
         queue->runnable--;

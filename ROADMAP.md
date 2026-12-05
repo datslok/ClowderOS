@@ -210,7 +210,7 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
     - [x] 3. A thread made for another core takes a stack from that core's cache, unguarded: the maker's own, as Linux's (`sched-wake`)
   - [ ] 5. Several cores: the cache each shares, placement on wake (a whole idle core first), a pull before idling, exits
     - [x] 1. The cache each core shares, by CPUID (Intel's leaf 4, AMD's 0x8000001D), and its threads' siblings (`sched-cores`)
-    - [ ] 2. Placement on wake, Linux's `select_idle_sibling` and `wake_wide`: the thread moved with its lag
+    - [x] 2. Placement on wake, Linux's `select_idle_sibling` and `wake_wide`: the thread moved with its lag (`sched-cores`)
     - [ ] 3. A pull before idling, Linux's `sched_balance_newidle`: both queues locked in order, bounded by its measured cost
     - [ ] 4. An overloaded core kicks an idle one to pull, a whole idle core first, Linux's `nohz_balancer_kick`
     - [ ] 5. A thread's reference count, Linux's `get_task_struct`: a waker on another core never touches a freed thread
@@ -219,6 +219,7 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
 - [x] A hook blocks any heredoc writing or feeding Python, not only one holding a backslash (`docs/MISTAKES.md`, at 3) (`heredoc-hook`)
 - [ ] The heredoc hook's pattern sees a heredoc with an empty body, now missed (`docs/MISTAKES.md`)
 - [ ] Linux's PELT load averages, for balancing (now the queued weights) and later the frequency's choice
+- [ ] With PELT: a new thread on the idlest core (Linux's fork placement), the idle scan bounded by the cache's use (`SIS_UTIL`)
 - [ ] Sleeping with a timeout, Linux's `schedule_timeout`: a timer a sleeping thread, woken by whichever comes first
 - [ ] Kernel worker threads, as Linux's workqueues: the random reseed (~70 us of RDSEED) leaves the timer's interrupt
 - [ ] User mode, the `syscall` entry, Linux's numbers and error codes; unknown calls logged

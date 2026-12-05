@@ -22,7 +22,7 @@ static void setUp(void) {
 // The idle thread yields until every other thread has exited.
 static void runUntilAllExit(void) {
     for (unsigned turn = 0; turn < 100 && !runQueueOnlyIdle(&core.queue); turn++) {
-        runQueueYield(&core.queue);
+        threadYield();
     }
 }
 
@@ -55,7 +55,7 @@ static void twoTurns(void *argument) {
     interruptsOnInThread = fakeInterruptsOn;
     countInThread = preemptCountValue();
     record(tag);
-    runQueueYield(&core.queue);
+    threadYield();
     record(tag);
 }
 
@@ -127,7 +127,7 @@ TEST(theQueueIsToldOfEachThreadOnceItRuns) {
     int tag = 1;
     struct Thread *thread = make(&tag);
     addHeld(&thread, 1);
-    runQueueYield(&core.queue);
+    threadYield();
     // The thread ran once and yielded back: told of it, then of the idle thread.
     CHECK_EQUAL(core.runningCount, 2);
     CHECK_EQUAL(core.runningLast, &core.idle);
@@ -136,7 +136,7 @@ TEST(theQueueIsToldOfEachThreadOnceItRuns) {
 
 TEST(yieldingWithNothingElseQueuedKeepsRunning) {
     setUp();
-    runQueueYield(&core.queue);
+    threadYield();
     CHECK_EQUAL(core.queue.current, &core.idle);
     CHECK_EQUAL(core.runningCount, 0);
     CHECK(fakeInterruptsOn);
@@ -200,7 +200,7 @@ TEST(aNewThreadsStackEndsInTheMagic) {
 
 static void overwriteStackEnd(void *) {
     *(uint64_t *)core.queue.current->stack = 0;
-    runQueueYield(&core.queue);
+    threadYield();
 }
 
 TEST(anOverwrittenStackEndIsReportedAtTheSwitch) {
@@ -250,7 +250,7 @@ static void setUpOtherWithACachedStack(void) {
     int tag = 1;
     runQueueAdd(&other.queue, threadMake(&other.queue, twoTurns, &tag, "other"));
     for (unsigned turn = 0; turn < 100 && !runQueueOnlyIdle(&other.queue); turn++) {
-        runQueueYield(&other.queue);
+        threadYield();
     }
     setUp();
 }
@@ -356,7 +356,7 @@ static void runThenYield(void *argument) {
     noteTimer(argument);
     if (*(int *)argument == 0) {
         core.nowNs += ranBeforeYield;
-        runQueueYield(&core.queue);
+        threadYield();
     }
 }
 
@@ -485,7 +485,7 @@ TEST(aHeldSpinlockDefersPreemptionToItsRelease) {
 
 static void yieldHolding(void *) {
     spinLock(&heldLock);
-    runQueueYield(&core.queue);
+    threadYield();
     spinUnlock(&heldLock);
 }
 

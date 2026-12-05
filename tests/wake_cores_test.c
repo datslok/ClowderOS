@@ -4,9 +4,12 @@
 // cores' threads ping-ponging thousands of times on wait queues, no wake lost.
 #include "arch/spinlock.h"
 #include "fake_core.h"
+#include "sched/place.h"
 #include "sched/wait.h"
 #include "test.h"
 #include "thread_helpers.h"
+
+#include <stdlib.h>
 
 static constexpr unsigned CORES = 3;
 static const uint64_t BASE_SLICE = 2'100'000;
@@ -83,8 +86,9 @@ static bool wokenCondition;
 static bool sleeperDone;
 static bool spinnerStopped;
 static bool ranWhileSpinning;
+static unsigned sleeperWokeOn;
 
-// Sleeps until woken with the condition true; notes whether the spinner on its core still spun.
+// Sleeps until woken with the condition true; notes whether the spinner on its core still spun, and where it woke.
 static void sleeper(void *) {
     for (;;) {
         threadSetState(currentThread(), THREAD_UNINTERRUPTIBLE);
@@ -95,6 +99,8 @@ static void sleeper(void *) {
     }
     threadSetState(currentThread(), THREAD_RUNNING);
     ranWhileSpinning = !__atomic_load_n(&spinnerStopped, __ATOMIC_ACQUIRE);
+    // fakeCoreHere, a call into another file, not threadCore: this thread may have slept on another core.
+    sleeperWokeOn = (unsigned)(fakeCoreHere() - cores);
     __atomic_store_n(&sleeperDone, true, __ATOMIC_RELEASE);
 }
 
@@ -186,6 +192,44 @@ TEST(aWakeThatDoesNotPreemptArmsTheBusyCoresSliceTimer) {
     __atomic_store_n(&releaseSpinner, true, __ATOMIC_RELEASE);
     TEST_WAIT_FOR(__atomic_load_n(&sleeperDone, __ATOMIC_ACQUIRE));
     finish();
+}
+
+static void *allocate(void *, size_t size) {
+    return calloc(1, size);
+}
+
+// The cores under one cache, each queue given them as schedStartCores does (sched/place.h).
+static struct SchedCores *placeCores(void) {
+    static struct SchedCores placed;
+    static struct RunQueue *queues[CORES];
+    struct SchedPlace places[CORES];
+    for (unsigned core = 0; core < CORES; core++) {
+        places[core] = (struct SchedPlace){.core = core, .online = true};
+        queues[core] = &cores[core].queue;
+    }
+    REQUIRE(schedTopologyBuild(&placed.topology, places, CORES, allocate, nullptr));
+    placed.queues = queues;
+    for (unsigned core = 0; core < CORES; core++) {
+        cores[core].queue.number = core;
+        __atomic_store_n(&cores[core].queue.cores, &placed, __ATOMIC_RELEASE);
+    }
+    return &placed;
+}
+
+// Woken from idle core 0, which shares the cache with its busy core 1 (Linux's wake_affine_idle): the thread moves to
+// core 0 and runs there at once, as the waker's preemption ends.
+TEST(aThreadWokenFromAnIdleCoreSharingTheCacheMovesThere) {
+    startCores();
+    struct Thread *thread = sleepOnCore1(false, true);
+    struct SchedCores *placed = placeCores();
+    sleeperWokeOn = CORES;
+    wakeFromCore0(thread);
+    CHECK_EQUAL(sleeperWokeOn, 0u);
+    CHECK_EQUAL(cores[0].queue.wakes.local, 1);
+    CHECK_EQUAL(cores[1].queue.wakes.remote + cores[1].queue.wakes.listed, 0);
+    __atomic_store_n(&releaseSpinner, true, __ATOMIC_RELEASE);
+    finish();
+    free(placed->topology.memory);
 }
 
 TEST(aCoreWithAnotherCacheTakesEveryWakeOnItsList) {

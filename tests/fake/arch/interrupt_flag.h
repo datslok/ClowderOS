@@ -5,8 +5,12 @@
 
 #include <stdint.h>
 
-// On, as a core runs with interrupts on; tests/fake_interrupt_flag.c.
-extern thread_local bool fakeInterruptsOn;
+// On, as a core runs with interrupts on; tests/fake_interrupt_flag.c. Reached through a call the compiler cannot see
+// into, each use afresh: a thread_local's address may be kept across a call within a function, and a scheduler test's
+// thread that sleeps on one Windows thread (a core) resumes on another, which would then write the first one's flag.
+// The kernel's own reads go through GS each time.
+[[gnu::noinline]] bool *fakeInterruptsOnHere(void);
+#define fakeInterruptsOn (*fakeInterruptsOnHere())
 
 static inline void cpuInterruptsOff(void) {
     fakeInterruptsOn = false;

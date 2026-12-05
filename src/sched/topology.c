@@ -51,11 +51,13 @@ bool schedTopologyBuild(struct SchedTopology *topology, const struct SchedPlace 
             topology->caches[number] = topology->caches[cacheLeader];
         }
         bitmapSet(topology->caches[number]->cores, number);
+        topology->caches[number]->size++;
         unsigned coreLeader = leader(places, number, false);
         uint64_t *siblings = coreLeader == number ? (uint64_t *)next : (uint64_t *)topology->siblings[coreLeader];
         next += coreLeader == number ? mapSize : 0;
         bitmapSet(siblings, number);
         topology->siblings[number] = siblings;
+        topology->smt |= coreLeader != number;
     }
     return true;
 }

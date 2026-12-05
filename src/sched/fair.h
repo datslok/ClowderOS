@@ -73,6 +73,9 @@ struct FairQueue {
     // Queued threads, the running one and delayed ones included (Linux's h_nr_queued); runnable ones, not delayed.
     unsigned queued;
     unsigned runnable;
+    // The queued threads' weights, the running one and delayed ones included, Linux's cfs_rq->load: read by other
+    // cores' placement (sched/place.h) without the lock, so written atomically.
+    uint64_t load;
     uint64_t baseSlice;
 };
 

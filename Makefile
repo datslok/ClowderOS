@@ -408,7 +408,8 @@ boot-wake-test_COMMAND_LINE := test-exit test-wake
 boot-wake-test_RUN := --smp 4 --expect "] smp: Brought up 1 node, 4 CPUs" \
     --expect "] test-wake: CPU 1's wakes: " --expect "] test-wake: CPU 3's wakes: " \
     --expect "] test-wake: 10000 round trips between CPUs 1 and 2 in " --expect " ms, no wake lost" \
-    --expect "] test-wake: a short-sliced thread woken from CPU 0 preempted CPU 3's spinner in "
+    --expect "] test-wake: a short-sliced thread woken from CPU 0 preempted CPU 3's spinner in " \
+    --expect "] test-wake: a thread free to move, asleep on busy CPU 3, woke on CPU 1"
 # A panic in a thread: its call trace ends at the thread's first code, nothing past it.
 boot-thread-panic-test_COMMAND_LINE := test-exit test-thread-panic
 boot-thread-panic-test_RUN := --want panicked --expect "] Kernel panic - not syncing: test-thread-panic in test-panic" \

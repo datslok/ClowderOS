@@ -17,6 +17,11 @@ struct SchedPlace {
 // A last-level cache, shared by its cores as Linux's sched_domain_shared.
 struct SchedCache {
     uint32_t id;
+    // Its cores, Linux's sd_llc_size.
+    unsigned size;
+    // Some core under it has all its threads idle, Linux's has_idle_cores: set as a core's last thread idles, cleared
+    // by a wake's scan finding none (sched/place.h). A hint, read and written without a lock.
+    bool hasIdleCores;
     // Its cores by number, possible bits.
     uint64_t cores[];
 };
@@ -27,6 +32,8 @@ struct SchedTopology {
     // for a core not online.
     struct SchedCache **caches;
     const uint64_t **siblings;
+    // Some core has more than one thread online, Linux's sched_smt_active.
+    bool smt;
     // The one allocation holding all of it.
     void *memory;
 };
