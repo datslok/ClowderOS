@@ -56,8 +56,9 @@ CLAUDE_QEMU_NAME = re.compile(r"-name\s+[\"']?(guest=)?claude(-[^\s,\"']*)?([\s,
 # QEMU shown on the screen: rule 2 wants it hidden.
 HIDDEN_DISPLAY = re.compile(r"-display\s+[\"']?none\b")
 
-# A heredoc's body (the text a script feeds a program), from its << line to its closing word.
-HEREDOC = re.compile(r"<<-?\s*['\"]?(\w+)['\"]?[^\n]*\n.*?\n\1\s*(\n|$)", re.DOTALL)
+# A heredoc's body (the text a script feeds a program), from its << line to its closing word. The body may be empty;
+# without a closing word bash reads to the end of the command. <<< is a here-string, one word, not a heredoc.
+HEREDOC = re.compile(r"(?<!<)<<(?!<)-?[ \t]*['\"]?(\w+)['\"]?[^\n]*(?:\n.*?)??(?:\n\1[ \t]*(?:\n|\Z)|\Z)", re.DOTALL)
 
 # Quoted text: a message, a string or a quoted path.
 QUOTED = re.compile(r"\"[^\"]*\"|'[^']*'")
@@ -181,7 +182,7 @@ def heredoc_readers(command_line, match):
 # docs edits did three times (docs/MISTAKES.md).
 def heredoc_problem(command_line):
     for match in HEREDOC.finditer(command_line):
-        if "\\" in match.group(0).split("\n", 1)[1]:
+        if "\\" in match.group(0).partition("\n")[2]:
             return ("This heredoc's body holds a backslash, which the Bash tool may turn into something else (\\n into "
                     "a line break): write the script to a file with Write, or change the file with Edit.")
         for command in heredoc_readers(command_line, match):

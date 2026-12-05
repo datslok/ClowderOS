@@ -219,7 +219,7 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
     - [x] 2. Linux's hackbench (`perf bench sched messaging`): senders and receivers through mailboxes (`sched-stress`)
 - [x] A hook blocks `make`'s output cut short or searched for `error` without its colon (`docs/MISTAKES.md`) (`make-output-hook`)
 - [x] A hook blocks any heredoc writing or feeding Python, not only one holding a backslash (`docs/MISTAKES.md`, at 3) (`heredoc-hook`)
-- [ ] The heredoc hook's pattern sees a heredoc with an empty body, now missed (`docs/MISTAKES.md`)
+- [x] The heredoc hook's pattern sees a heredoc with an empty body, or none closed (`docs/MISTAKES.md`) (`heredoc-empty`)
 - [ ] Linux's PELT load averages, for balancing (now the queued weights) and later the frequency's choice
 - [ ] With PELT: a new thread on the idlest core (Linux's fork placement), the idle scan bounded by the cache's use (`SIS_UTIL`)
 - [ ] Busy cores' own periodic balance (Linux's `CPU_NOT_IDLE`), its interval times the busy factor, at the slice's expiry

@@ -188,6 +188,13 @@ class Heredocs(unittest.TestCase):
                      "perl - <<'EOF'\nx\nEOF", "ruby <<EOF\nx\nEOF"]:
             self.assertIsNotNone(claude_hooks.heredoc_problem(line), line)
 
+    # An empty body still feeds the interpreter: missed once, Python hung in its prompt twice (docs/MISTAKES.md).
+    # Without its closing word, bash reads the heredoc to the command's end.
+    def test_empty_or_unclosed_body_is_blocked(self):
+        for line in ["python - <<'EOF'\nEOF", "python - <<'EOF'\nEOF\nls", "python - <<EOF",
+                     "python - <<EOF\nprint(1)", "cat > a.txt <<EOF\nEOF"]:
+            self.assertIsNotNone(claude_hooks.heredoc_problem(line), line)
+
     # A heredoc writing a file, by a redirect before or after the <<, or through tee: Edit and Write instead.
     def test_writing_a_file_is_blocked(self):
         for line in ["cat > a.py <<'EOF'\nx\nEOF", "cat <<EOF >> a.md\nx\nEOF", "tee a.txt <<EOF\nx\nEOF",
@@ -206,7 +213,8 @@ class Heredocs(unittest.TestCase):
                      "cat <<EOF 2>&1\nx\nEOF", "cat <<EOF 2>/dev/null\nx\nEOF", "grep 'a > b' <<EOF\nx\nEOF",
                      "echo 'python' && cat <<EOF\nx\nEOF", "python a.py > out.txt\ncat <<EOF\nx\nEOF",
                      "python -I a.py > b.txt && git commit -F - <<'EOF'\nx\nEOF",
-                     "ls C:\\x", "git commit -F msg.txt", "python -I tools/docs_check.py > out.txt"]:
+                     "ls C:\\x", "git commit -F msg.txt", "python -I tools/docs_check.py > out.txt",
+                     "cat <<< hello", "grep x <<< y > out.txt"]:
             self.assertIsNone(claude_hooks.heredoc_problem(line), line)
 
 
