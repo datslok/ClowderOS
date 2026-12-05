@@ -16,7 +16,7 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
 - Cost grows with what is used, not with what exists; idle costs nothing, so games get the machine.
 - Measure before optimising.
 
-**Order of work:** as the phases sit in this file.
+**Order of work:** as the phases sit in this file. In phase 4, the first user program comes before the scheduler's later refinements, so they are measured against real programs and built on user mode's paths (the user's choice, Dec 5, 2026).
 
 **Status:** phase 3 done, checked by the user on the test laptop (Dec 4, 2026); now phase 4. The dev PC boots when the user wants.
 
@@ -225,6 +225,9 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
   - [x] 1. PELT's arithmetic, pure: the decay, the sums and averages over time, a queue's averages read as of now (`pelt-math`)
   - [x] 2. Each thread's and queue's averages kept: queued, dequeued, switched, moved, new; util_est; read through a seqcount (`pelt-track`)
   - [ ] 3. Placement and the balance weigh PELT's load, util and runnable, as Linux's `cpu_load`, `cpu_util`
+- [ ] User mode, the `syscall` entry, Linux's numbers and error codes; unknown calls logged
+- [ ] ELF loading, the initial stack Linux builds (arguments, environment, auxiliary vector)
+- [ ] `write`, `exit_group`, `brk`, `mmap` (anonymous), `arch_prctl`
 - [ ] Interrupt time kept out of the threads' clock and PELT (Linux's `IRQ_TIME_ACCOUNTING`, `avg_irq`)
 - [ ] With PELT: a new thread on the idlest core (Linux's fork placement), the idle scan bounded by the cache's use (`SIS_UTIL`)
 - [ ] Busy cores' own periodic balance (Linux's `CPU_NOT_IDLE`), its interval times the busy factor, at the slice's expiry
@@ -233,11 +236,8 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
 - [ ] With process IDs: a thread's last free after an RCU grace period, Linux's `delayed_put_task_struct`, for lookups
 - [ ] Sleeping with a timeout, Linux's `schedule_timeout`: a timer a sleeping thread, woken by whichever comes first
 - [ ] Kernel worker threads, as Linux's workqueues: the random reseed (~70 us of RDSEED) leaves the timer's interrupt
-- [ ] User mode, the `syscall` entry, Linux's numbers and error codes; unknown calls logged
 - [ ] FRED's entry where the CPU has it, kernel and user halves (no nested-NMI frames); tested in Bochs 3.1, not QEMU
 - [ ] Linux's real-time classes (FIFO, RR), `sched_setscheduler` and `sched_setattr`, the fair server ([plan](docs/research/SCHEDULER.md))
-- [ ] ELF loading, the initial stack Linux builds (arguments, environment, auxiliary vector)
-- [ ] `write`, `exit_group`, `brk`, `mmap` (anonymous), `arch_prctl`
 - [ ] PCID per address space; separate slab caches for sizes user space picks ([plan](docs/research/MEMORY.md))
 - [ ] Machine checks in user code and in copies from it: Linux's SIGBUS, the page taken off (`kill_me_maybe`, `copy_mc`)
 - [ ] MSR reads that may fault, by the exception table (`rdmsr_safe`): AMD's pre-Zen threshold blocks past MISC0, SYSCFG
