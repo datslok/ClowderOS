@@ -178,16 +178,36 @@ class Heredocs(unittest.TestCase):
     # The Bash tool turns \n in a heredoc's body into a real line break, breaking escapes (docs/MISTAKES.md).
     def test_backslash_in_a_body_is_blocked(self):
         for line in ["python - <<'EOF'\nprint('a\\nb')\nEOF", 'cat > a.c <<EOF\nx = "\\t";\nEOF\nls']:
-            self.assertIsNotNone(claude_hooks.heredoc_backslash(line), line)
+            self.assertIsNotNone(claude_hooks.heredoc_problem(line), line)
 
-    # The refusal names what to do instead.
-    def test_refusal_says_how(self):
-        self.assertIn("Write", claude_hooks.heredoc_backslash("python - <<'EOF'\n'\\n'\nEOF"))
+    # A heredoc feeding an interpreter is program text, where an escape changed on the way does harm, backslash or
+    # not; docs were edited so three times against the tooling rule (docs/MISTAKES.md).
+    def test_feeding_an_interpreter_is_blocked(self):
+        for line in ["python - <<'EOF'\nprint(1)\nEOF", "cd x && python3 -I - <<EOF\nx = 1\nEOF",
+                     "py <<EOF | sort\nprint(2)\nEOF", "C:/conda/python.exe - <<EOF\nx\nEOF", "node <<EOF\nx\nEOF",
+                     "perl - <<'EOF'\nx\nEOF", "ruby <<EOF\nx\nEOF"]:
+            self.assertIsNotNone(claude_hooks.heredoc_problem(line), line)
 
-    # Bodies without a backslash, and backslashes outside a body, pass.
+    # A heredoc writing a file, by a redirect before or after the <<, or through tee: Edit and Write instead.
+    def test_writing_a_file_is_blocked(self):
+        for line in ["cat > a.py <<'EOF'\nx\nEOF", "cat <<EOF >> a.md\nx\nEOF", "tee a.txt <<EOF\nx\nEOF",
+                     "cat <<EOF | tee -a b.txt\nx\nEOF", "cat 1>a.txt <<EOF\nx\nEOF", "cat <<EOF &>a.log\nx\nEOF"]:
+            self.assertIsNotNone(claude_hooks.heredoc_problem(line), line)
+
+    # The refusals name what to do instead.
+    def test_refusals_say_how(self):
+        for line in ["python - <<'EOF'\n'\\n'\nEOF", "python - <<'EOF'\nx\nEOF", "cat > a.c <<EOF\nx\nEOF"]:
+            self.assertIn("Write", claude_hooks.heredoc_problem(line), line)
+
+    # Text fed to a program writing no file passes, as do redirects to no file, a > or an interpreter inside quotes,
+    # and backslashes outside a body.
     def test_others_pass(self):
-        for line in ["cat > a.txt <<'EOF'\nplain\nEOF", "ls C:\\x", "git commit -F msg.txt"]:
-            self.assertIsNone(claude_hooks.heredoc_backslash(line), line)
+        for line in ["git commit -F - <<'EOF'\nplain\nEOF", "grep -f - a.txt <<EOF\nx\nEOF",
+                     "cat <<EOF 2>&1\nx\nEOF", "cat <<EOF 2>/dev/null\nx\nEOF", "grep 'a > b' <<EOF\nx\nEOF",
+                     "echo 'python' && cat <<EOF\nx\nEOF", "python a.py > out.txt\ncat <<EOF\nx\nEOF",
+                     "python -I a.py > b.txt && git commit -F - <<'EOF'\nx\nEOF",
+                     "ls C:\\x", "git commit -F msg.txt", "python -I tools/docs_check.py > out.txt"]:
+            self.assertIsNone(claude_hooks.heredoc_problem(line), line)
 
 
 class MakeOutput(unittest.TestCase):
@@ -416,6 +436,12 @@ class EndToEnd(unittest.TestCase):
     # A heredoc with a backslash is blocked through the commands check.
     def test_heredoc_backslash_blocks(self):
         result = run_hook("commands", {"tool_name": "Bash", "tool_input": {"command": "python - <<'EOF'\n'\\n'\nEOF"}})
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("heredoc", result.stderr)
+
+    # A heredoc feeding Python is blocked through the commands check, backslash or not.
+    def test_heredoc_feeding_python_blocks(self):
+        result = run_hook("commands", {"tool_name": "Bash", "tool_input": {"command": "python - <<'EOF'\nx = 1\nEOF"}})
         self.assertEqual(result.returncode, 2)
         self.assertIn("heredoc", result.stderr)
 

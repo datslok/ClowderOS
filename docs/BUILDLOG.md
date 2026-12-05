@@ -156,6 +156,13 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 - The command reader now marks a command after a lone `|` as reading the one before, so only `make`'s own pipeline is judged: `make && grep -c Error build.log` and `git log | head` pass.
 - Planted bugs: 10 of 11 caught; the one missed, stripping `-Werror` from the searched text, guarded nothing real and was removed instead.
 
+### `heredoc-hook`: no heredoc feeds an interpreter or writes a file (Dec 5, 2026)
+
+- Docs edited by Python through a heredoc reached 3 in `docs/MISTAKES.md` during `sched-wake`; the old hook blocked only a body holding a backslash, so these slipped through.
+- The check reads the heredoc's own line: the program holding the `<<` and those reading it through pipes after. Blocked when one is Python, Perl, Node or Ruby (program text, whose escapes the Bash tool may change) or `tee`, or the chain redirects to a file (`2>&1` and `/dev/null` don't count). Commands before it on the line are not judged, so `python a.py > b.txt && git commit -F - <<EOF` passes.
+- Perl, Node and Ruby were never seen in a mistake: blocked as the same failure, for no extra cost.
+- Planted bugs: 6 of 7 caught at first; the missed one (reading the whole line, not the holder's chain) got a test, then was caught. The hook blocked a `cat >>` to this log while it was being written.
+
 ### `sched-wake`: sleeping and waking across cores, the scheduler's fourth stage (Dec 4-5, 2026)
 
 - Linux's `try_to_wake_up` in its order and with its barriers: a thread's state, on-queue and on-core kept apart, a wake lock a thread. A wake runs under the other core's lock when that core is busy and shares the cache, else goes on its lock-free wake list, kicked on the reschedule vector (0xfd), as Linux 5.7 did.
