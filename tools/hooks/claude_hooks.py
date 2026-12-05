@@ -148,13 +148,50 @@ def commands_run(command_line):
     return commands
 
 
-# Why a command line must not run, or None: a heredoc whose body holds a backslash. The Bash tool turns \n in a
-# heredoc's body into a real line break, which broke escapes in Caracal fourteen times (docs/MISTAKES.md).
-def heredoc_backslash(command_line):
+# Programs that run a heredoc's body as program text: python3.12, py and python.exe included.
+INTERPRETER = re.compile(r"python[\d.]*|py|perl|node|ruby")
+
+# A redirect writing a file and its target: >, >>, 1>, &>; 2>&1 writes none.
+FILE_REDIRECT = re.compile(r"(?<![\w-])(?:\d*|&)>>?(?!&)\s*(\S+)")
+
+# Redirect targets that are no file.
+NO_FILE = {"/dev/null", "$null", "nul"}
+
+# Stands where a heredoc's << was, so the command holding it can be found among the line's.
+HEREDOC_MARK = "\x01"
+
+
+# The commands a heredoc's text reaches: the one holding it and those reading it through pipes after.
+def heredoc_readers(command_line, match):
+    line_start = command_line.rfind("\n", 0, match.start()) + 1
+    rest_of_line = match.group(0).split("\n", 1)[0]
+    rest_of_line = rest_of_line[len(re.match(r"<<-?\s*['\"]?\w+['\"]?", rest_of_line).group(0)):]
+    commands = commands_run(f"{command_line[line_start:match.start()]} {HEREDOC_MARK} {rest_of_line}")
+    holder = next(index for index, command in enumerate(commands) if HEREDOC_MARK in command.words)
+    readers = [commands[holder]]
+    for command in commands[holder + 1:]:
+        if not command.after_pipe:
+            break
+        readers.append(command)
+    return readers
+
+
+# Why a heredoc must not run, or None. The Bash tool turns \n in a heredoc's body into a real line break, which broke
+# escapes in Caracal fourteen times; one feeding an interpreter or writing a file goes around Edit and Write, which
+# docs edits did three times (docs/MISTAKES.md).
+def heredoc_problem(command_line):
     for match in HEREDOC.finditer(command_line):
         if "\\" in match.group(0).split("\n", 1)[1]:
             return ("This heredoc's body holds a backslash, which the Bash tool may turn into something else (\\n into "
                     "a line break): write the script to a file with Write, or change the file with Edit.")
+        for command in heredoc_readers(command_line, match):
+            if INTERPRETER.fullmatch(command.program):
+                return (f"This heredoc feeds {command.program} a script, whose escapes the Bash tool may change: "
+                        "write the script to the scratchpad with Write and run it, or change the file with Edit.")
+            targets = FILE_REDIRECT.findall(" ".join(command.words))
+            if command.program == "tee" or any(target.lower() not in NO_FILE for target in targets):
+                return ("This heredoc writes a file, around Edit and Write (tooling rule): write it with Write, or "
+                        "change it with Edit.")
     return None
 
 
@@ -516,12 +553,12 @@ def check_qemu(event):
 
 
 # The commands check (PreToolUse, Bash and PowerShell): blocks forbidden flags, disk writes, QEMU shown or unnamed, a
-# heredoc with a backslash, breaks of the branch flow and code committed without the roadmap; asks before slow runs;
-# reminds of the docs before a commit.
+# heredoc with a backslash, feeding an interpreter or writing a file, breaks of the branch flow and code committed
+# without the roadmap; asks before slow runs; reminds of the docs before a commit.
 def check_commands(event):
     command_line = event.get("tool_input", {}).get("command", "")
     problem = (forbidden_flags(command_line) or disk_write(command_line) or qemu_problem(command_line)
-               or heredoc_backslash(command_line) or make_output_problem(command_line))
+               or heredoc_problem(command_line) or make_output_problem(command_line))
     subcommands = [name for name, _ in git_subcommands(command_line)]
     if problem is None and ("commit" in subcommands or "merge" in subcommands):
         branch = git("rev-parse", "--abbrev-ref", "HEAD")
