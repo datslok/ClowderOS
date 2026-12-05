@@ -160,13 +160,20 @@ TEST(virtualTimeIsRealTimeScaledByWeight) {
 }
 
 TEST(baseSliceGrowsWithTheLogOfCoresUpToEight) {
-    CHECK_EQUAL(fairBaseSlice(0), 700 * US);
-    CHECK_EQUAL(fairBaseSlice(1), 700 * US);
-    CHECK_EQUAL(fairBaseSlice(2), 1'400 * US);
-    CHECK_EQUAL(fairBaseSlice(4), 2'100 * US);
-    CHECK_EQUAL(fairBaseSlice(7), 2'100 * US);
-    CHECK_EQUAL(fairBaseSlice(8), 2'800 * US);
-    CHECK_EQUAL(fairBaseSlice(16), 2'800 * US);
+    CHECK_EQUAL(fairBaseSlice(0, 0), 700 * US);
+    CHECK_EQUAL(fairBaseSlice(1, 0), 700 * US);
+    CHECK_EQUAL(fairBaseSlice(2, 0), 1'400 * US);
+    CHECK_EQUAL(fairBaseSlice(4, 0), 2'100 * US);
+    CHECK_EQUAL(fairBaseSlice(7, 0), 2'100 * US);
+    CHECK_EQUAL(fairBaseSlice(8, 0), 2'800 * US);
+    CHECK_EQUAL(fairBaseSlice(16, 0), 2'800 * US);
+}
+
+// As a value written to Linux's debugfs base_slice_ns: used as given, not scaled by the cores.
+TEST(aBaseSliceSetIsUsedAsGivenWhateverTheCores) {
+    CHECK_EQUAL(fairBaseSlice(1, 3'000 * US), 3'000 * US);
+    CHECK_EQUAL(fairBaseSlice(4, 3'000 * US), 3'000 * US);
+    CHECK_EQUAL(fairBaseSlice(16, 100 * US), 100 * US);
 }
 
 TEST(askedSlicesAreClampedAsLinuxDoes) {
@@ -668,7 +675,7 @@ TEST(aMigratedThreadMovesItsLoadAndKeepsItsLag) {
 static void randomRuns(uint8_t seedByte, bool checkPicks, bool checkValues) {
     static struct FairEntity entities[40];
     struct FairQueue queue;
-    fairQueueInit(&queue, fairBaseSlice(16));
+    fairQueueInit(&queue, fairBaseSlice(16, 0));
     struct Random random;
     const uint8_t seed[RANDOM_SEED_SIZE] = {seedByte};
     randomSeed(&random, seed);

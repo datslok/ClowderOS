@@ -69,9 +69,9 @@ static inline bool waitQueueHasSleeper(const struct WaitQueue *queue) {
     return waitQueueActive(queue);
 }
 
-// Linux's wait_event: sleeps uninterruptibly on queue until condition holds, tested after each wake. The interruptible
-// forms come with signals.
-#define waitEvent(queue, condition)                                                                                    \
+// Linux's ___wait_event: sleeps uninterruptibly on queue, entered by prepare, until condition holds, tested after each
+// wake.
+#define waitEventBy(queue, condition, prepare)                                                                         \
     do {                                                                                                               \
         if (condition) {                                                                                               \
             break;                                                                                                     \
@@ -79,7 +79,7 @@ static inline bool waitQueueHasSleeper(const struct WaitQueue *queue) {
         struct WaitEntry waitEntry_;                                                                                   \
         waitEntryInit(&waitEntry_);                                                                                    \
         for (;;) {                                                                                                     \
-            waitPrepare((queue), &waitEntry_, THREAD_UNINTERRUPTIBLE);                                                 \
+            prepare((queue), &waitEntry_, THREAD_UNINTERRUPTIBLE);                                                     \
             if (condition) {                                                                                           \
                 break;                                                                                                 \
             }                                                                                                          \
@@ -87,3 +87,9 @@ static inline bool waitQueueHasSleeper(const struct WaitQueue *queue) {
         }                                                                                                              \
         waitFinish((queue), &waitEntry_);                                                                              \
     } while (0)
+
+// Linux's wait_event, and its exclusive form, wait_event_exclusive_cmd's: one woken by a wake for one, as a pipe's
+// readers and writers wait (a waker that leaves more to take wakes the next itself). The interruptible forms come with
+// signals.
+#define waitEvent(queue, condition) waitEventBy(queue, condition, waitPrepare)
+#define waitEventExclusive(queue, condition) waitEventBy(queue, condition, waitPrepareExclusive)

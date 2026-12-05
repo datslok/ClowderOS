@@ -121,6 +121,7 @@ static bool testThreadOverflow;
 static bool testPreempt;
 static bool testWake;
 static bool testBalance;
+static bool testWakeStress;
 
 // Linux's lkdtm cases (drivers/misc/lkdtm/perms.c) by its names, as its lkdtm.cpoint_type= takes them; "none" first.
 // Each must end in a page fault. The boot stack lies in the image's data, so EXEC_STACK covers lkdtm's EXEC_DATA; the
@@ -159,6 +160,7 @@ static const struct Setting TEST_SETTINGS[] = {
     {.name = "test-preempt", .type = SETTING_BOOL, .variable = &testPreempt},
     {.name = "test-wake", .type = SETTING_BOOL, .variable = &testWake},
     {.name = "test-balance", .type = SETTING_BOOL, .variable = &testBalance},
+    {.name = "test-wake-stress", .type = SETTING_BOOL, .variable = &testWakeStress},
     {.name = "test-stress", .type = SETTING_BOOL, .variable = &testStress},
     {.name = "test-invalid-opcode", .type = SETTING_BOOL, .variable = &testInvalidOpcode},
     {.name = "test-null-read", .type = SETTING_BOOL, .variable = &testNullRead},
@@ -231,7 +233,7 @@ static void reportSettingNotice(void *context, const char *format, va_list argum
 static const struct SettingsReport settingsReport = {.error = reportSettingError, .notice = reportSettingNotice};
 
 // Every system's settings, filled by applySettings, kept for the serial command `settings`.
-static struct SettingsTable allSettings[16];
+static struct SettingsTable allSettings[17];
 static size_t allSettingsCount;
 
 // Every system's settings, each table named once (docs/architecture/settings.md). Before the screen console starts,
@@ -240,11 +242,23 @@ static int applySettings(const struct BootInfo *info) {
     if (info->commandLineCut) {
         logWarning("command line cut at %zu bytes, Linux's limit", COMMAND_LINE_SIZE - 1);
     }
-    const struct SettingsTable tables[] = {
-        logSettings,          panicInfoSettings, fontSettings,    buddySettings,
-        layoutSettings,       acpiSettings,      apicSettings,    clockSettings,
-        hpetSettings,         nmiSettings,       mceSettings,     smpSettings,
-        smpBacktraceSettings, mtrrSettings,      commandSettings, SETTINGS_TABLE(TEST_SETTINGS)};
+    const struct SettingsTable tables[] = {logSettings,
+                                           panicInfoSettings,
+                                           fontSettings,
+                                           buddySettings,
+                                           layoutSettings,
+                                           acpiSettings,
+                                           apicSettings,
+                                           clockSettings,
+                                           hpetSettings,
+                                           nmiSettings,
+                                           mceSettings,
+                                           smpSettings,
+                                           smpBacktraceSettings,
+                                           mtrrSettings,
+                                           schedSettings,
+                                           commandSettings,
+                                           SETTINGS_TABLE(TEST_SETTINGS)};
     static_assert(sizeof(tables) == sizeof(allSettings));
     allSettingsCount = sizeof(tables) / sizeof(tables[0]);
     memcpy(allSettings, tables, sizeof(tables));
@@ -903,6 +917,9 @@ static void runThreadTests(void) {
     }
     if (testBalance) {
         threadTestBalance();
+    }
+    if (testWakeStress) {
+        threadTestWakeStress();
     }
 }
 

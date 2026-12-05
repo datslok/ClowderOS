@@ -25,3 +25,9 @@ void threadTestWake(void);
 // only CPU 0's kicks to an idle core move them (sched/nohz.h), as no core goes idle meanwhile to pull. A panic on
 // anything else.
 void threadTestBalance(void);
+
+// test-wake-stress, on 4 CPUs: Linux's hackbench (sched/stress.h), 64 threads made on CPU 0 passing 51200 messages
+// through mailboxes, sleeping and waking each other; every message once and in order, the threads on every CPU,
+// each dead and let go by its reference once all ended, within 20 s; each core's wakes logged. A panic on anything
+// else.
+void threadTestWakeStress(void);

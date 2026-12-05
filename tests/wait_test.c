@@ -64,6 +64,31 @@ TEST(waitEventSleepsAgainWhenWokenWithItsConditionFalse) {
     CHECK(runQueueOnlyIdle(&core.queue));
 }
 
+static void waitExclusivelyForCondition(void *argument) {
+    waitEventExclusive(&waitQueue, condition);
+    record(*(int *)argument);
+}
+
+// Linux's wait_event_interruptible_exclusive as pipes use it: a wake for one wakes one, and a waiter woken with its
+// condition still false waits again, still exclusive, behind those already there.
+TEST(waitEventExclusiveWakesOneAtATimeAndRequeuesAtTheTail) {
+    setUp();
+    int tags[3] = {1, 2, 3};
+    for (int index = 0; index < 3; index++) {
+        start(waitExclusivelyForCondition, &tags[index]);
+    }
+    wakeUp(&waitQueue);
+    CHECK_EQUAL(stepCount, 0);
+    condition = true;
+    CHECK_EQUAL(waitWake(&waitQueue, THREAD_NORMAL, 1), 1u);
+    REQUIRE_EQUAL(stepCount, 1);
+    // The first, woken with its condition false, went back behind the other two.
+    CHECK_EQUAL(steps[0], 2);
+    wakeUpAll(&waitQueue);
+    CHECK_EQUAL(stepCount, 3);
+    CHECK(runQueueOnlyIdle(&core.queue));
+}
+
 struct Waiter {
     int tag;
     bool exclusive;

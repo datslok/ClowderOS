@@ -200,7 +200,7 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
 
 ## Phase 4: Processes and system calls ← current
 
-- [ ] Threads, context switches, the scheduler: Linux's EEVDF, no tick, full preemption ([plan](docs/research/SCHEDULER.md))
+- [x] Threads, context switches, the scheduler: Linux's EEVDF, no tick, full preemption ([plan](docs/research/SCHEDULER.md))
   - [x] 1. Threads and the switch: guarded stacks, a new thread's frame, `current`, an idle thread a core, yields (`sched-threads`)
   - [x] 2. EEVDF's queue, pure: weights, V, eligibility, the augmented tree, placement, delayed dequeue (`sched-eevdf`)
   - [x] 3. The scheduler on a core: the slice's timer only under contention, the preemption count, preempting on return (`sched-core`)
@@ -214,7 +214,9 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
     - [x] 3. A pull before idling, Linux's `sched_balance_newidle`: both queues locked in order, bounded by its measured cost (`sched-cores`)
     - [x] 4. An overloaded core kicks an idle one to pull, a whole idle core first, Linux's `nohz_balancer_kick` (`sched-cores`)
     - [x] 5. A thread's reference count, Linux's `get_task_struct`: a waker never touches a freed thread (`sched-cores`)
-  - [ ] 6. The base slice a setting; a stress test of threads sleeping and waking on every core
+  - [x] 6. The base slice a setting; a stress test of threads sleeping and waking on every core
+    - [x] 1. `sched_base_slice_ns=`, as Linux's debugfs `base_slice_ns`: used as given, 100 us to 100 ms (`sched-stress`)
+    - [x] 2. Linux's hackbench (`perf bench sched messaging`): senders and receivers through mailboxes (`sched-stress`)
 - [x] A hook blocks `make`'s output cut short or searched for `error` without its colon (`docs/MISTAKES.md`) (`make-output-hook`)
 - [x] A hook blocks any heredoc writing or feeding Python, not only one holding a backslash (`docs/MISTAKES.md`, at 3) (`heredoc-hook`)
 - [ ] The heredoc hook's pattern sees a heredoc with an empty body, now missed (`docs/MISTAKES.md`)

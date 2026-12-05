@@ -30,6 +30,20 @@ static struct RunQueue **runQueues;
 // Which cores share a core and a cache, and each one's queue, once every core is up (schedStartCores).
 static struct SchedCores cores;
 
+// sched_base_slice_ns=, 0 when not given. Linux has no boot word for it, only its debugfs base_slice_ns, a value
+// used as written; this one, from 100 us to 100 ms (Linux's bounds on a thread's own slice), is used so too.
+static int baseSliceSet;
+
+static const struct Setting SCHED_SETTINGS[] = {
+    {.name = "sched_base_slice_ns",
+     .type = SETTING_INTEGER,
+     .variable = &baseSliceSet,
+     .minimum = SLICE_MIN_NS,
+     .maximum = SLICE_MAX_NS},
+};
+
+const struct SettingsTable schedSettings = SETTINGS_TABLE(SCHED_SETTINGS);
+
 static void *allocateStack(void *) {
     return vzalloc(KERNEL_STACK_SIZE);
 }
@@ -136,7 +150,7 @@ void schedStartCore(void) {
                      .kick = kick,
                      .context = (void *)(uintptr_t)core,
                  },
-                 fairBaseSlice(smpCores.started));
+                 fairBaseSlice(smpCores.started, (uint64_t)baseSliceSet));
     queue->number = core;
     __atomic_store_n(&runQueues[core], queue, __ATOMIC_RELEASE);
 }
