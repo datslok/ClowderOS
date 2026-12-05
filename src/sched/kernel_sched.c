@@ -11,6 +11,7 @@
 #include "log/panic.h"
 #include "mm/slab.h"
 #include "mm/vmalloc.h"
+#include "sched/nohz.h"
 #include "sched/place.h"
 #include "smp/cores.h"
 #include "smp/kernel_stop.h"
@@ -160,7 +161,8 @@ void schedStartCores(void) {
     }
     cores.queues = runQueues;
     cores.balanceMasks = kzalloc(possible * bitmapWords(possible) * sizeof(uint64_t), GFP_KERNEL);
-    if (cores.balanceMasks == nullptr) {
+    cores.idleCores = kzalloc(bitmapWords(possible) * sizeof(uint64_t), GFP_KERNEL);
+    if (cores.balanceMasks == nullptr || cores.idleCores == nullptr) {
         panic("sched: no memory for %u cores' balance masks", possible);
     }
     unsigned cacheCount = 0;
@@ -172,6 +174,11 @@ void schedStartCores(void) {
             continue;
         }
         __atomic_store_n(&queue->cacheId, cache->id, __ATOMIC_RELAXED);
+        // Every core idle yet, so each starts in the idle map, as Linux's idle loops mark theirs once their domains
+        // are attached: a core that never ran a thread would otherwise never be marked, nor kicked. Its own fields,
+        // set before it can read them: nothing reads them until the cores are published below.
+        queue->balance.idleMarked = true;
+        bitmapSet(cores.idleCores, number);
         // Release: a wake reading the cores sees them built.
         __atomic_store_n(&queue->cores, &cores, __ATOMIC_RELEASE);
         cacheCount += bitmapNext(cache->cores, possible, 0) == number;
@@ -208,6 +215,10 @@ struct Thread *threadCreateOn(unsigned core, ThreadFunction *function, void *arg
 
 void threadWakeNew(struct Thread *thread) {
     runQueueAdd(thread->queue, thread);
+}
+
+void schedIdle(void) {
+    nohzIdle(THIS_CORE_POINTER(runQueue));
 }
 
 bool schedOnlyIdle(void) {

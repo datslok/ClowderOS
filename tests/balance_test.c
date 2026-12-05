@@ -1,115 +1,11 @@
-// The pull before idling (sched/balance.h) over queues of real threads on one Windows thread: which level, group,
-// queue and thread a newly idle core takes, what it never takes, and what bounds it (the machine's overload, the idle
-// average against each level's measured cost).
-#include "arch/spinlock.h"
-#include "sched/balance.h"
+// The pull before idling and an idle core's balance (sched/balance.h) over queues of real threads on one Windows
+// thread: which level, group, queue and thread a newly idle core takes, what it never takes, and what bounds it (the
+// machine's overload, the idle average against each level's measured cost); for an idle core, how much it moves, when
+// each level is due, which core of a group balances, and when a cache-hot thread moves after all.
+#include "arch/preempt.h"
+#include "balance_helpers.h"
+#include "fake_core.h"
 #include "test.h"
-
-#include <stdlib.h>
-#include <string.h>
-
-static constexpr unsigned CORES = 8;
-static constexpr unsigned PER_CORE = 5;
-static constexpr uint64_t US = 1'000;
-static constexpr uint64_t MS = 1'000'000;
-static constexpr uint64_t SECOND = 1'000'000'000;
-
-static struct RunQueue queues[CORES];
-static struct Thread idles[CORES];
-static struct Thread blocked[CORES];
-static struct Thread threads[CORES][PER_CORE];
-static struct RunQueue *table[CORES];
-static uint64_t masks[CORES];
-static struct SchedCores cores;
-// The clock, moved by step at each read: what balancing costs.
-static uint64_t clockNs;
-static uint64_t clockStep;
-
-static uint64_t fakeNow(void *) {
-    clockNs += clockStep;
-    return clockNs;
-}
-
-static void *allocate(void *, size_t size) {
-    return calloc(1, size);
-}
-
-// 4 cores of 2 threads (core n % 4, thread n / 4); cores 0-1 under one cache, 2-3 another.
-static const struct SchedPlace TWO_CACHES[CORES] = {
-    {.core = 0, .cache = 0, .online = true}, {.core = 1, .cache = 0, .online = true},
-    {.core = 2, .cache = 8, .online = true}, {.core = 3, .cache = 8, .online = true},
-    {.core = 0, .cache = 0, .online = true}, {.core = 1, .cache = 0, .online = true},
-    {.core = 2, .cache = 8, .online = true}, {.core = 3, .cache = 8, .online = true},
-};
-
-// 8 cores of one thread under one cache: one level, each core its own group.
-static const struct SchedPlace PLAIN[CORES] = {
-    {.core = 0, .online = true}, {.core = 1, .online = true}, {.core = 2, .online = true}, {.core = 3, .online = true},
-    {.core = 4, .online = true}, {.core = 5, .online = true}, {.core = 6, .online = true}, {.core = 7, .online = true},
-};
-
-// Every core idle, the clock at 10 s, balancing costing nothing.
-static void startCores(const struct SchedPlace places[]) {
-    clockNs = 10 * SECOND;
-    clockStep = 0;
-    REQUIRE(schedTopologyBuild(&cores.topology, places, CORES, allocate, nullptr));
-    cores.queues = table;
-    cores.balanceMasks = masks;
-    cores.overloaded = false;
-    memset(threads, 0, sizeof(threads));
-    for (unsigned core = 0; core < CORES; core++) {
-        runQueueInit(&queues[core], &idles[core], (struct RunQueueHooks){.now = fakeNow}, 3 * MS);
-        queues[core].number = core;
-        queues[core].cores = &cores;
-        table[core] = &queues[core];
-    }
-}
-
-static void stopCores(void) {
-    free(cores.topology.memory);
-}
-
-// core runs its first thread, count - 1 waiting behind it, each of nice; the waiting ones last ran long ago.
-static void fillNice(unsigned core, unsigned count, int nice) {
-    struct RunQueue *queue = &queues[core];
-    for (unsigned index = 0; index < count; index++) {
-        struct Thread *thread = &threads[core][index];
-        *thread = (struct Thread){.queue = queue};
-        fairEntityInit(&thread->fair, nice);
-        fairEnqueue(&queue->fair, &thread->fair, true, clockNs);
-        if (queue->fair.queued == 2) {
-            balanceQueuedSecond(queue);
-        }
-    }
-    fairSetNext(&queue->fair, &threads[core][0].fair, clockNs);
-    queue->current = &threads[core][0];
-    threads[core][0].onCore = true;
-}
-
-static void fill(unsigned core, unsigned count) {
-    fillNice(core, count, 0);
-}
-
-// core's thread has just gone to sleep, nothing queued: its pull, with its lock held as the scheduler holds it.
-static bool idleOn(unsigned core) {
-    blocked[core] = (struct Thread){.queue = &queues[core], .onCore = true};
-    queues[core].current = &blocked[core];
-    spinLock(&queues[core].lock);
-    bool pulled = balanceNewIdle(&queues[core]);
-    spinUnlock(&queues[core].lock);
-    return pulled;
-}
-
-// The one thread core holds now.
-static struct Thread *heldBy(unsigned core) {
-    struct FairEntity *entity = fairColdest(&queues[core].fair);
-    return entity != nullptr ? (struct Thread *)((char *)entity - offsetof(struct Thread, fair)) : nullptr;
-}
-
-static bool pulledFrom(unsigned core, unsigned from, unsigned index) {
-    return queues[core].fair.queued == 1 && heldBy(core) == &threads[from][index] &&
-           threads[from][index].queue == &queues[core] && threads[from][index].fair.onQueue;
-}
 
 // Linux's detach_tasks walks cfs_tasks from its tail: the thread queued longest ago and not run since goes first.
 TEST(aNewlyIdleCorePullsTheColdestWaitingThread) {
@@ -536,5 +432,168 @@ TEST(noBalanceBeforeTheCoresAreKnown) {
     queues[0].cores = nullptr;
     CHECK(!idleOn(0));
     CHECK_EQUAL(queues[0].newIdle.maxCost, BALANCE_MIGRATION_COST_NS);
+    stopCores();
+}
+
+// Linux's sched_balance_newidle moves the core's next balance forward to when its first level is due: its last
+// balance (never, 0) and its interval, as many ms as the level has cores.
+TEST(aNewlyIdleCoreBringsItsNextBalanceForward) {
+    startCores(PLAIN);
+    queues[0].balance.next = UINT64_MAX;
+    CHECK(!idleOn(0));
+    CHECK_EQUAL(queues[0].balance.next, 8 * MS);
+    stopCores();
+}
+
+// An idle core's balance, done for it by core self at the clock's now: its next balance returned.
+static uint64_t balanceFor(unsigned core, unsigned self) {
+    fakeCoreUseQueue(&queues[self]);
+    return balanceIdleCore(&queues[self], &queues[core], clockNs);
+}
+
+// Unlike a newly idle core's pull, an idle core's balance moves threads up to the imbalance: half the difference
+// between the two cores, here two of four. Each move asks the core given it to switch: this one by its reschedule bit,
+// another by its kick.
+TEST(anIdleCoresBalanceMovesUpToTheImbalance) {
+    startCores(PLAIN);
+    fill(1, 4);
+    CHECK_EQUAL(balanceFor(2, 0), clockNs + 8 * MS);
+    CHECK_EQUAL(queues[2].fair.queued, 2u);
+    CHECK_EQUAL(queues[1].fair.queued, 2u);
+    CHECK(threads[1][1].queue == &queues[2] && threads[1][2].queue == &queues[2]);
+    CHECK_EQUAL(kicksSent[2], 1u);
+    CHECK(!needResched());
+    fill(3, 4);
+    balanceFor(0, 0);
+    CHECK_EQUAL(queues[0].fair.queued, 2u);
+    CHECK(needResched());
+    stopCores();
+}
+
+// A level is balanced once its interval has passed since its last balance; a level found balanced doubles its
+// interval, up to twice its cores in ms.
+TEST(aBalancedLevelWaitsTwiceAsLongUpToTwiceItsCores) {
+    startCores(PLAIN);
+    CHECK_EQUAL(balanceFor(0, 0), clockNs + 16 * MS);
+    CHECK_EQUAL(queues[0].balance.interval[SCHED_LEVEL_CACHE], 16u);
+    fill(1, 3);
+    clockNs += 15 * MS;
+    balanceFor(0, 0);
+    CHECK_EQUAL(queues[0].fair.queued, 0u);
+    clockNs += 1 * MS;
+    balanceFor(0, 0);
+    CHECK_EQUAL(queues[0].fair.queued, 1u);
+    CHECK_EQUAL(queues[0].balance.interval[SCHED_LEVEL_CACHE], 0u);
+    stopCores();
+}
+
+TEST(theIntervalStopsDoublingAtTwiceTheCores) {
+    startCores(PLAIN);
+    for (unsigned balance = 0; balance < 3; balance++) {
+        balanceFor(0, 0);
+        clockNs += SECOND;
+    }
+    CHECK_EQUAL(queues[0].balance.interval[SCHED_LEVEL_CACHE], 16u);
+    stopCores();
+}
+
+// Linux's MAX_PINNED_INTERVAL: a level whose only waiting threads are bound backs off to 512 ms.
+TEST(aLevelOfBoundThreadsBacksOffTo512Ms) {
+    startCores(PLAIN);
+    fill(1, 3);
+    for (unsigned index = 0; index < 3; index++) {
+        threads[1][index].pinned = true;
+    }
+    for (unsigned balance = 0; balance < 6; balance++) {
+        balanceFor(0, 0);
+        clockNs += SECOND;
+    }
+    CHECK_EQUAL(queues[0].balance.interval[SCHED_LEVEL_CACHE], 512u);
+    balanceFor(0, 0);
+    CHECK_EQUAL(queues[0].balance.interval[SCHED_LEVEL_CACHE], 512u);
+    CHECK_EQUAL(queues[1].fair.queued, 3u);
+    stopCores();
+}
+
+// Linux's nr_balance_failed against cache_nice_tries: a cache-hot thread stays until the level failed more often
+// than its tries (1 within a cache), then moves, which ends the count.
+TEST(aCacheHotThreadMovesOnceTheLevelFailedMoreThanItsTries) {
+    startCores(TWO_CACHES);
+    fill(1, 2);
+    for (unsigned balance = 1; balance <= 2; balance++) {
+        threads[1][1].fair.execStart = clockNs - 100 * US;
+        balanceFor(0, 0);
+        CHECK_EQUAL(queues[0].fair.queued, 0u);
+        CHECK_EQUAL(queues[0].balance.failed[SCHED_LEVEL_CACHE], balance);
+        clockNs += SECOND;
+    }
+    threads[1][1].fair.execStart = clockNs - 100 * US;
+    balanceFor(0, 0);
+    CHECK(pulledFrom(0, 1, 1));
+    CHECK_EQUAL(queues[0].balance.failed[SCHED_LEVEL_CACHE], 0u);
+    stopCores();
+}
+
+// Linux's should_we_balance: above a core's own threads, one core of the group balances, its first wholly idle core.
+// Core 0's sibling 4 is busy, core 1 and its sibling 5 idle: core 1 takes from the other, overloaded cache, core 0 not.
+// Threads count full, so core 1 takes all it has room for: two of core 2's three.
+TEST(aGroupsFirstWhollyIdleCoreBalancesForIt) {
+    startCores(TWO_CACHES);
+    fill(4, 1);
+    fill(2, 3);
+    fill(3, 1);
+    fill(6, 1);
+    fill(7, 1);
+    balanceFor(0, 0);
+    CHECK_EQUAL(queues[2].fair.queued, 3u);
+    balanceFor(1, 0);
+    CHECK_EQUAL(queues[1].fair.queued, 2u);
+    CHECK_EQUAL(queues[2].fair.queued, 1u);
+    stopCores();
+}
+
+// With no wholly idle core in the group, its first idle thread balances, not its first core: core 4 beside busy core
+// 0, not core 5 beside busy core 1.
+TEST(withNoWhollyIdleCoreTheFirstIdleThreadBalances) {
+    startCores(TWO_CACHES);
+    fill(0, 1);
+    fill(1, 1);
+    fill(2, 3);
+    fill(3, 1);
+    fill(6, 1);
+    fill(7, 1);
+    balanceFor(5, 4);
+    CHECK_EQUAL(queues[2].fair.queued, 3u);
+    balanceFor(4, 4);
+    CHECK_EQUAL(queues[4].fair.queued, 2u);
+    stopCores();
+}
+
+// Once a level moved a thread here, the levels above wait for this core's next idle: their balance would be a busy
+// core's (Linux's CPU_NOT_IDLE, its own roadmap line). Core 0 takes one of its sibling's two; the machine's level,
+// which would take load from the other, overloaded cache (this one now fully busy), is left.
+TEST(aMoveEndsTheIdleBalanceForTheLevelsAbove) {
+    startCores(TWO_CACHES);
+    fill(4, 2);
+    fill(1, 1);
+    fill(5, 1);
+    fill(2, 3);
+    fill(3, 1);
+    fill(6, 1);
+    fill(7, 1);
+    balanceFor(0, 0);
+    CHECK(pulledFrom(0, 4, 1));
+    CHECK_EQUAL(queues[2].fair.queued, 3u);
+    stopCores();
+}
+
+// Linux's continue_balancing: a core its group does not choose (core 4, beside wholly idle core 0) leaves the levels
+// above untouched, their last balance and interval as they were.
+TEST(aCoreNotChosenLeavesTheLevelsAbove) {
+    startCores(TWO_CACHES);
+    balanceFor(4, 4);
+    CHECK_EQUAL(queues[4].balance.interval[SCHED_LEVEL_CACHE], 8u);
+    CHECK_EQUAL(queues[4].balance.last[SCHED_LEVEL_MACHINE], 0ULL);
+    CHECK_EQUAL(queues[4].balance.interval[SCHED_LEVEL_MACHINE], 0u);
     stopCores();
 }

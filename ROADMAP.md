@@ -212,7 +212,7 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
     - [x] 1. The cache each core shares, by CPUID (Intel's leaf 4, AMD's 0x8000001D), and its threads' siblings (`sched-cores`)
     - [x] 2. Placement on wake, Linux's `select_idle_sibling` and `wake_wide`: the thread moved with its lag (`sched-cores`)
     - [x] 3. A pull before idling, Linux's `sched_balance_newidle`: both queues locked in order, bounded by its measured cost (`sched-cores`)
-    - [ ] 4. An overloaded core kicks an idle one to pull, a whole idle core first, Linux's `nohz_balancer_kick`
+    - [x] 4. An overloaded core kicks an idle one to pull, a whole idle core first, Linux's `nohz_balancer_kick` (`sched-cores`)
     - [ ] 5. A thread's reference count, Linux's `get_task_struct`: a waker on another core never touches a freed thread
   - [ ] 6. The base slice a setting; a stress test of threads sleeping and waking on every core
 - [x] A hook blocks `make`'s output cut short or searched for `error` without its colon (`docs/MISTAKES.md`) (`make-output-hook`)
@@ -220,6 +220,8 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
 - [ ] The heredoc hook's pattern sees a heredoc with an empty body, now missed (`docs/MISTAKES.md`)
 - [ ] Linux's PELT load averages, for balancing (now the queued weights) and later the frequency's choice
 - [ ] With PELT: a new thread on the idlest core (Linux's fork placement), the idle scan bounded by the cache's use (`SIS_UTIL`)
+- [ ] Busy cores' own periodic balance (Linux's `CPU_NOT_IDLE`), its interval times the busy factor, at the slice's expiry
+- [ ] Active balance: a running thread moved by a per-core stopper thread; the kick when 2+ cores in a cache are busy
 - [ ] Sleeping with a timeout, Linux's `schedule_timeout`: a timer a sleeping thread, woken by whichever comes first
 - [ ] Kernel worker threads, as Linux's workqueues: the random reseed (~70 us of RDSEED) leaves the timer's interrupt
 - [ ] User mode, the `syscall` entry, Linux's numbers and error codes; unknown calls logged

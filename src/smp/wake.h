@@ -27,8 +27,10 @@ struct SmpWakeSetup {
 size_t smpWakeCores(const struct SmpWakeSetup *setup);
 
 struct SmpStartSetup {
-    // Each core's systems (its own NMI state, generator, banks, APIC, timer), run on go.
+    // Each core's systems (its own NMI state, generator, banks, APIC, timer), run on go; then, in its idle loop before
+    // each halt with interrupts off, the scheduler's idle work (sched's, a layer above).
     void (*systems)(void);
+    void (*idle)(void);
     // The clock, in ns, and the TSC's rate, for the waits and the warp test's length.
     uint64_t (*now)(void);
     uint64_t tscHz;

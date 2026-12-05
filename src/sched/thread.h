@@ -47,9 +47,11 @@ static constexpr unsigned THREAD_NEW = 0x0800;
 static constexpr unsigned THREAD_NORMAL = THREAD_INTERRUPTIBLE | THREAD_UNINTERRUPTIBLE;
 
 // What another core asks of a run queue by its interrupt (runQueueKicked): a switch, Linux's remote resched_curr; the
-// slice's timer looked at, as two now share the core (Linux's hrtick_start on another core).
+// slice's timer looked at, as two now share the core (Linux's hrtick_start on another core); a balance for the idle
+// cores, if this one is idle (Linux's NOHZ_BALANCE_KICK, sched/nohz.h).
 static constexpr uint32_t RUN_QUEUE_KICK_RESCHED = 1u << 0;
 static constexpr uint32_t RUN_QUEUE_KICK_SLICE = 1u << 1;
+static constexpr uint32_t RUN_QUEUE_KICK_BALANCE = 1u << 2;
 
 typedef void ThreadFunction(void *argument);
 
@@ -137,6 +139,23 @@ struct RunQueueIdle {
     uint64_t levelDecay[SCHED_LEVELS];
 };
 
+// A core's periodic balance, done for it by the idle core kicked while it idles (sched/nohz.h): Linux's rq
+// next_balance and each domain's last_balance, balance_interval (in ms, 0 until first changed: the level's least) and
+// nr_balance_failed. Written by whichever core balances for it, so read and written atomically; kept by
+// sched/balance.c.
+struct RunQueueBalance {
+    uint64_t next;
+    uint64_t last[SCHED_LEVELS];
+    uint32_t interval[SCHED_LEVELS];
+    uint32_t failed[SCHED_LEVELS];
+    // In the machine's idle map, Linux's nohz_tick_stopped: set going idle, cleared by its own kick check; this core's
+    // alone, with interrupts off.
+    bool idleMarked;
+    // Kicked to balance for the idle cores, Linux's nohz_idle_balance: set by the kick's interrupt on an idle core,
+    // taken by its idle loop.
+    bool kicked;
+};
+
 struct RunQueue {
     // Linux's rq->lock: taken with interrupts off, held across a switch and released by the thread switched to.
     struct SpinLock lock;
@@ -163,6 +182,7 @@ struct RunQueue {
     unsigned number;
     struct SchedCores *cores;
     struct RunQueueIdle newIdle;
+    struct RunQueueBalance balance;
     struct RunQueueWakes wakes;
     struct RunQueueHooks hooks;
 };
@@ -226,6 +246,13 @@ void threadPreempt(void);
 
 // Linux's preempt_schedule_irq, for arch/preempt.h's preemptScheduleIrq: an interrupt returning, interrupts off.
 void threadPreemptIrq(void);
+
+// The interrupt to queue's core for what (RUN_QUEUE_KICK_ bits), sent only for what it was not yet asked.
+void runQueueKick(struct RunQueue *queue, uint32_t what);
+
+// Linux's attach_task after a balance moved thread to queue for an idle core, queue's lock held: its running thread
+// (the idle one) asked to give way, the machine marked overloaded at two threads, a shared core's slice timed.
+void runQueueAttach(struct RunQueue *queue, struct Thread *thread);
 
 // Whether only the idle thread is left: none queued, none running but it.
 bool runQueueOnlyIdle(const struct RunQueue *queue);

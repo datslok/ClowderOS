@@ -210,7 +210,10 @@ static struct SchedCores *placeCores(void) {
     REQUIRE(schedTopologyBuild(&placed.topology, places, CORES, allocate, nullptr));
     placed.queues = queues;
     static uint64_t masks[CORES];
+    static uint64_t idleMap[1];
     placed.balanceMasks = masks;
+    idleMap[0] = 0;
+    placed.idleCores = idleMap;
     for (unsigned core = 0; core < CORES; core++) {
         cores[core].queue.number = core;
         __atomic_store_n(&cores[core].queue.cores, &placed, __ATOMIC_RELEASE);
@@ -276,6 +279,8 @@ TEST(anIdlingCorePullsAThreadWaitingOnABusyCore) {
     // Its exit found nothing to pull, so core 0 idled from then: 200 us later a thread of its own ends the idle, and
     // the average moves an eighth of the way from 1 ms (Linux's put_prev_task_idle).
     CHECK(cores[0].queue.newIdle.stamp != 0);
+    // Switching to its idle thread marked it in the machine's idle map, to be kicked (sched/nohz.h).
+    CHECK((placed->idleCores[0] & 1) != 0 && cores[0].queue.balance.idleMarked);
     cores[0].nowNs += 200'000;
     struct Thread *own = threadCreateHere(waiter);
     threadSchedule();

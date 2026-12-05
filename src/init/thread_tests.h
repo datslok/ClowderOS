@@ -20,3 +20,8 @@ void threadTestPreempt(void);
 // thread with a short slice, woken from CPU 0, preempts CPU 3's long-sliced spinner within 50 ms, by the kick alone;
 // each core's wakes logged. A panic on anything else.
 void threadTestWake(void);
+
+// test-balance, on 4 CPUs: four spinning threads made on CPU 0, the other CPUs idle, end on four CPUs within 100 ms:
+// only CPU 0's kicks to an idle core move them (sched/nohz.h), as no core goes idle meanwhile to pull. A panic on
+// anything else.
+void threadTestBalance(void);

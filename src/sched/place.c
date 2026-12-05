@@ -12,6 +12,15 @@ bool schedCoreIdle(const struct SchedCores *cores, unsigned core) {
            __atomic_load_n(&queue->fair.queued, __ATOMIC_RELAXED) == 0 && lockFreeEmpty(&queue->wakeList);
 }
 
+bool schedSiblingsIdle(const struct SchedCores *cores, unsigned core) {
+    BITMAP_FOR_EACH(sibling, cores->topology.siblings[core], cores->topology.possible) {
+        if (sibling != core && !schedCoreIdle(cores, (unsigned)sibling)) {
+            return false;
+        }
+    }
+    return true;
+}
+
 static uint64_t coreLoad(const struct SchedCores *cores, unsigned core) {
     return __atomic_load_n(&cores->queues[core]->fair.load, __ATOMIC_RELAXED);
 }
@@ -221,13 +230,9 @@ void placeCoreIdle(const struct RunQueue *queue) {
         return;
     }
     struct SchedCache *cache = cores->topology.caches[queue->number];
-    if (cache == nullptr || __atomic_load_n(&cache->hasIdleCores, __ATOMIC_RELAXED)) {
+    if (cache == nullptr || __atomic_load_n(&cache->hasIdleCores, __ATOMIC_RELAXED) ||
+        !schedSiblingsIdle(cores, queue->number)) {
         return;
-    }
-    BITMAP_FOR_EACH(sibling, cores->topology.siblings[queue->number], cores->topology.possible) {
-        if (sibling != queue->number && !schedCoreIdle(cores, (unsigned)sibling)) {
-            return;
-        }
     }
     __atomic_store_n(&cache->hasIdleCores, true, __ATOMIC_RELAXED);
 }

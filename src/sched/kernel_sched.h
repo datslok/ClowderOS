@@ -25,6 +25,10 @@ struct Thread *threadCreateOn(unsigned core, ThreadFunction *function, void *arg
 // threadWakeUp (sched/thread.h).
 void threadWakeNew(struct Thread *thread);
 
+// The scheduler's part of a core's idle loop, Linux's do_idle and the softirq after a kick: a balance for the idle
+// cores, if this core was kicked for one (sched/nohz.h). From the idle thread, interrupts off, before it halts.
+void schedIdle(void);
+
 // Whether this core runs only its idle thread, none ready.
 bool schedOnlyIdle(void);
 

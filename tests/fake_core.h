@@ -38,6 +38,10 @@ void fakeCoreStart(struct FakeCore *core, uint64_t baseSlice, uint64_t nowNs);
 // The core the calling Windows thread stands in for.
 struct FakeCore *fakeCoreHere(void);
 
+// queue as this Windows thread's core (runQueueThisCore) instead of its FakeCore's, for tests of bare queues without
+// a FakeCore; nullptr goes back to the FakeCore.
+void fakeCoreUseQueue(struct RunQueue *queue);
+
 // The kick's interrupt on this thread's core, if one is pending, in the kernel's order (irq/exceptions.c): in a hard
 // interrupt, runQueueKicked, out again, the switch if due on the return. True when one was.
 bool fakeCoreTakeKick(void);

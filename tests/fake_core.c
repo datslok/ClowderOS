@@ -84,12 +84,18 @@ static void preemptIrq(void *) {
     threadPreemptIrq();
 }
 
+static thread_local struct RunQueue *queueHere;
+
 struct RunQueue *runQueueThisCore(void) {
-    return &here->queue;
+    return queueHere != nullptr ? queueHere : &here->queue;
 }
 
 struct Thread *currentThread(void) {
-    return here->queue.current;
+    return runQueueThisCore()->current;
+}
+
+void fakeCoreUseQueue(struct RunQueue *queue) {
+    queueHere = queue;
 }
 
 struct FakeCore *fakeCoreHere(void) {
@@ -116,6 +122,7 @@ void fakeCoreStart(struct FakeCore *core, uint64_t baseSlice, uint64_t nowNs) {
                  },
                  baseSlice);
     here = core;
+    queueHere = nullptr;
     fakeInterruptsOn = true;
     fakePreemptCount = PREEMPT_ENABLED;
     fakePreempt = (struct FakePreempt){.schedule = preempt, .scheduleIrq = preemptIrq};

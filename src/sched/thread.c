@@ -8,6 +8,7 @@
 #include "arch/switch.h"
 #include "lib/memory.h"
 #include "sched/balance.h"
+#include "sched/nohz.h"
 #include "sched/place.h"
 
 static void copyName(struct Thread *thread, const char *name) {
@@ -150,8 +151,7 @@ static void setSliceTimer(struct RunQueue *queue, uint64_t now) {
     queue->sliceDeadline = deadline;
 }
 
-// The interrupt to another core, once for what it has not yet been asked.
-static void kick(struct RunQueue *queue, uint32_t what) {
+void runQueueKick(struct RunQueue *queue, uint32_t what) {
     uint32_t before = __atomic_fetch_or(&queue->kicks, what, __ATOMIC_RELEASE);
     if ((before & what) != what) {
         queue->hooks.kick(queue->hooks.context, queue);
@@ -163,7 +163,7 @@ static void reschedule(struct RunQueue *queue) {
     if (queue == runQueueThisCore()) {
         setNeedResched();
     } else {
-        kick(queue, RUN_QUEUE_KICK_RESCHED);
+        runQueueKick(queue, RUN_QUEUE_KICK_RESCHED);
     }
 }
 
@@ -176,7 +176,7 @@ static void timeSharedSlice(struct RunQueue *queue, uint64_t now) {
     if (queue == runQueueThisCore()) {
         setSliceTimer(queue, now);
     } else {
-        kick(queue, RUN_QUEUE_KICK_SLICE);
+        runQueueKick(queue, RUN_QUEUE_KICK_SLICE);
     }
 }
 
@@ -197,6 +197,15 @@ static void activate(struct RunQueue *queue, struct Thread *thread, bool isNew) 
     }
     wakeupPreempt(queue, thread, isNew, now);
     setState(thread, THREAD_RUNNING);
+    timeSharedSlice(queue, now);
+}
+
+void runQueueAttach(struct RunQueue *queue, struct Thread *thread) {
+    uint64_t now = timeNow(queue);
+    if (queue->fair.queued == 2) {
+        balanceQueuedSecond(queue);
+    }
+    wakeupPreempt(queue, thread, false, now);
     timeSharedSlice(queue, now);
 }
 
@@ -238,8 +247,9 @@ static struct Thread *pickNext(struct RunQueue *queue, uint64_t *now) {
     // Atomic: other cores' placement reads it without the lock.
     __atomic_store_n(&queue->current, next, __ATOMIC_RELAXED);
     if (next == queue->idle) {
-        // Linux's set_next_task_idle and its update_idle_core.
+        // Linux's set_next_task_idle and its update_idle_core; its nohz_balance_enter_idle, as no idle core has a tick.
         placeCoreIdle(queue);
+        nohzEnterIdle(queue);
     }
     return next;
 }
@@ -352,15 +362,18 @@ void threadExit(void) {
 }
 
 // Linux's hrtick and its queued task_tick: the timer was set for the slice's end, so the switch is asked for without
-// checking further.
+// checking further. Then, as Linux's sched_tick after the lock, the check for an idle core to kick: only a core with
+// two threads or more has this timer, so only an overloaded core looks.
 void runQueueSliceExpired(struct RunQueue *queue) {
     spinLock(&queue->lock);
     queue->sliceArmed = false;
+    uint64_t now = timeNow(queue);
     if (queue->current != queue->idle) {
-        fairUpdateCurrent(&queue->fair, timeNow(queue));
+        fairUpdateCurrent(&queue->fair, now);
         setNeedResched();
     }
     spinUnlock(&queue->lock);
+    nohzBalancerKick(queue, now);
 }
 
 // Linux's preemptible(): nothing holding preemption off, interrupts on.
@@ -505,6 +518,9 @@ void runQueueKicked(struct RunQueue *queue) {
     }
     if ((kicks & RUN_QUEUE_KICK_SLICE) != 0) {
         setSliceTimer(queue, timeNow(queue));
+    }
+    if ((kicks & RUN_QUEUE_KICK_BALANCE) != 0) {
+        nohzKicked(queue);
     }
     spinUnlock(&queue->lock);
 }

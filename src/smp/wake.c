@@ -44,6 +44,7 @@ PER_CORE static struct CpuTables coreTables;
 
 // Each core's systems, set before any go: the boot core's order (init/main.c), from a layer above.
 static void (*startSystems)(void);
+static void (*idleWork)(void);
 
 // The boot core's topology: every core's place follows from its APIC ID by these shifts, as Linux's.
 static struct Topology bootTopology;
@@ -131,6 +132,7 @@ static void waitForGo(struct SmpCoreStart *start) {
     cpuFlushAllTlb(cpuReadCr4());
     __atomic_store_n(&start->step, SMP_STEP_ONLINE, __ATOMIC_RELEASE);
     while (true) {
+        idleWork();
         smpIdleCheck();
         cpuWaitForInterrupt();
     }
@@ -482,6 +484,7 @@ static void syncTscs(const struct SmpStartSetup *setup) {
 void smpStartCores(const struct SmpStartSetup *setup) {
     logInfo("Bringing up secondary CPUs ...");
     startSystems = setup->systems;
+    idleWork = setup->idle;
     clockNs = setup->now;
     *THIS_CORE_POINTER(tscKeep) = (struct TscAdjustKeep){.adjusted = bootTscAdjust};
     syncTscs(setup);

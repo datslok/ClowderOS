@@ -22,11 +22,19 @@ struct SchedCores {
     // Each core's scratch map of possible bits, by number: the cores its balance has ruled out, Linux's
     // load_balance_mask.
     uint64_t *balanceMasks;
+    // Linux's nohz.idle_cpus_mask (possible bits): each core marks itself as it goes idle, as no idle core has a
+    // tick, and clears itself at its own kick check (sched/nohz.h). A hint: a core marked may be busy by now.
+    uint64_t *idleCores;
+    // Linux's nohz.next_balance: when some idle core is next due a balance, in the clock's ns.
+    uint64_t nextIdleBalance;
 };
 
 // Linux's idle_rq, available_idle_cpu without a hypervisor's preempted vCPU: its idle thread running, nothing queued,
 // nothing on its wake list. Read without the queue's lock.
 bool schedCoreIdle(const struct SchedCores *cores, unsigned core);
+
+// Linux's is_core_idle: every other thread of core's own core idle.
+bool schedSiblingsIdle(const struct SchedCores *cores, unsigned core);
 
 // Linux's half-imbalance a domain allows before wake_affine_weight moves a thread (imbalance_pct, from sd_init):
 // 110 between a core's threads, 117 under a cache and above.

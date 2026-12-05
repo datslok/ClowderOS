@@ -82,7 +82,8 @@ BOOT_TESTS := boot-test boot-panic-test boot-nested-panic-test boot-panic-screen
     boot-stop-test boot-stop-nmi-test boot-panic-stop-test boot-backtrace-test boot-panic-backtrace-test \
     boot-mce-poll-test boot-mce-panic-test boot-mce-twice-test boot-mce-intel-test boot-mce-broadcast-test \
     boot-mce-broadcast-panic-test boot-commands-test boot-noapictimer-test boot-noapictimer-smp-test \
-    boot-noapictimer-pit-test boot-threads-test boot-thread-panic-test boot-thread-overflow-test boot-wake-test
+    boot-noapictimer-pit-test boot-threads-test boot-thread-panic-test boot-thread-overflow-test boot-wake-test \
+    boot-balance-test
 boot-test_COMMAND_LINE := test-exit test-idle
 boot-test_RUN := --expect "[    0.000000] ClowderOS, kernel Whisker $(VERSION) (clang " --expect "] Hello!" \
     --expect "[    0.000000] boot: serial console on COM1 at 115200 baud" \
@@ -410,6 +411,10 @@ boot-wake-test_RUN := --smp 4 --expect "] smp: Brought up 1 node, 4 CPUs" \
     --expect "] test-wake: 10000 round trips between CPUs 1 and 2 in " --expect " ms, no wake lost" \
     --expect "] test-wake: a short-sliced thread woken from CPU 0 preempted CPU 3's spinner in " \
     --expect "] test-wake: a thread free to move, asleep on busy CPU 3, woke on CPU 1"
+# Four spinning threads made on CPU 0 spread to four CPUs by the kick to an idle core alone.
+boot-balance-test_COMMAND_LINE := test-exit test-balance
+boot-balance-test_RUN := --smp 4 --expect "] smp: Brought up 1 node, 4 CPUs" \
+    --expect "] test-balance: 4 threads made on CPU 0 ran on CPUs 0-3, spread in "
 # A panic in a thread: its call trace ends at the thread's first code, nothing past it.
 boot-thread-panic-test_COMMAND_LINE := test-exit test-thread-panic
 boot-thread-panic-test_RUN := --want panicked --expect "] Kernel panic - not syncing: test-thread-panic in test-panic" \

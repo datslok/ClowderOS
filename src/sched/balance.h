@@ -1,13 +1,15 @@
 // The pull before idling, Linux's sched_balance_newidle (kernel/sched/fair.c; docs/architecture/sched-cores.md): a
 // core about to run its idle thread looks for a waiting thread on a busier core and takes one, level by level (its
 // core's threads, its last-level cache, the machine), each level only while the core's average idle time exceeds what
-// balancing it has cost. Pure: the queues' locks, the clock and the topology come through the queues.
+// balancing it has cost. And an idle core's periodic balance, done for it by the core kicked (sched/nohz.h): the same
+// levels, each once its interval has passed, moving threads up to the imbalance. Pure: the queues' locks, the clock
+// and the topology come through the queues.
 //
 // Differs from Linux, until their roadmap lines: groups are weighed by their threads, not PELT's utilisation (a group
 // is overloaded with more threads than cores, has spare room with fewer), so the util and load cases reduce to counts
 // and queued weights; no affinity masks but a thread bound to one core; no NUMA, asymmetric cores, misfit or
 // SCHED_IDLE-only queues; no NI_RANDOM dice on the success rate (measure first); a delayed thread is never moved
-// (Linux moves one only when balancing load, which a newly idle core never does).
+// (Linux moves one when moving load, migrate_load, which both balances reach; fairMigrate would wake it).
 #pragma once
 
 #include "sched/place.h"
@@ -32,6 +34,11 @@ bool balanceNewIdle(struct RunQueue *queue);
 // Linux's update_rq_avg_idle, as queue's core leaves its idle thread at now: the time idle since the last pull that
 // found nothing joins the average, which never exceeds twice the worst balance.
 void balanceIdleEnds(struct RunQueue *queue, uint64_t now);
+
+// Linux's sched_balance_domains for CPU_IDLE: idle queue's levels balanced, each once due (its interval since its
+// last), as self's core does for it (sched/nohz.h), self's lock not held, at now. Threads moved to queue are attached
+// (runQueueAttach). Returns queue's next balance, when its first level is due again, also kept in the queue.
+uint64_t balanceIdleCore(struct RunQueue *self, struct RunQueue *queue, uint64_t now);
 
 // Linux's add_nr_running: a queue just reached two threads, so the machine is marked overloaded, worth balancing.
 void balanceQueuedSecond(const struct RunQueue *queue);
