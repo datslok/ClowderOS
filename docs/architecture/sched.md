@@ -53,7 +53,7 @@ Linux's `try_to_wake_up`, in its order and with its barriers.
 
 `sched/wait.h`, Linux's: a lock and a list of entries, each a thread and what a wake does to it.
 
-- **Waiting:** `waitPrepare` puts the entry at the head (`waitPrepareExclusive` at the tail, Linux's `WQ_FLAG_EXCLUSIVE`) unless already there and sets the sleep state, both under the lock; the waiter tests its condition, sleeps, and `waitFinish` sets it running and takes the entry off if no wake did, without the lock when one did (`list_empty_careful`). `waitEvent(queue, condition)` writes the loop, Linux's `wait_event`; the interruptible forms come with signals.
+- **Waiting:** `waitPrepare` puts the entry at the head (`waitPrepareExclusive` at the tail, Linux's `WQ_FLAG_EXCLUSIVE`) unless already there and sets the sleep state, both under the lock; the waiter tests its condition, sleeps, and `waitFinish` sets it running and takes the entry off if no wake did, without the lock when one did (`list_empty_careful`). `waitEvent(queue, condition)` writes the loop, Linux's `wait_event`, and `waitEventExclusive` an exclusive one, as pipes wait; the interruptible forms come with signals.
 - **Waking:** `waitWake(queue, states, n)` walks from the head, waking each entry and taking it off once woken (`autoremove_wake_function`, with a careful removal the finish can read without the lock), and stops after `n` exclusive ones woke: every plain waiter wakes, and only `n` of the exclusive ones, in the order they came, so a wake for one taker does not wake a herd. `wakeUp` is one, `wakeUpAll` all.
 - **A waker without the lock** asks `waitQueueHasSleeper`, whose full barrier pairs with the waiter's; `waitQueueActive` alone may miss a waiter just added.
 

@@ -5,6 +5,7 @@
 #include "arch/spinlock.h"
 #include "fake_core.h"
 #include "sched/place.h"
+#include "sched/stress.h"
 #include "sched/wait.h"
 #include "test.h"
 #include "thread_helpers.h"
@@ -379,6 +380,31 @@ TEST(anExitWaitsForAWakerHoldingTheThreadsWakeLock) {
     TEST_WAIT_FOR(__atomic_load_n(&thread->state, __ATOMIC_ACQUIRE) == THREAD_DEAD);
     finish();
     threadPut(thread);
+}
+
+static struct Stress stress;
+
+// Linux's hackbench on cores 1 and 2, the workers alternating: each wake of a sleeper on the other core crosses by
+// its wake list or its lock, thousands of times, and every message arrives once and in order.
+TEST(hackbenchAcrossTwoCoresLosesNoMessageAndNoWake) {
+    startCores();
+    stressInit(&stress, 2, STRESS_PAIRS_MAX, 500);
+    for (unsigned core = 1; core < CORES; core++) {
+        cores[core].queue.number = core;
+    }
+    for (unsigned index = 0; index < stressWorkerCount(&stress); index++) {
+        struct RunQueue *queue = &cores[1 + index % 2].queue;
+        struct Thread *thread = threadMake(queue, stressWork, &stress.workers[index], "stress");
+        REQUIRE(thread != nullptr);
+        runQueueAdd(queue, thread);
+    }
+    TEST_WAIT_FOR(stressDone(&stress));
+    CHECK_EQUAL(stressWrong(&stress), 0u);
+    CHECK_EQUAL(stress.cores, 0b110ull);
+    CHECK(cores[1].queue.wakes.listed + cores[1].queue.wakes.remote + cores[2].queue.wakes.listed +
+              cores[2].queue.wakes.remote >
+          0);
+    finish();
 }
 
 static constexpr unsigned ROUNDS = 5'000;

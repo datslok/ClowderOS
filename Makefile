@@ -83,7 +83,7 @@ BOOT_TESTS := boot-test boot-panic-test boot-nested-panic-test boot-panic-screen
     boot-mce-poll-test boot-mce-panic-test boot-mce-twice-test boot-mce-intel-test boot-mce-broadcast-test \
     boot-mce-broadcast-panic-test boot-commands-test boot-noapictimer-test boot-noapictimer-smp-test \
     boot-noapictimer-pit-test boot-threads-test boot-thread-panic-test boot-thread-overflow-test boot-wake-test \
-    boot-balance-test boot-slice-test
+    boot-balance-test boot-slice-test boot-wake-stress-test
 boot-test_COMMAND_LINE := test-exit test-idle
 boot-test_RUN := --expect "[    0.000000] ClowderOS, kernel Whisker $(VERSION) (clang " --expect "] Hello!" \
     --expect "[    0.000000] boot: serial console on COM1 at 115200 baud" \
@@ -419,6 +419,13 @@ boot-wake-test_RUN := --smp 4 --expect "] smp: Brought up 1 node, 4 CPUs" \
 boot-balance-test_COMMAND_LINE := test-exit test-balance
 boot-balance-test_RUN := --smp 4 --expect "] smp: Brought up 1 node, 4 CPUs" \
     --expect "] test-balance: 4 threads made on CPU 0 ran on CPUs 0-3, spread in "
+# Linux's hackbench on 4 cores (sched/stress.h): 64 threads made on CPU 0 sleep and wake each other passing 51200
+# messages, each once and in order, on every CPU.
+boot-wake-stress-test_COMMAND_LINE := test-exit test-wake-stress
+boot-wake-stress-test_RUN := --smp 4 --expect "] smp: Brought up 1 node, 4 CPUs" \
+    --expect "] test-wake-stress: CPU 3's wakes: " \
+    --expect "] test-wake-stress: 64 threads made and woken on CPU 0 in " \
+    --expect "] test-wake-stress: they passed 51200 messages on CPUs 0-3 in " --expect " ms, each once and in order"
 # A panic in a thread: its call trace ends at the thread's first code, nothing past it.
 boot-thread-panic-test_COMMAND_LINE := test-exit test-thread-panic
 boot-thread-panic-test_RUN := --want panicked --expect "] Kernel panic - not syncing: test-thread-panic in test-panic" \

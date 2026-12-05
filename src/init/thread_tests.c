@@ -10,6 +10,7 @@
 #include "log/log.h"
 #include "log/panic.h"
 #include "sched/kernel_sched.h"
+#include "sched/stress.h"
 #include "sched/wait.h"
 #include "smp/kernel_stop.h"
 #include "time/kernel_clock.h"
@@ -489,4 +490,117 @@ void threadTestBalance(void) {
     }
     logInfo("test-balance: %u threads made on CPU 0 ran on CPUs 0-%u, spread in %llu ms", SPREAD_THREADS,
             SPREAD_THREADS - 1, (unsigned long long)(spread / 1'000'000));
+}
+
+// hackbench's size here, the most sched/stress.h takes: 4 groups of 8 senders and 8 receivers, 64 threads, 51200
+// messages (hackbench's own: 10 groups of 20 and 20, 100 messages each). 2 groups of 4 took 35 ms under QEMU's TCG.
+static constexpr unsigned STRESS_GROUPS = STRESS_GROUPS_MAX;
+static constexpr unsigned STRESS_PAIRS = STRESS_PAIRS_MAX;
+static constexpr unsigned STRESS_MESSAGES = 200;
+static constexpr unsigned STRESS_CORES = 4;
+// Far past the run's own time under QEMU's TCG: only a lost wake reaches it.
+static constexpr uint64_t STRESS_LIMIT_NS = 20'000'000'000;
+
+static struct Stress stress;
+static struct Thread *stressThreads[STRESS_WORKERS_MAX];
+static volatile bool stressTimedOut;
+
+static void stressExpire(struct TimerEvent *, uint64_t) {
+    stressTimedOut = true;
+}
+
+// Each worker made on this core and free to move, held by a reference (threadGet) until checked: placement and the
+// balance spread them, and each exits while others may still be waking it.
+static void startStress(void) {
+    stressInit(&stress, STRESS_GROUPS, STRESS_PAIRS, STRESS_MESSAGES);
+    unsigned count = stressWorkerCount(&stress);
+    for (unsigned index = 0; index < count; index++) {
+        stressThreads[index] = threadCreate(stressWork, &stress.workers[index], "test-stress");
+        if (stressThreads[index] == nullptr) {
+            panic("test-wake-stress: no memory for a thread");
+        }
+        threadGet(stressThreads[index]);
+    }
+    // All woken before any runs, as test-balance's.
+    preemptDisable();
+    for (unsigned index = 0; index < count; index++) {
+        threadWakeNew(stressThreads[index]);
+    }
+    preemptEnable();
+}
+
+// Set as the coordinator ends: the boot core, halted, is woken only by work of its own, so it waits for a thread on
+// itself, as test-wake's (a halt waiting for workers ending elsewhere took ~820 ms longer in half the boots, until
+// some other interrupt came).
+static bool stressCoordinated;
+
+// CPU 0's part, a thread of its own so it can sleep: the workers started, then slept on until all ended, as
+// hackbench's parent waits for its children; each then waited for until dead, as it counts itself done just before it
+// exits.
+// How long making and waking the workers took, and their run from then until the last ended.
+static uint64_t stressMadeNs;
+static uint64_t stressRanNs;
+
+static void coordinateStress(void *) {
+    uint64_t start = clockNow();
+    startStress();
+    uint64_t made = clockNow();
+    waitEvent(&stress.ended, stressDone(&stress));
+    stressMadeNs = made - start;
+    stressRanNs = clockNow() - made;
+    for (unsigned index = 0; index < stressWorkerCount(&stress); index++) {
+        while (__atomic_load_n(&stressThreads[index]->state, __ATOMIC_ACQUIRE) != THREAD_DEAD) {
+            threadYield();
+        }
+    }
+    __atomic_store_n(&stressCoordinated, true, __ATOMIC_RELEASE);
+}
+
+static void logStressWakes(void) {
+    for (unsigned core = 0; core < STRESS_CORES; core++) {
+        struct RunQueueWakes wakes = schedWakes(core);
+        logInfo("test-wake-stress: CPU %u's wakes: %llu local, %llu remote, %llu listed", core,
+                (unsigned long long)wakes.local, (unsigned long long)wakes.remote, (unsigned long long)wakes.listed);
+    }
+}
+
+void threadTestWakeStress(void) {
+    if (smpOnlineCount() < STRESS_CORES) {
+        panic("test-wake-stress: %u CPUs online, %u wanted", smpOnlineCount(), STRESS_CORES);
+    }
+    static struct TimerEvent limit = {.expire = stressExpire};
+    timerArm(&limit, clockNow() + STRESS_LIMIT_NS);
+    struct Thread *coordinator = threadCreateOn(thisCoreNumber(), coordinateStress, nullptr, "test-stress");
+    if (coordinator == nullptr) {
+        panic("test-wake-stress: no memory for a thread");
+    }
+    cpuInterruptsOn();
+    threadWakeNew(coordinator);
+    while (!(__atomic_load_n(&stressCoordinated, __ATOMIC_ACQUIRE) && schedOnlyIdle()) && !stressTimedOut) {
+        schedIdle();
+        cpuWaitForInterrupt();
+    }
+    cpuInterruptsOff();
+    timerDisarm(&limit);
+    logStressWakes();
+    unsigned count = stressWorkerCount(&stress);
+    if (stressTimedOut) {
+        panic("test-wake-stress: %u of %u threads ended in %llu ms", __atomic_load_n(&stress.done, __ATOMIC_ACQUIRE),
+              count, (unsigned long long)(STRESS_LIMIT_NS / 1'000'000));
+    }
+    unsigned wrong = stressWrong(&stress);
+    if (wrong != 0) {
+        panic("test-wake-stress: %u receivers did not get each message once and in order", wrong);
+    }
+    if (stress.cores != (1ull << STRESS_CORES) - 1) {
+        panic("test-wake-stress: the threads ran only on CPUs 0x%llx", (unsigned long long)stress.cores);
+    }
+    for (unsigned index = 0; index < count; index++) {
+        threadPut(stressThreads[index]);
+    }
+    logInfo("test-wake-stress: %u threads made and woken on CPU 0 in %llu ms", count,
+            (unsigned long long)(stressMadeNs / 1'000'000));
+    logInfo("test-wake-stress: they passed %u messages on CPUs 0-%u in %llu ms, each once and in order",
+            STRESS_GROUPS * STRESS_PAIRS * STRESS_PAIRS * STRESS_MESSAGES, STRESS_CORES - 1,
+            (unsigned long long)(stressRanNs / 1'000'000));
 }
