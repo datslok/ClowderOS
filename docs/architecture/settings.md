@@ -78,6 +78,7 @@ settingsApply(line, tables, tableCount, &report, &unknown);
 | `layoutSettings` (`src/mm/layout.c`) | `nokaslr` | Linux's: the direct map, vmalloc and page array at their fixed places; the kernel's own slide is Limine's `kaslr` line, and the kernel warns when it slid anyway (`docs/architecture/memory.md`) |
 | `hpetSettings` (`src/time/kernel_hpet.c`) | `hpet=`, `nohpet` | Linux's `disable` (the HPET not used) and `force` (its bogus base mended, used despite PC10), comma-separated; `nohpet` is `hpet=disable` (`docs/architecture/time.md`) |
 | `mceSettings` (`src/mce/mce.c`) | `mce=`, `nomce`, `mce.check_interval=` | Linux's machine-check words, each `mce=` adding one; the poll's interval in seconds (`docs/architecture/mce.md`) |
+| `schedSettings` (`src/sched/kernel_sched.c`) | `sched_base_slice_ns=` | EEVDF's base slice on every core as given, 100 us to 100 ms, as Linux's debugfs `base_slice_ns` (Linux has no boot word); else scaled by the cores (`docs/architecture/sched.md`) |
 | `TEST_SETTINGS` (`src/init/main.c`) | `test-exit`, `test-panic`, `test-panic-in-panic`, `test-double-free`, `test-double-kfree`, `test-screen`, `test-idle`, ... | The boot tests' switches (`docs/architecture/boot-tests.md`) |
 
 ## Tests

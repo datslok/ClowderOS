@@ -85,8 +85,9 @@ struct FairQueue {
     uint64_t baseSlice;
 };
 
-// 0.70 ms x (1 + log2(min(cores, 8))), Linux's SCHED_TUNABLESCALING_LOG.
-uint64_t fairBaseSlice(unsigned cores);
+// The slice set (sched_base_slice_ns=, sched/kernel_sched.h) as given, else 0.70 ms x (1 + log2(min(cores, 8))),
+// Linux's SCHED_TUNABLESCALING_LOG; set is 0 when none was.
+uint64_t fairBaseSlice(unsigned cores, uint64_t set);
 
 void fairQueueInit(struct FairQueue *queue, uint64_t baseSlice);
 

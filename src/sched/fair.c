@@ -37,7 +37,10 @@ static uint64_t vruntimeMin(uint64_t a, uint64_t b) {
     return vruntimeBefore(a, b) ? a : b;
 }
 
-uint64_t fairBaseSlice(unsigned cores) {
+uint64_t fairBaseSlice(unsigned cores, uint64_t set) {
+    if (set != 0) {
+        return set;
+    }
     cores = cores > BASE_SLICE_CORES_MAX ? BASE_SLICE_CORES_MAX : cores;
     unsigned log2 = 0;
     while (cores >> (log2 + 1) != 0) {

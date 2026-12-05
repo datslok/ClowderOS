@@ -5,6 +5,11 @@
 #pragma once
 
 #include "sched/thread.h"
+#include "settings/settings.h"
+
+// sched_base_slice_ns=: EEVDF's base slice on every core, as given, from 100 us to 100 ms; else scaled by the cores
+// (fairBaseSlice).
+extern const struct SettingsTable schedSettings;
 
 // This core's context, on its boot or start stack, adopted as its idle thread, Linux's "swapper/N". Once vmalloc and
 // kmalloc run and the stack is watched (irq/exceptions.h): its bounds come from there. The boot core's first.

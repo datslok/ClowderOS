@@ -215,6 +215,8 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
     - [x] 4. An overloaded core kicks an idle one to pull, a whole idle core first, Linux's `nohz_balancer_kick` (`sched-cores`)
     - [x] 5. A thread's reference count, Linux's `get_task_struct`: a waker never touches a freed thread (`sched-cores`)
   - [ ] 6. The base slice a setting; a stress test of threads sleeping and waking on every core
+    - [x] 1. `sched_base_slice_ns=`, as Linux's debugfs `base_slice_ns`: used as given, 100 us to 100 ms (`sched-stress`)
+    - [ ] 2. Linux's hackbench (`perf bench sched messaging`): senders and receivers through mailboxes, unit and boot
 - [x] A hook blocks `make`'s output cut short or searched for `error` without its colon (`docs/MISTAKES.md`) (`make-output-hook`)
 - [x] A hook blocks any heredoc writing or feeding Python, not only one holding a backslash (`docs/MISTAKES.md`, at 3) (`heredoc-hook`)
 - [ ] The heredoc hook's pattern sees a heredoc with an empty body, now missed (`docs/MISTAKES.md`)

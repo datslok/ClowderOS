@@ -83,7 +83,7 @@ BOOT_TESTS := boot-test boot-panic-test boot-nested-panic-test boot-panic-screen
     boot-mce-poll-test boot-mce-panic-test boot-mce-twice-test boot-mce-intel-test boot-mce-broadcast-test \
     boot-mce-broadcast-panic-test boot-commands-test boot-noapictimer-test boot-noapictimer-smp-test \
     boot-noapictimer-pit-test boot-threads-test boot-thread-panic-test boot-thread-overflow-test boot-wake-test \
-    boot-balance-test
+    boot-balance-test boot-slice-test
 boot-test_COMMAND_LINE := test-exit test-idle
 boot-test_RUN := --expect "[    0.000000] ClowderOS, kernel Whisker $(VERSION) (clang " --expect "] Hello!" \
     --expect "[    0.000000] boot: serial console on COM1 at 115200 baud" \
@@ -403,6 +403,10 @@ boot-threads-test_RUN := --smp 2 --expect "] smp: Brought up 1 node, 2 CPUs" \
     --expect "] test-threads: 3 threads, 3 turns each, exited, freed; 2 of 3 stacks cached" \
     --expect "] test-preempt: 2 threads never yielding took " --expect " turns in 50 ms of 1400 us slices" \
     --expect "] test-preempt: none while a spinlock was held; the slice's timer disarmed after"
+# The preemption test with the base slice set (sched_base_slice_ns=): 2 ms on 2 cores, not the scaled 1.4 ms; a
+# longer slice leaves too few turns in its 50 ms (5 ms gave 3 and 2, the first holding a lock for 3 slices).
+boot-slice-test_COMMAND_LINE := test-exit test-preempt sched_base_slice_ns=2000000
+boot-slice-test_RUN := --smp 2 --expect " turns in 50 ms of 2000 us slices"
 # Sleeping and waking across 4 cores (docs/architecture/sched.md): threads on CPUs 1 and 2 ping-pong on wait queues,
 # each wake crossing cores; a short-sliced thread woken from CPU 0 preempts CPU 3's spinner by the kick alone.
 boot-wake-test_COMMAND_LINE := test-exit test-wake
