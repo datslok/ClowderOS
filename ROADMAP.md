@@ -222,6 +222,7 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
 - [ ] With PELT: a new thread on the idlest core (Linux's fork placement), the idle scan bounded by the cache's use (`SIS_UTIL`)
 - [ ] Busy cores' own periodic balance (Linux's `CPU_NOT_IDLE`), its interval times the busy factor, at the slice's expiry
 - [ ] Active balance: a running thread moved by a per-core stopper thread; the kick when 2+ cores in a cache are busy
+- [ ] A delayed thread moved when a balance moves load, as Linux's `can_migrate_task` (`migrate_load`), kept delayed
 - [ ] Sleeping with a timeout, Linux's `schedule_timeout`: a timer a sleeping thread, woken by whichever comes first
 - [ ] Kernel worker threads, as Linux's workqueues: the random reseed (~70 us of RDSEED) leaves the timer's interrupt
 - [ ] User mode, the `syscall` entry, Linux's numbers and error codes; unknown calls logged
