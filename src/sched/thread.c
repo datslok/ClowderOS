@@ -57,12 +57,15 @@ void runQueueInit(struct RunQueue *queue, struct Thread *idle, struct RunQueueHo
     idle->queue = queue;
 }
 
-// A stack from the cache, cleared as Linux clears a reused one, else a new one. The cache is the core's: preemption
-// held off, so no other thread on it takes the same slot.
-static void *takeStack(struct RunQueue *queue) {
+// A stack from this core's cache, cleared as Linux clears a reused one, else a new one by this core's hooks. Only
+// this core's preemption guards its cache, as Linux's cached_stacks, so it is read with preemption held off and never
+// another core's: a thread made for another core takes the maker's stack, as Linux's fork.
+static void *takeStack(struct RunQueue **maker) {
     preemptDisable();
+    struct RunQueue *queue = runQueueThisCore();
     void *stack = queue->cachedCount != 0 ? queue->cachedStacks[--queue->cachedCount] : nullptr;
     preemptEnable();
+    *maker = queue;
     if (stack == nullptr) {
         return queue->hooks.allocateStack(queue->hooks.context);
     }
@@ -70,8 +73,10 @@ static void *takeStack(struct RunQueue *queue) {
     return stack;
 }
 
-static void giveStack(struct RunQueue *queue, void *stack) {
+// Into this core's cache, as takeStack, else freed.
+static void giveStack(void *stack) {
     preemptDisable();
+    struct RunQueue *queue = runQueueThisCore();
     bool cached = queue->cachedCount < STACK_CACHE_SIZE;
     if (cached) {
         queue->cachedStacks[queue->cachedCount++] = stack;
@@ -85,13 +90,14 @@ static void giveStack(struct RunQueue *queue, void *stack) {
 [[noreturn, gnu::sysv_abi]] static void threadStart(void *from, void *argument);
 
 struct Thread *threadMake(struct RunQueue *queue, ThreadFunction *function, void *argument, const char *name) {
-    void *stack = takeStack(queue);
+    struct RunQueue *maker;
+    void *stack = takeStack(&maker);
     if (stack == nullptr) {
         return nullptr;
     }
-    struct Thread *thread = queue->hooks.allocateThread(queue->hooks.context);
+    struct Thread *thread = maker->hooks.allocateThread(maker->hooks.context);
     if (thread == nullptr) {
-        giveStack(queue, stack);
+        giveStack(stack);
         return nullptr;
     }
     *thread = (struct Thread){
@@ -233,7 +239,7 @@ static void freeDead(struct RunQueue *queue, struct Thread *dead) {
     if (dead == nullptr) {
         return;
     }
-    giveStack(queue, dead->stack);
+    giveStack(dead->stack);
     queue->hooks.freeThread(queue->hooks.context, dead);
 }
 

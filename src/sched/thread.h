@@ -149,7 +149,8 @@ void threadAdopt(struct Thread *thread, const char *name, void *stack);
 void runQueueInit(struct RunQueue *queue, struct Thread *idle, struct RunQueueHooks hooks, uint64_t baseSlice);
 
 // A thread that will run function(argument) on queue once added, then exit, at nice 0; nullptr when memory runs out,
-// with nothing kept. name is truncated to THREAD_NAME_SIZE - 1 characters.
+// with nothing kept. name is truncated to THREAD_NAME_SIZE - 1 characters. Its stack and the thread come from the
+// calling core's cache and hooks, whichever queue it is for, as Linux's fork.
 struct Thread *threadMake(struct RunQueue *queue, ThreadFunction *function, void *argument, const char *name);
 
 // A new thread queued, on this core or another, Linux's wake_up_new_task: at V with half a slice's deadline. The idle

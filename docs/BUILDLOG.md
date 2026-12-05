@@ -155,3 +155,13 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 - Both mistakes reached 3 in `docs/MISTAKES.md` during `sched-core`; the user asked for the hook. In a pipeline starting with `make`, `head`, `grep -m` and `Select-Object -First` are blocked, and so is a search whose text holds `error` without its colon.
 - The command reader now marks a command after a lone `|` as reading the one before, so only `make`'s own pipeline is judged: `make && grep -c Error build.log` and `git log | head` pass.
 - Planted bugs: 10 of 11 caught; the one missed, stripping `-Werror` from the searched text, guarded nothing real and was removed instead.
+
+### `sched-wake`: sleeping and waking across cores, the scheduler's fourth stage (Dec 4-5, 2026)
+
+- Linux's `try_to_wake_up` in its order and with its barriers: a thread's state, on-queue and on-core kept apart, a wake lock a thread. A wake runs under the other core's lock when that core is busy and shares the cache, else goes on its lock-free wake list, kicked on the reschedule vector (0xfd), as Linux 5.7 did.
+- EEVDF's wake-up preemption with `PREEMPT_SHORT` and the next buddy; wait queues with Linux's semantics (exclusive waiters at the tail, autoremove, `waitEvent`).
+- Unit tests run Windows threads as cores (`tests/fake_core.c`). `boot-wake-test`: 10,000 round trips between CPUs 1 and 2 in 81-96 ms; a woken thread preempting CPU 3's spinner in about 0.8 ms.
+- The stall (stage 2): about 1 boot in 100 under load, a new thread on an idle core never started. Alone it passed 40 in a row; found by booting six at a time with the kick's handler recording what it interrupted: halted in idle, interrupts on, the preemption count 1. The spinlock's slow path took the lock by `spinTryLock`, raising the count a second time; Linux's `queued_spin_trylock` takes the word alone, as `spinTryAcquire` now does. 360 boots six-wide ran clean.
+- A flaky test from stage 3 found on the way: it expected no preemption of a 100 ms spinner by a 2.1 ms thread, which `PREEMPT_SHORT` rightly preempts; now 0 failures in 300 runs.
+- Stage 3: a thread made for another core took a stack from that core's cache, guarded only by the maker's preemption, racing that core's own give. Now only the running core's cache is touched, and stack and thread come from the maker, as Linux's fork; three tests, each failing before.
+- Planted bugs: 32 caught at stage 1, the spinlock's two paths by two tests, 3 of 3 at stage 3.

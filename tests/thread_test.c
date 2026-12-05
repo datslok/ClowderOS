@@ -241,6 +241,74 @@ TEST(noThreadGivesItsStackBack) {
     CHECK_EQUAL(core.queue.cachedCount + core.stacksFreed, 1);
 }
 
+// A second core whose queue threads are made for; this Windows thread stays core's.
+static struct FakeCore other;
+
+// other started with one stack in its cache, left by a thread run there; then core started, this thread's core again.
+static void setUpOtherWithACachedStack(void) {
+    fakeCoreStart(&other, BASE_SLICE, START_NS);
+    int tag = 1;
+    runQueueAdd(&other.queue, threadMake(&other.queue, twoTurns, &tag, "other"));
+    for (unsigned turn = 0; turn < 100 && !runQueueOnlyIdle(&other.queue); turn++) {
+        runQueueYield(&other.queue);
+    }
+    setUp();
+}
+
+static void freeUnrun(struct Thread *thread) {
+    free(thread->stack);
+    free(thread);
+}
+
+static void freeCached(struct FakeCore *fake) {
+    while (fake->queue.cachedCount != 0) {
+        free(fake->queue.cachedStacks[--fake->queue.cachedCount]);
+    }
+}
+
+// The cache is guarded only by its own core's preemption, as Linux's cached_stacks: a thread made for another core
+// takes from the maker's, as Linux's fork, never from the other core's, which that core may be giving back to.
+TEST(aThreadMadeForAnotherCoreTakesTheMakersCachedStack) {
+    setUpOtherWithACachedStack();
+    int tag = 1;
+    runQueueAdd(&core.queue, make(&tag));
+    runUntilAllExit();
+    REQUIRE(core.queue.cachedCount == 1);
+    struct Thread *thread = threadMake(&other.queue, twoTurns, &tag, "for-other");
+    REQUIRE(thread != nullptr);
+    CHECK_EQUAL(thread->queue, &other.queue);
+    CHECK_EQUAL(core.queue.cachedCount, 0);
+    CHECK_EQUAL(other.queue.cachedCount, 1);
+    CHECK_EQUAL(core.stacksMade + other.stacksMade, 2);
+    freeUnrun(thread);
+    freeCached(&other);
+}
+
+TEST(aThreadMadeForAnotherCoreIsAllocatedByTheMaker) {
+    setUpOtherWithACachedStack();
+    freeCached(&other);
+    int tag = 1;
+    struct Thread *thread = threadMake(&other.queue, twoTurns, &tag, "for-other");
+    REQUIRE(thread != nullptr);
+    CHECK_EQUAL(core.stacksMade, 1);
+    CHECK_EQUAL(core.threadsMade, 1);
+    CHECK_EQUAL(other.stacksMade, 1);
+    CHECK_EQUAL(other.threadsMade, 1);
+    freeUnrun(thread);
+}
+
+TEST(aThreadMadeForAnotherCoreFailingGivesTheStackToTheMakersCache) {
+    setUpOtherWithACachedStack();
+    core.failThread = true;
+    int tag = 1;
+    CHECK_EQUAL(threadMake(&other.queue, twoTurns, &tag, "for-other"), nullptr);
+    CHECK_EQUAL(core.stacksMade, 1);
+    CHECK_EQUAL(core.queue.cachedCount + core.stacksFreed, 1);
+    CHECK_EQUAL(other.queue.cachedCount, 1);
+    freeCached(&core);
+    freeCached(&other);
+}
+
 // The slice's timer as each running thread saw it, by the index its argument points at.
 static bool armedInThread[2];
 static uint64_t deadlineInThread[2];
