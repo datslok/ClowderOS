@@ -1,6 +1,7 @@
 #include "init/memory.h"
 
 #include "arch/cpu.h"
+#include "arch/interrupt_flag.h"
 #include "arch/paging.h"
 #include "arch/per_core.h"
 #include "arch/sections.h"
@@ -736,6 +737,21 @@ static void freeRegion(void *, struct Region *region) {
     kfree(region);
 }
 
+// The running core's generator takes interrupts off while it is used (random/kernel_random.h).
+static uint64_t randomWord(void *) {
+    uint64_t word = 0;
+    uint64_t flags = cpuInterruptsSave();
+    randomBytes(kernelRandom(), &word, sizeof word);
+    cpuInterruptsRestore(flags);
+    return word;
+}
+
+// Linux's totalram_pages, read without the lock as Linux reads its atomic.
+static uint64_t totalUserPages(void *context) {
+    const struct Buddy *buddy = context;
+    return buddyManagedPages(buddy, BUDDY_POOL_HIGH) + buddyManagedPages(buddy, BUDDY_POOL_LOW);
+}
+
 // Linux's refcount warning, once a boot, as the scheduler's.
 static void spaceReferenceBroken(void *, struct AddressSpace *space, const char *problem) {
     static bool warned;
@@ -1053,6 +1069,9 @@ void memoryStartPages(const struct BootInfo *info, struct KernelMemory *memory) 
         .stackGuardGap = addressSpaceStackGuardGap(),
         .mmapMinAddress = addressSpaceMmapMinAddress(),
         .maxMapCount = addressSpaceMaxMapCount(),
+        .totalPages = totalUserPages,
+        .random = randomWord,
+        .context = &memory->buddy,
     };
 }
 

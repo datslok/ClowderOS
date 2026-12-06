@@ -155,3 +155,14 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 - Cores that kept the space loaded flush by the generation before running it again; with `clone`, cores running it need the flush at once, on the `mm_cpumask` line.
 - `pageTableFreeUserHalf` is now `pageTableRelease` over the whole user half: one walk, not two.
 - Planted bugs: 23 caught of 25. Missed: a `>=` made `>` in a prune, which no input tells apart (a left subtree's gaps end below the region's `previousEnd`), so a real prune bug was planted instead and caught; and the table floor, which the test reached only from below, so it now unmaps a region above one sharing its table.
+
+### `mmap`: brk, mmap and arch_prctl stage 2, `mmap` and `munmap` (Dec 6, 2026)
+
+- Followed Linux v6.12's `ksys_mmap_pgoff`, `do_mmap`, `__get_unmapped_area`, `mmap_region`, `arch_get_unmapped_area_topdown`, `__vm_enough_memory` and `__mm_populate` check by check, in their order, so each error code is the one Linux gives first.
+- The whole call is in `mm/mmap.c` without a lock, tested on fake spaces; `syscall/mmap.c` only takes `mmap_lock`, and populates under the read lock as `mm_populate`. The random word and the RAM's size come through the space's memory hooks, so the handlers build in the Windows tests too (the call table is checked there).
+- `MAP_FIXED` reserves the new region's record before unmapping, so it never leaves a hole on failure; Linux 6.12 needs `vms_abort_munmap_vmas` to undo instead.
+- The loader now sets `mmap_legacy_base` (a third of user space plus the same shift) for the bottom-up fallback, and `PF_RANDOMIZE` for `MAP_32BIT`'s random start.
+- Below `mmap_min_addr`, `MAP_FIXED` is `-EPERM`, as for a program without `CAP_SYS_RAWIO`: the safe side until credentials. `MAP_HUGETLB` answers as Linux with an empty pool (`-ENOMEM`), anonymous `MAP_SHARED_VALIDATE` `-EINVAL` as Linux.
+- Left for later, each a roadmap line: transparent huge pages' 2 MiB alignment, the huge page pool, the other overcommit modes, `mlock`, the rlimits, capabilities.
+- The test programs' `syscall` wrappers moved to one header (`tests/programs/syscalls.h`), used by `hello`, `lazy_memory` and `mmap_check`.
+- Planted bugs: 41 of 50 caught at first, then all 10 of a second round. Six misses were tests too weak, now strengthened: `MAP_FIXED` with a wrapping length, one too long (read-write, so the overcommit check refused it first), one off a page, `MAP_FIXED_NOREPLACE` over a region starting inside the range, the record reserved before unmapping, a record leaked on a merge. Three were checks no input tells apart (populate skipping `PROT_NONE`, `munmap`'s own range checks), removed as the fault and `addressSpaceUnmap` already refuse the same.

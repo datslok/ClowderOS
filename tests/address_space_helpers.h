@@ -19,6 +19,8 @@ static constexpr uint64_t FAKE_SPACE_GUARD_GAP = 256 * 4096;
 static constexpr uint64_t FAKE_SPACE_MMAP_MIN = 0x10000;
 // Linux's default vm.max_map_count.
 static constexpr uint64_t FAKE_SPACE_MAX_MAP_COUNT = 65530;
+// 4 GiB of RAM.
+static constexpr uint64_t FAKE_SPACE_RAM_PAGES = 1ull << 20;
 
 struct FakeSpaces {
     struct FakePhysical physical;
@@ -41,6 +43,11 @@ struct FakeSpaces {
     size_t flushCount;
     // This core's whole TLB flushed.
     size_t flushAllCount;
+    // The RAM the overcommit guess sees, in pages (FAKE_SPACE_RAM_PAGES to start).
+    uint64_t ramPages;
+    // The word random draws give, and how many were drawn.
+    uint64_t randomWord;
+    size_t randomDraws;
 };
 
 extern struct FakeSpaces fakeSpaces;

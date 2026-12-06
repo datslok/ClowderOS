@@ -3,6 +3,7 @@
 #include "arch/paging.h"
 #include "lib/errno.h"
 #include "lib/memory.h"
+#include "mm/mmap.h"
 
 // Linux's numbers for x86-64 with 4-level paging. TASK_SIZE and STACK_TOP: user space less its last page.
 static constexpr uint64_t TASK_SIZE = USER_SPACE_END;
@@ -30,10 +31,14 @@ static uint64_t pageUp(uint64_t address) {
     return pageDown(address + PAGE_SIZE - 1);
 }
 
+// arch_rnd: the bases' random shift, mmap_rnd_bits of pages.
+static uint64_t mmapShift(bool randomize, uint64_t word) {
+    return randomize ? (word & ((1ull << MMAP_RND_BITS) - 1)) * PAGE_SIZE : 0;
+}
+
 // mmap_base: below the stack's limit, its randomization and its guard gap (a gap that would wrap stays as it is),
 // kept between 128 MiB and 5/6 of user space, less the random shift.
-static uint64_t mmapBase(uint64_t stackLimit, bool randomize, uint64_t word) {
-    uint64_t shift = randomize ? (word & ((1ull << MMAP_RND_BITS) - 1)) * PAGE_SIZE : 0;
+static uint64_t mmapBase(uint64_t stackLimit, bool randomize, uint64_t shift) {
     uint64_t pad = (randomize ? STACK_RND_MASK * PAGE_SIZE : 0) + STACK_GUARD_GAP;
     uint64_t gap = stackLimit + pad > stackLimit ? stackLimit + pad : stackLimit;
     gap = gap < GAP_MIN ? GAP_MIN : gap > GAP_MAX ? GAP_MAX : gap;
@@ -45,14 +50,6 @@ static uint64_t stackTop(bool randomize, uint64_t word, uint64_t alignWord) {
     uint64_t top = TASK_SIZE - (randomize ? (word & STACK_RND_MASK) * PAGE_SIZE : 0);
     top -= randomize ? alignWord % ELF_STACK_SHIFT_MAX : 0;
     return pageUp(top & ~15ull);
-}
-
-// randomize_page: a page from start, rounded up, to start + range.
-static uint64_t randomizePage(uint64_t start, uint64_t range, uint64_t word) {
-    range -= pageUp(start) - start;
-    start = pageUp(start);
-    uint64_t pages = range / PAGE_SIZE;
-    return pages == 0 ? start : start + word % pages * PAGE_SIZE;
 }
 
 // Where an ET_DYN without a loader goes: load_elf_binary maps it at bias 0 without MAP_FIXED, so the top-down search
@@ -89,7 +86,7 @@ static uint64_t breakStart(const struct ElfProgram *program, uint64_t bias, bool
         return brk;
     }
     brk = program->type == ET_DYN ? ELF_ET_DYN_BASE : brk + PAGE_SIZE;
-    return randomizePage(brk, BRK_RANGE, word);
+    return mmapRandomizePage(brk, BRK_RANGE, word);
 }
 
 // setup_arg_pages' stack_expand: the stack grown at once by 128 KiB below what the exec put there.
@@ -97,8 +94,11 @@ static constexpr uint64_t STACK_EXPAND = 128 * 1024;
 
 int execPickLayout(const struct ElfProgram *program, uint64_t stackLimit, bool randomize,
                    const uint64_t random[EXEC_RANDOM_WORDS], struct ExecLayout *layout) {
+    uint64_t shift = mmapShift(randomize, random[EXEC_RANDOM_MMAP]);
     *layout = (struct ExecLayout){
-        .mmapBase = mmapBase(stackLimit, randomize, random[EXEC_RANDOM_MMAP]),
+        .mmapBase = mmapBase(stackLimit, randomize, shift),
+        // mmap_legacy_base: __TASK_UNMAPPED_BASE, a third of user space, page-aligned, and the shift upward.
+        .mmapLegacyBase = pageUp(TASK_SIZE / 3) + shift,
         .stackTop = stackTop(randomize, random[EXEC_RANDOM_STACK], random[EXEC_RANDOM_STACK_ALIGN]),
     };
     if (program->type == ET_DYN) {
@@ -299,6 +299,8 @@ int execLoad(const struct ExecContext *context, const uint8_t *file, uint64_t fi
         return finish(&load, error);
     }
     load.space->mmapBase = layout.mmapBase;
+    load.space->mmapLegacyBase = layout.mmapLegacyBase;
+    load.space->randomize = context->randomize;
     load.space->startBrk = layout.brk;
     load.space->brk = layout.brk;
     *image = (struct ExecImage){

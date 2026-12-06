@@ -1,0 +1,219 @@
+#include "mm/mmap.h"
+
+#include "arch/paging.h"
+#include "lib/errno.h"
+
+static constexpr uint64_t FOUR_GIB = 1ull << 32;
+// hstate_sizelog's sizes: the default, 2 MiB. Linux also knows 1 GiB (30) on a CPU with 1 GiB pages; that size joins
+// with the huge page pool.
+static constexpr uint64_t HUGE_SIZE_LOG_2MIB = 21;
+
+// PAGE_ALIGN: 0 when it wraps.
+static uint64_t pageUp(uint64_t value) {
+    return (value + PAGE_SIZE - 1) & ~(PAGE_SIZE - 1);
+}
+
+uint64_t mmapRandomizePage(uint64_t start, uint64_t range, uint64_t word) {
+    range -= pageUp(start) - start;
+    start = pageUp(start);
+    uint64_t pages = range / PAGE_SIZE;
+    return pages == 0 ? start : start + word % pages * PAGE_SIZE;
+}
+
+// ksys_mmap_pgoff's MAP_HUGETLB: hugetlb_file_setup fails with -ENOMEM while the pool is empty, as Linux's is until
+// vm.nr_hugepages is set.
+static int64_t mapHugePages(uint64_t flags) {
+    uint64_t sizeLog = (flags >> MAP_HUGE_SHIFT) & MAP_HUGE_MASK;
+    return sizeLog == 0 || sizeLog == HUGE_SIZE_LOG_2MIB ? -ENOMEM : -EINVAL;
+}
+
+// round_hint_to_min: a hint below mmap_min_addr moved up to it.
+static uint64_t roundHintToMinimum(const struct AddressSpace *space, uint64_t hint) {
+    hint &= ~(PAGE_SIZE - 1);
+    uint64_t minimum = space->memory->mmapMinAddress;
+    return hint != 0 && hint < minimum ? pageUp(minimum) : hint;
+}
+
+// arch_get_unmapped_area: bottom-up in [begin, end), the hint first, page-aligned already.
+static int searchUp(const struct AddressSpace *space, uint64_t hint, uint64_t length, uint64_t begin, uint64_t end,
+                    uint64_t *address) {
+    if (length > end) {
+        return -ENOMEM;
+    }
+    if (hint != 0 && end - length >= hint && addressSpaceRangeIsFree(space, hint, length)) {
+        *address = hint;
+        return 0;
+    }
+    return addressSpaceFindGap(space, length, begin, end, false, address);
+}
+
+// find_start_end for MAP_32BIT: 1 GiB, or a random page in the 32 MiB above it.
+static uint64_t start32Bit(const struct AddressSpace *space) {
+    if (!space->randomize) {
+        return MMAP_32BIT_START;
+    }
+    const struct AddressSpaceMemory *memory = space->memory;
+    return mmapRandomizePage(MMAP_32BIT_START, MMAP_32BIT_RANGE, memory->random(memory->context));
+}
+
+// arch_get_unmapped_area_topdown: MAP_FIXED's address as given; MAP_32BIT bottom-up; the hint if it fits below
+// TASK_SIZE; the search down from mmapBase; then, as a failed mmap likely ends the program, bottom-up from the legacy
+// base. Linux 6.12 also aligns anonymous mappings of 2 MiB multiples to 2 MiB for transparent huge pages; that comes
+// with them.
+static int pickAddress(const struct AddressSpace *space, uint64_t hint, uint64_t length, uint64_t flags,
+                       uint64_t *address) {
+    if (length > MMAP_TASK_SIZE) {
+        return -ENOMEM;
+    }
+    if ((flags & MAP_FIXED) != 0) {
+        *address = hint;
+        return 0;
+    }
+    if ((flags & MAP_32BIT) != 0) {
+        return searchUp(space, hint, length, start32Bit(space), MMAP_32BIT_END, address);
+    }
+    if (hint != 0 && hint <= MMAP_TASK_SIZE - length && addressSpaceRangeIsFree(space, hint, length)) {
+        *address = hint;
+        return 0;
+    }
+    uint64_t low = (flags & MAP_ABOVE4G) != 0 ? FOUR_GIB : PAGE_SIZE;
+    if (addressSpaceFindGap(space, length, low, space->mmapBase, true, address) == 0) {
+        return 0;
+    }
+    return searchUp(space, hint, length, space->mmapLegacyBase, MMAP_TASK_SIZE, address);
+}
+
+// __get_unmapped_area's checks after the search, and security_mmap_addr's cap_mmap_addr. That one lets a program with
+// CAP_SYS_RAWIO map below mmap_min_addr; capabilities come with credentials, and until then no program has it.
+static int checkAddress(const struct AddressSpace *space, uint64_t address, uint64_t length) {
+    if (address > MMAP_TASK_SIZE - length) {
+        return -ENOMEM;
+    }
+    if (address % PAGE_SIZE != 0) {
+        return -EINVAL;
+    }
+    return address < space->memory->mmapMinAddress ? -EPERM : 0;
+}
+
+// calc_vm_prot_bits and calc_vm_flag_bits: PROT_SEM and the mprotect-only bits are ignored, as Linux's mmap does.
+// MAP_LOCKED's VM_LOCKED joins with mlock; until then it only populates, as nothing is ever swapped out.
+static enum RegionFlags regionFlags(uint64_t prot, uint64_t flags) {
+    enum RegionFlags region = 0;
+    region |= (prot & PROT_READ) != 0 ? REGION_READ : 0;
+    region |= (prot & PROT_WRITE) != 0 ? REGION_WRITE : 0;
+    region |= (prot & PROT_EXEC) != 0 ? REGION_EXEC : 0;
+    region |= (flags & MAP_GROWSDOWN) != 0 ? REGION_GROWS_DOWN : 0;
+    return region;
+}
+
+// do_mmap's switch on the type for anonymous memory, and whether the mapping is charged against RAM: a private
+// writable one (accountable_mapping) or a shared one (shmem's shmem_acct_size), unless MAP_NORESERVE or droppable.
+// Shared memory behaves as private until fork; droppable pages are never dropped until memory is reclaimed.
+static int checkType(uint64_t flags, enum RegionFlags region, bool *charged) {
+    bool growsDown = (region & REGION_GROWS_DOWN) != 0;
+    bool noReserve = (flags & MAP_NORESERVE) != 0;
+    switch (flags & MAP_TYPE) {
+    case MAP_SHARED:
+        if (growsDown) {
+            return -EINVAL;
+        }
+        *charged = !noReserve;
+        return 0;
+    case MAP_DROPPABLE:
+        if ((flags & MAP_LOCKED) != 0 || growsDown) {
+            return -EINVAL;
+        }
+        *charged = false;
+        return 0;
+    case MAP_PRIVATE:
+        *charged = !noReserve && (region & REGION_WRITE) != 0;
+        return 0;
+    default:
+        return -EINVAL;
+    }
+}
+
+int64_t mmapMap(struct AddressSpace *space, const struct MmapRequest *request, uint64_t *populate) {
+    *populate = 0;
+    uint64_t flags = request->flags;
+    if (request->offset % PAGE_SIZE != 0) {
+        return -EINVAL;
+    }
+    if ((flags & MAP_ANONYMOUS) == 0) {
+        return -EBADF;
+    }
+    if ((flags & MAP_HUGETLB) != 0) {
+        return mapHugePages(flags);
+    }
+    if (request->length == 0) {
+        return -EINVAL;
+    }
+    if ((flags & MAP_FIXED_NOREPLACE) != 0) {
+        flags |= MAP_FIXED;
+    }
+    uint64_t hint = (flags & MAP_FIXED) != 0 ? request->address : roundHintToMinimum(space, request->address);
+    uint64_t length = pageUp(request->length);
+    if (length == 0 || space->regionCount > space->memory->maxMapCount) {
+        return -ENOMEM;
+    }
+    uint64_t address = 0;
+    int error = pickAddress(space, hint, length, flags, &address);
+    if (error == 0) {
+        error = checkAddress(space, address, length);
+    }
+    if (error != 0) {
+        return error;
+    }
+    if ((flags & MAP_FIXED_NOREPLACE) != 0) {
+        const struct Region *region = addressSpaceFindRegion(space, address);
+        if (region != nullptr && region->start < address + length) {
+            return -EEXIST;
+        }
+    }
+    enum RegionFlags region = regionFlags(request->prot, flags);
+    bool charged = false;
+    error = checkType(flags, region, &charged);
+    if (error != 0) {
+        return error;
+    }
+    // Linux's OVERCOMMIT_GUESS (__vm_enough_memory) with no swap. Linux charges only the pages a MAP_FIXED adds over
+    // charged ones it replaces; the difference shows only for a mapping larger than RAM.
+    if (charged && length / PAGE_SIZE > space->memory->totalPages(space->memory->context)) {
+        return -ENOMEM;
+    }
+    error = addressSpaceMapRegion(space, address, length, region);
+    if (error != 0) {
+        return error;
+    }
+    if ((flags & MAP_LOCKED) != 0 || (flags & (MAP_POPULATE | MAP_NONBLOCK)) == MAP_POPULATE) {
+        *populate = length;
+    }
+    // Below MMAP_TASK_SIZE: positive as a result.
+    return (int64_t)address;
+}
+
+// populate_vma_page_range: a write fault in a writable region (FOLL_WRITE), a read one in another accessible one
+// (FOLL_FORCE), so each page is what the program's first touch would have made it. A PROT_NONE region's first fault
+// is refused, which skips it.
+void mmapPopulate(struct AddressSpace *space, uint64_t start, uint64_t length) {
+    uint64_t end = start + length;
+    uint64_t address = start;
+    while (address < end) {
+        const struct Region *region = addressSpaceFindRegion(space, address);
+        if (region == nullptr || region->start >= end) {
+            return;
+        }
+        address = region->start > address ? region->start : address;
+        uint64_t stop = region->end < end ? region->end : end;
+        uint64_t code = PAGE_FAULT_USER | ((region->flags & REGION_WRITE) != 0 ? PAGE_FAULT_WRITE : 0);
+        while (address < stop && addressSpaceFault(space, address, code) == FAULT_HANDLED) {
+            address += PAGE_SIZE;
+        }
+        address = stop;
+    }
+}
+
+// do_vmi_munmap's checks are addressSpaceUnmap's: a length wrapping when page-aligned becomes 0, refused with the rest.
+int mmapUnmap(struct AddressSpace *space, uint64_t address, uint64_t length) {
+    return addressSpaceUnmap(space, address, pageUp(length));
+}

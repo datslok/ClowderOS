@@ -3,25 +3,17 @@
 // never touched. Built by Clang without a libc (the Makefile's programs; tests/programs/start.S). A failed check ends
 // it by exit_group with the check's number; once all passed it says so and recurses past the 8 MiB stack limit, where
 // the kernel refuses to grow the stack and the program dies of SIGSEGV, its exit status 11.
+#include "syscalls.h"
+
 #include <stddef.h>
 #include <stdint.h>
 
-static constexpr long SYS_write = 1;
 static constexpr size_t MIB = 1024 * 1024;
 static constexpr size_t PAGE = 4096;
 
 static volatile unsigned char bss[4 * MIB];
 
 static const char PASSED[] = "lazy_memory: 4 MiB of bss and of stack, each page on first touch\n";
-
-static long writeCall(uint64_t fd, uint64_t buffer, uint64_t count) {
-    long result;
-    __asm__ volatile("syscall"
-                     : "=a"(result)
-                     : "a"(SYS_write), "D"(fd), "S"(buffer), "d"(count)
-                     : "rcx", "r11", "memory");
-    return result;
-}
 
 // Reads find the zero page, writes a page of their own, which a read elsewhere does not see.
 static int checkBss(void) {
@@ -45,7 +37,7 @@ static int checkBss(void) {
 // The kernel's copy faults on a page user code never touched, and the fault maps it: one byte written, a NUL, as
 // nothing but zeroes can lie there.
 static int checkCopy(void) {
-    return writeCall(1, (uint64_t)(uintptr_t)&bss[3 * MIB], 1) == 1 ? 0 : 3;
+    return linuxWrite(1, (uint64_t)(uintptr_t)&bss[3 * MIB], 1) == 1 ? 0 : 3;
 }
 
 // The lowest byte first, 4 MiB below the stack's pages: Linux grows the stack to any fault below it, however far
@@ -90,6 +82,6 @@ int programCheck(uint64_t *stack, uint64_t registers, uint64_t flags) {
     if (failed != 0) {
         return failed;
     }
-    writeCall(1, (uint64_t)(uintptr_t)PASSED, sizeof PASSED - 1);
+    linuxWrite(1, (uint64_t)(uintptr_t)PASSED, sizeof PASSED - 1);
     return 100 + deeper(0, bss);
 }

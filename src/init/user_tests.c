@@ -442,6 +442,10 @@ void userTestElf(const struct BootInfo *info) {
     struct ExecImage lazy = loadModule(info, "lazy_memory");
     runImageTo(&lazy, "lazy_memory", SIGNAL_SEGV);
     logInfo("test-elf: lazy_memory: SIGSEGV past its 8 MiB stack limit");
+    // tests/programs/mmap_check.c: its line before this one; then a read of a page it unmapped, SIGSEGV.
+    struct ExecImage mapping = loadModule(info, "mmap_check");
+    runImageTo(&mapping, "mmap_check", SIGNAL_SEGV);
+    logInfo("test-elf: mmap_check: SIGSEGV on a page it unmapped");
 }
 
 void userTestPrograms(const struct AddressSpaceMemory *memory) {

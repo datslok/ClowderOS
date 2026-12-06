@@ -152,6 +152,8 @@ TEST(theSpaceKeepsTheLayout) {
     REQUIRE_EQUAL(load(), 0);
     CHECK_EQUAL(image.layout.stackTop, TOP);
     CHECK_EQUAL(image.space->mmapBase, 0x7ffff7fff000u);
+    CHECK_EQUAL(image.space->mmapLegacyBase, 0x2aaaaaaab000u);
+    CHECK(!image.space->randomize);
     CHECK_EQUAL(image.space->startBrk, 0x406000u);
     CHECK_EQUAL(image.space->brk, 0x406000u);
 }
@@ -265,6 +267,8 @@ TEST(aRandomizedLoadUsesItsWords) {
     REQUIRE_EQUAL(execPickLayout(&program, 8 * MIB, true, words, &expected), 0);
     CHECK_EQUAL(image.layout.stackTop, expected.stackTop);
     CHECK_EQUAL(image.space->mmapBase, expected.mmapBase);
+    CHECK_EQUAL(image.space->mmapLegacyBase, expected.mmapLegacyBase);
+    CHECK(image.space->randomize);
     CHECK_EQUAL(image.space->brk, expected.brk);
     // The strings end 33 bytes below the top; the shift's word modulo 8 KiB moves the rest down.
     uint64_t shifted = (expected.stackTop - 33 - words[EXEC_RANDOM_TABLES] % ELF_STACK_SHIFT_MAX) & ~15ull;

@@ -68,6 +68,10 @@ struct AddressSpaceMemory {
     uint64_t stackGuardGap;
     uint64_t mmapMinAddress;
     uint64_t maxMapCount;
+    // Linux's totalram_pages: the pages of RAM the allocator manages, for mmap's overcommit guess.
+    uint64_t (*totalPages)(void *context);
+    // A random word, for an address chosen after the loader's (MAP_32BIT's start).
+    uint64_t (*random)(void *context);
     void *context;
 };
 
@@ -78,13 +82,16 @@ struct AddressSpace {
     struct Refcount references;
     const struct AddressSpaceMemory *memory;
     // Linux's mm_struct fields the program loader sets (proc/exec.h) for brk and mmap: where mmap's top-down search
-    // starts, and the break's start and end.
+    // starts and where its bottom-up fallback does (mmap_legacy_base), and the break's start and end.
     uint64_t mmapBase;
+    uint64_t mmapLegacyBase;
     uint64_t startBrk;
     uint64_t brk;
     // RLIMIT_STACK's soft limit at exec, the most a stack region grows to; Linux reads the process's limit at each
     // fault, which comes with processes' limits (setrlimit).
     uint64_t stackLimit;
+    // Linux's PF_RANDOMIZE, set by the loader: addresses chosen later (MAP_32BIT's) are randomized too.
+    bool randomize;
     // Linux's tlb_gen: raised each time a fault changes a present entry, so a core that kept the space loaded while
     // running kernel threads flushes it before running the space again (sched/thread.h).
     uint64_t tlbGeneration;
@@ -137,6 +144,17 @@ int addressSpaceCopyIn(struct AddressSpace *space, uint64_t virtual, const void 
 int addressSpaceAddRegion(struct AddressSpace *space, uint64_t start, uint64_t size, enum RegionFlags flags);
 // Linux's find_vma: the region holding address, else the lowest above it, else nullptr. O(log n).
 const struct Region *addressSpaceFindRegion(const struct AddressSpace *space, uint64_t address);
+
+// Linux's mmap_region for anonymous memory, mmapLock held for writing: whatever lies in [start, start + size) unmapped
+// (addressSpaceUnmap), then a region with flags added there, merged as addressSpaceAddRegion's. The record is had
+// before anything is unmapped, so a failure changes nothing, where Linux 6.12 undoes its unmap (vms_abort_munmap_vmas).
+// 0; addressSpaceAddRegion's -EINVAL; -ENOMEM, nothing changed, past maxMapCount, for no record, or for a region cut
+// in two at maxMapCount. O(k log n) for k regions touched, and the pages and tables freed.
+int addressSpaceMapRegion(struct AddressSpace *space, uint64_t start, uint64_t size, enum RegionFlags flags);
+
+// mmap's hint check (arch_get_unmapped_area's): no region, nor a stack's guard gap, reaches [start, start + length).
+// O(log n).
+bool addressSpaceRangeIsFree(const struct AddressSpace *space, uint64_t start, uint64_t length);
 
 // Linux's vm_unmapped_area as it was before the maple tree (4.20's unmapped_area and unmapped_area_topdown): the
 // lowest, or with topDown the highest, start where length bytes fit within [low, high) in a gap no region and no

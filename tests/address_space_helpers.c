@@ -55,6 +55,17 @@ static void flushAll(void *context) {
     fakeSpaces.flushAllCount++;
 }
 
+static uint64_t totalPages(void *context) {
+    (void)context;
+    return fakeSpaces.ramPages;
+}
+
+static uint64_t randomWord(void *context) {
+    (void)context;
+    fakeSpaces.randomDraws++;
+    return fakeSpaces.randomWord;
+}
+
 void fakeSpacesStart(size_t most) {
     fakePhysicalInit(&fakeSpaces.physical, most);
     fakeSpaces.tables = fakePhysicalMemory(&fakeSpaces.physical);
@@ -73,6 +84,9 @@ void fakeSpacesStart(size_t most) {
     fakeSpaces.regionsMade = 0;
     fakeSpaces.regionsFreed = 0;
     fakeSpaces.regionsMost = FAKE_SPACE_REGIONS;
+    fakeSpaces.ramPages = FAKE_SPACE_RAM_PAGES;
+    fakeSpaces.randomWord = 0;
+    fakeSpaces.randomDraws = 0;
     fakeSpaces.memory = (struct AddressSpaceMemory){
         .tables = &fakeSpaces.tables,
         .pages = &fakeSpaces.tables,
@@ -88,6 +102,8 @@ void fakeSpacesStart(size_t most) {
         .stackGuardGap = FAKE_SPACE_GUARD_GAP,
         .mmapMinAddress = FAKE_SPACE_MMAP_MIN,
         .maxMapCount = FAKE_SPACE_MAX_MAP_COUNT,
+        .totalPages = totalPages,
+        .random = randomWord,
         .context = nullptr,
     };
 }

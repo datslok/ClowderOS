@@ -1,0 +1,39 @@
+# mmap and munmap
+
+Covers: `src/mm/mmap.c`, `src/mm/mmap.h`, `src/syscall/mmap.c`
+
+How a program asks for memory and gives it back: `mmap(2)` (9) and `munmap(2)` (11) for anonymous memory, as Linux v6.12's `ksys_mmap_pgoff`, `do_mmap`, `mmap_region` and `do_vmi_munmap`, with x86-64's address search (`arch_get_unmapped_area_topdown`). The regions underneath are `address-spaces.md`'s. No page is mapped here but `MAP_POPULATE`'s: the fault maps the rest on first touch.
+
+## The layers
+
+- **`mm/mmap.c`** holds the whole of each call, without a lock: `mmapMap`, `mmapPopulate`, `mmapUnmap`. The Windows tests run it on fake spaces (`tests/mmap_test.c`).
+- **`syscall/mmap.c`** takes the calling thread's `mmapLock`: for writing around `mmapMap` and `mmapUnmap`; then, as Linux's `mm_populate`, lets go and takes it for reading to populate, so faults elsewhere in the space go on meanwhile.
+
+## The checks, in Linux's order
+
+- **Before the address:** an offset off a page is `-EINVAL`; no `MAP_ANONYMOUS` is `-EBADF` (no files yet); `MAP_HUGETLB` is `-ENOMEM` for the default size or 2 MiB (Linux's answer while its pool is empty, as by default), `-EINVAL` for another. Then a length of 0 is `-EINVAL`, one wrapping when page-aligned `-ENOMEM`, and a space past `max_map_count` `-ENOMEM`. Linux's `-EOVERFLOW` for the offset wrapping cannot happen on 64-bit.
+- **After it:** past `TASK_SIZE` is `-ENOMEM`; a `MAP_FIXED` address off a page `-EINVAL`; below `mmap_min_addr` `-EPERM` (`cap_mmap_addr`: no program has `CAP_SYS_RAWIO` until credentials exist); `MAP_FIXED_NOREPLACE` over a region `-EEXIST`.
+- **The type:** shared, private or droppable; anything else `-EINVAL` (`MAP_SHARED_VALIDATE` is for files). Shared or droppable memory may not grow down, nor droppable be locked. Shared memory behaves as private until `fork`; droppable pages stay until memory is reclaimed.
+- **The overcommit guess** (Linux's default `OVERCOMMIT_GUESS`, no swap): a mapping charged and larger than RAM is `-ENOMEM`. Charged are a private writable mapping (`accountable_mapping`) and a shared one (shmem's `shmem_acct_size`), unless `MAP_NORESERVE` or droppable. RAM is the allocator's managed pages (`AddressSpaceMemory.totalPages`, Linux's `totalram_pages`). Linux charges a `MAP_FIXED` only for the charged pages it does not replace; the difference shows only past RAM's size.
+- **Rights:** `PROT_READ`, `PROT_WRITE`, `PROT_EXEC` become the region's flags, `MAP_GROWSDOWN` a stack's; `PROT_SEM` and other bits are ignored, as Linux's `mmap` ignores them.
+
+## Where a mapping goes
+
+- **`MAP_FIXED`** takes its address; whatever lies there is unmapped first (`addressSpaceMapRegion`). The region's record is had before anything is unmapped, so a failure changes nothing; Linux 6.12 undoes its unmap instead (`vms_abort_munmap_vmas`).
+- **A hint**, rounded down to a page and up to `mmap_min_addr`, is taken when it fits below `TASK_SIZE` and no region nor a stack's guard gap reaches the range.
+- **Else the search down from `mmapBase`**, from 4 GiB with `MAP_ABOVE4G`; failing that, as a failed `mmap` likely ends the program, the search up from `mmapLegacyBase` (a third of user space and the same random shift, set by the loader: `exec.md`).
+- **`MAP_32BIT`** searches up in [1 GiB, 2 GiB), from a random page in its first 32 MiB in a randomized space (one random word from `AddressSpaceMemory.random`, drawn for nothing else).
+- Each new region merges with a neighbour of the same flags. **Cost:** O(log n) for n regions (the gap search, `address-spaces.md`), plus the unmap's pages for `MAP_FIXED`.
+
+## Populate and munmap
+
+- **`MAP_POPULATE`** without `MAP_NONBLOCK`, and `MAP_LOCKED`, fault every page in after the mapping: a write fault in a writable region, a read one (the zero page) in another; a `PROT_NONE` region's first fault is refused, which skips it, and running out of memory skips the rest of a region, as Linux ignores populate's errors. O(pages log n). `MAP_LOCKED`'s `VM_LOCKED` and its `RLIMIT_MEMLOCK` come with `mlock` and `setrlimit`; nothing is ever swapped out meanwhile.
+- **`munmap`** page-aligns the length and calls `addressSpaceUnmap`, whose `-EINVAL` is Linux's: an address off a page, a range past `TASK_SIZE`, a length of 0 or wrapping.
+
+## Not yet
+
+On `ROADMAP.md`: transparent huge pages (Linux aligns anonymous mappings of 2 MiB multiples to 2 MiB), the huge page pool, `vm.overcommit_memory`'s other modes, `RLIMIT_AS`, `RLIMIT_DATA` and `RLIMIT_MEMLOCK`, the legacy layout an unlimited stack picks, and files.
+
+## Tests
+
+`tests/mmap_test.c`: every refusal and its code, the hint taken or not, the guard gap, the bottom-up fallback, `MAP_ABOVE4G`, `MAP_32BIT` with and without randomization, `MAP_FIXED` replacing and merging, a `MAP_FIXED` that cannot be done changing nothing, `MAP_FIXED_NOREPLACE`, the types, the rights, the overcommit guess, populate. In QEMU, `boot-elf-test` and `boot-elf-norandmaps-test` run `tests/programs/mmap_check.c` (`exec.md`).

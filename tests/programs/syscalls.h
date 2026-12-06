@@ -1,0 +1,35 @@
+// Linux's x86-64 system calls for the boot tests' programs, which have no libc: the number in RAX, arguments in RDI,
+// RSI, RDX, R10, R8, R9; syscall overwrites RCX and R11. A result from -4095 to -1 is a negated error code.
+#pragma once
+
+#include <stdint.h>
+
+static constexpr long SYS_write = 1;
+static constexpr long SYS_mmap = 9;
+static constexpr long SYS_munmap = 11;
+
+static inline long linuxCall3(long number, uint64_t first, uint64_t second, uint64_t third) {
+    long result;
+    __asm__ volatile("syscall"
+                     : "=a"(result)
+                     : "a"(number), "D"(first), "S"(second), "d"(third)
+                     : "rcx", "r11", "memory");
+    return result;
+}
+
+static inline long linuxCall6(long number, uint64_t first, uint64_t second, uint64_t third, uint64_t fourth,
+                              uint64_t fifth, uint64_t sixth) {
+    register uint64_t r10 __asm__("r10") = fourth;
+    register uint64_t r8 __asm__("r8") = fifth;
+    register uint64_t r9 __asm__("r9") = sixth;
+    long result;
+    __asm__ volatile("syscall"
+                     : "=a"(result)
+                     : "a"(number), "D"(first), "S"(second), "d"(third), "r"(r10), "r"(r8), "r"(r9)
+                     : "rcx", "r11", "memory");
+    return result;
+}
+
+static inline long linuxWrite(uint64_t fd, uint64_t buffer, uint64_t count) {
+    return linuxCall3(SYS_write, fd, buffer, count);
+}
