@@ -8,9 +8,13 @@
 
 #include <stdint.h>
 
-// Linux's exit_to_user_mode_loop, interrupts off: while a reschedule is wanted, interrupts on and the scheduler run,
-// then off and the flags read again; signals join it later. Returns with interrupts off, nothing left to do.
-void syscallExitToUser(struct InterruptFrame *frame);
+// arch/syscall.h's syscallExitToUser, here: while a reschedule is wanted, interrupts on and the scheduler run, then
+// off and the flags read again; a thread a fault marked to die ends there, its exit code the signal (signals proper
+// join later).
+
+// Linux's force_sig for a fault in user code (irq/exceptions.h's hook): its line logged, rate-limited as Linux's,
+// the thread marked to die on its way back to user mode, as an unhandled signal kills it.
+void syscallUserFault(struct InterruptFrame *frame, uint64_t cr2);
 
 // A thread bound to core that starts in user mode in space at rip, its stack at rsp: Linux's start_thread, its frame
 // at the top of its stack, every register zero. Not queued yet (threadWakeNew); nullptr when memory runs out.

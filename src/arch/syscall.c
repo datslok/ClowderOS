@@ -10,6 +10,17 @@ PER_CORE uint64_t syscallUserStack;
 // This core's TSS, whose RSP0 interrupts from user mode switch to.
 PER_CORE static struct Tss *coreTss;
 
+bool entryClac;
+bool entryIstGs;
+
+void entryUseClac(void) {
+    entryClac = true;
+}
+
+void entryIstHoldsGs(void) {
+    entryIstGs = true;
+}
+
 void syscallStartCore(struct Tss *tss, bool intel) {
     THIS_CORE(coreTss) = tss;
     cpuWriteMsr(MSR_EFER, cpuReadMsr(MSR_EFER) | EFER_SYSCALL);

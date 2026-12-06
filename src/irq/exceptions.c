@@ -6,6 +6,7 @@
 #include "arch/per_core.h"
 #include "arch/preempt.h"
 #include "arch/sections.h"
+#include "arch/syscall.h"
 #include "irq/vectors.h"
 #include "lib/errno.h"
 #include "lib/format.h"
@@ -13,13 +14,6 @@
 #include "log/log.h"
 #include "log/panic.h"
 #include "mm/vmalloc.h"
-
-static constexpr unsigned EXCEPTION_VECTORS = 32;
-static constexpr unsigned VECTOR_DEBUG = 1;
-static constexpr unsigned VECTOR_NMI = 2;
-static constexpr unsigned VECTOR_DOUBLE_FAULT = 8;
-static constexpr unsigned VECTOR_PAGE_FAULT = 14;
-static constexpr unsigned VECTOR_MACHINE_CHECK = 18;
 
 // Linux's words (do_error_trap's and die's strings); 7, 18, 20, 21 and 28-30 the SDM's and APM's, as the Linux files
 // read hold no string for them.
@@ -263,7 +257,7 @@ static const struct {
 };
 static constexpr size_t IST_STACK_COUNT = sizeof(IST_STACKS) / sizeof(IST_STACKS[0]);
 
-int exceptionsMakeStacks(struct CpuTables *tables) {
+int exceptionsMakeStacks(struct CpuTables *tables, uintptr_t gsBase) {
     void *stacks[IST_STACK_COUNT] = {};
     for (size_t index = 0; index < IST_STACK_COUNT; index++) {
         // Zeroed: the NMI's entry keeps a flag on its stack that must start clear.
@@ -276,20 +270,22 @@ int exceptionsMakeStacks(struct CpuTables *tables) {
         }
     }
     for (size_t index = 0; index < IST_STACK_COUNT; index++) {
-        tables->tss.ist[IST_STACKS[index].ist - 1] = (uintptr_t)stacks[index] + EXCEPTION_STACK_SIZE;
+        uintptr_t top = (uintptr_t)stacks[index] + EXCEPTION_STACK_SIZE;
+        *(uintptr_t *)(top - IST_GS_BASE_SLOT) = gsBase;
+        tables->tss.ist[IST_STACKS[index].ist - 1] = top - IST_TOP_RESERVE;
     }
     return 0;
 }
 
 void exceptionsWatchStacks(const struct CpuTables *tables) {
     for (size_t index = 0; index < IST_STACK_COUNT; index++) {
-        uintptr_t top = tables->tss.ist[IST_STACKS[index].ist - 1];
+        uintptr_t top = tables->tss.ist[IST_STACKS[index].ist - 1] + IST_TOP_RESERVE;
         exceptionsWatchStack(IST_STACKS[index].name, top - EXCEPTION_STACK_SIZE, top);
     }
 }
 
-int exceptionsStartStacks(struct CpuTables *tables) {
-    int error = exceptionsMakeStacks(tables);
+int exceptionsStartStacks(struct CpuTables *tables, uintptr_t gsBase) {
+    int error = exceptionsMakeStacks(tables, gsBase);
     if (error != 0) {
         return error;
     }
@@ -301,6 +297,8 @@ int exceptionsStartStacks(struct CpuTables *tables) {
         }
     }
     exceptionsWatchStacks(tables);
+    // Every core's IST stacks hold their GS base from here on: other cores' are made with it before they start.
+    entryIstHoldsGs();
     return 0;
 }
 
@@ -340,6 +338,10 @@ void exceptionShowRegisters(struct Log *log, const struct InterruptFrame *frame)
     const struct PanicSetup *setup = panicCurrentSetup();
     struct ExceptionState state = stateOf(frame, cpuReadCr2(), setup);
     writeContext(log, &state, setup->symbols);
+    // Linux's show_regs: no trace of user code, whose frames lie in user memory the kernel does not walk (SMAP).
+    if ((frame->cs & 3) != 0) {
+        return;
+    }
     uintptr_t returnAddresses[PANIC_FRAMES_MAX];
     size_t count = panicWalk(frame->rbp, returnAddresses);
     panicWriteCallTrace(log, LOG_WARNING, returnAddresses, count, setup->symbols);
@@ -350,6 +352,19 @@ RO_AFTER_INIT static void (*machineCheck)(struct InterruptFrame *frame);
 
 void exceptionsSetMachineCheck(void (*handler)(struct InterruptFrame *frame)) {
     machineCheck = handler;
+}
+
+RO_AFTER_INIT static ExceptionUserFault *userFault;
+
+void exceptionsSetUserFault(ExceptionUserFault *handler) {
+    userFault = handler;
+}
+
+// A fault user code raised, on its thread's stack: the higher layer's, never the kernel's oops. A #DF or #MC is the
+// machine's or the kernel's trouble, whoever ran.
+static bool isUserFault(const struct InterruptFrame *frame) {
+    return frame->vector < EXCEPTION_VECTORS && (frame->cs & 3) != 0 && frame->vector != VECTOR_DOUBLE_FAULT &&
+           frame->vector != VECTOR_MACHINE_CHECK && userFault != nullptr;
 }
 
 // CR2 first, before anything could fault and change it; every line prints from here on, then the panic, its call
@@ -375,6 +390,10 @@ void interruptDispatch(struct InterruptFrame *frame) {
     }
     if (frame->vector == VECTOR_MACHINE_CHECK && machineCheck != nullptr) {
         machineCheck(frame);
+        return;
+    }
+    if (isUserFault(frame)) {
+        userFault(frame, cr2);
         return;
     }
     logPanicMode(&kernelLog);

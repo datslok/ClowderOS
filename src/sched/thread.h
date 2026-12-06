@@ -95,8 +95,11 @@ struct Thread {
     // The address space it runs in, holding a reference until it exits (Linux's mm); nullptr for a kernel thread,
     // which runs in whatever its core has loaded (active_mm).
     struct AddressSpace *space;
-    // How it ended, Linux's exit_code: exit's status in bits 8-15, as wait4 reports it.
+    // How it ended, Linux's exit_code: exit's status in bits 8-15, as wait4 reports it; a signal's number when one
+    // killed it.
     int exitCode;
+    // A signal that kills it on its way back to user mode, from a fault in its code; 0 for none. Its own core's alone.
+    int fatalSignal;
     char name[THREAD_NAME_SIZE];
 };
 

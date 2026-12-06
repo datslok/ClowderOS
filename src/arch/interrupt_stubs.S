@@ -1,14 +1,20 @@
 // The 256 interrupt entry stubs and their common path (docs/research/INTERRUPTS.md), and the NMI's own entry
 // (docs/research/NMI_MCE.md). Each stub pushes a 0 where the CPU pushes no error code, then its vector, so every vector
 // leaves one frame (struct InterruptFrame, arch/idt.h) for one C function. Assembled into the Windows tests too, which
-// read the stubs' bytes: no ELF-only directives. From user mode (phase 4) the common path adds swapgs and clears the
-// registers against speculation, as Linux's.
+// read the stubs' bytes: no ELF-only directives. From user mode both entries swap GS and leave by the syscall entry's
+// iret (arch/syscall.h, docs/architecture/syscalls.md).
 #include "arch/asm.h"
 #include "arch/idt.h"
 
 // RFLAGS' direction flag, and its bit 1, always set.
 #define RFLAGS_DIRECTION 0x400
 #define RFLAGS_FIXED 0x2
+// struct InterruptFrame's size and the offsets of its vector and CS.
+#define FRAME_SIZE 176
+#define FRAME_VECTOR 120
+#define FRAME_CS 144
+// The IST stack's GS word, seen from RSP once the frame is pushed: the frame's end is where the TSS started the stack.
+#define FRAME_GS_SLOT (FRAME_SIZE + IST_TOP_RESERVE - IST_GS_BASE_SLOT)
 
     .text
     .globl interruptStubs
@@ -25,14 +31,62 @@ interruptStubs:
     .set vector, vector + 1
     .endr
 
-// The registers pushed, the frame handed to interruptDispatch; then popped, the vector and error code dropped, and
-// iretq back to where the interrupt came in. The direction flag is cleared first, as the C ABI expects and every
-// kernel read does (Linux, the BSDs, Managarm, Haiku, Asterinas).
+// The registers pushed and cleared (Linux's PUSH_AND_CLEAR_REGS), the frame handed to interruptDispatch; then popped,
+// the vector and error code dropped, and iretq back to where the interrupt came in. The direction flag is cleared
+// first, as the C ABI expects and every kernel read does (Linux, the BSDs, Managarm, Haiku, Asterinas); AC too, the
+// user's to set.
 interruptCommon:
     cld
     PUSH_REGISTERS
+    testb $3, FRAME_CS(%rsp)
+    jz .LfromKernel
+    // From user mode, Linux's error_entry: the kernel's GS, and the frame on the thread's stack. Only an IST vector
+    // (#DB, #MC) comes in elsewhere; it is copied there, Linux's sync_regs, so its handler runs as any user entry's.
+    swapgs
+    FENCE_SWAPGS
+    CLAC_IF_SMAP
+    CLEAR_REGISTERS
+    movq %gs:syscallStackTop(%rip), %rdi
+    subq $FRAME_SIZE, %rdi
+    cmpq %rdi, %rsp
+    je .LonThreadStack
+    movq %rsp, %rsi
+    movl $FRAME_SIZE / 8, %ecx
+    rep movsq
+    leaq -FRAME_SIZE(%rdi), %rsp
+.LonThreadStack:
     movq %rsp, %rdi
     call interruptDispatch
+    // The work before user mode, then out by the syscall entry's iret, which swaps GS back.
+    movq %rsp, %rdi
+    call syscallExitToUser
+    movq %rsp, %rdi
+    jmp syscallReturnToUser
+.LfromKernel:
+    FENCE_SWAPGS
+    CLAC_IF_SMAP
+    CLEAR_REGISTERS
+    // #DB, #DF and #MC, on their IST stacks, may come where the user's GS is loaded (between swapgs and sysret):
+    // Linux's paranoid_entry, GS's base saved, the core's set, put back after.
+    cmpb $0, entryIstGs(%rip)
+    je .LplainKernel
+    movq FRAME_VECTOR(%rsp), %rax
+    cmpq $1, %rax
+    je .Lparanoid
+    cmpq $8, %rax
+    je .Lparanoid
+    cmpq $18, %rax
+    je .Lparanoid
+.LplainKernel:
+    movq %rsp, %rdi
+    call interruptDispatch
+    jmp .LkernelExit
+.Lparanoid:
+    SAVE_AND_SET_GS_BASE FRAME_GS_SLOT
+    movq %rsp, %rdi
+    call interruptDispatch
+    RESTORE_GS_BASE
+.LkernelExit:
     POP_REGISTERS
     addq $16, %rsp
     iretq
@@ -49,11 +103,13 @@ interruptCommon:
 // exit returns through. A nested NMI runs nothing: it points the iret frame at nmiRepeat and returns, so the running
 // NMI goes round once more when it exits. From the stack's top T: the CPU's frame T-40..T, RDX T-48, the flag T-56,
 // the iret frame T-96..T-56, the outermost frame T-136..T-96, then the error code, the vector and the registers, the
-// rest of struct InterruptFrame. The stack comes zeroed, so the flag starts clear. Kernel mode only: from user mode
-// (phase 4) the frame goes to the thread's stack first, as Linux's.
+// rest of struct InterruptFrame. The stack comes zeroed, so the flag starts clear. From user mode none of this: the
+// frame goes to the thread's stack, as Linux's (nmiFromUser).
     .globl nmiEntry
 nmiEntry:
     cld
+    testb $3, 8(%rsp)
+    jnz nmiFromUser
     pushq %rdx
     // Came between nmiRepeat and nmiRepeatEnd: the running NMI is copying its frame, about to run again anyway.
     leaq nmiRepeat(%rip), %rdx
@@ -112,8 +168,20 @@ nmiRepeatEnd:
     pushq $0
     pushq $2
     PUSH_REGISTERS
+    CLAC_IF_SMAP
+    CLEAR_REGISTERS
+    // Paranoid as interruptCommon's IST vectors: from T, the outermost frame's 136 bytes and the frame's 136 more.
+    cmpb $0, entryIstGs(%rip)
+    je .LnmiPlain
+    SAVE_AND_SET_GS_BASE (272 + IST_TOP_RESERVE - IST_GS_BASE_SLOT)
     movq %rsp, %rdi
     call nmiDispatch
+    RESTORE_GS_BASE
+    jmp .LnmiDone
+.LnmiPlain:
+    movq %rsp, %rdi
+    call nmiDispatch
+.LnmiDone:
     POP_REGISTERS
     // Past the vector, the error code and the outermost frame, to the iret frame; the direction flag set as the
     // marker, then the flag cleared.
@@ -124,4 +192,34 @@ nmiRepeatEnd:
 #ifdef __ELF__
     .type nmiEntry, @function
     .size nmiEntry, . - nmiEntry
+#endif
+
+// An NMI from user mode, Linux's asm_exc_nmi's user path: the kernel's GS, the CPU's frame copied to the thread's
+// stack, the frame built there, nmiDispatch, then out by the syscall entry's iret, which ends the NMI's blocking. No
+// work before user mode, as Linux's: an NMI handler never asks for any. The kernel's stack is empty while user code
+// runs, so nothing of it is overwritten; a nested NMI comes from the kernel and takes the path above.
+nmiFromUser:
+    swapgs
+    FENCE_SWAPGS
+    CLAC_IF_SMAP
+    pushq %rdx
+    movq %rsp, %rdx
+    movq %gs:syscallStackTop(%rip), %rsp
+    // SS, RSP, RFLAGS, CS, RIP, above the RDX just pushed.
+    pushq 40(%rdx)
+    pushq 32(%rdx)
+    pushq 24(%rdx)
+    pushq 16(%rdx)
+    pushq 8(%rdx)
+    pushq $0
+    pushq $2
+    PUSH_REGISTERS rdx=(%rdx)
+    CLEAR_REGISTERS
+    movq %rsp, %rdi
+    call nmiDispatch
+    movq %rsp, %rdi
+    jmp syscallReturnToUser
+#ifdef __ELF__
+    .type nmiFromUser, @function
+    .size nmiFromUser, . - nmiFromUser
 #endif

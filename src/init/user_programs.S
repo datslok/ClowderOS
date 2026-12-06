@@ -89,3 +89,68 @@ userProgramSyscalls:
     syscall
     ud2
 userProgramSyscallsEnd:
+
+    .globl userProgramSpin
+    .globl userProgramSpinFlag
+    .globl userProgramSpinEnd
+// Spins, never calling the kernel, until its flag (written by the kernel through the direct map) is set: only a
+// preemption from user mode lets anything else run on its core. Then exit(0).
+userProgramSpin:
+1:
+    movq userProgramSpinFlag(%rip), %rax
+    testq %rax, %rax
+    jz 1b
+    movl $SYS_EXIT, %eax
+    xorl %edi, %edi
+    syscall
+    ud2
+    .balign 8
+userProgramSpinFlag:
+    .quad 0
+userProgramSpinEnd:
+
+// Faulting programs, each at the page's start with every register zero; reaching exit(0) means no fault came.
+.macro FAULT_PROGRAM name
+    .globl \name
+    .globl \name\()End
+\name:
+.endm
+
+.macro FAULT_PROGRAM_END name
+    movl $SYS_EXIT, %eax
+    xorl %edi, %edi
+    syscall
+\name\()End:
+.endm
+
+// #UD: SIGILL.
+FAULT_PROGRAM userProgramInvalid
+    ud2
+FAULT_PROGRAM_END userProgramInvalid
+
+// cli with IOPL 0: #GP, SIGSEGV.
+FAULT_PROGRAM userProgramPrivileged
+    cli
+FAULT_PROGRAM_END userProgramPrivileged
+
+// A read of the kernel's data at the address the test leaves in RDI, a supervisor page mapped: #PF with error 5
+// (present, user), SIGSEGV.
+FAULT_PROGRAM userProgramKernelRead
+    movq (%rdi), %rax
+FAULT_PROGRAM_END userProgramKernelRead
+
+// int3: #BP, a trap, RIP past it; SIGTRAP.
+FAULT_PROGRAM userProgramBreak
+    int3
+FAULT_PROGRAM_END userProgramBreak
+
+// int1 (ICEBP, 0xf1): #DB whatever the gate's privilege, on its IST stack, the frame moved to the thread's; a trap,
+// SIGTRAP.
+FAULT_PROGRAM userProgramDebug
+    .byte 0xf1
+FAULT_PROGRAM_END userProgramDebug
+
+// 0 / 0, ECX and EAX zero as every register starts: #DE, SIGFPE.
+FAULT_PROGRAM userProgramDivide
+    divl %ecx
+FAULT_PROGRAM_END userProgramDivide

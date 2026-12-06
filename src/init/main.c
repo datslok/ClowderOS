@@ -51,6 +51,7 @@
 #include "smp/kernel_stop.h"
 #include "smp/kernel_trampoline.h"
 #include "smp/wake.h"
+#include "syscall/kernel_syscall.h"
 #include "time/kernel_clock.h"
 #include "time/kernel_hpet.h"
 #include "time/kernel_timer.h"
@@ -924,7 +925,7 @@ static void runThreadTests(void) {
         threadTestSpaces(&kernelMemory.spaces);
     }
     if (testUser) {
-        userTestSyscalls(&kernelMemory.spaces);
+        userTestPrograms(&kernelMemory.spaces);
     }
     if (testWake) {
         threadTestWake();
@@ -969,7 +970,7 @@ static void idleTestExpire(struct TimerEvent *, uint64_t) {
 // Once vmalloc is up: until then a #DF runs on the stack that broke, so a boot stack overflow resets the machine.
 static void startExceptionStacks(void) {
     nmiStart();
-    int error = exceptionsStartStacks(&bootCpuTables);
+    int error = exceptionsStartStacks(&bootCpuTables, THIS_CORE(perCoreOffset));
     if (error != 0) {
         panic("no IST stacks (error %d)", error);
     }
@@ -1002,6 +1003,8 @@ static bool screenStarted;
     // Here, as memory's stats are its last lines to show: whatever starts later would push the banner off the screen.
     runScreenTest();
     startExceptionStacks();
+    // Before the data read-only after init is sealed: the hook is there.
+    exceptionsSetUserFault(syscallUserFault);
     schedStartCore();
     logInfo("sched: %s the boot core's idle thread; threads on %llu KiB stacks, %zu freed ones kept a core",
             currentThread()->name, (unsigned long long)KERNEL_STACK_SIZE / 1024, STACK_CACHE_SIZE);

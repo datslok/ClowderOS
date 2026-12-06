@@ -13,6 +13,11 @@
 
 // The IST's stacks, Linux's EXCEPTION_STKSZ (8 KiB) each; the NMI's entry tells its own stack by this size.
 #define EXCEPTION_STACK_SIZE 8192
+// Kept above where the TSS starts each IST stack: its top word holds the core's GS base, for an entry that may come
+// while the user's is loaded (an NMI between swapgs and sysret) and so cannot trust GS, as FreeBSD keeps the core's
+// pcpu at its NMI stack's top. 16 bytes, so the stack stays 16-aligned.
+#define IST_TOP_RESERVE 16
+#define IST_GS_BASE_SLOT 8
 
 #ifndef __ASSEMBLER__
 

@@ -411,7 +411,17 @@ boot-threads-test_RUN := --smp 2 --expect "] smp: Brought up 1 node, 2 CPUs" \
 boot-user-test_COMMAND_LINE := test-exit test-user
 boot-user-test_RUN := --smp 2 --expect "] test-user: system call 9999 (no such call) not implemented" \
     --expect "] test-user: system call -1 (no such call) not implemented" \
-    --expect "] test-user: unknown calls and -1 were -ENOSYS, sched_yield 0, every register kept; exit(0)"
+    --expect "] test-user: unknown calls and -1 were -ENOSYS, sched_yield 0, every register kept; exit(0)" \
+    --expect "] NMI backtrace for cpu 1" --expect "] RIP: 0033:0x40000" \
+    --expect "] test-user: a spinner never entering the kernel was preempted on CPU 1, an NMI taken in user mode" \
+    --expect "] test-user trap invalid opcode ip:400000 sp:7ffffffff000 error:0" \
+    --expect "] test-user general protection fault ip:400000 sp:7ffffffff000 error:0" \
+    --expect "] test-user: segfault at ffff" \
+    --expect " ip 0000000000400000 sp 00007ffffffff000 error 5 likely on CPU 1" \
+    --expect "] test-user trap int3 ip:400001 sp:7ffffffff000 error:0" \
+    --expect "] test-user trap debug ip:400001 sp:7ffffffff000 error:0" \
+    --expect "] test-user trap divide error ip:400000 sp:7ffffffff000 error:0" \
+    --expect "] test-user: 6 faulting programs ended by Linux's signals, the kernel unharmed"
 # The preemption test with the base slice set (sched_base_slice_ns=): 2 ms on 2 cores, not the scaled 1.4 ms; a
 # longer slice leaves too few turns in its 50 ms (5 ms gave 3 and 2, the first holding a lock for 3 slices).
 boot-slice-test_COMMAND_LINE := test-exit test-preempt sched_base_slice_ns=2000000

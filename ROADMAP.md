@@ -229,7 +229,7 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
 - [ ] User mode, the `syscall` entry, Linux's numbers and error codes; unknown calls logged ([plan](docs/research/USER_MODE.md))
   - [x] 1. Address spaces: the kernel half's top entries made at boot and copied; CR3 switched, kernel threads borrow (`user-mode`)
   - [x] 2. In and out: the MSRs, the entry, `sysret` under Linux's checks else `iret`, RSP0, the table, `exit` (`user-mode`)
-  - [ ] 3. Interrupts and exceptions from user mode: `swapgs` and LFENCE, FSGSBASE's paranoid GS, user faults end the thread
+  - [x] 3. From user mode: `swapgs` and LFENCE, the IST's GS saved and set, faults end the thread by signal (`user-mode`)
   - [ ] 4. The vector registers: an XSAVE area a user thread, saved at a switch, restored on return to user when not held
 - [ ] ELF loading, the initial stack Linux builds (arguments, environment, auxiliary vector)
 - [ ] `write`, `exit_group`, `brk`, `mmap` (anonymous), `arch_prctl`

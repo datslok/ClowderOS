@@ -12,12 +12,17 @@
 
 #include <stddef.h>
 
-// The entry (syscall_entry.S) is assembled into the tests but never run; it calls the kernel's dispatch, which the
-// kernel glue defines. This one stands in so the program links.
+// The entries (syscall_entry.S, interrupt_stubs.S) are assembled into the tests, their user paths never run; they
+// call the kernel's dispatch and work before user mode, which the kernel glue defines. These stand in so the program
+// links.
 bool syscallDispatch(struct InterruptFrame *frame, int64_t number) {
     (void)frame;
     (void)number;
     return false;
+}
+
+void syscallExitToUser(struct InterruptFrame *frame) {
+    (void)frame;
 }
 
 // Linux's MSR_STAR: (__USER32_CS << 16 | __KERNEL_CS) in its high half.

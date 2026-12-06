@@ -5,6 +5,7 @@
 #include "arch/per_core.h"
 #include "arch/sections.h"
 #include "arch/spinlock.h"
+#include "arch/syscall.h"
 #include "lib/bitmap.h"
 #include "lib/errno.h"
 #include "lib/memory.h"
@@ -329,6 +330,9 @@ void memorySwitch(struct BootInfo *info, struct KernelMemory *memory) {
     cpuWriteCr0(cpuReadCr0() | CR0_WRITE_PROTECT);
     // Setting the global-pages bit also empties the TLB of the loader's entries.
     cpuWriteCr4(cpuReadCr4() | protectionsFor(memory));
+    if (memory->smap) {
+        entryUseClac();
+    }
     earlyTables.directMapOffset = kernelLayout.directMapStart;
     info->directMapOffset = kernelLayout.directMapStart;
     if (info->hasFramebuffer) {

@@ -1,7 +1,8 @@
 // The CPU's exceptions caught (docs/architecture/interrupts.md): the interrupt table filled with the entry stubs and
-// loaded, and what the kernel does with each exception: for now every one is fatal, Linux's oops lines on the log,
-// then a panic whose call stack starts at the faulting function. Vectors 32-255 go to their handlers (irq/vectors.h);
-// one nothing answers is fatal the same way.
+// loaded, and what the kernel does with each exception: one in user code goes to the user-fault hook (the thread
+// dies of Linux's signal, irq/user_fault.h); one in the kernel is fatal, Linux's oops lines on the log, then a panic
+// whose call stack starts at the faulting function. Vectors 32-255 go to their handlers (irq/vectors.h); one nothing
+// answers is fatal the same way.
 #pragma once
 
 #include <stddef.h>
@@ -12,6 +13,15 @@
 // Declared only, so including this header leaves a file's LOG_PREFIX to it (log/log.h).
 struct Log;
 struct SymbolTable;
+
+// The CPU's exceptions, 0-31, and the vectors the kernel tells apart.
+static constexpr unsigned EXCEPTION_VECTORS = 32;
+static constexpr unsigned VECTOR_DEBUG = 1;
+static constexpr unsigned VECTOR_NMI = 2;
+static constexpr unsigned VECTOR_DOUBLE_FAULT = 8;
+static constexpr unsigned VECTOR_GENERAL_PROTECTION = 13;
+static constexpr unsigned VECTOR_PAGE_FAULT = 14;
+static constexpr unsigned VECTOR_MACHINE_CHECK = 18;
 
 // Linux's name for an exception (arch/x86/kernel/traps.c), the SDM's where Linux has none; "reserved exception" for
 // the vectors the CPU keeps, "unexpected interrupt" for 32-255, reported only before the APIC answers them.
@@ -63,12 +73,19 @@ struct ExceptionState {
 void exceptionReport(struct Log *log, const struct ExceptionState *state, const struct SymbolTable *symbols);
 
 // Linux's show_regs for an interrupted context that goes on (an NMI's IOCHK, an NMI backtrace): the RIP line, the code
-// and the registers, as the oops shows them, read now on this core, then its call trace, walked from its frame.
+// and the registers, as the oops shows them, read now on this core, then its call trace, walked from its frame; none
+// for user code, whose frames are user memory.
 void exceptionShowRegisters(struct Log *log, const struct InterruptFrame *frame);
 
 // What an #MC runs from now on (mce/kernel_mce.h, a layer above): set before CR4.MCE and before the data read-only
 // after init is sealed. Until then an #MC is reported and fatal as any exception.
 void exceptionsSetMachineCheck(void (*handler)(struct InterruptFrame *frame));
+
+// What a fault in user code runs (syscall/kernel_syscall.h, a layer above), on the thread's stack with interrupts
+// off, cr2 read first: Linux's force_sig, the signal noted for the way back to user mode. Until it is set, such a
+// fault is reported and fatal as a kernel one.
+typedef void ExceptionUserFault(struct InterruptFrame *frame, uint64_t cr2);
+void exceptionsSetUserFault(ExceptionUserFault *handler);
 
 // The one interrupt table, filled and loaded on this core, every gate on the stack the exception came in on.
 void exceptionsStart(void);
@@ -90,16 +107,17 @@ uintptr_t exceptionsStackTop(uintptr_t address);
 struct CpuTables;
 
 // On vmalloc: a stack for #DF, NMI, #DB and #MC each, zeroed, a guard page below it (vmalloc leaves one after every
-// range, and below a range lies another's guard or free space), its top in tables' TSS. For any core's tables. 0, or
-// -ENOMEM with nothing taken.
-int exceptionsMakeStacks(struct CpuTables *tables);
+// range, and below a range lies another's guard or free space), the core's GS base gsBase in its top word
+// (IST_TOP_RESERVE), its start below that in tables' TSS. For any core's tables. 0, or -ENOMEM with nothing taken.
+int exceptionsMakeStacks(struct CpuTables *tables, uintptr_t gsBase);
 
 // Watches, on this core, the IST stacks whose tops are in tables' TSS.
 void exceptionsWatchStacks(const struct CpuTables *tables);
 
-// The boot core's: its stacks made, then each gate moved onto its stack (the NMI's to its own entry, nmiEntry, which
-// needs that stack; nmiStart first), and the stacks watched. 0, or -ENOMEM with the gates left as they were.
-int exceptionsStartStacks(struct CpuTables *tables);
+// The boot core's: its stacks made with its GS base, then each gate moved onto its stack (the NMI's to its own entry,
+// nmiEntry, which needs that stack; nmiStart first), and the stacks watched; from then on the entries trust the
+// stacks' GS words (arch/syscall.h's entryIstGs). 0, or -ENOMEM with the gates left as they were.
+int exceptionsStartStacks(struct CpuTables *tables, uintptr_t gsBase);
 
 // Another core's: the one interrupt table loaded, its gates already on their stacks, and the IST stacks in its
 // tables (exceptionsMakeStacks) watched.

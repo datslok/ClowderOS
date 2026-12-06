@@ -22,11 +22,11 @@
 .endm
 
 // The registers in the reverse of struct InterruptFrame's order (arch/idt.h), Linux's pt_regs order, and back. rax
-// is pushed as given: a register, or a system call's -ENOSYS.
-.macro PUSH_REGISTERS rax=%rax
+// is pushed as given: a register, or a system call's -ENOSYS; rdx too, an NMI from user mode having saved it.
+.macro PUSH_REGISTERS rax=%rax rdx=%rdx
     pushq %rdi
     pushq %rsi
-    pushq %rdx
+    pushq \rdx
     pushq %rcx
     pushq \rax
     pushq %r8
@@ -75,6 +75,43 @@
     xorl %r13d, %r13d
     xorl %r14d, %r14d
     xorl %r15d, %r15d
+.endm
+
+// Linux's ASM_CLAC on an interrupt's entry, where SMAP is on (arch/syscall.h's entryClac): AC is the user's then.
+.macro CLAC_IF_SMAP
+    cmpb $0, entryClac(%rip)
+    je .Lno_clac\@
+    clac
+.Lno_clac\@:
+.endm
+
+// Linux's FENCE_SWAPGS_USER_ENTRY and FENCE_SWAPGS_KERNEL_ENTRY: an LFENCE on both paths after the CS test, so a
+// mispredicted branch never runs with the other GS (the swapgs speculation attack, CVE-2019-1125). On every CPU,
+// where Linux patches it in only on those affected; choosing per CPU comes with the speculation defences' roadmap line.
+.macro FENCE_SWAPGS
+    lfence
+.endm
+
+// GS's base saved in rbx and this core's set from the IST stack's top word, slot bytes above RSP (arch/syscall.h's
+// entryIstGs); and put back. rdmsr and wrmsr take ECX, EDX:EAX, clobbered.
+.macro SAVE_AND_SET_GS_BASE slot
+    movl $0xc0000101, %ecx
+    rdmsr
+    shlq $32, %rdx
+    orq %rdx, %rax
+    movq %rax, %rbx
+    movq \slot(%rsp), %rax
+    movq %rax, %rdx
+    shrq $32, %rdx
+    wrmsr
+.endm
+
+.macro RESTORE_GS_BASE
+    movl $0xc0000101, %ecx
+    movq %rbx, %rax
+    movq %rbx, %rdx
+    shrq $32, %rdx
+    wrmsr
 .endm
 
 // clang-format on

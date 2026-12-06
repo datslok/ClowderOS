@@ -1,6 +1,6 @@
 # System calls and user mode
 
-Covers: `src/arch/syscall.c`, `src/arch/syscall.h`, `src/arch/syscall_entry.S`, `src/arch/asm.h`, `src/syscall/`, `src/init/user_tests.c`, `src/init/user_tests.h`, `src/init/user_programs.S`
+Covers: `src/arch/syscall.c`, `src/arch/syscall.h`, `src/arch/syscall_entry.S`, `src/arch/asm.h`, `src/syscall/`, `src/irq/user_fault.c`, `src/irq/user_fault.h`, `src/init/user_tests.c`, `src/init/user_tests.h`, `src/init/user_programs.S`
 
 How a program's code runs in ring 3 and calls the kernel with `syscall`, and the two ways back. Why each choice: `docs/research/USER_MODE.md`. The address spaces it runs in: `address-spaces.md`; the GDT and the frame interrupts build: `interrupts.md`.
 
@@ -38,6 +38,19 @@ How a program's code runs in ring 3 and calls the kernel with `syscall`, and the
 
 **Cost:** a call is 22 pushes and their pops, 13 clears, a compare, a table read and `sysret`; the switch writes two words more. Nothing when no program runs.
 
+## Interrupts and faults from user mode
+
+How the entries swap GS and keep the frame on the thread's stack: `interrupts.md` (the common path), `nmi.md` (the NMI's). Here, what follows.
+
+- **Every return to user mode,** by a call or an interrupt, runs `syscallExitToUser`, which first checks the frame lies at its thread's stack top (Linux's DEBUG_ENTRY check, here always: one compare) and panics otherwise.
+- **A fault in user code** (vectors 0-31 but #DF and #MC) goes to `syscallUserFault` through `exceptionsSetUserFault`, never the oops: Linux's signal for it (`irq/user_fault.h`: #DE and the math faults SIGFPE, #UD SIGILL, #DB and #BP SIGTRAP, #NP, #SS and #AC SIGBUS, the rest SIGSEGV) noted on the thread, and Linux's line logged, rate-limited: `<name>: segfault at <address> ip <rip> sp <rsp> error <code> likely on CPU <n>` for a page fault, `<name> trap <exception> ip:<rip> sp:<rsp> error:<code>` for the rest (no `trap ` for a general protection fault), without Linux's `[<pid>]` until processes exist.
+- **The thread dies on its way out,** as Linux's `get_signal` for a fatal signal without a handler: `syscallExitToUser` sees the signal, turns interrupts on and exits the thread, its exit code the signal's number (no core dump, as Linux's default `RLIMIT_CORE` 0). Real signals, with handlers, come in phase 5.
+- **An NMI backtrace of user code** prints the registers only (Linux's `show_regs`), never walking user memory.
+
 ## At boot
 
-`boot-user-test` (`test-user`, 2 CPUs) runs a program from `init/user_programs.S` on CPU 1, copied onto a user page through the direct map: an unknown number and -1 are -ENOSYS and both logged, `sched_yield` is 0, every register a call keeps comes back, RCX holds the return address, the stack is unmoved; it exits with 0. Until interrupts from user mode switch GS (the next stage), the program runs with interrupts off.
+`boot-user-test` (`test-user`, 2 CPUs) runs programs from `init/user_programs.S` on CPU 1, each copied onto a user page through the direct map:
+
+- **System calls:** an unknown number and -1 are -ENOSYS and both logged, `sched_yield` is 0, every register a call keeps comes back, RCX holds the return address, the stack is unmoved; it exits with 0.
+- **A spinner that never enters the kernel:** only the slice's timer, an interrupt from user mode, lets a kernel thread on its core run and release it; an NMI backtrace meanwhile shows it at `RIP: 0033:0x40000…`.
+- **Six faulting programs:** `ud2`, `cli`, a read of a kernel data word (its address in RDI: KASLR moves it), `int3`, `int1` (a #DB on its IST stack, moved to the thread's), 0 / 0; each ends by its signal, its line as Linux's.
