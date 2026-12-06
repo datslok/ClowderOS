@@ -126,6 +126,38 @@ static uint64_t rsdpPhysical(const struct limine_rsdp_response *rsdp, uint64_t d
     return address >= directMapOffset ? address - directMapOffset : 0;
 }
 
+// A module kept only inside the kernel's and modules' memory, which is never handed out; its name cut to fit, as the
+// command line is.
+static void copyModule(const struct limine_file *file, struct BootInfo *info) {
+    uint64_t address = (uint64_t)(uintptr_t)file->address;
+    uint64_t physical = address - info->directMapOffset;
+    if (address < info->directMapOffset || !bootInKernelRegion(info, physical, file->size)) {
+        info->moduleRefusal = "a module outside the kernel's and modules' memory";
+        return;
+    }
+    struct BootModule *module = &info->modules[info->moduleCount++];
+    *module = (struct BootModule){.physical = physical, .size = file->size};
+    const char *name = file->string == nullptr ? "" : file->string;
+    for (size_t length = 0; length < BOOT_MODULE_NAME_SIZE - 1 && name[length] != '\0'; length++) {
+        module->name[length] = name[length];
+    }
+}
+
+// After the checks, as a module's place is checked against the memory map. One past the roof is dropped, not a
+// stop: the kernel runs without it.
+static void copyModules(const struct limine_module_response *modules, struct BootInfo *info) {
+    info->moduleCount = 0;
+    info->moduleRefusal = nullptr;
+    uint64_t count = modules == nullptr ? 0 : modules->module_count;
+    for (uint64_t index = 0; index < count; index++) {
+        if (info->moduleCount == BOOT_MAX_MODULES) {
+            info->moduleRefusal = "more modules than the kernel keeps";
+            return;
+        }
+        copyModule(modules->modules[index], info);
+    }
+}
+
 int limineCopy(const struct LimineAnswers *answers, struct BootInfo *info) {
     info->refusal = nullptr;
     info->screenRefusal = nullptr;
@@ -157,5 +189,10 @@ int limineCopy(const struct LimineAnswers *answers, struct BootInfo *info) {
     copyFramebuffer(answers->framebuffers, info);
     copySymbols(answers->executableFile, info);
     // Checked here, so no caller gets an unchecked hand-over.
-    return bootCheck(info);
+    error = bootCheck(info);
+    if (error != 0) {
+        return error;
+    }
+    copyModules(answers->modules, info);
+    return 0;
 }

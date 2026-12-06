@@ -117,6 +117,17 @@ TEST(aStacksLayoutIsLinuxs) {
     }
 }
 
+// The most it can take: 8 + 25 bytes of strings + the shift 0x123 + 15 to align + 7 + 16 + 15 to align + 6 words
+// + 320 bytes of vector = 745, of which 0x2e0 (736) are used; a buffer of the measure is enough.
+TEST(theMeasureBoundsTheStack) {
+    makeInfo();
+    uint64_t size = 0;
+    REQUIRE_EQUAL(elfStackMeasure(&info, &size), 0);
+    CHECK_EQUAL(size, 745u);
+    CHECK_EQUAL(build(size), 0);
+    CHECK_EQUAL(stackPointer, TOP - 0x2e0);
+}
+
 TEST(aSecureProgramIsTold) {
     makeInfo();
     info.secure = true;
@@ -173,7 +184,9 @@ TEST(theStackIsAlignedForEveryCountAndShift) {
                 info.environment = WORDS;
                 info.environmentCount = environment;
                 info.shift = shifts[index];
-                REQUIRE_EQUAL(build(BUFFER), 0);
+                uint64_t size = 0;
+                REQUIRE_EQUAL(elfStackMeasure(&info, &size), 0);
+                REQUIRE_EQUAL(build(size), 0);
                 checkStrings(arguments, environment);
             }
         }

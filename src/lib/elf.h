@@ -96,6 +96,8 @@ static constexpr uint64_t AT_MINSIGSTKSZ = 51;
 static constexpr size_t ELF_STRING_MAX = 32 * 4096;
 // Linux's MAX_ARG_STRINGS: arguments, and environment strings, each at most this many.
 static constexpr size_t ELF_STRINGS_MAX = 0x7fffffff;
+// Linux's _STK_LIM: RLIMIT_STACK's default soft limit, 8 MiB.
+static constexpr uint64_t ELF_STACK_LIMIT_DEFAULT = 8 * 1024 * 1024;
 // arch_align_stack's random shift is below this.
 static constexpr uint32_t ELF_STACK_SHIFT_MAX = 8192;
 
@@ -129,11 +131,16 @@ struct ElfStackInfo {
 // bprm_stack_limits: a quarter of it, at most 6 MiB, at least 128 KiB.
 uint64_t elfArgumentSpace(uint64_t stackLimit);
 
+// Linux's checks before an exec copies anything (bprm_stack_limits, copy_strings): 0 and the most bytes
+// elfBuildStack can take for info, or -E2BIG for a string over ELF_STRING_MAX, too many strings, or strings and
+// pointers over elfArgumentSpace. Costs the strings' bytes, stopping at the first past the space.
+int elfStackMeasure(const struct ElfStackInfo *info, uint64_t *size);
+
 // The initial stack of Linux's fs/exec.c and create_elf_tables, built in buffer, which stands for the user addresses
 // from stackTop - bufferSize to stackTop (bufferSize at most stackTop). From the top: 8 zero bytes, the file name,
 // the environment's and the arguments' strings, "x86_64", the random bytes, then from the returned stackPointer,
 // 16-aligned: argc, argv, NULL, envp, NULL and the auxiliary vector. No arguments: an empty argv[0], argc 1, as Linux.
-// Gaps are zeroed. Costs the strings' bytes. 0; -E2BIG as Linux (a string over ELF_STRING_MAX, too many strings,
-// strings and pointers over elfArgumentSpace) or when it does not fit in the buffer, then the buffer is undefined.
+// Gaps are zeroed. Costs the strings' bytes. 0; -E2BIG as elfStackMeasure, or when it does not fit in the buffer
+// (elfStackMeasure's size always does), then the buffer is undefined.
 int elfBuildStack(const struct ElfStackInfo *info, uint8_t *buffer, size_t bufferSize, uint64_t stackTop,
                   uint64_t *stackPointer);

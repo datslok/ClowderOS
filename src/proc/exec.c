@@ -1,0 +1,294 @@
+#include "proc/exec.h"
+
+#include "arch/paging.h"
+#include "lib/errno.h"
+#include "lib/memory.h"
+
+// Linux's numbers for x86-64 with 4-level paging. TASK_SIZE and STACK_TOP: user space less its last page.
+static constexpr uint64_t TASK_SIZE = USER_SPACE_END;
+// STACK_RND_MASK: the stack top moves down by up to this many pages, 16 GiB.
+static constexpr uint64_t STACK_RND_MASK = 0x3fffff;
+// mmap_rnd_bits' default: mmap's base moves down by up to 2^28 pages, 1 TiB.
+static constexpr unsigned MMAP_RND_BITS = 28;
+// stack_guard_gap: 256 pages kept free below the stack.
+static constexpr uint64_t STACK_GUARD_GAP = 256 * PAGE_SIZE;
+// mmap_base's least and most gap below the stack: 128 MiB, 5/6 of user space.
+static constexpr uint64_t GAP_MIN = 128 * 1024 * 1024;
+static constexpr uint64_t GAP_MAX = TASK_SIZE / 6 * 5;
+// mmap_min_addr's default: nothing is placed below 64 KiB.
+static constexpr uint64_t MMAP_MIN_ADDR = 64 * 1024;
+// ELF_ET_DYN_BASE: where a static-pie's break goes, two thirds of user space, not on a page.
+static constexpr uint64_t ELF_ET_DYN_BASE = TASK_SIZE / 3 * 2;
+// arch_randomize_brk's range.
+static constexpr uint64_t BRK_RANGE = 1ull << 30;
+
+static uint64_t pageDown(uint64_t address) {
+    return address & ~(PAGE_SIZE - 1);
+}
+
+static uint64_t pageUp(uint64_t address) {
+    return pageDown(address + PAGE_SIZE - 1);
+}
+
+// mmap_base: below the stack's limit, its randomization and its guard gap (a gap that would wrap stays as it is),
+// kept between 128 MiB and 5/6 of user space, less the random shift.
+static uint64_t mmapBase(uint64_t stackLimit, bool randomize, uint64_t word) {
+    uint64_t shift = randomize ? (word & ((1ull << MMAP_RND_BITS) - 1)) * PAGE_SIZE : 0;
+    uint64_t pad = (randomize ? STACK_RND_MASK * PAGE_SIZE : 0) + STACK_GUARD_GAP;
+    uint64_t gap = stackLimit + pad > stackLimit ? stackLimit + pad : stackLimit;
+    gap = gap < GAP_MIN ? GAP_MIN : gap > GAP_MAX ? GAP_MAX : gap;
+    return pageUp(TASK_SIZE - gap - shift);
+}
+
+// randomize_stack_top, then setup_arg_pages' arch_align_stack (up to 8 KiB less, 16-aligned) and PAGE_ALIGN.
+static uint64_t stackTop(bool randomize, uint64_t word, uint64_t alignWord) {
+    uint64_t top = TASK_SIZE - (randomize ? (word & STACK_RND_MASK) * PAGE_SIZE : 0);
+    top -= randomize ? alignWord % ELF_STACK_SHIFT_MAX : 0;
+    return pageUp(top & ~15ull);
+}
+
+// randomize_page: a page from start, rounded up, to start + range.
+static uint64_t randomizePage(uint64_t start, uint64_t range, uint64_t word) {
+    range -= pageUp(start) - start;
+    start = pageUp(start);
+    uint64_t pages = range / PAGE_SIZE;
+    return pages == 0 ? start : start + word % pages * PAGE_SIZE;
+}
+
+// Where an ET_DYN without a loader goes: load_elf_binary maps it at bias 0 without MAP_FIXED, so the top-down search
+// puts its whole span (total_mapping_size, page-aligned) just below mmap's base, then rounds down to its alignment.
+// Linux may also align a large file mapping to 2 MiB for huge pages; ours maps no file pages yet.
+static int dynamicBias(const struct ElfProgram *program, uint64_t mmapBase, uint64_t *bias) {
+    const struct ElfSegment *last = &program->segments[program->segmentCount - 1];
+    uint64_t first = pageDown(program->segments[0].address);
+    uint64_t span = pageUp(last->address + last->memorySize) - first;
+    if (span > mmapBase) {
+        return -ENOMEM;
+    }
+    uint64_t start = mmapBase - span;
+    if (program->alignment > PAGE_SIZE) {
+        start &= ~(program->alignment - 1);
+    }
+    if (start < MMAP_MIN_ADDR) {
+        return -ENOMEM;
+    }
+    *bias = start - first;
+    return 0;
+}
+
+// The break: the highest segment end, page-aligned; with randomization a page further (a static-pie's moved to
+// ELF_ET_DYN_BASE, out of the mmap area), then up to 1 GiB on (arch_randomize_brk).
+static uint64_t breakStart(const struct ElfProgram *program, uint64_t bias, bool randomize, uint64_t word) {
+    uint64_t end = 0;
+    for (size_t index = 0; index < program->segmentCount; index++) {
+        const struct ElfSegment *segment = &program->segments[index];
+        end = segment->address + segment->memorySize > end ? segment->address + segment->memorySize : end;
+    }
+    uint64_t brk = pageUp(end + bias);
+    if (!randomize) {
+        return brk;
+    }
+    brk = program->type == ET_DYN ? ELF_ET_DYN_BASE : brk + PAGE_SIZE;
+    return randomizePage(brk, BRK_RANGE, word);
+}
+
+// setup_arg_pages' stack_expand: the stack grown at once by 128 KiB below what the exec put there.
+static constexpr uint64_t STACK_EXPAND = 128 * 1024;
+
+int execPickLayout(const struct ElfProgram *program, uint64_t stackLimit, bool randomize,
+                   const uint64_t random[EXEC_RANDOM_WORDS], struct ExecLayout *layout) {
+    *layout = (struct ExecLayout){
+        .mmapBase = mmapBase(stackLimit, randomize, random[EXEC_RANDOM_MMAP]),
+        .stackTop = stackTop(randomize, random[EXEC_RANDOM_STACK], random[EXEC_RANDOM_STACK_ALIGN]),
+    };
+    if (program->type == ET_DYN) {
+        int error = dynamicBias(program, layout->mmapBase, &layout->bias);
+        if (error != 0) {
+            return error;
+        }
+    }
+    layout->brk = breakStart(program, layout->bias, randomize, random[EXEC_RANDOM_BREAK]);
+    return 0;
+}
+
+// A load's state: what it took, given back by finish whatever happened.
+struct Load {
+    const struct ExecContext *context;
+    struct ElfProgram *program;
+    uint8_t *stack;
+    uint64_t stackSize;
+    struct AddressSpace *space;
+};
+
+// The headers checked into load->program (lib/elf.h), against the whole of user space.
+static int checkFile(struct Load *load, const uint8_t *file, uint64_t fileSize) {
+    struct ElfHeader header = {};
+    int error = elfCheckHeader(file, fileSize, &header);
+    if (error != 0) {
+        return error;
+    }
+    load->program = load->context->allocate(load->context->context, sizeof *load->program);
+    if (load->program == nullptr) {
+        return -ENOMEM;
+    }
+    return elfCheckSegments(&header, file + header.programHeadersAt, fileSize, USER_SPACE_END, load->program);
+}
+
+// create_elf_tables' input: the strings, and the vector's values with the bias added (AT_PHDR's too when no segment
+// holds the table, as Linux adds it to 0).
+static struct ElfStackInfo stackInfo(const struct Load *load, const struct ExecArguments *arguments,
+                                     const struct ExecLayout *layout, const uint64_t random[EXEC_RANDOM_WORDS]) {
+    const struct ExecContext *context = load->context;
+    struct ElfStackInfo info = {
+        .arguments = arguments->arguments,
+        .argumentCount = arguments->argumentCount,
+        .environment = arguments->environment,
+        .environmentCount = arguments->environmentCount,
+        .fileName = arguments->fileName,
+        .entry = load->program->entry + layout->bias,
+        .programHeaders = load->program->programHeaders + layout->bias,
+        .programHeaderCount = load->program->programHeaderCount,
+        .hardwareCaps = context->hardwareCaps,
+        .hardwareCaps2 = context->hardwareCaps2,
+        .signalStackMin = context->signalStackMin,
+        .uid = context->uid,
+        .euid = context->uid,
+        .gid = context->gid,
+        .egid = context->gid,
+        .shift = context->randomize ? random[EXEC_RANDOM_TABLES] % ELF_STACK_SHIFT_MAX : 0,
+        .stackLimit = arguments->stackLimit,
+    };
+    memcpy(info.random, &random[EXEC_RANDOM_BYTES], sizeof info.random);
+    return info;
+}
+
+// The stack built in a buffer of elfStackMeasure's size, before any page is taken, so -E2BIG costs nothing.
+static int buildStack(struct Load *load, const struct ElfStackInfo *info, uint64_t stackTop, uint64_t *stackPointer) {
+    int error = elfStackMeasure(info, &load->stackSize);
+    if (error != 0) {
+        return error;
+    }
+    load->stack = load->context->allocate(load->context->context, load->stackSize);
+    if (load->stack == nullptr) {
+        return -ENOMEM;
+    }
+    return elfBuildStack(info, load->stack, load->stackSize, stackTop, stackPointer);
+}
+
+// setup_arg_pages: the stack's pages, 128 KiB more than the exec used, within the limit; executable only when
+// PT_GNU_STACK asks. Mapped before the segments, so one over it is refused. Then its bytes from the stack pointer up.
+static int mapStack(struct Load *load, const struct ExecArguments *arguments, uint64_t stackTop,
+                    uint64_t stackPointer) {
+    uint64_t used = pageUp(load->stackSize);
+    uint64_t size = used + STACK_EXPAND;
+    uint64_t limit = pageDown(arguments->stackLimit);
+    size = size > limit ? limit : size;
+    size = size < used ? used : size;
+    uint64_t rights = PAGE_WRITE | (load->program->executableStack ? 0 : PAGE_NO_EXECUTE);
+    int error = addressSpaceMapZeroed(load->space, stackTop - size, size, rights);
+    if (error != 0) {
+        return error;
+    }
+    uint64_t bufferStart = stackTop - load->stackSize;
+    return addressSpaceCopyIn(load->space, stackPointer, load->stack + (stackPointer - bufferStart),
+                              stackTop - stackPointer);
+}
+
+// elf_map and padzero: the pages around the segment's file part come from the file, as Linux maps whole file pages;
+// past a file part followed by a bss they stay zero, and past the file's end too (Linux's SIGBUS there).
+static int copySegment(struct AddressSpace *space, const struct ElfSegment *segment, uint64_t bias, const uint8_t *file,
+                       uint64_t fileSize) {
+    uint64_t address = segment->address + bias;
+    uint64_t offset = address % PAGE_SIZE;
+    uint64_t from = segment->fileOffset - offset;
+    uint64_t size = offset + segment->fileSize;
+    if (segment->memorySize == segment->fileSize) {
+        size = pageUp(size) < fileSize - from ? pageUp(size) : fileSize - from;
+    }
+    return addressSpaceCopyIn(space, address - offset, file + from, size);
+}
+
+// elf_load: a segment's pages with its rights, its file bytes copied in. One with no rights is Linux's PROT_NONE
+// mapping, which faults when touched, so nothing is mapped; one of no size maps nothing, as elf_map.
+static int mapSegment(struct AddressSpace *space, const struct ElfSegment *segment, uint64_t bias, const uint8_t *file,
+                      uint64_t fileSize) {
+    if ((segment->flags & (PF_R | PF_W | PF_X)) == 0 || segment->memorySize == 0) {
+        return 0;
+    }
+    uint64_t start = pageDown(segment->address + bias);
+    uint64_t rights =
+        ((segment->flags & PF_W) != 0 ? PAGE_WRITE : 0) | ((segment->flags & PF_X) != 0 ? 0 : PAGE_NO_EXECUTE);
+    int error =
+        addressSpaceMapZeroed(space, start, pageUp(segment->address + bias + segment->memorySize) - start, rights);
+    if (error != 0 || segment->fileSize == 0) {
+        return error;
+    }
+    return copySegment(space, segment, bias, file, fileSize);
+}
+
+static int mapProgram(struct Load *load, const struct ExecLayout *layout, const uint8_t *file, uint64_t fileSize) {
+    for (size_t index = 0; index < load->program->segmentCount; index++) {
+        int error = mapSegment(load->space, &load->program->segments[index], layout->bias, file, fileSize);
+        if (error != 0) {
+            return error;
+        }
+    }
+    return 0;
+}
+
+// Gives back the buffers, and on an error the space.
+static int finish(struct Load *load, int error) {
+    const struct ExecContext *context = load->context;
+    if (load->stack != nullptr) {
+        context->free(context->context, load->stack, load->stackSize);
+    }
+    if (load->program != nullptr) {
+        context->free(context->context, load->program, sizeof *load->program);
+    }
+    if (error != 0 && load->space != nullptr) {
+        addressSpacePut(load->space);
+    }
+    return error;
+}
+
+int execLoad(const struct ExecContext *context, const uint8_t *file, uint64_t fileSize,
+             const struct ExecArguments *arguments, struct ExecImage *image) {
+    struct Load load = {.context = context};
+    *image = (struct ExecImage){};
+    int error = checkFile(&load, file, fileSize);
+    if (error != 0) {
+        return finish(&load, error);
+    }
+    uint64_t random[EXEC_RANDOM_WORDS];
+    context->random(context->context, random);
+    struct ExecLayout layout = {};
+    error = execPickLayout(load.program, arguments->stackLimit, context->randomize, random, &layout);
+    if (error != 0) {
+        return finish(&load, error);
+    }
+    struct ElfStackInfo info = stackInfo(&load, arguments, &layout, random);
+    uint64_t stackPointer = 0;
+    error = buildStack(&load, &info, layout.stackTop, &stackPointer);
+    if (error == 0) {
+        error = addressSpaceCreate(context->memory, &load.space);
+    }
+    if (error == 0) {
+        error = mapStack(&load, arguments, layout.stackTop, stackPointer);
+    }
+    if (error == 0) {
+        error = mapProgram(&load, &layout, file, fileSize);
+    }
+    if (error != 0) {
+        return finish(&load, error);
+    }
+    load.space->mmapBase = layout.mmapBase;
+    load.space->startBrk = layout.brk;
+    load.space->brk = layout.brk;
+    *image = (struct ExecImage){
+        .space = load.space,
+        .entry = info.entry,
+        .stackPointer = stackPointer,
+        .layout = layout,
+    };
+    return finish(&load, 0);
+}

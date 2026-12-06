@@ -1,0 +1,45 @@
+# Loading programs
+
+Covers: `src/proc/`, `tests/exec_test.c`, `tests/exec_layout_test.c`, `tests/programs/`
+
+How a program file becomes a space a thread can start in, as Linux v6.12's `load_elf_binary` and `do_execveat_common` do it. Its headers are checked first (`docs/architecture/elf.md`); why each number is what it is, with Linux's source: `docs/research/ELF.md`.
+
+## The load
+
+**`execLoad(&context, file, fileSize, &arguments, &image)`** (`src/proc/exec.h`) checks the file, picks the layout, builds the stack, then makes the space. The image holds the space (one reference, the caller's), the entry and the stack pointer; the caller starts the thread (`userThreadCreateOn`), as `src/syscall/` sits above `src/proc/`. Pure: memory, random words and buffers come through `struct ExecContext`, so the Windows tests run it on fake pages.
+
+- **Nothing taken before it can fail cheaply:** the headers, the layout and the stack (`-E2BIG`) are settled in kernel buffers before any page is.
+- **The stack first,** as `setup_arg_pages`: its pages are what the exec put there plus 128 KiB, within the stack limit, writable, executable only when `PT_GNU_STACK` asks. A segment over it is `-EEXIST`, as Linux's `MAP_FIXED_NOREPLACE`.
+- **Each segment's pages** with its rights (`PF_W` writable, else read-only; `PF_X` executable, else no-execute), then its bytes copied through the kernel's view (`addressSpaceCopyIn`), so a code page is never writable to the program.
+- **Whole file pages, as Linux maps them:** the bytes before a segment on its first page, and after it on its last, come from the file too, except after a file part followed by a bss, which `padzero` clears. Past the file's end they stay zero, where Linux's touch would be `SIGBUS`.
+- **Not mapped:** a segment with no rights (Linux's `PROT_NONE` mapping faults when touched) or no size.
+- **The space keeps** mmap's base and the break (`mmapBase`, `startBrk`, `brk`) for `brk` and `mmap`.
+- **On an error** every buffer, page and table is given back, and `image.space` is null.
+
+**Cost:** the segments' pages, the stack's (its contents and 128 KiB more), and the bytes copied: it grows with the program. Mapping file pages from the page cache replaces the copy once files exist (`ROADMAP.md`).
+
+## The layout
+
+**`execPickLayout(&program, stackLimit, randomize, words, &layout)`** is Linux's arithmetic on random words given by the caller, so the tests fix them (`tests/exec_layout_test.c`, values from a script running Linux's formulas).
+
+| Part | Where | Linux's |
+|---|---|---|
+| Stack top | User space's end (`(1 << 47) - 4096`), down by up to `0x3fffff` pages (16 GiB), then by up to 8 KiB, 16-aligned, rounded up to a page | `randomize_stack_top`, `setup_arg_pages`' `arch_align_stack` |
+| mmap base | Below a gap of the stack limit, the stack's randomization and a 1 MiB guard (unless the sum wraps), kept between 128 MiB and 5/6 of user space; down by up to 2^28 pages | `mmap_base`, `arch_mmap_rnd` |
+| Static-pie | Its page-aligned span just below the mmap base, rounded down to its alignment; `-ENOMEM` below 64 KiB | Top-down search at bias 0 (no 2 MiB file alignment yet) |
+| Break | The highest segment end, page-aligned; with randomization a page more (a static-pie's at `ELF_ET_DYN_BASE` instead), then up to 1 GiB on | `arch_randomize_brk`, `randomize_page` |
+
+The stack's tables move by another shift under 8 KiB (`elfBuildStack`), and `AT_RANDOM`'s 16 bytes are two more words. **`norandmaps`** on the command line (`src/proc/kernel_exec.c`, Linux's `randomize_va_space` 0) uses no word: the stack at the top, mmap's base 128 MiB below it, no shift, the break right after the bss.
+
+## The kernel's context
+
+`execStart(&spaces)` at boot fills the context every load uses (`execKernelContext()`): user memory, the running core's ChaCha20 generator with interrupts off, buffers from kmalloc up to its largest class and vmalloc past it (Linux's `kvmalloc`), and the auxiliary vector's values:
+
+- `AT_HWCAP`: CPUID leaf 1's EDX, Linux's `ELF_HWCAP`.
+- `AT_HWCAP2`: 0, until FSGSBASE is turned on (`arch_prctl`'s roadmap line), as Linux sets `HWCAP2_FSGSBASE` only then.
+- `AT_MINSIGSTKSZ`: 2048, Linux's `MINSIGSTKSZ`, until signals give the frame's size (`ROADMAP.md`).
+- The ids: 0, until processes have credentials.
+
+## The boot test
+
+`boot-elf-test` (`test-elf`, `init/user_tests.h`) loads two Limine modules and runs each on CPU 1: `tests/programs/stack_check.c`, built by Clang for Linux without a libc (`docs/architecture/build.md`), as a static program and as a static-pie, the second loaded twice. Each checks its registers (zero), flags (`0x202`), stack alignment, arguments, environment, the auxiliary vector's order and values against its own headers, entry and CPUID, its data and bss, and 100 KiB of stack room; it exits with the number of the first check failing. The kernel checks the two static-pie loads differ and lie below their stacks.

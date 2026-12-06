@@ -7,6 +7,7 @@
 #include "log/log.h"
 #include "log/panic.h"
 #include "mm/layout.h"
+#include "proc/kernel_exec.h"
 #include "sched/kernel_sched.h"
 #include "smp/kernel_backtrace.h"
 #include "syscall/kernel_syscall.h"
@@ -233,6 +234,87 @@ static void fpuKept(const struct AddressSpaceMemory *memory) {
               (unsigned)secondCode);
     }
     logInfo("test-user: two threads kept their vector registers and MXCSR over 1000 turns each on one core");
+}
+
+// The strings tests/programs/stack_check.c expects after its name.
+static const char *const ELF_ENVIRONMENT[] = {"HOME=/", "TERM=linux"};
+
+// The module named name loaded as a program called by that name, with "hello" and "world".
+static struct ExecImage loadModule(const struct BootInfo *info, const char *name) {
+    const struct BootModule *module = bootModuleFind(info, name);
+    if (module == nullptr) {
+        panic("test-elf: the loader gave no module %s (%s)", name,
+              info->moduleRefusal == nullptr ? "none dropped" : info->moduleRefusal);
+    }
+    const char *const arguments[] = {name, "hello", "world"};
+    const struct ExecArguments execArguments = {
+        .arguments = arguments,
+        .argumentCount = sizeof arguments / sizeof arguments[0],
+        .environment = ELF_ENVIRONMENT,
+        .environmentCount = sizeof ELF_ENVIRONMENT / sizeof ELF_ENVIRONMENT[0],
+        .fileName = name,
+        .stackLimit = ELF_STACK_LIMIT_DEFAULT,
+    };
+    struct ExecImage image = {};
+    int error = execLoad(execKernelContext(), directMapAddress(module->physical), module->size, &execArguments, &image);
+    if (error != 0) {
+        panic("test-elf: %s not loaded: error %d", name, error);
+    }
+    return image;
+}
+
+// Its thread on USER_CORE, started at the entry with the stack pointer the load gave; the exit code its check's.
+static void runImage(const struct ExecImage *image, const char *name) {
+    struct Thread *thread = userThreadCreateOn(USER_CORE, image->space, image->entry, image->stackPointer, name);
+    if (thread == nullptr) {
+        panic("test-elf: no thread on CPU %u", USER_CORE);
+    }
+    threadGet(thread);
+    threadWakeNew(thread);
+    addressSpacePut(image->space);
+    int exitCode = waitForExit((struct Program){.thread = thread});
+    if (exitCode != 0) {
+        panic("test-elf: %s failed its check %d (exit status 0x%x)", name, exitCode >> 8, (unsigned)exitCode);
+    }
+}
+
+// Linux's order below the stack: the static-pie under mmap's base, which is under the stack's top.
+static void checkOrder(const struct ExecImage *image) {
+    if (!(image->layout.bias < image->space->mmapBase && image->space->mmapBase < image->layout.stackTop &&
+          image->layout.stackTop <= USER_SPACE_END)) {
+        panic("test-elf: the static-pie at %#llx, mmap's base %#llx, the stack's top %#llx, out of Linux's order",
+              (unsigned long long)image->layout.bias, (unsigned long long)image->space->mmapBase,
+              (unsigned long long)image->layout.stackTop);
+    }
+}
+
+void userTestElf(const struct BootInfo *info) {
+    struct ExecImage image = loadModule(info, "stack_check");
+    runImage(&image, "stack_check");
+    logInfo("test-elf: stack_check, a static program, found its registers, stack and memory as Linux starts them");
+    struct ExecImage first = loadModule(info, "stack_check_pie");
+    struct ExecLayout firstLayout = first.layout;
+    uint64_t firstMmapBase = first.space->mmapBase;
+    checkOrder(&first);
+    runImage(&first, "stack_check_pie");
+    logInfo("test-elf: stack_check_pie, a static-pie at %#llx, the same", (unsigned long long)firstLayout.bias);
+    struct ExecImage second = loadModule(info, "stack_check_pie");
+    checkOrder(&second);
+    bool randomize = execKernelContext()->randomize;
+    bool same = second.layout.bias == firstLayout.bias && second.layout.stackTop == firstLayout.stackTop &&
+                second.space->mmapBase == firstMmapBase;
+    bool apart = second.layout.bias != firstLayout.bias && second.layout.stackTop != firstLayout.stackTop &&
+                 second.space->mmapBase != firstMmapBase;
+    if (randomize ? !apart : !same) {
+        panic("test-elf: two loads of stack_check_pie %s", randomize ? "share a place" : "differ under norandmaps");
+    }
+    runImage(&second, "stack_check_pie");
+    if (randomize) {
+        logInfo("test-elf: two loads of stack_check_pie: different bases, stacks and mmap bases, each below its stack");
+    } else {
+        logInfo("test-elf: norandmaps: two loads of stack_check_pie at the same places, the stack's top at %#llx",
+                (unsigned long long)second.layout.stackTop);
+    }
 }
 
 void userTestPrograms(const struct AddressSpaceMemory *memory) {

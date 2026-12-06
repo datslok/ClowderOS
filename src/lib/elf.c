@@ -295,8 +295,7 @@ int elfCheckSegments(const struct ElfHeader *header, const uint8_t *programHeade
     return program->segmentCount == 0 ? -EINVAL : 0;
 }
 
-// Linux's _STK_LIM (the default stack limit) and ARG_MAX (32 pages of strings, allowed under any limit).
-static constexpr uint64_t STK_LIM = 8 * 1024 * 1024;
+// Linux's ARG_MAX: 32 pages of strings, allowed under any limit.
 static constexpr uint64_t ARG_MAX = 32 * 4096;
 // Linux's ELF_PLATFORM on x86-64, copied with its '\0'.
 static const char PLATFORM[] = "x86_64";
@@ -306,20 +305,57 @@ static constexpr uint64_t USER_HZ = 100;
 static constexpr size_t AUXILIARY_PAIRS = 20;
 
 uint64_t elfArgumentSpace(uint64_t stackLimit) {
-    uint64_t space = STK_LIM / 4 * 3;
+    uint64_t space = ELF_STACK_LIMIT_DEFAULT / 4 * 3;
     if (stackLimit / 4 < space) {
         space = stackLimit / 4;
     }
     return space > ARG_MAX ? space : ARG_MAX;
 }
 
-// A stack built downward in a buffer standing for the user addresses from bottom: at is the lowest used, and the
-// strings may reach no lower than floor (Linux's bprm->argmin).
+// The bytes of count strings with their '\0's added to *total, while it stays within space: false for a string over
+// ELF_STRING_MAX (copy_strings' valid_arg_len) or the space passed (bprm_hit_stack_limit).
+static bool addTexts(const char *const *texts, size_t count, uint64_t space, uint64_t *total) {
+    for (size_t index = 0; index < count; index++) {
+        uint64_t size = textLength(texts[index], ELF_STRING_MAX) + 1;
+        if (size > ELF_STRING_MAX || size > space - *total) {
+            return false;
+        }
+        *total += size;
+    }
+    return true;
+}
+
+int elfStackMeasure(const struct ElfStackInfo *info, uint64_t *size) {
+    // The counts first, which also keep the pointers' bytes from wrapping; then room for the pointers and at least
+    // a string; then the strings, the file name's and an added empty argv[0] included.
+    if (info->argumentCount > ELF_STRINGS_MAX || info->environmentCount > ELF_STRINGS_MAX) {
+        return -E2BIG;
+    }
+    uint64_t argumentCount = info->argumentCount == 0 ? 1 : info->argumentCount;
+    uint64_t pointers = (argumentCount + info->environmentCount) * sizeof(uint64_t);
+    uint64_t space = elfArgumentSpace(info->stackLimit);
+    if (space <= pointers) {
+        return -E2BIG;
+    }
+    space -= pointers;
+    uint64_t strings = info->argumentCount == 0 ? 1 : 0;
+    if (!addTexts(&info->fileName, 1, space, &strings) ||
+        !addTexts(info->environment, info->environmentCount, space, &strings) ||
+        !addTexts(info->arguments, info->argumentCount, space, &strings)) {
+        return -E2BIG;
+    }
+    // Each alignment to 16 takes at most 15 bytes: one after the shift, one below the vector.
+    uint64_t words = 1 + argumentCount + 1 + info->environmentCount + 1;
+    *size = sizeof(uint64_t) + strings + info->shift + 15 + sizeof PLATFORM + sizeof info->random + 15 +
+            words * sizeof(uint64_t) + AUXILIARY_PAIRS * 2 * sizeof(uint64_t);
+    return 0;
+}
+
+// A stack built downward in a buffer standing for the user addresses from bottom: at is the lowest used.
 struct StackBuild {
     uint8_t *buffer;
     uint64_t bottom;
     uint64_t at;
-    uint64_t floor;
 };
 
 static uint8_t *bytesAt(const struct StackBuild *stack, uint64_t address) {
@@ -358,41 +394,30 @@ static bool stackPush(struct StackBuild *stack, const void *bytes, uint64_t size
     return true;
 }
 
-// As copy_strings: at most ELF_STRING_MAX bytes with the '\0', none below the floor.
-static int pushText(struct StackBuild *stack, const char *text) {
-    uint64_t size = textLength(text, ELF_STRING_MAX) + 1;
-    if (size > ELF_STRING_MAX || stack->at - stack->floor < size || !stackPush(stack, text, size)) {
-        return -E2BIG;
-    }
-    return 0;
+// A string with its '\0', its length checked by elfStackMeasure.
+static bool pushText(struct StackBuild *stack, const char *text) {
+    return stackPush(stack, text, textLength(text, ELF_STRING_MAX) + 1);
 }
 
-// Last first, so they lie upward in order.
-static int pushTexts(struct StackBuild *stack, const char *const *texts, size_t count) {
+// Last first, so they lie upward in order (copy_strings).
+static bool pushTexts(struct StackBuild *stack, const char *const *texts, size_t count) {
     for (size_t index = count; index > 0; index--) {
-        int error = pushText(stack, texts[index - 1]);
-        if (error != 0) {
-            return error;
+        if (!pushText(stack, texts[index - 1])) {
+            return false;
         }
     }
-    return 0;
+    return true;
 }
 
 // do_execveat_common's order: the top 8 bytes zero, the file name (AT_EXECFN), the environment, the arguments, and
 // an empty argv[0] when there are none.
-static int pushStrings(struct StackBuild *stack, const struct ElfStackInfo *info, uint64_t *fileNameAt) {
-    int error = stackPush(stack, &(uint64_t){0}, sizeof(uint64_t)) ? pushText(stack, info->fileName) : -E2BIG;
+static bool pushStrings(struct StackBuild *stack, const struct ElfStackInfo *info, uint64_t *fileNameAt) {
+    if (!stackPush(stack, &(uint64_t){0}, sizeof(uint64_t)) || !pushText(stack, info->fileName)) {
+        return false;
+    }
     *fileNameAt = stack->at;
-    if (error == 0) {
-        error = pushTexts(stack, info->environment, info->environmentCount);
-    }
-    if (error == 0) {
-        error = pushTexts(stack, info->arguments, info->argumentCount);
-    }
-    if (error == 0 && info->argumentCount == 0) {
-        error = pushText(stack, "");
-    }
-    return error;
+    return pushTexts(stack, info->environment, info->environmentCount) &&
+           pushTexts(stack, info->arguments, info->argumentCount) && (info->argumentCount != 0 || pushText(stack, ""));
 }
 
 // The pointers to count strings lying upward from *text, which moves past them, as create_elf_tables walks them.
@@ -453,28 +478,14 @@ static bool pushTables(struct StackBuild *stack, const struct ElfStackInfo *info
 
 int elfBuildStack(const struct ElfStackInfo *info, uint8_t *buffer, size_t bufferSize, uint64_t stackTop,
                   uint64_t *stackPointer) {
-    // bprm_stack_limits, before any string is read: the counts, which also keep the pointers' bytes from wrapping,
-    // then room for the pointers and at least a string.
-    if (info->argumentCount > ELF_STRINGS_MAX || info->environmentCount > ELF_STRINGS_MAX) {
-        return -E2BIG;
-    }
-    uint64_t pointers = ((info->argumentCount == 0 ? 1 : info->argumentCount) + info->environmentCount) * 8;
-    uint64_t space = elfArgumentSpace(info->stackLimit);
-    if (space <= pointers || stackTop < sizeof(uint64_t) || stackTop - sizeof(uint64_t) < space - pointers) {
-        return -E2BIG;
-    }
-    struct StackBuild stack = {
-        .buffer = buffer,
-        .bottom = stackTop - bufferSize,
-        .at = stackTop,
-        .floor = stackTop - sizeof(uint64_t) - (space - pointers),
-    };
-    uint64_t fileNameAt;
-    int error = pushStrings(&stack, info, &fileNameAt);
+    uint64_t size = 0;
+    int error = elfStackMeasure(info, &size);
     if (error != 0) {
         return error;
     }
-    if (!pushTables(&stack, info, fileNameAt)) {
+    struct StackBuild stack = {.buffer = buffer, .bottom = stackTop - bufferSize, .at = stackTop};
+    uint64_t fileNameAt = 0;
+    if (!pushStrings(&stack, info, &fileNameAt) || !pushTables(&stack, info, fileNameAt)) {
         return -E2BIG;
     }
     *stackPointer = stack.at;

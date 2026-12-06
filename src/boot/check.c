@@ -81,14 +81,19 @@ int bootCheckKernel(struct BootInfo *info) {
     if (base % PAGE_SIZE != 0) {
         return bootRefuse(info, -EFAULT, "the kernel's physical address is not on a page");
     }
+    return bootInKernelRegion(info, base, 1) ? 0
+                                             : bootRefuse(info, -EFAULT, "the kernel is not in a kernel memory region");
+}
+
+bool bootInKernelRegion(const struct BootInfo *info, uint64_t base, uint64_t size) {
     for (size_t index = 0; index < info->memoryRegionCount; index++) {
         const struct BootMemoryRegion *region = &info->memoryRegions[index];
         if (region->type == BOOT_MEMORY_KERNEL_AND_MODULES && base >= region->base &&
-            base - region->base < region->length) {
-            return 0;
+            base - region->base < region->length && size <= region->length - (base - region->base)) {
+            return true;
         }
     }
-    return bootRefuse(info, -EFAULT, "the kernel is not in a kernel memory region");
+    return false;
 }
 
 int bootCheckDirectMap(struct BootInfo *info) {

@@ -66,6 +66,7 @@ Every doc, one line each.
 | `docs/architecture/console.md` | The screen console in `src/log/`: fonts drawn as text, the script turning them into C, the glyph lookup, both fonts and Linux's rule picking one, the cell grid, the panic screen |
 | `docs/architecture/settings.md` | The command line read as Linux reads it: words, quotes, `=`, `--`, names; booleans, numbers and sizes by Linux's rules; the settings tables in `src/settings/` |
 | `docs/architecture/elf.md` | ELF programs: the header and program headers checked as untrusted input into a plan of segments, Linux's errors and ours |
+| `docs/architecture/exec.md` | Loading programs in `src/proc/`: a space made from a checked file, segments and stack mapped as Linux maps them, Linux's random layout, `norandmaps`; the boot test's Linux programs |
 | `docs/architecture/symbols.md` | Naming addresses: the kernel ELF's symbol table read as untrusted input, the sorted table and its search, names in the panic's call stack |
 | `docs/architecture/tests.md` | The unit test framework: checks, how values print, registration, `REQUIRE`'s stop; the progress bar and the visible run |
 | `docs/research/OS_PLAN.md` | How the OS is designed and why: boot, toolchain and testing, memory, the scheduler, speaking Linux, files, drivers, the phase plan |

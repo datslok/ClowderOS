@@ -33,6 +33,11 @@ struct AddressSpace {
     // Linux's mm_count: each thread in it and each core with it loaded.
     struct Refcount references;
     const struct AddressSpaceMemory *memory;
+    // Linux's mm_struct fields the program loader sets (proc/exec.h) for brk and mmap: where mmap's top-down search
+    // starts, and the break's start and end.
+    uint64_t mmapBase;
+    uint64_t startBrk;
+    uint64_t brk;
 };
 
 // A new space holding one reference, the kernel half shared, no user page: 0, or -ENOMEM.
@@ -43,6 +48,12 @@ int addressSpaceCreate(const struct AddressSpaceMemory *memory, struct AddressSp
 // wrapping, other bits in rights; -EEXIST over a page mapped; -ENOMEM. On an error the pages mapped before stay,
 // freed with the space.
 int addressSpaceMapZeroed(struct AddressSpace *space, uint64_t virtual, uint64_t size, uint64_t rights);
+
+// size bytes copied to [virtual, virtual + size) through the kernel's view of the pages (pages->reach), so a page
+// user code may only read or run is filled without ever being writable to it. 0; -EFAULT when a page in the range is
+// not a mapped user page (the kernel's half included) or the range passes USER_SPACE_END: the pages before it keep
+// what was copied. Costs the bytes and a page-table walk a page.
+int addressSpaceCopyIn(struct AddressSpace *space, uint64_t virtual, const void *bytes, uint64_t size);
 
 void addressSpaceGet(struct AddressSpace *space);
 

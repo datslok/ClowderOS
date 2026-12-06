@@ -3,6 +3,8 @@
 #include "lib/errno.h"
 #include "test.h"
 
+#include <string.h>
+
 // A made-up hand-over, as Limine would leave it: answers pointing at responses, responses at their entries.
 static struct {
     struct limine_memmap_entry entries[BOOT_MAX_MEMORY_REGIONS + 1];
@@ -18,6 +20,9 @@ static struct {
     struct limine_file kernelFile;
     struct limine_executable_file_response executableFile;
     struct limine_rsdp_response rsdp;
+    struct limine_file moduleFiles[BOOT_MAX_MODULES + 1];
+    struct limine_file *modulePointers[BOOT_MAX_MODULES + 1];
+    struct limine_module_response modules;
     struct LimineAnswers answers;
 } fake;
 
@@ -67,6 +72,15 @@ static struct LimineAnswers *fakeHandOver(void) {
     fake.executableFile = (struct limine_executable_file_response){.executable_file = &fake.kernelFile};
     // In Limine's direct map, as base revision 4 on gives it.
     fake.rsdp = (struct limine_rsdp_response){.address = (void *)0xffff80007ffe0014};
+    // Two programs after the kernel, in its region, through Limine's direct map.
+    for (size_t index = 0; index <= BOOT_MAX_MODULES; index++) {
+        fake.moduleFiles[index] =
+            (struct limine_file){.address = (void *)0xffff800000204000, .size = 0x100, .string = ""};
+        fake.modulePointers[index] = &fake.moduleFiles[index];
+    }
+    fake.moduleFiles[0] = (struct limine_file){.address = (void *)0xffff800000203000, .size = 0x1000, .string = "init"};
+    fake.moduleFiles[1] = (struct limine_file){.address = (void *)0xffff800000204000, .size = 0x800, .string = "pie"};
+    fake.modules = (struct limine_module_response){.module_count = 2, .modules = fake.modulePointers};
     fake.answers = (struct LimineAnswers){
         .revisionSupported = true,
         .memoryMap = &fake.memoryMap,
@@ -76,9 +90,79 @@ static struct LimineAnswers *fakeHandOver(void) {
         .commandLine = &fake.commandLine,
         .executableFile = &fake.executableFile,
         .rsdp = &fake.rsdp,
+        .modules = &fake.modules,
         .kernelRunsAt = 0xffffffff80000000,
     };
     return &fake.answers;
+}
+
+// Modules (Limine's module_path lines): kept as physical addresses, as the kernel reaches memory through its own
+// direct map, with the strings that name them.
+TEST(theModulesAreKeptWithTheirNames) {
+    REQUIRE_EQUAL(limineCopy(fakeHandOver(), &info), 0);
+    REQUIRE_EQUAL(info.moduleCount, 2u);
+    CHECK_EQUAL(info.modules[0].physical, 0x203000u);
+    CHECK_EQUAL(info.modules[0].size, 0x1000u);
+    CHECK_EQUAL(info.modules[0].name, "init");
+    CHECK_EQUAL(info.modules[1].physical, 0x204000u);
+    CHECK_EQUAL(info.modules[1].size, 0x800u);
+    CHECK_EQUAL(info.modules[1].name, "pie");
+    CHECK_EQUAL(info.moduleRefusal, (const char *)nullptr);
+    CHECK(bootModuleFind(&info, "pie") == &info.modules[1]);
+    CHECK(bootModuleFind(&info, "pi") == nullptr);
+    CHECK(bootModuleFind(&info, "pie2") == nullptr);
+}
+
+TEST(withoutModulesThereAreNone) {
+    struct LimineAnswers *answers = fakeHandOver();
+    answers->modules = nullptr;
+    REQUIRE_EQUAL(limineCopy(answers, &info), 0);
+    CHECK_EQUAL(info.moduleCount, 0u);
+    CHECK(bootModuleFind(&info, "init") == nullptr);
+}
+
+// A module the kernel might hand out as free memory, or reach outside memory, is dropped, as Linux drops an initrd
+// overlapping memory in use; the others are kept, in order.
+TEST(aModuleOutsideTheKernelsMemoryIsDropped) {
+    const struct limine_file bad[] = {
+        {.address = (void *)0xffff800000204800, .size = 0x1000, .string = "past"},
+        {.address = (void *)0xffff800000001000, .size = 0x100, .string = "usable"},
+        {.address = (void *)0x204000, .size = 0x100, .string = "below the direct map"},
+        {.address = (void *)0xffff800000204000, .size = UINT64_MAX, .string = "wrapping"},
+        {.address = nullptr, .size = 0x100, .string = "no address"},
+    };
+    for (size_t index = 0; index < sizeof bad / sizeof bad[0]; index++) {
+        fakeHandOver();
+        fake.moduleFiles[1] = fake.moduleFiles[0];
+        fake.moduleFiles[0] = bad[index];
+        REQUIRE_EQUAL(limineCopy(&fake.answers, &info), 0);
+        REQUIRE_EQUAL(info.moduleCount, 1u);
+        CHECK_EQUAL(info.modules[0].name, "init");
+        CHECK_EQUAL(info.moduleRefusal, "a module outside the kernel's and modules' memory");
+    }
+}
+
+TEST(modulesPastTheRoofAreDropped) {
+    fakeHandOver();
+    fake.modules.module_count = BOOT_MAX_MODULES + 1;
+    REQUIRE_EQUAL(limineCopy(&fake.answers, &info), 0);
+    CHECK_EQUAL(info.moduleCount, BOOT_MAX_MODULES);
+    CHECK_EQUAL(info.moduleRefusal, "more modules than the kernel keeps");
+}
+
+// A name past the roof is cut, as the command line is; a missing one is empty.
+TEST(aModulesLongNameIsCut) {
+    fakeHandOver();
+    static char name[BOOT_MODULE_NAME_SIZE + 10];
+    memset(name, 'n', sizeof name - 1);
+    name[sizeof name - 1] = '\0';
+    fake.moduleFiles[0].string = name;
+    fake.moduleFiles[1].string = nullptr;
+    REQUIRE_EQUAL(limineCopy(&fake.answers, &info), 0);
+    REQUIRE_EQUAL(info.moduleCount, 2u);
+    name[BOOT_MODULE_NAME_SIZE - 1] = '\0';
+    CHECK_EQUAL(info.modules[0].name, (const char *)name);
+    CHECK_EQUAL(info.modules[1].name, "");
 }
 
 // Limine's KASLR moved the kernel: its file's symbols, at link addresses, move by the same slide, so a call stack's

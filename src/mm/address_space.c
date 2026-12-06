@@ -2,6 +2,7 @@
 
 #include "arch/paging.h"
 #include "lib/errno.h"
+#include "lib/memory.h"
 
 int addressSpaceCreate(const struct AddressSpaceMemory *memory, struct AddressSpace **space) {
     struct AddressSpace *made = memory->allocate(memory->context);
@@ -42,6 +43,30 @@ int addressSpaceMapZeroed(struct AddressSpace *space, uint64_t virtual, uint64_t
             memory->pages->free(memory->pages->context, physical);
             return error;
         }
+    }
+    return 0;
+}
+
+int addressSpaceCopyIn(struct AddressSpace *space, uint64_t virtual, const void *bytes, uint64_t size) {
+    if (virtual >= USER_SPACE_END || size > USER_SPACE_END - virtual) {
+        return -EFAULT;
+    }
+    const struct AddressSpaceMemory *memory = space->memory;
+    const unsigned char *from = bytes;
+    while (size > 0) {
+        struct PageTranslation translation = {};
+        if (pageTableTranslate(memory->tables, space->root, virtual, &translation) != 0 ||
+            (translation.flags & PAGE_USER) == 0) {
+            return -EFAULT;
+        }
+        // Only 4 KiB pages are mapped for user code (addressSpaceMapZeroed).
+        uint64_t offset = virtual % PAGE_SIZE;
+        uint64_t piece = PAGE_SIZE - offset < size ? PAGE_SIZE - offset : size;
+        unsigned char *page = memory->pages->reach(memory->pages->context, translation.physical - offset);
+        memcpy(page + offset, from, piece);
+        from += piece;
+        virtual += piece;
+        size -= piece;
     }
     return 0;
 }
