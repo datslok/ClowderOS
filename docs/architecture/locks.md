@@ -1,6 +1,6 @@
 # Locks
 
-Covers: `src/arch/spinlock.c`, `src/arch/spinlock.h`, `src/arch/seqcount.h`, `src/arch/interrupt_flag.h`, `tests/seqcount_test.c`, `tests/thread_helpers.c`, `tests/thread_helpers.h`, `tests/fake/arch/interrupt_flag.h`, `tests/fake_interrupt_flag.c`
+Covers: `src/arch/spinlock.c`, `src/arch/spinlock.h`, `src/arch/rwsem.h`, `src/arch/seqcount.h`, `src/arch/interrupt_flag.h`, `tests/seqcount_test.c`, `tests/thread_helpers.c`, `tests/thread_helpers.h`, `tests/fake/arch/interrupt_flag.h`, `tests/fake_interrupt_flag.c`
 
 The kernel's spinlock, Linux's qspinlock, and what each shared structure holds while cores run at once. The research, the ticket lock it was weighed against and the sources: `docs/research/SMP.md`. Tests: `tests/spinlock_test.c`, and a `*_cores_test.c` beside each structure's tests.
 
@@ -32,6 +32,21 @@ A `struct SpinLock` is one 32-bit word, Linux's layout for fewer than 16K cores:
 
 `arch/interrupt_flag.h` holds `cli`, `sti`, the save and restore, and whether interrupts are on (`cpuInterruptsEnabled`, Linux's `!irqs_disabled()`, which the call across cores checks), apart from `arch/cpu.h` (the idle wait lives in `arch/idle.h`, its own section, `docs/architecture/stop.md`), so the Windows tests, which cannot run `cli`, put `tests/fake/arch/interrupt_flag.h` in its place: a flag a thread, which tests read to check a lock turned interrupts off.
 
+## Sleeping reader-writer locks
+
+`sched/rwsem.h`, Linux v6.12's rwsem (read in Linux's kernel/locking/rwsem.c), for a lock held across work that may sleep: an address space's `mmapLock`, Linux's `mmap_lock` (`address-spaces.md`). Readers share it, a writer holds it alone, and a thread that cannot have it sleeps. Its state, `struct RwSemaphore`, is in `arch/rwsem.h` so a layer below the scheduler (`mm/`) can hold one; the functions that sleep are in `sched/`. Tests: `tests/rwsem_test.c`, threads on one fake core.
+
+- **One word, Linux's bits:** a writer holds it (bit 0), someone waits (1), handoff (2), the readers holding it from bit 8 (a reader adds 256), bit 63 set only by an overflow.
+- **Uncontended, one atomic instruction:** a read lock adds 256 and keeps it if no writer, waiter or handoff bit was set; a write lock is a compare-exchange from 0. Unlocks subtract, and wake only when the waiters' bit says someone waits.
+- **The queue:** waiters on their own stacks, in the order they came, on a list under a spinlock (interrupts off). New readers queue behind a waiting writer, so a stream of faults cannot starve `mmap`.
+- **Phase-fair wakes:** with a reader first in line, every queued reader is let in at once, past the writers between, up to 256 a wake (Linux's `MAX_READERS_WAKEUP`); writers go one at a time in order. Readers are counted in before any is woken, and a woken reader's thread is held across its wake, as it may return and exit at once.
+- **Stealing and the handoff:** a reader finding the lock free of writers (a waiter woken, not yet run) takes it, unless other readers hold it. A first waiter kept out past 4 ms (Linux's `RWSEM_WAIT_TIMEOUT`, read through the clock hook) sets the handoff bit, after which none may take it ahead of that waiter.
+- **Downgrade:** a writer keeps it for reading, never letting go between, and lets in the readers queued, never a writer.
+- **Not yet, on `ROADMAP.md`:** a writer spinning while the owner runs on another core (Linux's optimistic spinning: only once threads share a space, measured first); waits a kill can end (with signals). Linux's reader-owner hint is replaced by its meaning: more than one reader counted and no writer.
+- **Wakes under the wait lock**, as wait queues make theirs (`sched.md`), where Linux gathers them for after it.
+- **Cost:** O(1) a lock and unlock; a wake O(waiters woken), a reader's grant O(waiters) to find the readers among them, as Linux's.
+- **Seen failing:** 14 of 16 planted bugs caught. Not seen: an unlock waking an empty queue (only slower) and the reader-side handoff, which needs a writer to take the lock on another core between an unlock and its wake.
+
 ## What each structure holds
 
 | Structure | Held | Doc |
@@ -44,6 +59,7 @@ A `struct SpinLock` is one 32-bit word, Linux's layout for fewer than 16K cores:
 | The slab | a lock a class (lists, free lists, store); magazines none, interrupts off; a slot's bit atomic | `slab.md` |
 | The vmalloc area | one lock for both trees; a free claims its range first | `vmalloc.md` |
 | The kernel's page tables | none: ranges differ; a missing table hooked in by compare-exchange | `paging.md` |
+| An address space's regions and user pages | its `mmapLock`: read for a fault, write to grow a stack | `address-spaces.md` |
 | A run queue's load averages | the queue's lock to write; readers on other cores by a sequence count; threads woken elsewhere put their share in atomic sums | `sched-pelt.md` |
 
 Lock order, where two are held: a buddy cache's before the buddy's; a slab class's before the buddy's; the vmalloc area's before a slab class's (its records). No class's lock is held while another's is taken.

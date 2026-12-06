@@ -377,6 +377,10 @@ static bool pageFaultFixable(const struct InterruptFrame *frame, uint64_t cr2) {
     return !smapRefused;
 }
 
+bool exceptionsHasFixup(uint64_t rip) {
+    return exceptionTableFixup(fixups.entries, fixups.count, rip) != 0;
+}
+
 bool exceptionsFixup(struct InterruptFrame *frame, uint64_t cr2) {
     if ((frame->cs & 3) != 0) {
         return false;

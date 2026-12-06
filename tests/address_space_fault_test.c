@@ -127,12 +127,40 @@ TEST(anExecutableRegionsPagesRun) {
     CHECK_EQUAL(entryFlags(space, USER_VIRTUAL), PAGE_PRESENT | PAGE_USER);
 }
 
+// What the fault's caller does with FAULT_GROW_STACK (syscall/fault.h), without the lock: grown, then faulted again.
+static enum AddressSpaceFault faultGrowing(struct AddressSpace *space, uint64_t address, uint64_t errorCode) {
+    enum AddressSpaceFault result = addressSpaceFault(space, address, errorCode);
+    if (result != FAULT_GROW_STACK) {
+        return result;
+    }
+    return addressSpaceGrowStack(space, address) ? addressSpaceFault(space, address, errorCode) : FAULT_MAP_ERROR;
+}
+
+// Growing needs the lock for writing, so the read-locked fault only says so, changing nothing.
+TEST(aFaultBelowAStackAsksForItToGrow) {
+    struct AddressSpace *space = spaceWith(STACK_TOP - PAGE_SIZE, PAGE_SIZE, STACK);
+    CHECK_EQUAL(addressSpaceFault(space, STACK_TOP - 2 * PAGE_SIZE, WRITE), FAULT_GROW_STACK);
+    CHECK_EQUAL(addressSpaceFindRegion(space, 0)->start, STACK_TOP - PAGE_SIZE);
+    CHECK(!mapped(space, STACK_TOP - 2 * PAGE_SIZE));
+}
+
+// The regions are looked up again under the write lock: one grown meanwhile already holds the address, none is a
+// map error.
+TEST(growingAStackLooksTheRegionsUpAgain) {
+    struct AddressSpace *space = spaceWith(STACK_TOP - 2 * PAGE_SIZE, 2 * PAGE_SIZE, STACK);
+    CHECK(addressSpaceGrowStack(space, STACK_TOP - PAGE_SIZE));
+    CHECK_EQUAL(addressSpaceFindRegion(space, 0)->start, STACK_TOP - 2 * PAGE_SIZE);
+    CHECK(!addressSpaceGrowStack(space, STACK_TOP));
+    CHECK(!addressSpaceGrowStack(space, STACK_TOP - STACK_LIMIT - 1));
+    CHECK_EQUAL(addressSpaceFindRegion(space, 0)->start, STACK_TOP - 2 * PAGE_SIZE);
+}
+
 // expand_downwards: a fault anywhere below a stack grows it to the fault's page, however far below the stack
 // pointer; the region keeps its end.
 TEST(aStackGrowsDownToTheFault) {
     struct AddressSpace *space = spaceWith(STACK_TOP - 2 * PAGE_SIZE, 2 * PAGE_SIZE, STACK);
     uint64_t address = STACK_TOP - 4 * 1024 * 1024 + 24;
-    CHECK_EQUAL(addressSpaceFault(space, address, WRITE), FAULT_HANDLED);
+    CHECK_EQUAL(faultGrowing(space, address, WRITE), FAULT_HANDLED);
     const struct Region *region = addressSpaceFindRegion(space, address);
     REQUIRE(region != nullptr);
     CHECK_EQUAL(region->start, address - 24);
@@ -144,9 +172,9 @@ TEST(aStackGrowsDownToTheFault) {
 // acct_stack_growth: the region's size up to the limit, not a page past it.
 TEST(aStackGrowsUpToItsLimit) {
     struct AddressSpace *space = spaceWith(STACK_TOP - PAGE_SIZE, PAGE_SIZE, STACK);
-    CHECK_EQUAL(addressSpaceFault(space, STACK_TOP - STACK_LIMIT - 1, WRITE), FAULT_MAP_ERROR);
+    CHECK_EQUAL(faultGrowing(space, STACK_TOP - STACK_LIMIT - 1, WRITE), FAULT_MAP_ERROR);
     CHECK_EQUAL(addressSpaceFindRegion(space, 0)->start, STACK_TOP - PAGE_SIZE);
-    CHECK_EQUAL(addressSpaceFault(space, STACK_TOP - STACK_LIMIT, READ), FAULT_HANDLED);
+    CHECK_EQUAL(faultGrowing(space, STACK_TOP - STACK_LIMIT, READ), FAULT_HANDLED);
     CHECK_EQUAL(addressSpaceFindRegion(space, 0)->start, STACK_TOP - STACK_LIMIT);
 }
 
@@ -155,8 +183,8 @@ TEST(aStackStaysTheGuardGapAboveTheRegionBelow) {
     uint64_t below = STACK_TOP - STACK_LIMIT;
     struct AddressSpace *space = spaceWith(below - PAGE_SIZE, PAGE_SIZE, REGION_READ);
     REQUIRE_EQUAL(addressSpaceAddRegion(space, STACK_TOP - PAGE_SIZE, PAGE_SIZE, STACK), 0);
-    CHECK_EQUAL(addressSpaceFault(space, below + FAKE_SPACE_GUARD_GAP - 1, WRITE), FAULT_MAP_ERROR);
-    CHECK_EQUAL(addressSpaceFault(space, below + FAKE_SPACE_GUARD_GAP, WRITE), FAULT_HANDLED);
+    CHECK_EQUAL(faultGrowing(space, below + FAKE_SPACE_GUARD_GAP - 1, WRITE), FAULT_MAP_ERROR);
+    CHECK_EQUAL(faultGrowing(space, below + FAKE_SPACE_GUARD_GAP, WRITE), FAULT_HANDLED);
 }
 
 // Linux's vma_is_accessible: a PROT_NONE region below is itself a guard, so the stack may grow up to it; and a stack
@@ -165,23 +193,25 @@ TEST(noGapIsKeptAboveAProtNoneRegionOrAnotherStack) {
     uint64_t below = STACK_TOP - STACK_LIMIT;
     struct AddressSpace *space = spaceWith(below - PAGE_SIZE, PAGE_SIZE, 0);
     REQUIRE_EQUAL(addressSpaceAddRegion(space, STACK_TOP - PAGE_SIZE, PAGE_SIZE, STACK), 0);
-    CHECK_EQUAL(addressSpaceFault(space, below, WRITE), FAULT_HANDLED);
+    CHECK_EQUAL(faultGrowing(space, below, WRITE), FAULT_HANDLED);
     space = spaceWith(below - PAGE_SIZE, PAGE_SIZE, STACK);
     REQUIRE_EQUAL(addressSpaceAddRegion(space, STACK_TOP - PAGE_SIZE, PAGE_SIZE, STACK), 0);
-    CHECK_EQUAL(addressSpaceFault(space, below, WRITE), FAULT_HANDLED);
+    CHECK_EQUAL(faultGrowing(space, below, WRITE), FAULT_HANDLED);
 }
 
 // mmap_min_addr: never down to the lowest pages, where a null pointer's fields lie.
 TEST(aStackNeverGrowsBelowMmapMinAddr) {
     struct AddressSpace *space = spaceWith(FAKE_SPACE_MMAP_MIN + 4 * PAGE_SIZE, PAGE_SIZE, STACK);
-    CHECK_EQUAL(addressSpaceFault(space, FAKE_SPACE_MMAP_MIN - 1, WRITE), FAULT_MAP_ERROR);
-    CHECK_EQUAL(addressSpaceFault(space, FAKE_SPACE_MMAP_MIN, WRITE), FAULT_HANDLED);
+    CHECK_EQUAL(faultGrowing(space, FAKE_SPACE_MMAP_MIN - 1, WRITE), FAULT_MAP_ERROR);
+    CHECK_EQUAL(faultGrowing(space, FAKE_SPACE_MMAP_MIN, WRITE), FAULT_HANDLED);
 }
 
 // A region below a stack, not growing down, is not grown for a fault beneath it.
 TEST(onlyAStackGrows) {
     struct AddressSpace *space = spaceWith(USER_VIRTUAL, PAGE_SIZE, READ_WRITE);
+    // Refused at once, without the write lock a growth would take.
     CHECK_EQUAL(addressSpaceFault(space, USER_VIRTUAL - 8, WRITE), FAULT_MAP_ERROR);
+    CHECK(!addressSpaceGrowStack(space, USER_VIRTUAL - 8));
     CHECK_EQUAL(addressSpaceFindRegion(space, 0)->start, USER_VIRTUAL);
 }
 

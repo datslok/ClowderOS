@@ -134,3 +134,13 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 - `mmap_min_addr` is a sysctl in Linux, set on the command line as `sysctl.vm.mmap_min_addr=` since 5.8; that dotted name is the setting's, and a test sets it. 64 KiB by default, as the distributions ship, not Linux's 4 KiB.
 - The boot test's program first ran its recursion as a loop: Clang turned `deeper(depth + 1) + frame[1]` into one, so the stack never passed 8 MiB. Each frame is now handed down and read after the call.
 - Planted bugs: 32 of 32 caught in unit tests (the fault 20, the switch 3, exec 3, the hook 4, the settings 2), and one by hand in the boot test: kernel-mode faults not handled, which failed `lazy_memory`'s copy check.
+
+### `mmap-lock`: stack growth stage 3, Linux's `mmap_lock` (Dec 6, 2026)
+
+- The lock is Linux v6.12's rwsem, read in source (`kernel/locking/rwsem.c`): its count word and bits, the reader fast path of one `lock xadd`, new readers queued behind a waiting writer, phase-fair reader wakes up to 256, the grant before the wake, the 4 ms handoff, downgrade. Linux's writers' optimistic spinning is left for when threads share a space and it can be measured, and killable waits for signals: two roadmap lines.
+- The lock's state sits in `arch/rwsem.h`, beside the spinlock, because `mm/` holds it and sits below the scheduler that sleeps; the operations are in `sched/`. Linux's reader-owner hint is replaced by what it tells: more than one reader counted and no writer.
+- The fault is split as Linux's `lock_mm_and_find_vma`: `addressSpaceFault` under the read lock answers `FAULT_GROW_STACK` below a stack, and the caller (`syscall/fault.c`) lets go, takes the write lock, looks up again, grows, downgrades and faults again. Linux 6.12 has no upgrade in place either.
+- The fault now runs with interrupts on, refused where nothing may sleep (preemption off, interrupts off where it struck), as Linux's `faulthandler_disabled`; a kernel fault without an exception table entry never waits for the lock (`get_mmap_lock_carefully`), so a bug under the write lock oopses instead of hanging.
+- Exec does not take the lock on the space it builds: no other thread can reach it, and Linux takes it there only for lockdep, which we do not have.
+- Two faults on one page under the read lock will need Linux's page-table lock once `clone` lets threads share a space: a roadmap line.
+- Planted bugs: 23 of 25 caught in unit tests (the lock 14 of 16, the fault 9 of 9). Not caught: an unlock waking an empty queue (only slower), and the reader-side handoff, which needs a writer to take the lock on another core between an unlock and its wake.

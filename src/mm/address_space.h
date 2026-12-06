@@ -6,6 +6,7 @@
 // hooks, so the Windows tests run it on a buffer.
 #pragma once
 
+#include "arch/rwsem.h"
 #include "lib/rbtree.h"
 #include "lib/refcount.h"
 #include "mm/page_table.h"
@@ -79,6 +80,10 @@ struct AddressSpace {
     uint64_t tlbGeneration;
     // The regions, by address.
     struct RbTree regions;
+    // Linux's mmap_lock: held for reading to look at the regions (a fault), for writing to change them (a stack
+    // grown, mmap, brk); taken by the callers, never in here (sched/rwsem.h). A space no other thread can reach yet,
+    // as exec's while it builds one, needs none: Linux takes it there only for its lock checker.
+    struct RwSemaphore mmapLock;
 };
 
 // The page fault's outcome, Linux's SIGSEGV codes where it is refused: SEGV_MAPERR for no region there (a stack
@@ -89,6 +94,8 @@ enum AddressSpaceFault {
     FAULT_ACCESS_ERROR = 2,
     // No page or table to map: Linux's VM_FAULT_OOM.
     FAULT_OUT_OF_MEMORY = 3,
+    // Below a stack region: to be grown with the lock held for writing (addressSpaceGrowStack), then faulted again.
+    FAULT_GROW_STACK = 4,
 };
 
 extern const struct SettingsTable addressSpaceSettings;
@@ -117,14 +124,18 @@ int addressSpaceAddRegion(struct AddressSpace *space, uint64_t start, uint64_t s
 // Linux's find_vma: the region holding address, else the lowest above it, else nullptr. O(log n).
 const struct Region *addressSpaceFindRegion(const struct AddressSpace *space, uint64_t address);
 
-// Linux's do_user_addr_fault after its oops checks, for a fault at address with the page fault's error code
-// (arch/paging.h): the region holding it, or a stack region above grown down to it (expand_downwards: not below
-// mmapMinAddress, not within stackGuardGap of an accessible region below that does not grow down, not past
-// stackLimit), the access checked as access_error, then do_anonymous_page: a read maps the zero page read-only, a
-// write a new zeroed page; a write to the zero page replaces it with a new one, no copy (wp_page_copy), the old entry
-// flushed here and tlbGeneration raised. A fault where a page with the rights is already mapped is handled (a stale
-// TLB entry). O(log n), n the regions, and at most one page and the tables above it.
+// Linux's do_user_addr_fault after its oops checks, mmapLock held for reading, for a fault at address with the page
+// fault's error code (arch/paging.h): the region holding it (FAULT_GROW_STACK below a stack region), the access
+// checked as access_error, then do_anonymous_page: a read maps the zero page read-only, a write a new zeroed page; a
+// write to the zero page replaces it with a new one, no copy (wp_page_copy), the old entry flushed here and
+// tlbGeneration raised. A fault where a page with the rights is already mapped is handled (a stale TLB entry).
+// O(log n), n the regions, and at most one page and the tables above it.
 enum AddressSpaceFault addressSpaceFault(struct AddressSpace *space, uint64_t address, uint64_t errorCode);
+
+// Linux's expand_stack_locked, mmapLock held for writing: true when a region holds address, a stack region above it
+// grown down to its page if need be (expand_downwards: not below mmapMinAddress, not within stackGuardGap of an
+// accessible region below that does not grow down, not past stackLimit). O(log n).
+bool addressSpaceGrowStack(struct AddressSpace *space, uint64_t address);
 
 void addressSpaceGet(struct AddressSpace *space);
 

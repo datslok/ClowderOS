@@ -238,16 +238,18 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
 - [x] `write` to the console until files exist, `exit_group`: a static "hello world" built by Clang runs
   - [x] 1. Copies from user memory: Linux's `access_ok`, STAC and CLAC, an exception table for faults in the copy (`user-copy`)
   - [x] 2. `write` to fds 0, 1 and 2 (init's console), `exit_group`, a hello world built by Clang; a boot test (`hello`)
-- [ ] The stack grown on fault up to its limit, as Linux's `VM_GROWSDOWN`; anonymous pages on first touch ([plan](docs/research/FAULTS.md))
+- [x] The stack grown on fault up to its limit, as Linux's `VM_GROWSDOWN`; anonymous pages on first touch ([plan](docs/research/FAULTS.md))
   - [x] 1. Regions: a space's areas in a red-black tree, Linux's `find_vma`, overlaps refused; exec records its own (`regions`)
   - [x] 2. The fault: rights checked as `access_error`, the zero page on reads, a page on writes, the stack grown; exec lazy (`fault`)
-  - [ ] 3. Linux's `mmap_lock`: a sleeping reader-writer lock on wait queues, the fault run with interrupts on
+  - [x] 3. Linux's `mmap_lock`: a sleeping reader-writer lock, the fault run with interrupts on (`mmap-lock`)
 - [ ] `brk`, `mmap` (anonymous), `arch_prctl`, each lazy; regions' largest gap for mmap's search, `max_map_count`
 - [ ] Regions in a maple tree, faults under per-region locks and RCU (Linux 6.4), once threads share a space ([plan](docs/research/FAULTS.md))
 - [ ] Program files' pages mapped from the page cache, copied on write, as FreeBSD and Asterinas, once files exist
 - [ ] Dynamic programs: `PT_INTERP`'s loader loaded at Linux's base, `AT_BASE`; the vDSO and `AT_SYSINFO_EHDR`
 - [ ] A space's pages freed at its last thread's exit, lazy cores flushed: Linux's `mm_users`, `mm_count`, `mm_cpumask`
 - [ ] With `clone`: a fault's changed entry flushed on the other cores running the space (`flush_tlb_mm_range`)
+- [ ] With `clone`: two faults on one page under the read lock, the entry checked again under Linux's page-table lock
+- [ ] With `clone`, measured first: a writer spins on `mmap_lock` while its owner runs (Linux's `rwsem_optimistic_spin`)
 - [ ] Linux's OOM killer, its victim chosen by `oom_score`; a fault out of memory kills its own thread until then
 - [ ] Protection keys (PKRU in XCR0, `pkey_alloc`, `pkey_mprotect`); AMX's `arch_prctl` permission, XFD, where a CPU has it
 - [ ] KPTI on CPUs with Meltdown (the test laptop's): Linux's trampoline stack, a user page table a process
@@ -277,6 +279,7 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
 - [ ] `/dev` (console, null, zero), `/proc` basics
 - [ ] Cores offline and back online (`/sys`'s `online`): Linux's play_dead, our trampoline again, CMCI's banks re-claimed
 - [ ] Pipes, `fork`, `execve`, `wait4`, signals at their simplest
+- [ ] With signals: `mmap_lock`'s waits killable, as Linux's `mmap_read_lock_killable`
 
 **Milestone:** a static busybox shell.
 
