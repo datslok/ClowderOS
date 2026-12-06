@@ -1,12 +1,12 @@
 # Symbols
 
-Covers: `src/lib/elf.c`, `src/lib/elf.h`, `src/lib/symbols.c`, `src/lib/symbols.h`, `tests/elf_helpers.c`, `tests/elf_helpers.h`
+Covers: `src/lib/symbols.c`, `src/lib/symbols.h`, `tests/elf_helpers.c`, `tests/elf_helpers.h`
 
 How the kernel names addresses: from the kernel ELF's own symbol table, read as untrusted input and copied into a table sorted by address, as FreeBSD and Haiku do, not Linux's table linked in over extra passes. Why, with sources: `docs/research/LOGGING.md`. The hand-over reads the kernel's own (`docs/architecture/boot.md`); the panic names its call stack with it (`docs/architecture/log.md`).
 
 ## Reading the ELF
 
-`elfReadSymbols(file, size, &table)` in `src/lib/elf.h` adds an ELF64 file's symbols to a table. Every field is read a byte at a time, so the file need not be aligned and nothing calls `memcpy`. Each check failing is `-ENOEXEC`, with nothing added:
+`elfReadSymbols(file, size, &table)` in `src/lib/elf.h` adds an ELF64 file's symbols to a table; the file's other reader checks programs, and how fields are read is there (`docs/architecture/elf.md`). Each check failing is `-ENOEXEC`, with nothing added:
 
 - **The header:** at least 64 bytes; `\x7fELF`, 64-bit, little-endian, x86-64 (machine 62); section headers of 64 bytes.
 - **The section headers** inside the file, no sum wrapping around.

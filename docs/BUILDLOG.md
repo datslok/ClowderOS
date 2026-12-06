@@ -67,3 +67,11 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 - A trace mistake again: the switch test first expected a save at a lone thread's yield, which keeps the core (`docs/MISTAKES.md`, now at 6).
 - The two-thread boot check first used plain yields and missed an emptied save hook: a yield may pick the yielder again, so the threads rarely alternated. Two threads of one space now pass a turn through a shared page, so every turn follows a switch; a failing thread sets the turn to stop, so both exit codes show.
 - Planted bugs: 21 of 21 unit ones; by hand, the save hook emptied and the load skipped each failed `boot-user-test`, the first only after the turns.
+
+### `elf-check`: ELF loading stage 1, the headers checked (Dec 6, 2026)
+
+- Research first (`docs/research/ELF.md`): Linux v6.12's `binfmt_elf.c` and `exec.c`, FreeBSD, Managarm, Asterinas, Haiku, read by two agents. Three stages on the roadmap, and two lines for later: pages mapped from the page cache, and dynamic programs with the vDSO.
+- Asterinas's split: a pure check of the header and the program headers into a plan, apart from mapping, so 17 Windows tests feed it made-up files.
+- Linux's errors where Linux refuses; stricter where the file is untrusted and no real program differs: file parts inside the file (copied, not mapped), segments sorted and on no shared page, alignment at most 1 GiB (FreeBSD's), `PT_INTERP` refused until dynamic programs.
+- `lib/bytes.h` gained stores; the symbol reader dropped its own byte-at-a-time loads for the shared ones.
+- Planted bugs: 27 of 27, after one missed (two segments sharing a page but no bytes, which no test tried; one added) and three matched nothing (the formatter had re-laid the header check).
