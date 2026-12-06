@@ -11,6 +11,7 @@
 // A kernel address mapped in the kernel's root, and the pages that takes: the root and its three tables below.
 static constexpr uint64_t FAKE_SPACE_KERNEL_VIRTUAL = 0xffff800040000000;
 static constexpr size_t FAKE_SPACE_KERNEL_PAGES = 4;
+static constexpr size_t FAKE_SPACE_REGIONS = 256;
 
 struct FakeSpaces {
     struct FakePhysical physical;
@@ -23,6 +24,11 @@ struct FakeSpaces {
     size_t freed;
     bool failing;
     const char *problem;
+    // Region records handed out (never reused) and freed; none past regionsMost (FAKE_SPACE_REGIONS to start).
+    struct Region regions[FAKE_SPACE_REGIONS];
+    size_t regionsMade;
+    size_t regionsFreed;
+    size_t regionsMost;
 };
 
 extern struct FakeSpaces fakeSpaces;

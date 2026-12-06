@@ -140,6 +140,136 @@ TEST(theLastPutFreesEverythingTheSpaceTook) {
                 0);
 }
 
+static constexpr enum RegionFlags READ_WRITE = REGION_READ | REGION_WRITE;
+
+static void checkRegion(const struct Region *region, uint64_t start, uint64_t end, enum RegionFlags flags) {
+    REQUIRE(region != nullptr);
+    CHECK_EQUAL(region->start, start);
+    CHECK_EQUAL(region->end, end);
+    CHECK_EQUAL((unsigned)region->flags, (unsigned)flags);
+}
+
+// The records in the space's tree, walked in address order, each above the last.
+static size_t regionsInOrder(const struct AddressSpace *space) {
+    size_t count = 0;
+    uint64_t lastEnd = 0;
+    for (const struct RbNode *node = rbFirst(&space->regions); node != nullptr; node = rbNext(node)) {
+        const struct Region *region = RB_ENTRY(node, const struct Region, node);
+        CHECK(region->start >= lastEnd && region->end > region->start);
+        lastEnd = region->end;
+        count++;
+    }
+    return count;
+}
+
+// Linux's find_vma: the region holding the address, its first and last bytes included, else the lowest above it,
+// none past the last. A region maps nothing and takes no table.
+TEST(aRegionIsFoundAsLinuxsFindVma) {
+    fakeSpacesStart(FAKE_PHYSICAL_PAGES);
+    struct AddressSpace *space = fakeSpaceCreate();
+    size_t used = fakeSpaces.physical.used;
+    REQUIRE_EQUAL(addressSpaceAddRegion(space, 0x500000, PAGE_SIZE, REGION_READ | REGION_GROWS_DOWN), 0);
+    REQUIRE_EQUAL(addressSpaceAddRegion(space, USER_VIRTUAL, 2 * PAGE_SIZE, READ_WRITE), 0);
+    checkRegion(addressSpaceFindRegion(space, 0), USER_VIRTUAL, USER_VIRTUAL + 2 * PAGE_SIZE, READ_WRITE);
+    checkRegion(addressSpaceFindRegion(space, USER_VIRTUAL), USER_VIRTUAL, USER_VIRTUAL + 2 * PAGE_SIZE, READ_WRITE);
+    checkRegion(addressSpaceFindRegion(space, USER_VIRTUAL + 2 * PAGE_SIZE - 1), USER_VIRTUAL,
+                USER_VIRTUAL + 2 * PAGE_SIZE, READ_WRITE);
+    checkRegion(addressSpaceFindRegion(space, USER_VIRTUAL + 2 * PAGE_SIZE), 0x500000, 0x501000,
+                REGION_READ | REGION_GROWS_DOWN);
+    checkRegion(addressSpaceFindRegion(space, 0x500fff), 0x500000, 0x501000, REGION_READ | REGION_GROWS_DOWN);
+    CHECK(addressSpaceFindRegion(space, 0x501000) == nullptr);
+    CHECK(addressSpaceFindRegion(space, UINT64_MAX) == nullptr);
+    CHECK_EQUAL(fakeSpaces.physical.used, used);
+    struct PageTranslation translation = {};
+    CHECK_EQUAL(pageTableTranslate(&fakeSpaces.tables, space->root, USER_VIRTUAL, &translation), -EFAULT);
+}
+
+// 200 regions added out of order, a page apart: each found at its start, the page after it finds the next, and the
+// tree walks them in order.
+TEST(manyRegionsAreKeptInOrder) {
+    fakeSpacesStart(FAKE_PHYSICAL_PAGES);
+    struct AddressSpace *space = fakeSpaceCreate();
+    constexpr uint64_t count = 200;
+    constexpr uint64_t base = 0x10000000;
+    for (uint64_t index = 0; index < count; index++) {
+        uint64_t scrambled = index * 7 % count;
+        REQUIRE_EQUAL(addressSpaceAddRegion(space, base + scrambled * 2 * PAGE_SIZE, PAGE_SIZE, REGION_READ), 0);
+    }
+    for (uint64_t index = 0; index < count; index++) {
+        uint64_t start = base + index * 2 * PAGE_SIZE;
+        checkRegion(addressSpaceFindRegion(space, start), start, start + PAGE_SIZE, REGION_READ);
+        const struct Region *next = addressSpaceFindRegion(space, start + PAGE_SIZE);
+        if (index + 1 < count) {
+            checkRegion(next, start + 2 * PAGE_SIZE, start + 3 * PAGE_SIZE, REGION_READ);
+        } else {
+            CHECK(next == nullptr);
+        }
+    }
+    CHECK_EQUAL(regionsInOrder(space), (size_t)count);
+}
+
+// Any shared byte is -EEXIST, as Linux's MAP_FIXED_NOREPLACE: the same range, one inside, one over either edge, one
+// covering it, one reaching a region above the one it starts after. Touching either edge is no overlap.
+TEST(anOverlappingRegionIsEexist) {
+    fakeSpacesStart(FAKE_PHYSICAL_PAGES);
+    struct AddressSpace *space = fakeSpaceCreate();
+    REQUIRE_EQUAL(addressSpaceAddRegion(space, 0x400000, 3 * PAGE_SIZE, READ_WRITE), 0);
+    REQUIRE_EQUAL(addressSpaceAddRegion(space, 0x408000, PAGE_SIZE, READ_WRITE), 0);
+    CHECK_EQUAL(addressSpaceAddRegion(space, 0x400000, 3 * PAGE_SIZE, READ_WRITE), -EEXIST);
+    CHECK_EQUAL(addressSpaceAddRegion(space, 0x401000, PAGE_SIZE, READ_WRITE), -EEXIST);
+    CHECK_EQUAL(addressSpaceAddRegion(space, 0x3ff000, 2 * PAGE_SIZE, READ_WRITE), -EEXIST);
+    CHECK_EQUAL(addressSpaceAddRegion(space, 0x402000, 2 * PAGE_SIZE, READ_WRITE), -EEXIST);
+    CHECK_EQUAL(addressSpaceAddRegion(space, 0x3ff000, 5 * PAGE_SIZE, READ_WRITE), -EEXIST);
+    CHECK_EQUAL(addressSpaceAddRegion(space, 0x404000, 5 * PAGE_SIZE, READ_WRITE), -EEXIST);
+    CHECK_EQUAL(fakeSpaces.regionsMade - fakeSpaces.regionsFreed, 2u);
+    CHECK_EQUAL(regionsInOrder(space), 2u);
+    CHECK_EQUAL(addressSpaceAddRegion(space, 0x3ff000, PAGE_SIZE, READ_WRITE), 0);
+    CHECK_EQUAL(addressSpaceAddRegion(space, 0x403000, 5 * PAGE_SIZE, READ_WRITE), 0);
+    CHECK_EQUAL(regionsInOrder(space), 4u);
+}
+
+// Only page-aligned ranges of user space, with Linux's four flags or none (PROT_NONE): refused before a record is
+// taken. The last page below USER_SPACE_END is user space's.
+TEST(aRegionOutsideUserSpaceOrWithOtherFlagsIsEinval) {
+    fakeSpacesStart(FAKE_PHYSICAL_PAGES);
+    struct AddressSpace *space = fakeSpaceCreate();
+    CHECK_EQUAL(addressSpaceAddRegion(space, USER_VIRTUAL + 1, PAGE_SIZE, READ_WRITE), -EINVAL);
+    CHECK_EQUAL(addressSpaceAddRegion(space, USER_VIRTUAL, PAGE_SIZE + 1, READ_WRITE), -EINVAL);
+    CHECK_EQUAL(addressSpaceAddRegion(space, USER_VIRTUAL, 0, READ_WRITE), -EINVAL);
+    CHECK_EQUAL(addressSpaceAddRegion(space, USER_SPACE_END - PAGE_SIZE, 2 * PAGE_SIZE, READ_WRITE), -EINVAL);
+    CHECK_EQUAL(addressSpaceAddRegion(space, USER_SPACE_END, PAGE_SIZE, READ_WRITE), -EINVAL);
+    CHECK_EQUAL(addressSpaceAddRegion(space, USER_VIRTUAL, UINT64_MAX - PAGE_SIZE + 1, READ_WRITE), -EINVAL);
+    // Linux's VM_SHARED: not a flag a region takes yet.
+    CHECK_EQUAL(addressSpaceAddRegion(space, USER_VIRTUAL, PAGE_SIZE, (enum RegionFlags)0x8), -EINVAL);
+    CHECK_EQUAL(fakeSpaces.regionsMade, 0u);
+    CHECK_EQUAL(addressSpaceAddRegion(space, USER_SPACE_END - PAGE_SIZE, PAGE_SIZE, REGION_READ | REGION_EXEC), 0);
+    CHECK_EQUAL(addressSpaceAddRegion(space, USER_VIRTUAL, PAGE_SIZE, (enum RegionFlags)0), 0);
+    CHECK_EQUAL(regionsInOrder(space), 2u);
+}
+
+TEST(aRegionWithoutARecordIsEnomem) {
+    fakeSpacesStart(FAKE_PHYSICAL_PAGES);
+    struct AddressSpace *space = fakeSpaceCreate();
+    fakeSpaces.regionsMost = 0;
+    CHECK_EQUAL(addressSpaceAddRegion(space, USER_VIRTUAL, PAGE_SIZE, READ_WRITE), -ENOMEM);
+    CHECK(addressSpaceFindRegion(space, 0) == nullptr);
+}
+
+// The last put gives back every region's record once, the earlier ones none; freed records are poisoned (the fake),
+// so a walk reading one would miss the rest or free one twice.
+TEST(theLastPutFreesTheRegions) {
+    fakeSpacesStart(FAKE_PHYSICAL_PAGES);
+    struct AddressSpace *space = fakeSpaceCreate();
+    for (uint64_t index = 0; index < 40; index++) {
+        REQUIRE_EQUAL(addressSpaceAddRegion(space, USER_VIRTUAL + index * 0x10000, PAGE_SIZE, READ_WRITE), 0);
+    }
+    addressSpaceGet(space);
+    addressSpacePut(space);
+    CHECK_EQUAL(fakeSpaces.regionsFreed, 0u);
+    addressSpacePut(space);
+    CHECK_EQUAL(fakeSpaces.regionsFreed, 40u);
+}
+
 TEST(creatingWithoutMemoryIsEnomemAndLeavesNothing) {
     fakeSpacesStart(FAKE_SPACE_KERNEL_PAGES);
     struct AddressSpace *space = nullptr;

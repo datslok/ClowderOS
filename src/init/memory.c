@@ -722,6 +722,14 @@ static void freeSpace(void *, struct AddressSpace *space) {
     kfree(space);
 }
 
+static struct Region *allocateRegion(void *) {
+    return kmalloc(sizeof(struct Region), GFP_KERNEL);
+}
+
+static void freeRegion(void *, struct Region *region) {
+    kfree(region);
+}
+
 // Linux's refcount warning, once a boot, as the scheduler's.
 static void spaceReferenceBroken(void *, struct AddressSpace *space, const char *problem) {
     static bool warned;
@@ -1026,6 +1034,8 @@ void memoryStartPages(const struct BootInfo *info, struct KernelMemory *memory) 
         .pages = &memory->userPages,
         .allocate = allocateSpace,
         .free = freeSpace,
+        .allocateRegion = allocateRegion,
+        .freeRegion = freeRegion,
         .referenceBroken = spaceReferenceBroken,
     };
 }

@@ -22,6 +22,23 @@ static void freeSpace(void *context, struct AddressSpace *space) {
     fakeSpaces.freed++;
 }
 
+static struct Region *allocateRegion(void *context) {
+    (void)context;
+    if (fakeSpaces.regionsMade == fakeSpaces.regionsMost) {
+        return nullptr;
+    }
+    memset(&fakeSpaces.regions[fakeSpaces.regionsMade], 0xa5, sizeof fakeSpaces.regions[0]);
+    return &fakeSpaces.regions[fakeSpaces.regionsMade++];
+}
+
+static void freeRegion(void *context, struct Region *region) {
+    (void)context;
+    REQUIRE(region >= fakeSpaces.regions && region < fakeSpaces.regions + fakeSpaces.regionsMade);
+    // Poisoned, so a walk reading a freed record goes astray.
+    memset(region, 0x5a, sizeof *region);
+    fakeSpaces.regionsFreed++;
+}
+
 static void referenceBroken(void *context, struct AddressSpace *space, const char *what) {
     (void)context;
     (void)space;
@@ -39,12 +56,17 @@ void fakeSpacesStart(size_t most) {
     fakeSpaces.freed = 0;
     fakeSpaces.failing = false;
     fakeSpaces.problem = nullptr;
+    fakeSpaces.regionsMade = 0;
+    fakeSpaces.regionsFreed = 0;
+    fakeSpaces.regionsMost = FAKE_SPACE_REGIONS;
     fakeSpaces.memory = (struct AddressSpaceMemory){
         .tables = &fakeSpaces.tables,
         .pages = &fakeSpaces.tables,
         .kernelRoot = fakeSpaces.kernelRoot,
         .allocate = allocateSpace,
         .free = freeSpace,
+        .allocateRegion = allocateRegion,
+        .freeRegion = freeRegion,
         .referenceBroken = referenceBroken,
         .context = nullptr,
     };

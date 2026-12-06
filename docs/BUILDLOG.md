@@ -114,3 +114,12 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 - `exit_group` is `exit` until `clone` exists: a program cannot make a second thread yet. `start.S` now ends programs by `exit_group`, as glibc's `_exit`.
 - The tty's partial write can only be seen with a real fault, so the boot test drives `ttyWriteFromUser` with a sink of its own over a mapped page's end; a planted `return -EFAULT` panicked it.
 - Planted bugs: 19 of 19 caught, after one missed: 2047-byte chunks also give three pieces for 5000 bytes, so the test now checks each piece's length.
+
+### `regions`: stack growth stage 1, a space's regions (Dec 6, 2026)
+
+- Research first (`docs/research/FAULTS.md`): Linux v6.12's fault path, maple tree, per-region locks and stack growth, and FreeBSD, Haiku, Asterinas and Managarm. Only Linux and FreeBSD grow stacks; Haiku and Asterinas map a fixed stack and fill it on touch.
+- Regions in our augmented red-black tree, not the maple tree: its gain is lookups without the lock, which needs RCU and threads sharing a space, neither here yet. A roadmap item replaces it then. The largest gap below each node waits for `mmap`, its only user.
+- They live in `mm/` beside the page tables, not in `proc/` as the layout first planned: the space frees them, and the fault that reads them is the memory system's, as Linux's `mm/memory.c`.
+- Exec records the stack (growing down) and each segment, a `PROT_NONE` one too, so nothing is placed over it, as Linux keeps its VMA. Pages are still mapped at load; stage 2 maps them on fault.
+- The first free walk went `rbNext` through records already freed; seen on rereading, before any run. Freed children first now, and the fake poisons freed records so a test sees such a walk.
+- Planted bugs: 12 of 13 caught. Missed: the lookup not stopping at a region's first byte, which only walks further left and returns the same region, a speed difference no test can see.

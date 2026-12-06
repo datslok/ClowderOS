@@ -113,6 +113,15 @@ static bool zeroes(uint64_t address, uint64_t size) {
 
 // Each segment's pages with its rights; a page holds the file's bytes around the segment's, as Linux maps whole
 // pages of the file, except past a file part followed by a bss, which padzero clears.
+// The region find_vma gives for address in the loaded space.
+static void checkRegion(uint64_t address, uint64_t start, uint64_t end, enum RegionFlags flags) {
+    const struct Region *region = addressSpaceFindRegion(image.space, address);
+    REQUIRE(region != nullptr);
+    CHECK_EQUAL(region->start, start);
+    CHECK_EQUAL(region->end, end);
+    CHECK_EQUAL((unsigned)region->flags, (unsigned)flags);
+}
+
 TEST(aStaticProgramIsMappedAsLinuxMapsIt) {
     prepare(FAKE_PHYSICAL_PAGES);
     REQUIRE_EQUAL(load(), 0);
@@ -129,6 +138,11 @@ TEST(aStaticProgramIsMappedAsLinuxMapsIt) {
     CHECK(!mapped(0x406000));
     CHECK(!mapped(0x3ff000));
     CHECK_EQUAL(buffersOut, 0u);
+    // A region each, its pages whole, with the segment's rights as Linux's VM_READ, VM_WRITE and VM_EXEC.
+    checkRegion(0x3ff000, 0x400000, 0x401000, REGION_READ);
+    checkRegion(0x400fff, 0x400000, 0x401000, REGION_READ);
+    checkRegion(0x401000, 0x401000, 0x402000, REGION_READ | REGION_EXEC);
+    checkRegion(0x402000, 0x402000, 0x406000, REGION_READ | REGION_WRITE);
 }
 
 // Linux's places with norandmaps; the space keeps mmap's base and the break for brk and mmap.
@@ -168,6 +182,9 @@ TEST(itsStackIsBuiltAndMapped) {
     CHECK_EQUAL(fakeSpaceTranslate(image.space, TOP - PAGE_SIZE).flags, PAGE_WRITE | PAGE_NO_EXECUTE | PRESENT);
     CHECK(mapped(TOP - 0x21000));
     CHECK(!mapped(TOP - 0x22000));
+    // One region over it, growing down as Linux's VM_STACK_FLAGS; nothing above.
+    checkRegion(0x406000, TOP - 0x21000, TOP, REGION_READ | REGION_WRITE | REGION_GROWS_DOWN);
+    CHECK(addressSpaceFindRegion(image.space, TOP) == nullptr);
 }
 
 // PT_GNU_STACK asking for an executable stack gets one, as Linux's EXSTACK_ENABLE_X.
@@ -176,6 +193,7 @@ TEST(anExecutableStackIsMappedSo) {
     programPutHeader(3, PT_GNU_STACK, PF_R | PF_W | PF_X, 0, 0, 0, 0, 16);
     REQUIRE_EQUAL(load(), 0);
     CHECK_EQUAL(fakeSpaceTranslate(image.space, TOP - PAGE_SIZE).flags, PAGE_WRITE | PRESENT);
+    checkRegion(TOP - 1, TOP - 0x21000, TOP, REGION_READ | REGION_WRITE | REGION_EXEC | REGION_GROWS_DOWN);
 }
 
 // A bss where the file goes on past the segment's file part: zero from there, as padzero clears the page's rest.
@@ -197,13 +215,15 @@ TEST(nothingPastTheFilesEndIsCopied) {
     CHECK(zeroes(0x402100, 0xf00));
 }
 
-// A segment with no rights is Linux's PROT_NONE mapping: touching it faults, so ours maps nothing there.
+// A segment with no rights is Linux's PROT_NONE mapping: touching it faults, so ours maps nothing there, but its
+// region is kept, as Linux's VMA, so nothing else is placed over it.
 TEST(aSegmentWithoutRightsIsNotMapped) {
     prepare(FAKE_PHYSICAL_PAGES);
     programPutHeader(0, PT_LOAD, 0, 0, 0x400000, 0x200, 0x200, 0x1000);
     REQUIRE_EQUAL(load(), 0);
     CHECK(!mapped(0x400000));
     CHECK(mapped(0x401000));
+    checkRegion(0x400000, 0x400000, 0x401000, (enum RegionFlags)0);
 }
 
 // A static-pie moved below mmap's base (0x7ffff7fff000 less its 0x6000 span): its entry, AT_PHDR and AT_ENTRY with it.
@@ -250,6 +270,7 @@ TEST(aRandomizedLoadUsesItsWords) {
 // Each refusal leaves nothing: no space, no page, no buffer.
 static void checkNothingLeft(void) {
     CHECK_EQUAL(fakeSpaces.freed, fakeSpaces.made);
+    CHECK_EQUAL(fakeSpaces.regionsFreed, fakeSpaces.regionsMade);
     CHECK_EQUAL(fakeSpaces.physical.used - fakeSpaces.physical.freedCount, FAKE_SPACE_KERNEL_PAGES);
     CHECK_EQUAL(buffersOut, 0u);
     CHECK(image.space == nullptr);
@@ -293,4 +314,11 @@ TEST(runningOutOfMemoryIsEnomem) {
     buffersFail = true;
     CHECK_EQUAL(load(), -ENOMEM);
     checkNothingLeft();
+    // No record for the stack's region, then none for each segment's in turn: 4 regions.
+    for (size_t records = 0; records < 4; records++) {
+        prepare(FAKE_PHYSICAL_PAGES);
+        fakeSpaces.regionsMost = records;
+        CHECK_EQUAL(load(), -ENOMEM);
+        checkNothingLeft();
+    }
 }
