@@ -533,3 +533,107 @@ TEST(freeingTheUserHalfGivesBackItsPagesAndTables) {
     }
     CHECK_EQUAL(translate(VIRTUAL).physical, PHYSICAL);
 }
+
+// What a release handed over, in order: pages with where they were mapped, and tables.
+static constexpr size_t RELEASED_MOST = 16;
+static struct {
+    uint64_t virtual;
+    uint64_t physical;
+    uint64_t size;
+} released[RELEASED_MOST];
+static size_t releasedCount;
+static size_t tablesReleased;
+
+static void releasePage(void *context, uint64_t virtual, uint64_t physical, uint64_t size) {
+    (void)context;
+    REQUIRE(releasedCount < RELEASED_MOST);
+    released[releasedCount].virtual = virtual;
+    released[releasedCount].physical = physical;
+    released[releasedCount++].size = size;
+}
+
+// Freed at once: nothing in these tests has the tables loaded.
+static void releaseTable(void *context, uint64_t virtual, uint64_t physical) {
+    (void)context;
+    (void)virtual;
+    memory.free(memory.context, physical);
+    tablesReleased++;
+}
+
+static const struct PageRelease release = {.page = releasePage, .table = releaseTable};
+
+static int releaseRange(uint64_t start, uint64_t end, uint64_t floor, uint64_t ceiling) {
+    releasedCount = 0;
+    tablesReleased = 0;
+    return pageTableRelease(&memory, root, start, end, floor, ceiling, &release);
+}
+
+// Linux's unmap_page_range: the pages of the range handed over with their addresses, those beside it kept; no table
+// goes while the floor and ceiling say others may use it.
+TEST(releasingHandsOverThePagesOfTheRange) {
+    start(FAKE_PHYSICAL_PAGES);
+    REQUIRE_EQUAL(pageTableMap(&memory, root, USER_VIRTUAL, PHYSICAL, 4 * PAGE_SIZE, USER_FLAGS, PAGE_SIZE), 0);
+    size_t used = fake.used;
+    REQUIRE_EQUAL(releaseRange(USER_VIRTUAL + PAGE_SIZE, USER_VIRTUAL + 3 * PAGE_SIZE, USER_VIRTUAL + PAGE_SIZE,
+                               USER_VIRTUAL + 3 * PAGE_SIZE),
+                  0);
+    REQUIRE_EQUAL(releasedCount, 2u);
+    CHECK_EQUAL(released[0].virtual, USER_VIRTUAL + PAGE_SIZE);
+    CHECK_EQUAL(released[0].physical, PHYSICAL + PAGE_SIZE);
+    CHECK_EQUAL(released[0].size, PAGE_SIZE);
+    CHECK_EQUAL(released[1].physical, PHYSICAL + 2 * PAGE_SIZE);
+    CHECK_EQUAL(tablesReleased, 0u);
+    CHECK(!isMapped(USER_VIRTUAL + PAGE_SIZE) && !isMapped(USER_VIRTUAL + 2 * PAGE_SIZE));
+    CHECK(isMapped(USER_VIRTUAL) && isMapped(USER_VIRTUAL + 3 * PAGE_SIZE));
+    CHECK_EQUAL(fake.used, used);
+}
+
+// free_pgtables: a table whose whole reach lies between floor and ceiling goes, after everything under it, even what
+// lies outside the range; one reaching past either stays. The root stays.
+TEST(releasingFreesTheTablesOnlyTheGapReaches) {
+    start(FAKE_PHYSICAL_PAGES);
+    REQUIRE_EQUAL(pageTableMap(&memory, root, USER_VIRTUAL, PHYSICAL, PAGE_SIZE, USER_FLAGS, PAGE_SIZE), 0);
+    REQUIRE_EQUAL(pageTableMap(&memory, root, USER_VIRTUAL + PAGE_SIZE_2M, PHYSICAL + PAGE_SIZE, PAGE_SIZE, USER_FLAGS,
+                               PAGE_SIZE),
+                  0);
+    // The first page's 4 KiB table reaches [4 MiB, 6 MiB): within the floor and ceiling, so it goes; the tables above
+    // reach the second page's too, and stay.
+    REQUIRE_EQUAL(releaseRange(USER_VIRTUAL, USER_VIRTUAL + PAGE_SIZE, 0, USER_VIRTUAL + PAGE_SIZE_2M), 0);
+    CHECK_EQUAL(releasedCount, 1u);
+    CHECK_EQUAL(tablesReleased, 1u);
+    CHECK(isMapped(USER_VIRTUAL + PAGE_SIZE_2M));
+    REQUIRE_EQUAL(releaseRange(USER_VIRTUAL + PAGE_SIZE_2M, USER_VIRTUAL + PAGE_SIZE_2M + PAGE_SIZE, 0, USER_HALF_END),
+                  0);
+    CHECK_EQUAL(releasedCount, 1u);
+    CHECK_EQUAL(tablesReleased, 3u);
+    for (size_t index = 0; index < PAGE_TABLE_ENTRIES / 2; index++) {
+        CHECK_EQUAL(fakeEntry(&fake, root, index), 0ull);
+    }
+}
+
+// A huge page the range cuts stays whole; one the range covers goes as one leaf.
+TEST(releasingKeepsAHugePageItCuts) {
+    start(FAKE_PHYSICAL_PAGES);
+    REQUIRE_EQUAL(pageTableMap(&memory, root, 2 * PAGE_SIZE_1G, PHYSICAL, PAGE_SIZE_2M, USER_FLAGS, PAGE_SIZE_2M), 0);
+    REQUIRE_EQUAL(
+        releaseRange(2 * PAGE_SIZE_1G, 2 * PAGE_SIZE_1G + PAGE_SIZE, 2 * PAGE_SIZE_1G, 2 * PAGE_SIZE_1G + PAGE_SIZE),
+        0);
+    CHECK_EQUAL(releasedCount, 0u);
+    CHECK(isMapped(2 * PAGE_SIZE_1G));
+    REQUIRE_EQUAL(releaseRange(2 * PAGE_SIZE_1G, 2 * PAGE_SIZE_1G + PAGE_SIZE_2M, 2 * PAGE_SIZE_1G,
+                               2 * PAGE_SIZE_1G + PAGE_SIZE_2M),
+                  0);
+    REQUIRE_EQUAL(releasedCount, 1u);
+    CHECK_EQUAL(released[0].size, PAGE_SIZE_2M);
+}
+
+// Only page-aligned, non-empty ranges of the user half, within their floor and ceiling.
+TEST(badReleasesAreEinval) {
+    start(FAKE_PHYSICAL_PAGES);
+    CHECK_EQUAL(releaseRange(USER_VIRTUAL + 1, USER_VIRTUAL + PAGE_SIZE, 0, USER_HALF_END), -EINVAL);
+    CHECK_EQUAL(releaseRange(USER_VIRTUAL, USER_VIRTUAL, 0, USER_HALF_END), -EINVAL);
+    CHECK_EQUAL(releaseRange(USER_VIRTUAL, USER_VIRTUAL + PAGE_SIZE, USER_VIRTUAL + PAGE_SIZE, USER_HALF_END), -EINVAL);
+    CHECK_EQUAL(releaseRange(USER_VIRTUAL, USER_VIRTUAL + 2 * PAGE_SIZE, 0, USER_VIRTUAL + PAGE_SIZE), -EINVAL);
+    CHECK_EQUAL(releaseRange(USER_VIRTUAL, USER_VIRTUAL + PAGE_SIZE, 0, USER_HALF_END + PAGE_SIZE), -EINVAL);
+    CHECK_EQUAL(releaseRange(VIRTUAL, VIRTUAL + PAGE_SIZE, VIRTUAL, VIRTUAL + PAGE_SIZE), -EINVAL);
+}

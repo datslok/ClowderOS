@@ -35,6 +35,10 @@ void rbInsert(struct RbTree *tree, struct RbNode *node, struct RbNode *parent, s
 // Takes node out of the tree, which must hold it.
 void rbErase(struct RbTree *tree, struct RbNode *node, RbUpdate *update);
 
+// After node's own value changed in place (its range grew or shrank): it and every node above it recomputed, so a
+// value computed from children holds again. O(log n); nothing for update nullptr.
+void rbPropagate(struct RbNode *node, RbUpdate *update);
+
 struct RbNode *rbParent(const struct RbNode *node);
 // In key order; nullptr past either end or for an empty tree.
 struct RbNode *rbFirst(const struct RbTree *tree);

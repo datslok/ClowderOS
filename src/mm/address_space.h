@@ -32,6 +32,12 @@ struct Region {
     struct RbNode node;
     uint64_t start;
     uint64_t end;
+    // The end of the region below, 0 for the lowest; the free room from there to this one, a stack's guard gap taken
+    // off (Linux's vma_compute_gap); and the largest such gap in this subtree, as Linux's rb_subtree_gap before 6.1,
+    // so the gap search skips subtrees too full.
+    uint64_t previousEnd;
+    uint64_t gap;
+    uint64_t largestGap;
     enum RegionFlags flags;
 };
 
@@ -54,10 +60,14 @@ struct AddressSpaceMemory {
     uint64_t zeroPage;
     // This core's TLB entry for the user page at virtual, after a fault changed a present entry (invlpg).
     void (*flushPage)(void *context, uint64_t virtual);
-    // Linux's stack_guard_gap and mmap_min_addr (addressSpaceSettings): how far a stack stays above the region below
-    // it, and the lowest address it grows to.
+    // This core's whole TLB but its global entries (a CR3 reload, Linux's flush_tlb_local), past the ceiling of pages
+    // flushed one at a time.
+    void (*flushAll)(void *context);
+    // Linux's stack_guard_gap, mmap_min_addr and max_map_count (addressSpaceSettings): how far a stack stays above the
+    // region below it, the lowest address it grows to or a search returns, the most regions a space holds.
     uint64_t stackGuardGap;
     uint64_t mmapMinAddress;
+    uint64_t maxMapCount;
     void *context;
 };
 
@@ -78,8 +88,9 @@ struct AddressSpace {
     // Linux's tlb_gen: raised each time a fault changes a present entry, so a core that kept the space loaded while
     // running kernel threads flushes it before running the space again (sched/thread.h).
     uint64_t tlbGeneration;
-    // The regions, by address.
+    // The regions, by address, and how many: Linux's map_count.
     struct RbTree regions;
+    uint64_t regionCount;
     // Linux's mmap_lock: held for reading to look at the regions (a fault), for writing to change them (a stack
     // grown, mmap, brk); taken by the callers, never in here (sched/rwsem.h). A space no other thread can reach yet,
     // as exec's while it builds one, needs none: Linux takes it there only for its lock checker.
@@ -102,6 +113,7 @@ extern const struct SettingsTable addressSpaceSettings;
 // The settings' values, for the kernel's AddressSpaceMemory.
 uint64_t addressSpaceStackGuardGap(void);
 uint64_t addressSpaceMmapMinAddress(void);
+uint64_t addressSpaceMaxMapCount(void);
 
 // A new space holding one reference, the kernel half shared, no user page: 0, or -ENOMEM.
 int addressSpaceCreate(const struct AddressSpaceMemory *memory, struct AddressSpace **space);
@@ -117,12 +129,29 @@ int addressSpaceMapZeroed(struct AddressSpace *space, uint64_t virtual, uint64_t
 // not a mapped user page (the kernel's half included) or the range passes USER_SPACE_END: the pages before it keep
 // what was copied. Costs the bytes and a page-table walk a page.
 int addressSpaceCopyIn(struct AddressSpace *space, uint64_t virtual, const void *bytes, uint64_t size);
-// A region at [start, start + size) with flags, no page mapped: 0; -EINVAL for an address or size not page-aligned, a
-// size of 0, a range reaching USER_SPACE_END or wrapping, other flags; -EEXIST when it overlaps a region, as Linux's
-// MAP_FIXED_NOREPLACE; -ENOMEM for no record. O(log n), n the space's regions.
+// A region at [start, start + size) with flags, no page mapped, merged with a neighbour it touches that has the same
+// flags, as Linux's vma_merge_new_range (both, when it fills the gap between them). 0; -EINVAL for an address or size
+// not page-aligned, a size of 0, a range reaching USER_SPACE_END or wrapping, other flags; -ENOMEM past maxMapCount
+// (checked first, as Linux's do_mmap: regionCount > maxMapCount) or for no record; -EEXIST when it overlaps a
+// region, as Linux's MAP_FIXED_NOREPLACE. O(log n), n the space's regions.
 int addressSpaceAddRegion(struct AddressSpace *space, uint64_t start, uint64_t size, enum RegionFlags flags);
 // Linux's find_vma: the region holding address, else the lowest above it, else nullptr. O(log n).
 const struct Region *addressSpaceFindRegion(const struct AddressSpace *space, uint64_t address);
+
+// Linux's vm_unmapped_area as it was before the maple tree (4.20's unmapped_area and unmapped_area_topdown): the
+// lowest, or with topDown the highest, start where length bytes fit within [low, high) in a gap no region and no
+// stack's guard gap reaches; low raised to mmapMinAddress. 0 and the start; -ENOMEM when none fits. length, low and
+// high page-aligned. O(log n).
+int addressSpaceFindGap(const struct AddressSpace *space, uint64_t length, uint64_t low, uint64_t high, bool topDown,
+                        uint64_t *start);
+
+// Linux's do_vmi_munmap, mmapLock held for writing: [start, start + size) taken out of every region, one cut at
+// either edge, one cut in two when the range lies inside it; the pages there freed (never the zero page), and each
+// table only the range used (free_pgtables, between the regions left either side), once this core's TLB is flushed
+// and tlbGeneration raised for the cores that kept the space loaded. 0, also where nothing was; -EINVAL for a range
+// as addressSpaceAddRegion refuses; -ENOMEM, nothing changed, when a region would be cut in two with regionCount at
+// maxMapCount or no record. O(k log n) for k regions touched, and the pages and tables freed.
+int addressSpaceUnmap(struct AddressSpace *space, uint64_t start, uint64_t size);
 
 // Linux's do_user_addr_fault after its oops checks, mmapLock held for reading, for a fault at address with the page
 // fault's error code (arch/paging.h): the region holding it (FAULT_GROW_STACK below a stack region), the access

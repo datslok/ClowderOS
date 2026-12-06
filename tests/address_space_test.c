@@ -223,9 +223,10 @@ TEST(anOverlappingRegionIsEexist) {
     CHECK_EQUAL(addressSpaceAddRegion(space, 0x404000, 5 * PAGE_SIZE, READ_WRITE), -EEXIST);
     CHECK_EQUAL(fakeSpaces.regionsMade - fakeSpaces.regionsFreed, 2u);
     CHECK_EQUAL(regionsInOrder(space), 2u);
+    // Both touch regions with their flags, so they merge (Linux's vma_merge): the second fills the gap between two.
     CHECK_EQUAL(addressSpaceAddRegion(space, 0x3ff000, PAGE_SIZE, READ_WRITE), 0);
     CHECK_EQUAL(addressSpaceAddRegion(space, 0x403000, 5 * PAGE_SIZE, READ_WRITE), 0);
-    CHECK_EQUAL(regionsInOrder(space), 4u);
+    CHECK_EQUAL(regionsInOrder(space), 1u);
 }
 
 // Only page-aligned ranges of user space, with Linux's four flags or none (PROT_NONE): refused before a record is

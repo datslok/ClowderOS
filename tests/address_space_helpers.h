@@ -17,6 +17,8 @@ static constexpr size_t FAKE_SPACE_FLUSHES = 8;
 // Linux's defaults: 256 pages, and the 64 KiB distributions set.
 static constexpr uint64_t FAKE_SPACE_GUARD_GAP = 256 * 4096;
 static constexpr uint64_t FAKE_SPACE_MMAP_MIN = 0x10000;
+// Linux's default vm.max_map_count.
+static constexpr uint64_t FAKE_SPACE_MAX_MAP_COUNT = 65530;
 
 struct FakeSpaces {
     struct FakePhysical physical;
@@ -37,6 +39,8 @@ struct FakeSpaces {
     // The user pages flushed from this core's TLB, the last FAKE_SPACE_FLUSHES.
     uint64_t flushed[FAKE_SPACE_FLUSHES];
     size_t flushCount;
+    // This core's whole TLB flushed.
+    size_t flushAllCount;
 };
 
 extern struct FakeSpaces fakeSpaces;

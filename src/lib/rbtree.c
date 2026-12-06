@@ -60,9 +60,8 @@ static void rotate(struct RbTree *tree, struct RbNode *node, bool toLeft, RbUpda
     }
 }
 
-// Every node from node up to the root recomputed: O(log n). No early stop where a value comes out unchanged, until
-// measuring shows the walk matters.
-static void updateUp(struct RbNode *node, RbUpdate *update) {
+// No early stop where a value comes out unchanged, until measuring shows the walk matters.
+void rbPropagate(struct RbNode *node, RbUpdate *update) {
     if (update == nullptr) {
         return;
     }
@@ -76,7 +75,7 @@ void rbInsert(struct RbTree *tree, struct RbNode *node, struct RbNode *parent, s
     node->right = nullptr;
     node->parentAndColour = (uintptr_t)parent | RED;
     *link = node;
-    updateUp(node, update);
+    rbPropagate(node, update);
     // A red node under a red parent. A red uncle: both turn black, the grandparent red, and the problem moves up two
     // levels. A black uncle: at most two rotations end it.
     while (rbIsRed(parent = rbParent(node))) {
@@ -191,7 +190,7 @@ void rbErase(struct RbTree *tree, struct RbNode *node, RbUpdate *update) {
         successor->parentAndColour = node->parentAndColour;
     }
     // parent is the lowest node whose subtree changed; the path up passes the successor in its new place.
-    updateUp(parent, update);
+    rbPropagate(parent, update);
     if (removedBlack) {
         fixShortPath(tree, child, parent, update);
     }

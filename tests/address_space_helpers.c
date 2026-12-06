@@ -50,12 +50,18 @@ static void flushPage(void *context, uint64_t virtual) {
     fakeSpaces.flushed[fakeSpaces.flushCount++ % FAKE_SPACE_FLUSHES] = virtual;
 }
 
+static void flushAll(void *context) {
+    (void)context;
+    fakeSpaces.flushAllCount++;
+}
+
 void fakeSpacesStart(size_t most) {
     fakePhysicalInit(&fakeSpaces.physical, most);
     fakeSpaces.tables = fakePhysicalMemory(&fakeSpaces.physical);
     uint64_t zeroPage = 0;
     REQUIRE_EQUAL(fakeSpaces.tables.allocate(fakeSpaces.tables.context, &zeroPage), 0);
     fakeSpaces.flushCount = 0;
+    fakeSpaces.flushAllCount = 0;
     REQUIRE_EQUAL(pageTableCreate(&fakeSpaces.tables, &fakeSpaces.kernelRoot), 0);
     REQUIRE_EQUAL(pageTableMap(&fakeSpaces.tables, fakeSpaces.kernelRoot, FAKE_SPACE_KERNEL_VIRTUAL, 0x80000000,
                                PAGE_SIZE, PAGE_WRITE, PAGE_SIZE),
@@ -78,8 +84,10 @@ void fakeSpacesStart(size_t most) {
         .referenceBroken = referenceBroken,
         .zeroPage = zeroPage,
         .flushPage = flushPage,
+        .flushAll = flushAll,
         .stackGuardGap = FAKE_SPACE_GUARD_GAP,
         .mmapMinAddress = FAKE_SPACE_MMAP_MIN,
+        .maxMapCount = FAKE_SPACE_MAX_MAP_COUNT,
         .context = nullptr,
     };
 }

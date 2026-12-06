@@ -53,6 +53,12 @@ static void flushAll(void *context) {
     cpuFlushAllTlb(cpuReadCr4());
 }
 
+// User pages are never global, so a CR3 reload drops them and keeps the kernel's.
+static void flushUser(void *context) {
+    (void)context;
+    cpuFlushNonGlobalTlb();
+}
+
 // INVLPGB for the host (ASID 0), every PCID, global entries too; the address compared, so only the range goes, as
 // FreeBSD's (Linux's leaves the address out, which flushes every address: docs/research/TLB.md).
 static void broadcastPages(void *context, uint64_t virtual, uint64_t pages) {
@@ -1043,8 +1049,10 @@ void memoryStartPages(const struct BootInfo *info, struct KernelMemory *memory) 
         .referenceBroken = spaceReferenceBroken,
         .zeroPage = zeroPage,
         .flushPage = flushPage,
+        .flushAll = flushUser,
         .stackGuardGap = addressSpaceStackGuardGap(),
         .mmapMinAddress = addressSpaceMmapMinAddress(),
+        .maxMapCount = addressSpaceMaxMapCount(),
     };
 }
 

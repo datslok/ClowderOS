@@ -144,3 +144,14 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 - Exec does not take the lock on the space it builds: no other thread can reach it, and Linux takes it there only for lockdep, which we do not have.
 - Two faults on one page under the read lock will need Linux's page-table lock once `clone` lets threads share a space: a roadmap line.
 - Planted bugs: 23 of 25 caught in unit tests (the lock 14 of 16, the fault 9 of 9). Not caught: an unlock waking an empty queue (only slower), and the reader-side handoff, which needs a writer to take the lock on another core between an unlock and its wake.
+
+### `unmap`: brk, mmap and arch_prctl stage 1, regions merged, searched and unmapped (Dec 6, 2026)
+
+- Read in Linux v6.12's source first: `brk`, `do_mmap`, `unmapped_area_topdown` and `do_brk_flags` (`mm/mmap.c`), `do_vmi_munmap` and its `map_count` check (`mm/vma.c`), x86's search and its bottom-up fallback (`sys_x86_64.c`), `do_arch_prctl_64`, the overcommit guess (`mm/util.c`). The plan for all four stages is on `ROADMAP.md`.
+- The gap search is the one Linux had before the maple tree (4.20's `rb_subtree_gap`), FreeBSD's `max_free` too: each region keeps its gap and its subtree's largest, so a search skips full subtrees. The tree already took such values for the vmalloc area; its walk up became `rbPropagate`, shared by both.
+- The search is a recursion, own gap between the subtrees, pruned by the largest gap and the limits, checked against a walk of every gap over 400 random adds and unmaps; Linux's climbs with gotos to the same answers. A stack's guard gap is part of the gap, so no retry is needed as in 6.12's.
+- Regions merge with a neighbour of the same flags, as `vma_merge`, so `/proc/self/maps` and the 65530 limit see what Linux's would. One older test expected four regions where Linux has one.
+- Unmapping frees tables only between the regions left (Linux's floor and ceiling), walking a freed table whole so nothing outside a region can leak. Pages and tables are gathered and freed only after the flush, as `mmu_gather`; past 16 entries the batch is a borrowed page, so a large unmap flushes once in 512 entries, not once in 16.
+- Cores that kept the space loaded flush by the generation before running it again; with `clone`, cores running it need the flush at once, on the `mm_cpumask` line.
+- `pageTableFreeUserHalf` is now `pageTableRelease` over the whole user half: one walk, not two.
+- Planted bugs: 23 caught of 25. Missed: a `>=` made `>` in a prune, which no input tells apart (a left subtree's gaps end below the region's `previousEnd`), so a real prune bug was planted instead and caught; and the table floor, which the test reached only from below, so it now unmaps a region above one sharing its table.

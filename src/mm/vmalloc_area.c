@@ -20,9 +20,7 @@ static void updateLargest(struct RbNode *node) {
 
 // After a free range shrank or grew in place: its own value and every one above it.
 static void updateUp(struct VmallocRange *range) {
-    for (struct RbNode *node = &range->node; node != nullptr; node = rbParent(node)) {
-        updateLargest(node);
-    }
+    rbPropagate(&range->node, updateLargest);
 }
 
 // By start; the two trees' ranges never overlap, so no two starts are equal.
