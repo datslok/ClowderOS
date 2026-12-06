@@ -6,12 +6,14 @@
 #include "arch/preempt.h"
 #include "arch/spinlock.h"
 #include "arch/syscall.h"
+#include "irq/exceptions.h"
 #include "irq/user_fault.h"
 #include "lib/ratelimit.h"
 #include "log/log.h"
 #include "log/panic.h"
 #include "mm/slab.h"
 #include "sched/kernel_sched.h"
+#include "syscall/fault.h"
 #include "syscall/syscall.h"
 #include "time/kernel_clock.h"
 
@@ -110,12 +112,19 @@ void syscallUserFault(struct InterruptFrame *frame, uint64_t cr2) {
     spinUnlock(&faultLock);
 }
 
+// Linux's do_user_addr_fault from its faulthandler_disabled check: a fault where nothing may sleep (an interrupt,
+// preemption held off, interrupts off where it struck) is not taken, so a kernel copy there ends at its fixup. Else
+// interrupts go back on for the fault, as Linux's local_irq_enable, so it can sleep for the lock and be preempted.
 bool syscallPageFault(struct InterruptFrame *frame, uint64_t cr2) {
     struct Thread *thread = currentThread();
-    if (inInterrupt() || thread->space == nullptr) {
+    if (inInterrupt() || thread->space == nullptr || preemptCountValue() != 0 ||
+        (frame->rflags & CPU_FLAGS_INTERRUPTS) == 0) {
         return false;
     }
-    enum AddressSpaceFault result = addressSpaceFault(thread->space, cr2, frame->errorCode);
+    bool mayWait = (frame->cs & 3) != 0 || exceptionsHasFixup(frame->rip);
+    cpuInterruptsOn();
+    enum AddressSpaceFault result = faultUserMemory(thread->space, cr2, frame->errorCode, mayWait);
+    cpuInterruptsOff();
     if (result != FAULT_OUT_OF_MEMORY || (frame->cs & 3) == 0) {
         return result == FAULT_HANDLED;
     }

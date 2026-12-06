@@ -41,6 +41,7 @@ int addressSpaceCreate(const struct AddressSpaceMemory *memory, struct AddressSp
     pageTableCopyKernelHalf(memory->tables, memory->kernelRoot, made->root);
     made->memory = memory;
     made->regions = (struct RbTree){};
+    rwsemInit(&made->mmapLock);
     refcountInit(&made->references, 1);
     *space = made;
     return 0;
@@ -221,14 +222,23 @@ static enum AddressSpaceFault mapPage(struct AddressSpace *space, const struct R
 
 enum AddressSpaceFault addressSpaceFault(struct AddressSpace *space, uint64_t address, uint64_t errorCode) {
     // No region reaches USER_SPACE_END, so nothing is found at or past it.
-    struct Region *region = findRegion(&space->regions, address);
-    if (region == nullptr || (region->start > address && !growStack(space, region, address))) {
+    const struct Region *region = findRegion(&space->regions, address);
+    if (region == nullptr) {
         return FAULT_MAP_ERROR;
+    }
+    if (region->start > address) {
+        return (region->flags & REGION_GROWS_DOWN) != 0 ? FAULT_GROW_STACK : FAULT_MAP_ERROR;
     }
     if (accessError(errorCode, region)) {
         return FAULT_ACCESS_ERROR;
     }
     return mapPage(space, region, address, errorCode);
+}
+
+// The regions looked up again, as they may have changed while the lock was let go for the write lock.
+bool addressSpaceGrowStack(struct AddressSpace *space, uint64_t address) {
+    struct Region *region = findRegion(&space->regions, address);
+    return region != nullptr && (region->start <= address || growStack(space, region, address));
 }
 
 int addressSpaceAddRegion(struct AddressSpace *space, uint64_t start, uint64_t size, enum RegionFlags flags) {

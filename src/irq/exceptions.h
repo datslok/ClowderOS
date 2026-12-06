@@ -107,6 +107,10 @@ void exceptionsSetFixups(const struct ExceptionTableEntry *entries, size_t count
 // kernel bug, not a user's bad pointer, so it oopses as Linux's do_user_addr_fault; nor one on a reserved bit.
 bool exceptionsFixup(struct InterruptFrame *frame, uint64_t cr2);
 
+// Linux's search_exception_tables: kernel code at rip has a fixup, a copy from user memory, whose page fault may wait
+// for its space's lock.
+bool exceptionsHasFixup(uint64_t rip);
+
 // The one interrupt table, filled and loaded on this core, every gate on the stack the exception came in on.
 void exceptionsStart(void);
 
