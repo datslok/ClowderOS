@@ -7,6 +7,7 @@
 static constexpr long SYS_write = 1;
 static constexpr long SYS_mmap = 9;
 static constexpr long SYS_munmap = 11;
+static constexpr long SYS_brk = 12;
 
 static inline long linuxCall3(long number, uint64_t first, uint64_t second, uint64_t third) {
     long result;

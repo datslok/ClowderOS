@@ -128,10 +128,6 @@ static void panicOnBadIoUnmap(void *context, const void *address) {
     panic("bad ioUnmap of %p: not a mapping ioMap handed out", address);
 }
 
-static uint64_t alignUp(uint64_t value) {
-    return (value + PAGE_SIZE - 1) & ~(PAGE_SIZE - 1);
-}
-
 // The image's physical address for one of its virtual ones: the loader placed it in one piece.
 static uint64_t imagePhysical(const struct BootInfo *info, uintptr_t virtual) {
     return info->kernelPhysicalBase + (virtual - info->kernelVirtualBase);
@@ -181,7 +177,7 @@ static void mapKernelImage(const struct BootInfo *info, const struct PageTableMe
         .virtualBase = info->kernelVirtualBase,
         .physicalBase = info->kernelPhysicalBase,
         .textStart = (uintptr_t)kernelCodeStart,
-        .textEnd = alignUp((uintptr_t)kernelCodeEnd),
+        .textEnd = pageUp((uintptr_t)kernelCodeEnd),
         .rodataStart = (uintptr_t)kernelRodataStart,
         .rodataEnd = (uintptr_t)kernelRodataEnd,
         .dataStart = (uintptr_t)kernelDataStart,
@@ -225,7 +221,7 @@ static void *mapScreen(const struct BootInfo *info, const struct PageTableMemory
     }
     const uint64_t type = PAGE_WRITE_THROUGH | PAGE_CACHE_DISABLE;
     expectMapped(memory, root, (uintptr_t)address, physical, type, PAGE_TYPE_WRITE_COMBINING, "the screen");
-    logInfo("screen mapped: %llu KiB write-combining at %p", (unsigned long long)(alignUp(size) / BYTES_PER_KIB),
+    logInfo("screen mapped: %llu KiB write-combining at %p", (unsigned long long)(pageUp(size) / BYTES_PER_KIB),
             address);
     return address;
 }
@@ -371,7 +367,7 @@ static struct SlabMagazines *slabMagazines;
 
 // Room from the early allocator, whole pages, zeroed, reached through the kernel's direct map; panics without it.
 static void *takeCoreRoom(size_t size) {
-    uint64_t bytes = alignUp(size);
+    uint64_t bytes = pageUp(size);
     uint64_t physical = 0;
     int error = earlyMemoryAllocate(&earlyMemory, bytes, PAGE_SIZE, &physical);
     if (error != 0) {

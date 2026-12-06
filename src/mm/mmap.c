@@ -8,11 +8,6 @@ static constexpr uint64_t FOUR_GIB = 1ull << 32;
 // with the huge page pool.
 static constexpr uint64_t HUGE_SIZE_LOG_2MIB = 21;
 
-// PAGE_ALIGN: 0 when it wraps.
-static uint64_t pageUp(uint64_t value) {
-    return (value + PAGE_SIZE - 1) & ~(PAGE_SIZE - 1);
-}
-
 uint64_t mmapRandomizePage(uint64_t start, uint64_t range, uint64_t word) {
     range -= pageUp(start) - start;
     start = pageUp(start);
@@ -83,10 +78,14 @@ static int pickAddress(const struct AddressSpace *space, uint64_t hint, uint64_t
     return searchUp(space, hint, length, space->mmapLegacyBase, MMAP_TASK_SIZE, address);
 }
 
-// __get_unmapped_area's checks after the search, and security_mmap_addr's cap_mmap_addr. That one lets a program with
-// CAP_SYS_RAWIO map below mmap_min_addr; capabilities come with credentials, and until then no program has it.
-static int checkAddress(const struct AddressSpace *space, uint64_t address, uint64_t length) {
-    if (address > MMAP_TASK_SIZE - length) {
+bool mmapEnoughMemory(const struct AddressSpace *space, uint64_t length) {
+    return length / PAGE_SIZE <= space->memory->totalPages(space->memory->context);
+}
+
+// security_mmap_addr's cap_mmap_addr lets a program with CAP_SYS_RAWIO map below mmap_min_addr; capabilities come
+// with credentials, and until then no program has it.
+int mmapCheckAddress(const struct AddressSpace *space, uint64_t address, uint64_t length) {
+    if (length > MMAP_TASK_SIZE || address > MMAP_TASK_SIZE - length) {
         return -ENOMEM;
     }
     if (address % PAGE_SIZE != 0) {
@@ -159,7 +158,7 @@ int64_t mmapMap(struct AddressSpace *space, const struct MmapRequest *request, u
     uint64_t address = 0;
     int error = pickAddress(space, hint, length, flags, &address);
     if (error == 0) {
-        error = checkAddress(space, address, length);
+        error = mmapCheckAddress(space, address, length);
     }
     if (error != 0) {
         return error;
@@ -176,9 +175,9 @@ int64_t mmapMap(struct AddressSpace *space, const struct MmapRequest *request, u
     if (error != 0) {
         return error;
     }
-    // Linux's OVERCOMMIT_GUESS (__vm_enough_memory) with no swap. Linux charges only the pages a MAP_FIXED adds over
-    // charged ones it replaces; the difference shows only for a mapping larger than RAM.
-    if (charged && length / PAGE_SIZE > space->memory->totalPages(space->memory->context)) {
+    // Linux charges only the pages a MAP_FIXED adds over charged ones it replaces; the difference shows only for a
+    // mapping larger than RAM.
+    if (charged && !mmapEnoughMemory(space, length)) {
         return -ENOMEM;
     }
     error = addressSpaceMapRegion(space, address, length, region);

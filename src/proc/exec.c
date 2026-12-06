@@ -23,14 +23,6 @@ static constexpr uint64_t ELF_ET_DYN_BASE = TASK_SIZE / 3 * 2;
 // arch_randomize_brk's range.
 static constexpr uint64_t BRK_RANGE = 1ull << 30;
 
-static uint64_t pageDown(uint64_t address) {
-    return address & ~(PAGE_SIZE - 1);
-}
-
-static uint64_t pageUp(uint64_t address) {
-    return pageDown(address + PAGE_SIZE - 1);
-}
-
 // arch_rnd: the bases' random shift, mmap_rnd_bits of pages.
 static uint64_t mmapShift(bool randomize, uint64_t word) {
     return randomize ? (word & ((1ull << MMAP_RND_BITS) - 1)) * PAGE_SIZE : 0;

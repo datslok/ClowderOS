@@ -447,9 +447,9 @@ boot-user-max-test_RUN := --smp 2 --cpu max \
 # then tests/programs/hello.c, whose greeting through write(2) must reach the serial log before its line; then
 # tests/programs/lazy_memory.c, its bss and stack mapped on first touch, its line before the kernel's, then SIGSEGV;
 # then tests/programs/mmap_check.c, its mappings as Linux's, its line before the kernel's, then SIGSEGV on a page it
-# unmapped.
+# unmapped; then tests/programs/brk_check.c, its heap as Linux's, its line first, then SIGSEGV on a page it gave back.
 boot-elf-test_COMMAND_LINE := test-exit test-elf
-boot-elf-test_MODULES := stack_check stack_check_pie hello lazy_memory mmap_check
+boot-elf-test_MODULES := stack_check stack_check_pie hello lazy_memory mmap_check brk_check
 boot-elf-test_RUN := --smp 2 \
     --expect "] test-elf: stack_check, a static program, found its registers, stack and memory as Linux starts them" \
     --expect "] test-elf: stack_check_pie, a static-pie at 0x" --expect ", the same" \
@@ -458,11 +458,13 @@ boot-elf-test_RUN := --smp 2 \
     --expect-before "lazy_memory: 4 MiB of bss and of stack, each page on first touch" \
     "] test-elf: lazy_memory: SIGSEGV past its 8 MiB stack limit" \
     --expect-before "mmap_check: mappings placed, replaced, refused and unmapped as Linux's" \
-    "] test-elf: mmap_check: SIGSEGV on a page it unmapped"
+    "] test-elf: mmap_check: SIGSEGV on a page it unmapped" \
+    --expect-before "brk_check: the heap grown, shrunk and refused as Linux's" \
+    "] test-elf: brk_check: SIGSEGV on a heap page it gave back"
 # The same with Linux's norandmaps: the stack at user space's top, mmap's base 128 MiB below it, the static-pie under
-# that, at the same places each time.
+# that, at the same places each time; the heap right above the bss.
 boot-elf-norandmaps-test_COMMAND_LINE := test-exit test-elf norandmaps
-boot-elf-norandmaps-test_MODULES := stack_check stack_check_pie hello lazy_memory mmap_check
+boot-elf-norandmaps-test_MODULES := stack_check stack_check_pie hello lazy_memory mmap_check brk_check
 boot-elf-norandmaps-test_RUN := --smp 2 \
     --expect "] test-elf: stack_check, a static program, found its registers, stack and memory as Linux starts them" \
     --expect "] test-elf: stack_check_pie, a static-pie at 0x7ffff7ff" \
@@ -471,7 +473,9 @@ boot-elf-norandmaps-test_RUN := --smp 2 \
     --expect-before "lazy_memory: 4 MiB of bss and of stack, each page on first touch" \
     "] test-elf: lazy_memory: SIGSEGV past its 8 MiB stack limit" \
     --expect-before "mmap_check: mappings placed, replaced, refused and unmapped as Linux's" \
-    "] test-elf: mmap_check: SIGSEGV on a page it unmapped"
+    "] test-elf: mmap_check: SIGSEGV on a page it unmapped" \
+    --expect-before "brk_check: the heap grown, shrunk and refused as Linux's" \
+    "] test-elf: brk_check: SIGSEGV on a heap page it gave back"
 # The preemption test with the base slice set (sched_base_slice_ns=): 2 ms on 2 cores, not the scaled 1.4 ms; a
 # longer slice leaves too few turns in its 50 ms (5 ms gave 3 and 2, the first holding a lock for 3 slices).
 boot-slice-test_COMMAND_LINE := test-exit test-preempt sched_base_slice_ns=2000000

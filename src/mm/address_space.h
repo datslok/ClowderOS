@@ -142,6 +142,10 @@ int addressSpaceCopyIn(struct AddressSpace *space, uint64_t virtual, const void 
 // (checked first, as Linux's do_mmap: regionCount > maxMapCount) or for no record; -EEXIST when it overlaps a
 // region, as Linux's MAP_FIXED_NOREPLACE. O(log n), n the space's regions.
 int addressSpaceAddRegion(struct AddressSpace *space, uint64_t start, uint64_t size, enum RegionFlags flags);
+// addressSpaceAddRegion, joining a region below only if it starts at joinFloor or above: brk's, whose heap joins
+// only itself, never the bss under startBrk (do_brk_flags expands only vma_prev_limit's region).
+int addressSpaceAddRegionAbove(struct AddressSpace *space, uint64_t start, uint64_t size, enum RegionFlags flags,
+                               uint64_t joinFloor);
 // Linux's find_vma: the region holding address, else the lowest above it, else nullptr. O(log n).
 const struct Region *addressSpaceFindRegion(const struct AddressSpace *space, uint64_t address);
 
