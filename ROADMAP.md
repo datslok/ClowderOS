@@ -233,7 +233,7 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
   - [x] 4. The vector registers: an XSAVE area a user thread, saved at a switch, loaded on return unless held (`user-mode`)
 - [ ] ELF loading, the initial stack Linux builds (arguments, environment, auxiliary vector) ([plan](docs/research/ELF.md))
   - [x] 1. The headers checked as untrusted input into a plan of segments, Linux's errors, pure (`elf-check`)
-  - [ ] 2. The initial stack built in a buffer: strings, AT_RANDOM, the auxiliary vector in Linux's order (`elf-stack`)
+  - [x] 2. The initial stack built in a buffer: strings, AT_RANDOM, the auxiliary vector in Linux's order (`elf-stack`)
   - [ ] 3. Segments copied into a new space, bss, random bases, Linux's registers; a boot test (`elf-load`)
 - [ ] Program files' pages mapped from the page cache, copied on write, as FreeBSD and Asterinas, once files exist
 - [ ] Dynamic programs: `PT_INTERP`'s loader loaded at Linux's base, `AT_BASE`; the vDSO and `AT_SYSINFO_EHDR`

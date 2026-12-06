@@ -75,3 +75,11 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 - Linux's errors where Linux refuses; stricter where the file is untrusted and no real program differs: file parts inside the file (copied, not mapped), segments sorted and on no shared page, alignment at most 1 GiB (FreeBSD's), `PT_INTERP` refused until dynamic programs.
 - `lib/bytes.h` gained stores; the symbol reader dropped its own byte-at-a-time loads for the shared ones.
 - Planted bugs: 27 of 27, after one missed (two segments sharing a page but no bytes, which no test tried; one added) and three matched nothing (the formatter had re-laid the header check).
+
+### `elf-stack`: ELF loading stage 2, the initial stack (Dec 6, 2026)
+
+- Built in a kernel buffer by a pure function, Managarm's way, rather than written into user pages: the caller gives the random bytes and shift, so 9 Windows tests check Linux's layout byte for byte, traced by hand from v6.12's `exec.c` and `binfmt_elf.c`.
+- The first run caught a real bug: the bytes skipped by the random shift were left stale, which would have handed the program old kernel bytes. One function now moves the stack down, aligns it and zeroes everything it passes.
+- The count check against `MAX_ARG_STRINGS` turned out to matter for another reason: a count of 2^61 makes the pointers' bytes wrap to 0. A test now tries it.
+- The symbol reader's unbounded `nameLength` became a bounded `textLength`, shared by both readers.
+- Planted bugs: 23 of 23; the count check's removal was caught by a crash, the wrapped count walking off the array.
