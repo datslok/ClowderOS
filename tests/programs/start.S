@@ -1,5 +1,6 @@
 // A Linux program's first instruction, for the boot tests' programs (tests/programs/): the registers as the kernel
-// left them, before C touches any, folded into one word, then the program's check, then exit with its result.
+// left them, before C touches any, folded into one word, then the program's check, then exit_group with its result,
+// as glibc's _exit ends a program.
 // x86-64's psABI: RSP points at argc, 16-aligned; RDX holds a function for atexit, 0 when there is none.
 
     .text
@@ -27,7 +28,7 @@ _start:
     // Back to RSP as it came, 16-aligned if the kernel's is, so the call keeps the psABI's alignment.
     call programCheck
     mov %eax, %edi
-    mov $60, %eax
+    mov $231, %eax
     syscall
     ud2
     .size _start, . - _start

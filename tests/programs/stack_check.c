@@ -1,8 +1,8 @@
 // A static Linux program checking what the kernel started it with, as Linux v6.12 starts one (docs/research/ELF.md):
 // registers, flags, the stack's arguments, environment and auxiliary vector, its own memory. Built twice by Clang for
-// Linux (the Makefile's programs), as a static program and as a static-pie, without a libc: no system call but exit,
-// whose code is the number of the first check that failed, 0 when all passed. No pointer is stored in data, so the
-// static-pie needs no relocations (on Linux its libc would apply them).
+// Linux (the Makefile's programs), as a static program and as a static-pie, without a libc: no system call but
+// exit_group, whose code is the number of the first check that failed, 0 when all passed. No pointer is stored in data,
+// so the static-pie needs no relocations (on Linux its libc would apply them).
 #include <stddef.h>
 #include <stdint.h>
 

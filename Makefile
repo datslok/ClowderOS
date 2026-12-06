@@ -427,7 +427,8 @@ boot-user-test_RUN := --smp 2 --expect "] test-user: system call 9999 (no such c
     --expect "] test-user trap divide error ip:400000 sp:7ffffffff000 error:0" \
     --expect "] test-user: 6 faulting programs ended by Linux's signals, the kernel unharmed" \
     --expect "] test-user: copies from user memory: whole; 8 of 16 bytes before an unmapped page, the rest zeroed" \
-    --expect "] test-user: none from an unmapped page or the kernel's data"
+    --expect "] test-user: none from an unmapped page or the kernel's data" \
+    --expect "] test-user: tty writes over a page's end: a whole chunk before a fault, -EFAULT for one in the first"
 # The same programs on QEMU's fullest CPU, with XSAVE and AVX: the vector registers saved by XSAVEOPT in the standard
 # format, the upper halves of the YMM registers kept too. QEMU's software CPU has neither XSAVEC nor XSAVES, so the
 # compacted format runs only on real machines. Its CPU has SMAP, so user copies run between STAC and CLAC.
@@ -439,23 +440,27 @@ boot-user-max-test_RUN := --smp 2 --cpu max \
     --expect "] test-user: a new thread starts with FCW 0x37f and MXCSR 0x1f80, before and after others ran" \
     --expect "] test-user: 6 faulting programs ended by Linux's signals, the kernel unharmed" \
     --expect "] test-user: copies from user memory: whole; 8 of 16 bytes before an unmapped page, the rest zeroed" \
-    --expect "] test-user: none from an unmapped page or the kernel's data"
+    --expect "] test-user: none from an unmapped page or the kernel's data" \
+    --expect "] test-user: tty writes over a page's end: a whole chunk before a fault, -EFAULT for one in the first"
 # A Linux program built by Clang (tests/programs/stack_check.c), handed over by Limine, loaded by the kernel and run on
-# CPU 1 (init/user_tests.h): as a static program, then twice as a static-pie, each checking how it was started.
+# CPU 1 (init/user_tests.h): as a static program, then twice as a static-pie, each checking how it was started;
+# then tests/programs/hello.c, whose greeting through write(2) must reach the serial log before its line.
 boot-elf-test_COMMAND_LINE := test-exit test-elf
-boot-elf-test_MODULES := stack_check stack_check_pie
+boot-elf-test_MODULES := stack_check stack_check_pie hello
 boot-elf-test_RUN := --smp 2 \
     --expect "] test-elf: stack_check, a static program, found its registers, stack and memory as Linux starts them" \
     --expect "] test-elf: stack_check_pie, a static-pie at 0x" --expect ", the same" \
-    --expect "] test-elf: two loads of stack_check_pie: different bases, stacks and mmap bases, each below its stack"
+    --expect "] test-elf: two loads of stack_check_pie: different bases, stacks and mmap bases, each below its stack" \
+    --expect-before "Hello, world!" "] test-elf: hello: write's refusals as Linux's, its greeting, exit_group(0)"
 # The same with Linux's norandmaps: the stack at user space's top, mmap's base 128 MiB below it, the static-pie under
 # that, at the same places each time.
 boot-elf-norandmaps-test_COMMAND_LINE := test-exit test-elf norandmaps
-boot-elf-norandmaps-test_MODULES := stack_check stack_check_pie
+boot-elf-norandmaps-test_MODULES := stack_check stack_check_pie hello
 boot-elf-norandmaps-test_RUN := --smp 2 \
     --expect "] test-elf: stack_check, a static program, found its registers, stack and memory as Linux starts them" \
     --expect "] test-elf: stack_check_pie, a static-pie at 0x7ffff7ff" \
-    --expect "] test-elf: norandmaps: two loads of stack_check_pie at the same places, the stack's top at 0x7ffffffff000"
+    --expect "] test-elf: norandmaps: two loads of stack_check_pie at the same places, the stack's top at 0x7ffffffff000" \
+    --expect-before "Hello, world!" "] test-elf: hello: write's refusals as Linux's, its greeting, exit_group(0)"
 # The preemption test with the base slice set (sched_base_slice_ns=): 2 ms on 2 cores, not the scaled 1.4 ms; a
 # longer slice leaves too few turns in its 50 ms (5 ms gave 3 and 2, the first holding a lock for 3 slices).
 boot-slice-test_COMMAND_LINE := test-exit test-preempt sched_base_slice_ns=2000000

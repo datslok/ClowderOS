@@ -105,3 +105,12 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 - The first unit tests failed on Windows only: tables on the stack lay over 2 GiB from the code their 32-bit offsets point at; made static, as the kernel image's are.
 - Planted bugs: 17 of 17 caught, after 1 missed: the fixup field's own place added before the sort and taken off after cancelled, so it was dropped from the code.
 - `boot-threads-test`'s `test-preempt` (turns in 50 ms of host time) failed once in the suite with 2 and 1 turns of 3; it passed 4 of 4 alone and in the next suite: QEMU starved, not this branch.
+
+### `hello`: hello world stage 2, `write` and `exit_group` (Dec 6, 2026)
+
+- The first Linux program to print: `tests/programs/hello.c`, built by Clang without a libc, writes `Hello, world!` through `write` to fd 1 and ends by `exit_group`; `boot-elf-test` finds it on the serial log.
+- `write` follows Linux v6.12's `ksys_write`, `vfs_write` and the tty's `iterate_tty_write`: -EBADF before -EFAULT, `MAX_RW_COUNT`, 2048-byte chunks, a fault after a whole chunk returning that chunk's bytes. Fds 0-2 all write, as Linux's init has `/dev/console` read-write on each.
+- The bytes go to the log's consoles by a new `logWriteText`, which takes the consoles as a line does, so a program's text and the kernel's lines never split each other; not kept in the ring, as a tty's output is not in dmesg.
+- `exit_group` is `exit` until `clone` exists: a program cannot make a second thread yet. `start.S` now ends programs by `exit_group`, as glibc's `_exit`.
+- The tty's partial write can only be seen with a real fault, so the boot test drives `ttyWriteFromUser` with a sink of its own over a mapped page's end; a planted `return -EFAULT` panicked it.
+- Planted bugs: 19 of 19 caught, after one missed: 2047-byte chunks also give three pieces for 5000 bytes, so the test now checks each piece's length.

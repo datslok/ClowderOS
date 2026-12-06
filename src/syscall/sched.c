@@ -12,6 +12,12 @@ int64_t sysExit(struct InterruptFrame *frame) {
     threadExit();
 }
 
+// exit_group(2): every thread of the process ends with exit's code (Linux's do_group_exit). A program has one thread
+// until clone(2) exists, so its group is itself: do_exit's path, as Linux takes for a lone thread.
+int64_t sysExitGroup(struct InterruptFrame *frame) {
+    sysExit(frame);
+}
+
 // sched_yield(2): always 0, the rest of the slice given up as Linux's do_sched_yield.
 int64_t sysSchedYield(struct InterruptFrame *frame) {
     (void)frame;

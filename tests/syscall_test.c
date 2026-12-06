@@ -1,16 +1,20 @@
 // The syscall entry's C half (arch/syscall.h) and Linux's calls by number (syscall/syscall.h): STAR and the mask as
 // Linux's syscall_init writes them, do_syscall_64's checks before sysret, array_index_nospec, the dispatch's -ENOSYS
-// and its -1 quirk (arch/x86/entry/syscall_64.c), the numbers and names of syscall_64.tbl, exit(2) and
-// sched_yield(2).
+// and its -1 quirk (arch/x86/entry/syscall_64.c), the numbers and names of syscall_64.tbl, write(2) to the console,
+// exit(2), exit_group(2) and sched_yield(2).
 #include "arch/syscall.h"
 #include "fake_core.h"
 #include "lib/errno.h"
+#include "log/log.h"
+#include "log_helpers.h"
 #include "sched/thread.h"
 #include "syscall/handlers.h"
 #include "syscall/syscall.h"
+#include "syscall/write.h"
 #include "test.h"
 
 #include <stddef.h>
+#include <string.h>
 
 // The entries (syscall_entry.S, interrupt_stubs.S) are assembled into the tests, their user paths never run; they
 // call the kernel's dispatch and work before user mode, which the kernel glue defines. These stand in so the program
@@ -194,10 +198,88 @@ TEST(theNumbersAndNamesAreLinuxs) {
     CHECK_EQUAL(syscallName(-1), (const char *)nullptr);
 }
 
-TEST(theKernelAnswersExitAndSchedYield) {
+TEST(theKernelAnswersItsCalls) {
+    CHECK_EQUAL(syscallHandlers[SYS_write], sysWrite);
     CHECK_EQUAL(syscallHandlers[SYS_exit], sysExit);
+    CHECK_EQUAL(syscallHandlers[SYS_exit_group], sysExitGroup);
     CHECK_EQUAL(syscallHandlers[SYS_sched_yield], sysSchedYield);
     CHECK_EQUAL(syscallHandlers[SYS_read], (SyscallHandler *)nullptr);
+}
+
+// What write(2) sends the kernel's log, and in how many pieces.
+static struct Collected written;
+static unsigned writes;
+static size_t pieceLengths[4];
+
+static void countWrite(void *context, const char *text, size_t length) {
+    if (writes < sizeof(pieceLengths) / sizeof(pieceLengths[0])) {
+        pieceLengths[writes] = length;
+    }
+    writes++;
+    collectWrite(context, text, length);
+}
+
+static struct LogConsole writtenConsole;
+
+static int64_t callWrite(uint64_t fd, const void *buffer, uint64_t count) {
+    collectFromNow(&kernelLog, &writtenConsole, &written);
+    writtenConsole.write = countWrite;
+    writes = 0;
+    struct InterruptFrame frame = {.rdi = fd, .rsi = (uint64_t)(uintptr_t)buffer, .rdx = count};
+    int64_t result = sysWrite(&frame);
+    logRemoveConsole(&kernelLog, &writtenConsole);
+    return result;
+}
+
+// Linux's MAX_RW_COUNT, INT_MAX rounded down to a page; its tty's chunk.
+TEST(writesLimitsAreLinuxs) {
+    CHECK_EQUAL(WRITE_COUNT_MAX, 0x7ffff000ull);
+    CHECK_EQUAL(TTY_WRITE_CHUNK, (size_t)2048);
+}
+
+// Until files exist, fds 0, 1 and 2 are the console, as Linux's console_on_rootfs opens /dev/console read-write for
+// init and dups it twice; the fd is Linux's unsigned int, its high half ignored.
+TEST(writeSendsFdsZeroToTwoToTheConsole) {
+    CHECK_EQUAL(callWrite(1, "Hello, world!\n", 14), 14);
+    CHECK_EQUAL(written.text, "Hello, world!\n");
+    CHECK_EQUAL(callWrite(2, "err", 3), 3);
+    CHECK_EQUAL(written.text, "err");
+    CHECK_EQUAL(callWrite(0, "in", 2), 2);
+    CHECK_EQUAL(written.text, "in");
+    CHECK_EQUAL(callWrite(0x100000001, "high", 4), 4);
+    CHECK_EQUAL(written.text, "high");
+}
+
+// Linux's ksys_write and vfs_write: a closed fd first, -EBADF whatever the buffer; then -EFAULT for a range not all
+// in user space; nothing written either way.
+TEST(writeRefusesInLinuxsOrder) {
+    CHECK_EQUAL(callWrite(3, "x", 1), (int64_t)-EBADF);
+    CHECK_EQUAL(callWrite(0xffffffff, "x", 1), (int64_t)-EBADF);
+    CHECK_EQUAL(callWrite(3, (const void *)0xffff800000000000, 1), (int64_t)-EBADF);
+    CHECK_EQUAL(callWrite(1, (const void *)0xffff800000000000, 1), (int64_t)-EFAULT);
+    CHECK_EQUAL(callWrite(1, "x", UINT64_MAX), (int64_t)-EFAULT);
+    CHECK_EQUAL(writes, 0u);
+}
+
+// No bytes: 0, the buffer never read, even a null one.
+TEST(writingNothingIsZero) {
+    CHECK_EQUAL(callWrite(1, nullptr, 0), 0);
+    CHECK_EQUAL(writes, 0u);
+}
+
+// Linux's iterate_tty_write: copied in and sent 2048 bytes at a time.
+TEST(aLongWriteGoesInTtyChunks) {
+    static char text[5000];
+    for (size_t index = 0; index < sizeof(text); index++) {
+        text[index] = (char)('a' + index % 26);
+    }
+    CHECK_EQUAL(callWrite(1, text, sizeof(text)), (int64_t)sizeof(text));
+    CHECK_EQUAL(writes, 3u);
+    CHECK_EQUAL(pieceLengths[0], (size_t)2048);
+    CHECK_EQUAL(pieceLengths[1], (size_t)2048);
+    CHECK_EQUAL(pieceLengths[2], (size_t)904);
+    CHECK_EQUAL(written.length, sizeof(text));
+    CHECK(memcmp(written.text, text, sizeof(text)) == 0);
 }
 
 static struct FakeCore core;
@@ -206,11 +288,14 @@ static void callExit(void *argument) {
     sysExit(argument);
 }
 
-// exit(2): the status's low 8 bits in bits 8-15 of the exit code, as wait4 reports them; the thread ends.
-TEST(exitEndsTheThreadWithLinuxsExitCode) {
+static void callExitGroup(void *argument) {
+    sysExitGroup(argument);
+}
+
+static void checkExitCode(void (*call)(void *), const char *name) {
     fakeCoreStart(&core, 2'100'000, 1'000'000'000);
     struct InterruptFrame frame = {.rdi = 0x1234};
-    struct Thread *thread = threadMake(&core.queue, callExit, &frame, "exit");
+    struct Thread *thread = threadMake(&core.queue, call, &frame, name);
     REQUIRE(thread != nullptr);
     threadGet(thread);
     runQueueAdd(&core.queue, thread);
@@ -220,6 +305,16 @@ TEST(exitEndsTheThreadWithLinuxsExitCode) {
     CHECK_EQUAL(__atomic_load_n(&thread->state, __ATOMIC_RELAXED), THREAD_DEAD);
     CHECK_EQUAL(thread->exitCode, 0x3400);
     threadPut(thread);
+}
+
+// exit(2): the status's low 8 bits in bits 8-15 of the exit code, as wait4 reports them; the thread ends.
+TEST(exitEndsTheThreadWithLinuxsExitCode) {
+    checkExitCode(callExit, "exit");
+}
+
+// exit_group(2): the same code, as Linux's do_group_exit passes do_exit.
+TEST(exitGroupEndsTheThreadWithLinuxsExitCode) {
+    checkExitCode(callExitGroup, "exit_group");
 }
 
 TEST(schedYieldIsZero) {
