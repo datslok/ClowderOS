@@ -110,15 +110,22 @@ static void stopPrinting(struct Log *log) {
 // that logs while printing finds this core printing, so it does not recurse: its line is kept and the pass repeats
 // until no line was added. After letting go, one more look: a line kept just before, by a core that found this one
 // still printing, would otherwise wait for the next line logged (Linux's console_unlock retries the same way).
+// The printing core's pass: every console sent what it lacks, again while lines were added. Returns the last line's
+// number seen.
+static uint64_t printWaiting(struct Log *log) {
+    uint64_t seen;
+    do {
+        seen = nextSequence(log);
+        for (struct LogConsole *console = log->consoles; console != nullptr; console = console->next) {
+            flushConsole(log, console);
+        }
+    } while (seen != nextSequence(log));
+    return seen;
+}
+
 static void flush(struct Log *log) {
     while (startPrinting(log)) {
-        uint64_t seen;
-        do {
-            seen = nextSequence(log);
-            for (struct LogConsole *console = log->consoles; console != nullptr; console = console->next) {
-                flushConsole(log, console);
-            }
-        } while (seen != nextSequence(log));
+        uint64_t seen = printWaiting(log);
         stopPrinting(log);
         if (nextSequence(log) == seen) {
             return;
@@ -215,6 +222,18 @@ void logWrite(int level, const char *format, ...) {
     va_start(arguments, format);
     logWriteListTo(&kernelLog, level, format, arguments);
     va_end(arguments);
+}
+
+void logWriteText(struct Log *log, const char *text, size_t length) {
+    waitToPrint(log);
+    printWaiting(log);
+    for (struct LogConsole *console = log->consoles; console != nullptr; console = console->next) {
+        tellLevel(console, LOG_INFO);
+        put(console, text, length);
+        tellFlush(console);
+    }
+    stopPrinting(log);
+    flush(log);
 }
 
 void logWriteRaw(struct Log *log, const char *text, size_t length) {

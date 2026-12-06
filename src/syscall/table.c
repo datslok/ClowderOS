@@ -2,6 +2,8 @@
 #include "syscall/handlers.h"
 
 SyscallHandler *const syscallHandlers[SYSCALL_COUNT] = {
+    [SYS_write] = sysWrite,
     [SYS_sched_yield] = sysSchedYield,
     [SYS_exit] = sysExit,
+    [SYS_exit_group] = sysExitGroup,
 };

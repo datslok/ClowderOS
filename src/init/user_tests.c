@@ -4,6 +4,7 @@
 #include "arch/cpu.h"
 #include "arch/paging.h"
 #include "arch/user_access.h"
+#include "lib/errno.h"
 #include "lib/memory.h"
 #include "log/log.h"
 #include "log/panic.h"
@@ -12,6 +13,7 @@
 #include "sched/kernel_sched.h"
 #include "smp/kernel_backtrace.h"
 #include "syscall/kernel_syscall.h"
+#include "syscall/write.h"
 #include "time/kernel_clock.h"
 
 #include <stdint.h>
@@ -193,12 +195,43 @@ static size_t copiesLeft[COPY_COUNT];
 static unsigned char copied[COPY_COUNT][COPY_SIZE];
 static bool copiesDone;
 
+// The tty's writes over the data page's end (syscall/write.h): one whole chunk then a fault, and a fault in the first.
+static constexpr uint64_t TTY_WHOLE_FIRST = USER_DATA + PAGE_SIZE - TTY_WRITE_CHUNK - 8;
+static constexpr uint64_t TTY_FAULT_FIRST = USER_DATA + PAGE_SIZE - 8;
+static unsigned char ttyWritten[TTY_WRITE_CHUNK + 16];
+static size_t ttyWrittenLength;
+static int64_t ttyWholeFirst;
+static int64_t ttyFaultFirst;
+
+static void captureWrite(void *, const char *text, size_t length) {
+    if (ttyWrittenLength + length <= sizeof(ttyWritten)) {
+        memcpy(ttyWritten + ttyWrittenLength, text, length);
+    }
+    ttyWrittenLength += length;
+}
+
 static void copyEach(void *) {
     for (size_t index = 0; index < COPY_COUNT; index++) {
         memset(copied[index], 0xcc, COPY_SIZE);
         copiesLeft[index] = copyFromUser(copied[index], COPIES[index].from, COPY_SIZE);
     }
+    ttyWholeFirst = ttyWriteFromUser(TTY_WHOLE_FIRST, TTY_WRITE_CHUNK + 16, captureWrite, nullptr);
+    ttyFaultFirst = ttyWriteFromUser(TTY_FAULT_FIRST, 16, captureWrite, nullptr);
     __atomic_store_n(&copiesDone, true, __ATOMIC_RELEASE);
+}
+
+// Linux's iterate_tty_write: a fault after a whole chunk returns the chunk's bytes, one in the first -EFAULT; only
+// whole chunks are written.
+static void checkTtyWrites(void) {
+    if (ttyWholeFirst != (int64_t)TTY_WRITE_CHUNK || ttyFaultFirst != -EFAULT || ttyWrittenLength != TTY_WRITE_CHUNK) {
+        panic("test-user: tty writes over a page's end returned %lld and %lld, %zu bytes written",
+              (long long)ttyWholeFirst, (long long)ttyFaultFirst, ttyWrittenLength);
+    }
+    for (size_t place = 0; place < TTY_WRITE_CHUNK; place++) {
+        if (ttyWritten[place] != (unsigned char)(TTY_WHOLE_FIRST + place)) {
+            panic("test-user: a tty write holds 0x%02x at %zu", ttyWritten[place], place);
+        }
+    }
 }
 
 // The bytes a copy must hold: the data page's own (each its offset's low byte), then zeros where it stopped.
@@ -249,6 +282,8 @@ static void copiesFromUser(const struct AddressSpaceMemory *memory) {
     }
     logInfo("test-user: copies from user memory: whole; 8 of 16 bytes before an unmapped page, the rest zeroed");
     logInfo("test-user: none from an unmapped page or the kernel's data");
+    checkTtyWrites();
+    logInfo("test-user: tty writes over a page's end: a whole chunk before a fault, -EFAULT for one in the first");
 }
 
 // Each faulting program, the signal that must end it: Linux's for its exception.
@@ -393,6 +428,10 @@ void userTestElf(const struct BootInfo *info) {
         logInfo("test-elf: norandmaps: two loads of stack_check_pie at the same places, the stack's top at %#llx",
                 (unsigned long long)second.layout.stackTop);
     }
+    // tests/programs/hello.c: its greeting goes to the serial log before this line, which the boot test checks.
+    struct ExecImage hello = loadModule(info, "hello");
+    runImage(&hello, "hello");
+    logInfo("test-elf: hello: write's refusals as Linux's, its greeting, exit_group(0)");
 }
 
 void userTestPrograms(const struct AddressSpaceMemory *memory) {

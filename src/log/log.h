@@ -88,6 +88,11 @@ void logRemoveConsole(struct Log *log, struct LogConsole *console);
 // Keeps and prints a line already formatted, with the time it was written at: a deferred line's (log/deferred.h).
 void logWriteRecord(struct Log *log, int level, uint64_t time_ns, const char *text, size_t length);
 
+// A program's bytes to every console, as they are and not kept (a tty's output is not in Linux's dmesg), in the
+// default colour. They take the consoles as a line does: lines waiting print first, lines logged meanwhile after,
+// so neither splits the other. Waits while another core prints; never from a console's own functions.
+void logWriteText(struct Log *log, const char *text, size_t length);
+
 // Text straight to every console: not formatted, not kept. For when the log itself may be what broke.
 void logWriteRaw(struct Log *log, const char *text, size_t length);
 

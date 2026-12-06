@@ -312,3 +312,37 @@ TEST(aReplayPrintsEveryLineHeldButTheSkippedOnes) {
     logWriteTo(&log, LOG_INFO, "four");
     CHECK(strstr(replayed.text, "four") == nullptr);
 }
+
+// A program's bytes (write(2) to the console): to every console as they are, in the default colour (LOG_INFO's), each
+// console told when they end; not kept, as a tty's output is not in Linux's dmesg.
+TEST(aProgramsTextGoesToEveryConsoleUnkept) {
+    startLog();
+    console.level = collectLevel;
+    struct Collected second = {0};
+    struct LogConsole secondConsole = {.write = collectWrite, .flush = countFlush, .context = &second};
+    logAddConsole(&log, &secondConsole);
+    flushes = 0;
+    logWriteText(&log, "100%s\nno end", 12);
+    CHECK_EQUAL(screen.text, "<6>100%s\nno end");
+    CHECK_EQUAL(second.text, "100%s\nno end");
+    CHECK_EQUAL(flushes, 1);
+    struct Collected later = {0};
+    struct LogConsole laterConsole = {.write = collectWrite, .context = &later};
+    logAddConsole(&log, &laterConsole);
+    CHECK_EQUAL(later.text, "");
+}
+
+// Lines kept while another core printed go out before the text, and a line logged during it waits for its end: the
+// text takes the consoles as a line does, so neither splits the other.
+TEST(aProgramsTextAndTheLogsLinesDoNotSplitEachOther) {
+    startLoggingConsole(1);
+    log.printing = true;
+    logWriteTo(&log, LOG_INFO, "kept");
+    log.printing = false;
+    linesToEcho = 0;
+    logWriteText(&log, "[x]\n", 4);
+    CHECK_EQUAL(screen.text, "[    0.000000] kept\n[x]\n");
+    linesToEcho = 1;
+    logWriteText(&log, "[y]\n", 4);
+    CHECK_EQUAL(screen.text, "[    0.000000] kept\n[x]\n[y]\n[    0.000000] echo\n");
+}
