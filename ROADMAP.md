@@ -231,10 +231,11 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
   - [x] 2. In and out: the MSRs, the entry, `sysret` under Linux's checks else `iret`, RSP0, the table, `exit` (`user-mode`)
   - [x] 3. From user mode: `swapgs` and LFENCE, the IST's GS saved and set, faults end the thread by signal (`user-mode`)
   - [x] 4. The vector registers: an XSAVE area a user thread, saved at a switch, loaded on return unless held (`user-mode`)
-- [ ] ELF loading, the initial stack Linux builds (arguments, environment, auxiliary vector) ([plan](docs/research/ELF.md))
+- [x] ELF loading, the initial stack Linux builds (arguments, environment, auxiliary vector) ([plan](docs/research/ELF.md))
   - [x] 1. The headers checked as untrusted input into a plan of segments, Linux's errors, pure (`elf-check`)
   - [x] 2. The initial stack built in a buffer: strings, AT_RANDOM, the auxiliary vector in Linux's order (`elf-stack`)
-  - [ ] 3. Segments copied into a new space, bss, random bases, Linux's registers; a boot test (`elf-load`)
+  - [x] 3. Segments copied into a new space, bss, random bases, Linux's registers; a boot test (`elf-load`)
+- [ ] The stack grown on fault up to its limit, as Linux's `VM_GROWSDOWN`; anonymous pages on first touch
 - [ ] Program files' pages mapped from the page cache, copied on write, as FreeBSD and Asterinas, once files exist
 - [ ] Dynamic programs: `PT_INTERP`'s loader loaded at Linux's base, `AT_BASE`; the vDSO and `AT_SYSINFO_EHDR`
 - [ ] `write`, `exit_group`, `brk`, `mmap` (anonymous), `arch_prctl`
@@ -293,7 +294,7 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
 
 ## Phase 8: Linux programs
 
-- [ ] `mmap` of files, `futex`, threads by `clone`, full signals
+- [ ] `mmap` of files, `futex`, threads by `clone`, full signals; `AT_MINSIGSTKSZ` from the signal frame's size
 - [ ] glibc's dynamic loader and a distribution's packages
 - [ ] LTP and gVisor's suites booted in QEMU, with a checked-in list of expected failures
 

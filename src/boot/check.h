@@ -17,6 +17,9 @@ int bootCheckMemoryMap(struct BootInfo *info);
 // 0, or -EFAULT when the kernel is not at its link address, its physical base not on a page or not in a kernel region.
 int bootCheckKernel(struct BootInfo *info);
 
+// Whether [base, base + size) lies inside one region of the kernel and modules, so no part of it is handed out.
+bool bootInKernelRegion(const struct BootInfo *info, uint64_t base, uint64_t size);
+
 // 0, or -EFAULT when the direct map's offset is not in the top half or not on a page.
 int bootCheckDirectMap(struct BootInfo *info);
 

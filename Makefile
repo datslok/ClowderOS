@@ -56,14 +56,14 @@ KERNEL_OBJECTS := $(KERNEL_SOURCES:%.c=$(BUILD)/kernel/%.o) $(KERNEL_ASSEMBLY:%.
 # assembly too: the tests read the stubs' bytes and run the switch between stacks. Not boot/limine.c: it holds the
 # requests a real Limine answers; nor arch/per_core.c: it reads the linker script's per-core section and writes GS,
 # which Windows keeps its thread data in (tests/fake); nor arch/idle.c: it reads the idle section's bounds. Not the
-# kernel glue of mce/, smp/, sched/ and syscall/: it drives the real cores.
-TEST_SOURCES := $(call findFiles,tests,*.c) $(call findFiles,src/lib,*.c)     $(filter-out src/arch/per_core.c src/arch/idle.c,$(call findFiles,src/arch,*.c)) \
+# kernel glue of mce/, smp/, sched/, syscall/ and proc/: it drives the real cores. Nor tests/programs/: Linux programs.
+TEST_SOURCES := $(filter-out tests/programs/%,$(call findFiles,tests,*.c)) $(call findFiles,src/lib,*.c)    $(filter-out src/arch/per_core.c src/arch/idle.c,$(call findFiles,src/arch,*.c)) \
     $(call findFiles,src/settings,*.c) $(call findFiles,src/log,*.c) $(call findFiles,src/mm,*.c) \
     $(call findFiles,src/irq,*.c) $(call findFiles,src/acpi,*.c) $(call findFiles,src/time,*.c) \
     $(filter-out src/mce/kernel_mce.c,$(call findFiles,src/mce,*.c)) $(filter-out src/smp/wake.c src/smp/kernel_trampoline.c src/smp/kernel_stop.c src/smp/kernel_backtrace.c src/smp/kernel_call.c,$(call findFiles,src/smp,*.c)) $(GENERATED_SOURCES) \
     $(filter-out src/boot/limine.c,$(call findFiles,src/boot,*.c)) \
     $(filter-out src/sched/kernel_%,$(call findFiles,src/sched,*.c)) \
-    $(filter-out src/syscall/kernel_%,$(call findFiles,src/syscall,*.c))
+    $(filter-out src/syscall/kernel_%,$(call findFiles,src/syscall,*.c)) $(filter-out src/proc/kernel_%,$(call findFiles,src/proc,*.c))
 TEST_ASSEMBLY := $(call findFiles,src/arch,*.S)
 TEST_OBJECTS := $(TEST_SOURCES:%.c=$(BUILD)/tests/%.o) $(TEST_ASSEMBLY:%.S=$(BUILD)/tests/%.o)
 
@@ -84,7 +84,8 @@ BOOT_TESTS := boot-test boot-panic-test boot-nested-panic-test boot-panic-screen
     boot-mce-poll-test boot-mce-panic-test boot-mce-twice-test boot-mce-intel-test boot-mce-broadcast-test \
     boot-mce-broadcast-panic-test boot-commands-test boot-noapictimer-test boot-noapictimer-smp-test \
     boot-noapictimer-pit-test boot-threads-test boot-thread-panic-test boot-thread-overflow-test boot-wake-test \
-    boot-balance-test boot-slice-test boot-wake-stress-test boot-user-test boot-user-max-test
+    boot-balance-test boot-slice-test boot-wake-stress-test boot-user-test boot-user-max-test boot-elf-test \
+    boot-elf-norandmaps-test
 boot-test_COMMAND_LINE := test-exit test-idle
 boot-test_RUN := --expect "[    0.000000] ClowderOS, kernel Whisker $(VERSION) (clang " --expect "] Hello!" \
     --expect "[    0.000000] boot: serial console on COM1 at 115200 baud" \
@@ -434,6 +435,22 @@ boot-user-max-test_RUN := --smp 2 --cpu max \
     --expect "] test-user: two threads kept their vector registers and MXCSR over 1000 turns each on one core" \
     --expect "] test-user: a new thread starts with FCW 0x37f and MXCSR 0x1f80, before and after others ran" \
     --expect "] test-user: 6 faulting programs ended by Linux's signals, the kernel unharmed"
+# A Linux program built by Clang (tests/programs/stack_check.c), handed over by Limine, loaded by the kernel and run on
+# CPU 1 (init/user_tests.h): as a static program, then twice as a static-pie, each checking how it was started.
+boot-elf-test_COMMAND_LINE := test-exit test-elf
+boot-elf-test_MODULES := stack_check stack_check_pie
+boot-elf-test_RUN := --smp 2 \
+    --expect "] test-elf: stack_check, a static program, found its registers, stack and memory as Linux starts them" \
+    --expect "] test-elf: stack_check_pie, a static-pie at 0x" --expect ", the same" \
+    --expect "] test-elf: two loads of stack_check_pie: different bases, stacks and mmap bases, each below its stack"
+# The same with Linux's norandmaps: the stack at user space's top, mmap's base 128 MiB below it, the static-pie under
+# that, at the same places each time.
+boot-elf-norandmaps-test_COMMAND_LINE := test-exit test-elf norandmaps
+boot-elf-norandmaps-test_MODULES := stack_check stack_check_pie
+boot-elf-norandmaps-test_RUN := --smp 2 \
+    --expect "] test-elf: stack_check, a static program, found its registers, stack and memory as Linux starts them" \
+    --expect "] test-elf: stack_check_pie, a static-pie at 0x7ffff7ff" \
+    --expect "] test-elf: norandmaps: two loads of stack_check_pie at the same places, the stack's top at 0x7ffffffff000"
 # The preemption test with the base slice set (sched_base_slice_ns=): 2 ms on 2 cores, not the scaled 1.4 ms; a
 # longer slice leaves too few turns in its 50 ms (5 ms gave 3 and 2, the first holding a lock for 3 slices).
 boot-slice-test_COMMAND_LINE := test-exit test-preempt sched_base_slice_ns=2000000
@@ -571,7 +588,7 @@ boot-pm-clock-test_RUN := --expect "] clocksource: Switched to clocksource acpi_
 boot-no-random-test_COMMAND_LINE := test-exit
 boot-no-random-test_RUN := --cpu qemu64 --want panicked \
     --expect "] Kernel panic - not syncing: no random source: the CPU has no working RDSEED or RDRAND"
-bootTestFiles = $(BOOT_FILES:$(BOOT_FOLDER)/%=$(BUILD)/$(1)/%)
+bootTestFiles = $(BOOT_FILES:$(BOOT_FOLDER)/%=$(BUILD)/$(1)/%) $(addprefix $(BUILD)/$(1)/,$($(1)_MODULES))
 ALL_BOOT_TEST_FILES := $(foreach test,$(BOOT_TESTS),$(call bootTestFiles,$(test)))
 TESTS := $(BUILD)/tests.exe
 COMPILE_COMMANDS := compile_commands.json
@@ -602,14 +619,18 @@ bootTestRun = python -I tools/qemu_run.py $(1) --boot $(BUILD)/$(1) $($(1)_RUN) 
 # Each boot test's folder and its target. The entry is limine.conf's last block, so a line added at the end belongs
 # to it; the Makefile is a prerequisite, as the command line lives here. QEMU's software CPU never says its TSC is
 # invariant, so each test trusts it with tsc=reliable, but those checking the kernel refuses it. A test with nokaslr
-# gets Limine's kaslr off too, as Linux's nokaslr stops both slides.
+# gets Limine's kaslr off too, as Linux's nokaslr stops both slides. A test's _MODULES, programs from
+# $(BUILD)/programs, go in its folder, each named by its module_string.
 define bootTest
 $(BUILD)/$(1)/EFI/BOOT/BOOTX64.EFI $(BUILD)/$(1)/whisker.elf: $(BUILD)/$(1)/%: $(BOOT_FOLDER)/%
 	$$(copyFile)
 
+$(addprefix $(BUILD)/$(1)/,$($(1)_MODULES)): $(BUILD)/$(1)/%: $(BUILD)/programs/%
+	$$(copyFile)
+
 $(BUILD)/$(1)/limine.conf: src/boot/limine.conf Makefile
 	@mkdir -p $$(dir $$@)
-	{ $(if $(filter nokaslr,$($(1)_COMMAND_LINE)),sed 's/kaslr: yes/kaslr: no/' $$<,cat $$<); echo '    cmdline: $(if $(filter $(1),$(BOOT_TESTS_UNTRUSTED_TSC)),,tsc=reliable )$$($(1)_COMMAND_LINE)'; } > $$@
+	{ $(if $(filter nokaslr,$($(1)_COMMAND_LINE)),sed 's/kaslr: yes/kaslr: no/' $$<,cat $$<); echo '    cmdline: $(if $(filter $(1),$(BOOT_TESTS_UNTRUSTED_TSC)),,tsc=reliable )$$($(1)_COMMAND_LINE)'; $(foreach module,$($(1)_MODULES),echo '    module_path: boot():/$(module)'; echo '    module_string: $(module)';) } > $$@
 
 $(1): $(call bootTestFiles,$(1))
 	$$(call bootTestRun,$(1))
@@ -677,6 +698,36 @@ $(BUILD)/kernel/%.o: %.S
 $(TESTS): $(TEST_OBJECTS)
 	$(CC) $(TEST_LDFLAGS) -o $@ $(TEST_OBJECTS)
 
+# Linux programs for the boot tests (tests/programs/), built by Clang for x86-64 Linux without a libc, each twice: a
+# static program at lld's fixed addresses, and a static-pie (<name>_pie) the kernel places itself. Both start at
+# tests/programs/start.S. Limine hands them to the kernel as modules (a boot test's _MODULES).
+PROGRAM_CFLAGS := -target x86_64-unknown-linux-gnu -std=c23 $(WARNINGS) -O2 -ffreestanding -nostdlib -nostdlibinc \
+    -fno-stack-protector -fno-asynchronous-unwind-tables -MMD -MP
+PROGRAM_LDFLAGS := -m elf_x86_64 -e _start --build-id=none -z noexecstack
+
+$(BUILD)/programs/static/%.o: tests/programs/%.c
+	@mkdir -p $(dir $@)
+	$(CC) $(PROGRAM_CFLAGS) -fno-pic -c $< -o $@
+
+$(BUILD)/programs/static/%.o: tests/programs/%.S
+	@mkdir -p $(dir $@)
+	$(CC) $(PROGRAM_CFLAGS) -fno-pic -c $< -o $@
+
+$(BUILD)/programs/pie/%.o: tests/programs/%.c
+	@mkdir -p $(dir $@)
+	$(CC) $(PROGRAM_CFLAGS) -fPIE -c $< -o $@
+
+$(BUILD)/programs/pie/%.o: tests/programs/%.S
+	@mkdir -p $(dir $@)
+	$(CC) $(PROGRAM_CFLAGS) -fPIE -c $< -o $@
+
+# The shorter stem wins, so <name>_pie takes the second rule.
+$(BUILD)/programs/%: $(BUILD)/programs/static/%.o $(BUILD)/programs/static/start.o
+	$(LD) -static $(PROGRAM_LDFLAGS) -o $@ $^
+
+$(BUILD)/programs/%_pie: $(BUILD)/programs/pie/%.o $(BUILD)/programs/pie/start.o
+	$(LD) -pie --no-dynamic-linker -z text $(PROGRAM_LDFLAGS) -o $@ $^
+
 # The kernel's memset, memcpy, memmove and memcmp under other names in the tests: Windows' own serve the test program,
 # so a bug in ours fails its test instead of breaking the framework (src/lib/memory.h).
 MEMORY_RENAMES := -Dmemset=kernelMemset -Dmemcpy=kernelMemcpy -Dmemmove=kernelMemmove -Dmemcmp=kernelMemcmp
@@ -695,4 +746,4 @@ $(BUILD)/tests/%.o: %.S
 $(COMPILE_COMMANDS): $(KERNEL_OBJECTS) $(TEST_OBJECTS)
 	sed -e '1i [' -e '$$s/,$$/\n]/' $(addsuffix .json,$^) > $@
 
--include $(KERNEL_OBJECTS:.o=.d) $(TEST_OBJECTS:.o=.d)
+-include $(KERNEL_OBJECTS:.o=.d) $(TEST_OBJECTS:.o=.d) $(wildcard $(BUILD)/programs/*/*.d)

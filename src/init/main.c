@@ -43,6 +43,7 @@
 #include "mm/layout.h"
 #include "mm/memory_stress.h"
 #include "mm/mtrr.h"
+#include "proc/kernel_exec.h"
 #include "random/kernel_random.h"
 #include "sched/kernel_sched.h"
 #include "settings/settings.h"
@@ -125,8 +126,9 @@ static bool testThreadPanic;
 static bool testThreadOverflow;
 static bool testPreempt;
 static bool testSpaces;
-// test-user: init/user_tests.h.
+// test-user, test-elf: init/user_tests.h.
 static bool testUser;
+static bool testElf;
 static bool testWake;
 static bool testBalance;
 static bool testWakeStress;
@@ -168,6 +170,7 @@ static const struct Setting TEST_SETTINGS[] = {
     {.name = "test-preempt", .type = SETTING_BOOL, .variable = &testPreempt},
     {.name = "test-spaces", .type = SETTING_BOOL, .variable = &testSpaces},
     {.name = "test-user", .type = SETTING_BOOL, .variable = &testUser},
+    {.name = "test-elf", .type = SETTING_BOOL, .variable = &testElf},
     {.name = "test-wake", .type = SETTING_BOOL, .variable = &testWake},
     {.name = "test-balance", .type = SETTING_BOOL, .variable = &testBalance},
     {.name = "test-wake-stress", .type = SETTING_BOOL, .variable = &testWakeStress},
@@ -243,7 +246,7 @@ static void reportSettingNotice(void *context, const char *format, va_list argum
 static const struct SettingsReport settingsReport = {.error = reportSettingError, .notice = reportSettingNotice};
 
 // Every system's settings, filled by applySettings, kept for the serial command `settings`.
-static struct SettingsTable allSettings[17];
+static struct SettingsTable allSettings[18];
 static size_t allSettingsCount;
 
 // Every system's settings, each table named once (docs/architecture/settings.md). Before the screen console starts,
@@ -252,23 +255,12 @@ static int applySettings(const struct BootInfo *info) {
     if (info->commandLineCut) {
         logWarning("command line cut at %zu bytes, Linux's limit", COMMAND_LINE_SIZE - 1);
     }
-    const struct SettingsTable tables[] = {logSettings,
-                                           panicInfoSettings,
-                                           fontSettings,
-                                           buddySettings,
-                                           layoutSettings,
-                                           acpiSettings,
-                                           apicSettings,
-                                           clockSettings,
-                                           hpetSettings,
-                                           nmiSettings,
-                                           mceSettings,
-                                           smpSettings,
-                                           smpBacktraceSettings,
-                                           mtrrSettings,
-                                           schedSettings,
-                                           commandSettings,
-                                           SETTINGS_TABLE(TEST_SETTINGS)};
+    const struct SettingsTable tables[] = {logSettings,          panicInfoSettings, fontSettings,
+                                           buddySettings,        layoutSettings,    acpiSettings,
+                                           apicSettings,         clockSettings,     hpetSettings,
+                                           nmiSettings,          mceSettings,       smpSettings,
+                                           smpBacktraceSettings, mtrrSettings,      schedSettings,
+                                           commandSettings,      execSettings,      SETTINGS_TABLE(TEST_SETTINGS)};
     static_assert(sizeof(tables) == sizeof(allSettings));
     allSettingsCount = sizeof(tables) / sizeof(tables[0]);
     memcpy(allSettings, tables, sizeof(tables));
@@ -928,6 +920,9 @@ static void runThreadTests(void) {
     if (testUser) {
         userTestPrograms(&kernelMemory.spaces);
     }
+    if (testElf) {
+        userTestElf(&bootInfo);
+    }
     if (testWake) {
         threadTestWake();
     }
@@ -1011,6 +1006,7 @@ static bool screenStarted;
     memoryLogSwitch(&kernelMemory);
     startAcpi();
     memoryStartPages(&bootInfo, &kernelMemory);
+    execStart(&kernelMemory.spaces);
     moveAcpiToKmalloc();
     // Here, as memory's stats are its last lines to show: whatever starts later would push the banner off the screen.
     runScreenTest();

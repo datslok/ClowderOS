@@ -54,6 +54,13 @@ static volatile struct limine_rsdp_request rsdpRequest = {
     .revision = 0,
 };
 
+// The files the configuration's module_path lines name: programs, for now.
+[[gnu::used, gnu::section(".limine_requests")]]
+static volatile struct limine_module_request moduleRequest = {
+    .id = LIMINE_MODULE_REQUEST_ID,
+    .revision = 0,
+};
+
 // No MP request: Limine then never touches the other cores ("This will not be done if this request is not
 // present"), and the kernel wakes them through its own trampoline (docs/research/TRAMPOLINE.md).
 
@@ -73,6 +80,7 @@ int bootReadHandOver(struct BootInfo *info) {
         .commandLine = commandLineRequest.response,
         .executableFile = kernelFileRequest.response,
         .rsdp = rsdpRequest.response,
+        .modules = moduleRequest.response,
         .kernelRunsAt = (uintptr_t)kernelCodeStart,
     };
     return limineCopy(&answers, info);

@@ -83,3 +83,15 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 - The count check against `MAX_ARG_STRINGS` turned out to matter for another reason: a count of 2^61 makes the pointers' bytes wrap to 0. A test now tries it.
 - The symbol reader's unbounded `nameLength` became a bounded `textLength`, shared by both readers.
 - Planted bugs: 23 of 23; the count check's removal was caught by a crash, the wrapped count walking off the array.
+
+### `elf-load`: ELF loading stage 3, a program loaded and run (Dec 6, 2026)
+
+- A Linux program built by Clang, handed over by Limine as a module, loaded by `src/proc/exec.c` and run on CPU 1: as a static program and as a static-pie, each checking 17 things about how it was started, then `exit`. Passed on its second boot; the first failed check 2, the flags, because the program read them after its own `or`s had set ZF and PF.
+- Linux's layout read in v6.12's source: two random moves for the stack top (16 GiB of pages, then `arch_align_stack` under a page), mmap's base below a gap that counts the stack's randomization, a static-pie under it by Linux's top-down search, `ELF_ET_DYN_BASE`'s break for a static-pie. Expected values computed by a script running Linux's formulas; it still took my wrong inputs twice (a span not page-rounded, a bss end not rounded up), caught by tracing and by the first run.
+- Built before mapped: the headers, the layout and the stack (`elfStackMeasure`, new, sizes the buffer) are settled before any page is taken, so `-E2BIG` and bad files cost nothing.
+- Linux maps whole file pages, so a page around a segment shows the file's neighbouring bytes; ours copies the same, zeroing only after a file part with a bss (`padzero`).
+- `addressSpaceCopyIn` writes through the kernel's view, so code pages are never writable to the program; it refuses the kernel's half, which every space's tables share.
+- The static-pie first had one relocation: a GOT entry for `_start`, declared extern. Hidden symbols removed it; no loader applies relocations, as on Linux, where libc does.
+- Not yet: the stack grown on fault (a new roadmap line), `AT_MINSIGSTKSZ` from the signal frame (with signals), `AT_HWCAP2`'s FSGSBASE bit (with `arch_prctl`).
+- Test helpers for fake spaces and the made-up program moved into shared files, as the loader's tests needed both.
+- Planted bugs: 32 of 32 in the unit tests, after 4 missed: the static-pie's 64 KiB floor checked twice (one check dropped), copy-in's user-page and range checks reached by no test, padzero's clearing where the file ended with the segment anyway (tests added). By hand, a wrong `AT_HWCAP` failed the program's check 12 and an ignored `norandmaps` failed `boot-elf-norandmaps-test`.

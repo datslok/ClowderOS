@@ -41,6 +41,18 @@ enum BootPixels : uint8_t {
     BOOT_PIXELS_RGB,
 };
 
+// The most modules kept (Limine's module_path lines): the boot tests' programs now, an initramfs later.
+static constexpr size_t BOOT_MAX_MODULES = 16;
+static constexpr size_t BOOT_MODULE_NAME_SIZE = 64;
+
+// A file the loader put in memory beside the kernel, in memory never handed out (BOOT_MEMORY_KERNEL_AND_MODULES),
+// read through the kernel's direct map. name is the loader's string for it, cut to fit.
+struct BootModule {
+    uint64_t physical;
+    uint64_t size;
+    char name[BOOT_MODULE_NAME_SIZE];
+};
+
 // The clockwise turn what is drawn needs to look upright, as on a panel mounted turned in its casing.
 enum BootRotation : uint8_t {
     BOOT_ROTATION_0,
@@ -89,12 +101,19 @@ struct BootInfo {
     struct SymbolTable symbols;
     struct Symbol symbolRoom[BOOT_MAX_SYMBOLS];
     char symbolNames[BOOT_SYMBOL_NAMES_SIZE];
-    // Why, in plain words for the log: the hand-over was refused (bootReadHandOver failed), or the loader's screen
-    // was dropped (hasFramebuffer false). nullptr otherwise.
+    size_t moduleCount;
+    struct BootModule modules[BOOT_MAX_MODULES];
+    // Why, in plain words for the log: the hand-over was refused (bootReadHandOver failed), the loader's screen
+    // was dropped (hasFramebuffer false), the kernel's symbols are missing, or a module was dropped (the last
+    // reason). nullptr otherwise.
     const char *refusal;
     const char *screenRefusal;
     const char *symbolsRefusal;
+    const char *moduleRefusal;
 };
+
+// The module named name, or nullptr.
+const struct BootModule *bootModuleFind(const struct BootInfo *info, const char *name);
 
 // Copies the hand-over into info: 0, or a negative Linux error code when the kernel cannot run on it, with
 // info->refusal saying why.

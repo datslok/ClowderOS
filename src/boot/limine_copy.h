@@ -16,6 +16,7 @@ struct LimineAnswers {
     const struct limine_executable_cmdline_response *commandLine;
     const struct limine_executable_file_response *executableFile;
     const struct limine_rsdp_response *rsdp;
+    const struct limine_module_response *modules;
     // Where the kernel's first byte runs, as its own code sees it (arch/sections.h's kernelCodeStart): Limine's
     // kernel address must say the same.
     uint64_t kernelRunsAt;

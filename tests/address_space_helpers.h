@@ -1,0 +1,40 @@
+// Address spaces on fake physical pages, for the tests of spaces (tests/address_space_test.c) and of loading programs
+// into them (tests/exec_test.c): tables and user pages come from one buffer, so a test counts every page handed out.
+#pragma once
+
+#include "mm/address_space.h"
+#include "page_table_helpers.h"
+
+#include <stddef.h>
+#include <stdint.h>
+
+// A kernel address mapped in the kernel's root, and the pages that takes: the root and its three tables below.
+static constexpr uint64_t FAKE_SPACE_KERNEL_VIRTUAL = 0xffff800040000000;
+static constexpr size_t FAKE_SPACE_KERNEL_PAGES = 4;
+
+struct FakeSpaces {
+    struct FakePhysical physical;
+    struct PageTableMemory tables;
+    uint64_t kernelRoot;
+    struct AddressSpaceMemory memory;
+    // The structs handed out and freed; failing makes the next allocation fail; the last misuse reported.
+    struct AddressSpace spaces[2];
+    size_t made;
+    size_t freed;
+    bool failing;
+    const char *problem;
+};
+
+extern struct FakeSpaces fakeSpaces;
+
+// A kernel root with one page mapped, then room for most more pages, and fakeSpaces.memory over them.
+void fakeSpacesStart(size_t most);
+
+// A new space, the test stopped when there is none.
+struct AddressSpace *fakeSpaceCreate(void);
+
+// What virtual is mapped to in space, the test stopped when it is not mapped.
+struct PageTranslation fakeSpaceTranslate(const struct AddressSpace *space, uint64_t virtual);
+
+// The byte at user address virtual in space, as the kernel reaches it.
+unsigned char *fakeSpaceByte(const struct AddressSpace *space, uint64_t virtual);
