@@ -3,6 +3,7 @@
 #include "arch/cpu.h"
 #include "arch/gdt.h"
 #include "arch/page.h"
+#include "arch/paging.h"
 #include "arch/per_core.h"
 #include "arch/preempt.h"
 #include "arch/sections.h"
@@ -360,6 +361,43 @@ void exceptionsSetUserFault(ExceptionUserFault *handler) {
     userFault = handler;
 }
 
+RO_AFTER_INIT static struct {
+    const struct ExceptionTableEntry *entries;
+    size_t count;
+} fixups;
+
+void exceptionsSetFixups(const struct ExceptionTableEntry *entries, size_t count) {
+    fixups.entries = entries;
+    fixups.count = count;
+}
+
+// Linux's checks in do_user_addr_fault before any fixup: a reserved bit set in a page table (pgtable_bad), or SMAP
+// refusing an access the kernel never opened with STAC.
+static bool pageFaultFixable(const struct InterruptFrame *frame, uint64_t cr2) {
+    if ((frame->errorCode & PAGE_FAULT_RESERVED) != 0) {
+        return false;
+    }
+    bool smapRefused = entryClac && pageIsUserHalf(cr2) && (frame->errorCode & PAGE_FAULT_USER) == 0 &&
+                       (frame->rflags & CPU_FLAGS_ALIGNMENT_CHECK) == 0;
+    return !smapRefused;
+}
+
+bool exceptionsFixup(struct InterruptFrame *frame, uint64_t cr2) {
+    if ((frame->cs & 3) != 0) {
+        return false;
+    }
+    if (frame->vector == VECTOR_PAGE_FAULT ? !pageFaultFixable(frame, cr2)
+                                           : frame->vector != VECTOR_GENERAL_PROTECTION) {
+        return false;
+    }
+    uintptr_t fixup = exceptionTableFixup(fixups.entries, fixups.count, frame->rip);
+    if (fixup == 0) {
+        return false;
+    }
+    frame->rip = fixup;
+    return true;
+}
+
 // A fault user code raised, on its thread's stack: the higher layer's, never the kernel's oops. A #DF or #MC is the
 // machine's or the kernel's trouble, whoever ran.
 static bool isUserFault(const struct InterruptFrame *frame) {
@@ -394,6 +432,9 @@ void interruptDispatch(struct InterruptFrame *frame) {
     }
     if (isUserFault(frame)) {
         userFault(frame, cr2);
+        return;
+    }
+    if (exceptionsFixup(frame, cr2)) {
         return;
     }
     logPanicMode(&kernelLog);

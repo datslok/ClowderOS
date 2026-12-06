@@ -95,3 +95,13 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 - Not yet: the stack grown on fault (a new roadmap line), `AT_MINSIGSTKSZ` from the signal frame (with signals), `AT_HWCAP2`'s FSGSBASE bit (with `arch_prctl`).
 - Test helpers for fake spaces and the made-up program moved into shared files, as the loader's tests needed both.
 - Planted bugs: 32 of 32 in the unit tests, after 4 missed: the static-pie's 64 KiB floor checked twice (one check dropped), copy-in's user-page and range checks reached by no test, padzero's clearing where the file ended with the segment anyway (tests added). By hand, a wrong `AT_HWCAP` failed the program's check 12 and an ignored `norandmaps` failed `boot-elf-norandmaps-test`.
+
+### `user-copy`: hello world stage 1, copies from user memory (Dec 6, 2026)
+
+- `copyFromUser` as Linux v6.12's `copy_from_user`: the range check (`__access_ok`, the end at most `USER_PTR_MAX`, 2^47 - 4096 - 1), an LFENCE, one `rep movsb` between STAC and CLAC, the bytes left zeroed. Linux's x86-64 masks the pointer instead of fencing; kept the fence, which leans on nothing about the address space's top, until measured.
+- The exception table as Linux's: 32-bit offsets from each field, so the sliding loader fixes nothing; gathered into the data read-only after init and sorted at boot by `lib/sort` after making offsets relative to each entry's place.
+- `exceptionsFixup` refuses Linux's two cases before searching: a reserved-bit fault, and SMAP refusing an access with AC clear.
+- Boot test: a kernel thread in a program's space copies from a mapped page, across into an unmapped one (8 of 16 bytes, a real fault fixed up), from an unmapped page and from the kernel. With the table emptied by hand it oopsed at `copyUserGeneric+0xf`; `boot-user-max-test` runs it with SMAP on.
+- The first unit tests failed on Windows only: tables on the stack lay over 2 GiB from the code their 32-bit offsets point at; made static, as the kernel image's are.
+- Planted bugs: 17 of 17 caught, after 1 missed: the fixup field's own place added before the sort and taken off after cancelled, so it was dropped from the code.
+- `boot-threads-test`'s `test-preempt` (turns in 50 ms of host time) failed once in the suite with 2 and 1 turns of 3; it passed 4 of 4 alone and in the next suite: QEMU starved, not this branch.

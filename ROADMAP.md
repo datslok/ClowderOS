@@ -236,6 +236,8 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
   - [x] 2. The initial stack built in a buffer: strings, AT_RANDOM, the auxiliary vector in Linux's order (`elf-stack`)
   - [x] 3. Segments copied into a new space, bss, random bases, Linux's registers; a boot test (`elf-load`)
 - [ ] `write` to the console until files exist, `exit_group`: a static "hello world" built by Clang runs
+  - [x] 1. Copies from user memory: Linux's `access_ok`, STAC and CLAC, an exception table for faults in the copy (`user-copy`)
+  - [ ] 2. `write` to fds 1 and 2, `exit_group`, a hello world built by Clang; a boot test (`hello`)
 - [ ] The stack grown on fault up to its limit, as Linux's `VM_GROWSDOWN`; anonymous pages on first touch
 - [ ] `brk`, `mmap` (anonymous), `arch_prctl`, each lazy: pages on first touch
 - [ ] Program files' pages mapped from the page cache, copied on write, as FreeBSD and Asterinas, once files exist

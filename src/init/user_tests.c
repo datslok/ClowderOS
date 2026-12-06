@@ -3,6 +3,7 @@
 
 #include "arch/cpu.h"
 #include "arch/paging.h"
+#include "arch/user_access.h"
 #include "lib/memory.h"
 #include "log/log.h"
 #include "log/panic.h"
@@ -173,6 +174,83 @@ static void preemptedInUserMode(const struct AddressSpaceMemory *memory) {
             USER_CORE);
 }
 
+// Each copy the kernel thread in a program's space makes, from where, and the bytes it must leave uncopied.
+static const struct {
+    const char *name;
+    uint64_t from;
+    size_t left;
+} COPIES[] = {
+    {.name = "a mapped page", .from = USER_DATA, .left = 0},
+    // Its last 8 bytes, then the page after it, unmapped: the fault partway, its fixup, the rest zeroed.
+    {.name = "a page's end", .from = USER_DATA + PAGE_SIZE - 8, .left = 8},
+    {.name = "an unmapped page", .from = 0x10000, .left = 16},
+    {.name = "the kernel's data", .from = (uintptr_t)&kernelWord, .left = 16},
+};
+static constexpr size_t COPY_COUNT = sizeof(COPIES) / sizeof(COPIES[0]);
+static constexpr size_t COPY_SIZE = 16;
+
+static size_t copiesLeft[COPY_COUNT];
+static unsigned char copied[COPY_COUNT][COPY_SIZE];
+static bool copiesDone;
+
+static void copyEach(void *) {
+    for (size_t index = 0; index < COPY_COUNT; index++) {
+        memset(copied[index], 0xcc, COPY_SIZE);
+        copiesLeft[index] = copyFromUser(copied[index], COPIES[index].from, COPY_SIZE);
+    }
+    __atomic_store_n(&copiesDone, true, __ATOMIC_RELEASE);
+}
+
+// The bytes a copy must hold: the data page's own (each its offset's low byte), then zeros where it stopped.
+static void checkCopy(size_t index) {
+    size_t wanted = COPY_SIZE - COPIES[index].left;
+    if (copiesLeft[index] != COPIES[index].left) {
+        panic("test-user: a copy from %s left %zu bytes, not %zu", COPIES[index].name, copiesLeft[index],
+              COPIES[index].left);
+    }
+    for (size_t place = 0; place < COPY_SIZE; place++) {
+        unsigned char expected = place < wanted ? (unsigned char)(COPIES[index].from + place) : 0;
+        if (copied[index][place] != expected) {
+            panic("test-user: a copy from %s holds 0x%02x at %zu, not 0x%02x", COPIES[index].name, copied[index][place],
+                  place, expected);
+        }
+    }
+}
+
+// Copies from user memory (arch/user_access.h) by a kernel thread in a program's space, as a system call makes them:
+// a page fault in the copy goes on at its fixup instead of an oops.
+static void copiesFromUser(const struct AddressSpaceMemory *memory) {
+    unsigned char *code = nullptr;
+    struct AddressSpace *space = spaceFor(memory, userProgramSyscalls, userProgramSyscalls, &code);
+    struct PageTranslation translation = {};
+    if (pageTableTranslate(memory->tables, space->root, USER_DATA, &translation) != 0) {
+        panic("test-user: the data page is not mapped");
+    }
+    unsigned char *data = directMapAddress(translation.physical);
+    for (size_t place = 0; place < PAGE_SIZE; place++) {
+        data[place] = (unsigned char)place;
+    }
+    struct Thread *thread = threadCreateOn(USER_CORE, copyEach, nullptr, "test-copy");
+    if (thread == nullptr) {
+        panic("test-user: no thread on CPU %u", USER_CORE);
+    }
+    threadSetSpace(thread, space);
+    addressSpacePut(space);
+    threadWakeNew(thread);
+    uint64_t deadline = clockNow() + USER_WAIT_NS;
+    while (!__atomic_load_n(&copiesDone, __ATOMIC_ACQUIRE)) {
+        if (clockNow() > deadline) {
+            panic("test-user: the copying thread never finished");
+        }
+        cpuRelax();
+    }
+    for (size_t index = 0; index < COPY_COUNT; index++) {
+        checkCopy(index);
+    }
+    logInfo("test-user: copies from user memory: whole; 8 of 16 bytes before an unmapped page, the rest zeroed");
+    logInfo("test-user: none from an unmapped page or the kernel's data");
+}
+
 // Each faulting program, the signal that must end it: Linux's for its exception.
 static const struct {
     const char *name;
@@ -325,4 +403,5 @@ void userTestPrograms(const struct AddressSpaceMemory *memory) {
     logInfo("test-user: a new thread starts with FCW 0x37f and MXCSR 0x1f80, before and after others ran");
     preemptedInUserMode(memory);
     faultsEndTheThread(memory);
+    copiesFromUser(memory);
 }
