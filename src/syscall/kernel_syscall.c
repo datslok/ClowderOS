@@ -110,6 +110,25 @@ void syscallUserFault(struct InterruptFrame *frame, uint64_t cr2) {
     spinUnlock(&faultLock);
 }
 
+bool syscallPageFault(struct InterruptFrame *frame, uint64_t cr2) {
+    struct Thread *thread = currentThread();
+    if (inInterrupt() || thread->space == nullptr) {
+        return false;
+    }
+    enum AddressSpaceFault result = addressSpaceFault(thread->space, cr2, frame->errorCode);
+    if (result != FAULT_OUT_OF_MEMORY || (frame->cs & 3) == 0) {
+        return result == FAULT_HANDLED;
+    }
+    thread->fatalSignal = SIGNAL_KILL;
+    if (spinTryLock(&faultLock)) {
+        // Linux's oom_kill_process line, without the pid until processes.
+        logWriteLimitedTo(&kernelLog, &faultLimit, clockNow(), __func__, LOG_ERR, "Out of memory: Killed process (%s)",
+                          thread->name);
+        spinUnlock(&faultLock);
+    }
+    return true;
+}
+
 // A user thread's first code in the kernel, Linux's ret_from_fork for a user task: its frame already written, the
 // work done, then iret to user mode.
 static void enterUser(void *) {

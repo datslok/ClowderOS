@@ -4,6 +4,7 @@
 #include "arch/cpu.h"
 #include "arch/paging.h"
 #include "arch/user_access.h"
+#include "irq/user_fault.h"
 #include "lib/errno.h"
 #include "lib/memory.h"
 #include "log/log.h"
@@ -376,8 +377,8 @@ static struct ExecImage loadModule(const struct BootInfo *info, const char *name
     return image;
 }
 
-// Its thread on USER_CORE, started at the entry with the stack pointer the load gave; the exit code its check's.
-static void runImage(const struct ExecImage *image, const char *name) {
+// Its thread on USER_CORE, started at the entry with the stack pointer the load gave; the exit status expected.
+static void runImageTo(const struct ExecImage *image, const char *name, int expected) {
     struct Thread *thread = userThreadCreateOn(USER_CORE, image->space, image->entry, image->stackPointer, name);
     if (thread == nullptr) {
         panic("test-elf: no thread on CPU %u", USER_CORE);
@@ -386,9 +387,14 @@ static void runImage(const struct ExecImage *image, const char *name) {
     threadWakeNew(thread);
     addressSpacePut(image->space);
     int exitCode = waitForExit((struct Program){.thread = thread});
-    if (exitCode != 0) {
+    if (exitCode != expected) {
         panic("test-elf: %s failed its check %d (exit status 0x%x)", name, exitCode >> 8, (unsigned)exitCode);
     }
+}
+
+// A program whose check passing ends it by exit_group(0).
+static void runImage(const struct ExecImage *image, const char *name) {
+    runImageTo(image, name, 0);
 }
 
 // Linux's order below the stack: the static-pie under mmap's base, which is under the stack's top.
@@ -432,6 +438,10 @@ void userTestElf(const struct BootInfo *info) {
     struct ExecImage hello = loadModule(info, "hello");
     runImage(&hello, "hello");
     logInfo("test-elf: hello: write's refusals as Linux's, its greeting, exit_group(0)");
+    // tests/programs/lazy_memory.c: its line before this one; past the stack's limit, SIGSEGV.
+    struct ExecImage lazy = loadModule(info, "lazy_memory");
+    runImageTo(&lazy, "lazy_memory", SIGNAL_SEGV);
+    logInfo("test-elf: lazy_memory: SIGSEGV past its 8 MiB stack limit");
 }
 
 void userTestPrograms(const struct AddressSpaceMemory *memory) {

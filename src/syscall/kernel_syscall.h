@@ -16,6 +16,12 @@
 // the thread marked to die on its way back to user mode, as an unhandled signal kills it.
 void syscallUserFault(struct InterruptFrame *frame, uint64_t cr2);
 
+// Linux's do_user_addr_fault past its oops checks (irq/exceptions.h's page fault hook), in the current thread's
+// space: none in an interrupt handler or a kernel thread (faulthandler_disabled, no mm). Refused, it goes on to the
+// user fault or the exception table. Out of memory, a user thread is killed (SIGKILL), as Linux's OOM killer would
+// pick it, until there is one; a copy goes on to its fixup, as Linux's.
+bool syscallPageFault(struct InterruptFrame *frame, uint64_t cr2);
+
 // A thread bound to core that starts in user mode in space at rip, its stack at rsp: Linux's start_thread, its frame
 // at the top of its stack, every register zero. Not queued yet (threadWakeNew); nullptr when memory runs out.
 struct Thread *userThreadCreateOn(unsigned core, struct AddressSpace *space, uint64_t rip, uint64_t rsp,

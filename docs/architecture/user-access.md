@@ -25,4 +25,4 @@ Each kernel instruction allowed to fault, with where to go on from (`EXCEPTION_T
 
 **Cost:** a copy is the range check, a fence, two flag reads and `rep movsb`. The table costs one sort at boot (n log n, one entry today) and a binary search only when the kernel faults at a user address. Nothing while no program calls.
 
-**Next:** page faults in a copy will first try to map the page (the stack's growth, pages on first touch) before the table is searched, as Linux's `do_user_addr_fault` does.
+**A fault in a copy maps first:** a page fault at a user address that passes the two checks above goes to the page fault hook before the table is searched, as Linux's `do_user_addr_fault`: the stack's growth and pages on first touch (`docs/architecture/address-spaces.md`). Only a fault it refuses reaches the fixup.

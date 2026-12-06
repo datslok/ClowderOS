@@ -29,6 +29,17 @@ static constexpr uint64_t PAGE_NO_EXECUTE = 1ull << 63;
 // Bits 12-51: the physical address of the page or table (52 bits, the most x86-64 allows).
 static constexpr uint64_t PAGE_ADDRESS_MASK = 0x000ffffffffff000;
 
+// The page fault's error code (SDM figure 7-11), Linux's X86_PF_* bits: what the access was and why it faulted.
+enum : uint64_t {
+    PAGE_FAULT_PROTECTION = 1 << 0,
+    PAGE_FAULT_WRITE = 1 << 1,
+    PAGE_FAULT_USER = 1 << 2,
+    PAGE_FAULT_RESERVED = 1 << 3,
+    PAGE_FAULT_FETCH = 1 << 4,
+    PAGE_FAULT_KEY = 1 << 5,
+    PAGE_FAULT_RMP = 1ull << 31,
+};
+
 // How far each level's index sits in a virtual address: bits 39-47, 30-38, 21-29, 12-20.
 static constexpr unsigned PAGE_LEVEL_SHIFTS[] = {39, 30, 21, 12};
 static constexpr unsigned PAGE_LEVELS = 4;

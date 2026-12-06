@@ -313,17 +313,28 @@ static void saveFpu(struct RunQueue *queue, struct Thread *previous) {
 }
 
 // Linux's switch_mm_irqs_off, or enter_lazy_tlb for a kernel thread, which keeps what is loaded: next's space loaded
-// unless the core has it, the core's reference moved to it, the old one left for after the switch. Lock held,
-// interrupts off.
+// unless the core has it, the core's reference moved to it, the old one left for after the switch. A space the core
+// kept is loaded again when its generation moved since (Linux's tlb_gen check), as a fault elsewhere changed an entry
+// this core's TLB may still hold. Lock held, interrupts off.
 static void switchSpace(struct RunQueue *queue, struct Thread *next) {
     struct AddressSpace *space = next->space;
-    if (space == nullptr || space == queue->loadedSpace) {
+    if (space == nullptr) {
+        return;
+    }
+    // Read before the load, so a change after it is seen at the next switch.
+    uint64_t generation = __atomic_load_n(&space->tlbGeneration, __ATOMIC_ACQUIRE);
+    if (space == queue->loadedSpace) {
+        if (generation != queue->loadedGeneration) {
+            queue->hooks.loadSpace(queue->hooks.context, space);
+            queue->loadedGeneration = generation;
+        }
         return;
     }
     addressSpaceGet(space);
     queue->hooks.loadSpace(queue->hooks.context, space);
     queue->droppedSpace = queue->loadedSpace;
     queue->loadedSpace = space;
+    queue->loadedGeneration = generation;
 }
 
 static void reportReference(struct Thread *thread, enum RefcountResult result) {

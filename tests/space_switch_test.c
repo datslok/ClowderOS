@@ -173,12 +173,14 @@ static void lookAroundKernel(void *argument) {
     look(&seen[1]);
 }
 
-// A kernel thread between two of one space's turns runs on the space loaded, and loads nothing.
+// A kernel thread between two of one space's turns runs on the space loaded, and loads nothing. The space's entries
+// changed before it was loaded, which its first load covers.
 TEST(kernelThreadsBorrowTheLoadedSpace) {
     setUp();
     kernelSeen = (struct Seen){};
     kernelRan = false;
     struct AddressSpace *space = createSpace();
+    space->tlbGeneration = 5;
     struct Seen user[2] = {};
     struct Thread *thread = make(lookAroundKernel, user, space);
     addressSpacePut(space);
@@ -189,6 +191,41 @@ TEST(kernelThreadsBorrowTheLoadedSpace) {
     CHECK_EQUAL(kernelSeen.loads, 1u);
     CHECK_EQUAL(user[1].loads, 1u);
     CHECK_EQUAL(core.spaceLoads, 1u);
+}
+
+// A kernel thread raising the borrowed space's generation, as a fault in it on another core does.
+static void raiseGeneration(void *argument) {
+    (void)argument;
+    __atomic_add_fetch(&core.queue.loadedSpace->tlbGeneration, 1, __ATOMIC_RELEASE);
+    kernelRan = true;
+}
+
+// Looks, adds the raising kernel thread and yields until it has run, then looks again.
+static void lookAroundRaise(void *argument) {
+    struct Seen *seen = argument;
+    look(&seen[0]);
+    runQueueAdd(&core.queue, make(raiseGeneration, nullptr, nullptr));
+    for (unsigned turn = 0; turn < 100 && !kernelRan; turn++) {
+        threadYield();
+    }
+    look(&seen[1]);
+}
+
+// Linux's tlb_gen: a space the core kept loaded whose entries changed meanwhile is loaded again, flushing what the
+// TLB held of it, the generation noted.
+TEST(aKeptSpaceWhoseEntriesChangedIsLoadedAgain) {
+    setUp();
+    kernelRan = false;
+    struct AddressSpace *space = createSpace();
+    struct Seen user[2] = {};
+    struct Thread *thread = make(lookAroundRaise, user, space);
+    addressSpacePut(space);
+    addHeld(&thread, 1);
+    runUntilAllExit();
+    REQUIRE(kernelRan);
+    CHECK_EQUAL(user[0].loads, 1u);
+    CHECK_EQUAL(user[1].loads, 2u);
+    CHECK_EQUAL(core.queue.loadedGeneration, 1u);
 }
 
 // Another space loaded: the first, its thread gone, is let go by the core and freed, after the switch.

@@ -8,10 +8,15 @@
 #include <stddef.h>
 #include <stdint.h>
 
-// A kernel address mapped in the kernel's root, and the pages that takes: the root and its three tables below.
+// A kernel address mapped in the kernel's root, and the pages the kernel takes before any space: the zero page, the
+// root and its three tables below.
 static constexpr uint64_t FAKE_SPACE_KERNEL_VIRTUAL = 0xffff800040000000;
-static constexpr size_t FAKE_SPACE_KERNEL_PAGES = 4;
+static constexpr size_t FAKE_SPACE_KERNEL_PAGES = 5;
 static constexpr size_t FAKE_SPACE_REGIONS = 256;
+static constexpr size_t FAKE_SPACE_FLUSHES = 8;
+// Linux's defaults: 256 pages, and the 64 KiB distributions set.
+static constexpr uint64_t FAKE_SPACE_GUARD_GAP = 256 * 4096;
+static constexpr uint64_t FAKE_SPACE_MMAP_MIN = 0x10000;
 
 struct FakeSpaces {
     struct FakePhysical physical;
@@ -29,6 +34,9 @@ struct FakeSpaces {
     size_t regionsMade;
     size_t regionsFreed;
     size_t regionsMost;
+    // The user pages flushed from this core's TLB, the last FAKE_SPACE_FLUSHES.
+    uint64_t flushed[FAKE_SPACE_FLUSHES];
+    size_t flushCount;
 };
 
 extern struct FakeSpaces fakeSpaces;

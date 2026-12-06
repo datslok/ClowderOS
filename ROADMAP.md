@@ -240,13 +240,15 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
   - [x] 2. `write` to fds 0, 1 and 2 (init's console), `exit_group`, a hello world built by Clang; a boot test (`hello`)
 - [ ] The stack grown on fault up to its limit, as Linux's `VM_GROWSDOWN`; anonymous pages on first touch ([plan](docs/research/FAULTS.md))
   - [x] 1. Regions: a space's areas in a red-black tree, Linux's `find_vma`, overlaps refused; exec records its own (`regions`)
-  - [ ] 2. The fault: rights checked as `access_error`, the zero page on reads, a page on writes, the stack grown; exec lazy
+  - [x] 2. The fault: rights checked as `access_error`, the zero page on reads, a page on writes, the stack grown; exec lazy (`fault`)
   - [ ] 3. Linux's `mmap_lock`: a sleeping reader-writer lock on wait queues, the fault run with interrupts on
 - [ ] `brk`, `mmap` (anonymous), `arch_prctl`, each lazy; regions' largest gap for mmap's search, `max_map_count`
 - [ ] Regions in a maple tree, faults under per-region locks and RCU (Linux 6.4), once threads share a space ([plan](docs/research/FAULTS.md))
 - [ ] Program files' pages mapped from the page cache, copied on write, as FreeBSD and Asterinas, once files exist
 - [ ] Dynamic programs: `PT_INTERP`'s loader loaded at Linux's base, `AT_BASE`; the vDSO and `AT_SYSINFO_EHDR`
 - [ ] A space's pages freed at its last thread's exit, lazy cores flushed: Linux's `mm_users`, `mm_count`, `mm_cpumask`
+- [ ] With `clone`: a fault's changed entry flushed on the other cores running the space (`flush_tlb_mm_range`)
+- [ ] Linux's OOM killer, its victim chosen by `oom_score`; a fault out of memory kills its own thread until then
 - [ ] Protection keys (PKRU in XCR0, `pkey_alloc`, `pkey_mprotect`); AMX's `arch_prctl` permission, XFD, where a CPU has it
 - [ ] KPTI on CPUs with Meltdown (the test laptop's): Linux's trampoline stack, a user page table a process
 - [ ] Speculation defences chosen per CPU, as Linux's defaults: Spectre v2, the RSB at a switch, MDS's VERW, SRSO on Zen 4

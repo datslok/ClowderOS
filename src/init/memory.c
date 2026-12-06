@@ -1028,6 +1028,10 @@ void memoryStartPages(const struct BootInfo *info, struct KernelMemory *memory) 
     checkIoUnmap(memory);
     memory->userPages = (struct PageTableMemory){
         .allocate = allocateUserPage, .reach = reachPhysical, .free = freeUserPage, .context = &memory->buddy};
+    uint64_t zeroPage = 0;
+    if (buddyAllocate(&memory->buddy, 0, BUDDY_ZERO, &zeroPage) != 0) {
+        panic("no zero page for user memory");
+    }
     memory->spaces = (struct AddressSpaceMemory){
         .tables = &memory->tables,
         .kernelRoot = memory->pageTable,
@@ -1037,6 +1041,10 @@ void memoryStartPages(const struct BootInfo *info, struct KernelMemory *memory) 
         .allocateRegion = allocateRegion,
         .freeRegion = freeRegion,
         .referenceBroken = spaceReferenceBroken,
+        .zeroPage = zeroPage,
+        .flushPage = flushPage,
+        .stackGuardGap = addressSpaceStackGuardGap(),
+        .mmapMinAddress = addressSpaceMmapMinAddress(),
     };
 }
 

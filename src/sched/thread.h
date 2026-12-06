@@ -123,7 +123,8 @@ struct RunQueueHooks {
     void (*schedulingWhileAtomic)(void *context, struct Thread *thread, uint64_t count);
     // The thread now running, once on its stack, so the kernel watches that stack's guard page.
     void (*running)(void *context, struct Thread *thread);
-    // Loads space's tables on this core (CR3), before the switch onto a thread running in it.
+    // Loads space's tables on this core (CR3), before the switch onto a thread running in it, flushing the TLB's
+    // entries for its user half; also to flush a space the core kept loaded.
     void (*loadSpace)(void *context, struct AddressSpace *space);
     // Saves the leaving thread's vector registers into its area (arch/fpu.h), before the switch.
     void (*saveFpu)(void *context, struct Thread *thread);
@@ -191,6 +192,8 @@ struct RunQueue {
     // thread with one runs. The one it replaced, let go by the next thread after the switch (Linux's rq->prev_mm).
     struct AddressSpace *loadedSpace;
     struct AddressSpace *droppedSpace;
+    // The loaded space's tlbGeneration when this core last loaded it (Linux's cpu_tlbstate.ctxs[].tlb_gen).
+    uint64_t loadedGeneration;
     // The slice's timer as last armed: only while more than one thread is queued and one of them runs.
     uint64_t sliceDeadline;
     bool sliceArmed;
