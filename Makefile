@@ -425,16 +425,21 @@ boot-user-test_RUN := --smp 2 --expect "] test-user: system call 9999 (no such c
     --expect "] test-user trap int3 ip:400001 sp:7ffffffff000 error:0" \
     --expect "] test-user trap debug ip:400001 sp:7ffffffff000 error:0" \
     --expect "] test-user trap divide error ip:400000 sp:7ffffffff000 error:0" \
-    --expect "] test-user: 6 faulting programs ended by Linux's signals, the kernel unharmed"
+    --expect "] test-user: 6 faulting programs ended by Linux's signals, the kernel unharmed" \
+    --expect "] test-user: copies from user memory: whole; 8 of 16 bytes before an unmapped page, the rest zeroed" \
+    --expect "] test-user: none from an unmapped page or the kernel's data"
 # The same programs on QEMU's fullest CPU, with XSAVE and AVX: the vector registers saved by XSAVEOPT in the standard
 # format, the upper halves of the YMM registers kept too. QEMU's software CPU has neither XSAVEC nor XSAVES, so the
-# compacted format runs only on real machines.
+# compacted format runs only on real machines. Its CPU has SMAP, so user copies run between STAC and CLAC.
 boot-user-max-test_COMMAND_LINE := test-exit test-user
 boot-user-max-test_RUN := --smp 2 --cpu max \
     --expect "] x86/fpu: Enabled xstate features 0x7, context size is 832 bytes, using 'standard' format." \
+    --expect ", SMEP, SMAP, UMIP on" \
     --expect "] test-user: two threads kept their vector registers and MXCSR over 1000 turns each on one core" \
     --expect "] test-user: a new thread starts with FCW 0x37f and MXCSR 0x1f80, before and after others ran" \
-    --expect "] test-user: 6 faulting programs ended by Linux's signals, the kernel unharmed"
+    --expect "] test-user: 6 faulting programs ended by Linux's signals, the kernel unharmed" \
+    --expect "] test-user: copies from user memory: whole; 8 of 16 bytes before an unmapped page, the rest zeroed" \
+    --expect "] test-user: none from an unmapped page or the kernel's data"
 # A Linux program built by Clang (tests/programs/stack_check.c), handed over by Limine, loaded by the kernel and run on
 # CPU 1 (init/user_tests.h): as a static program, then twice as a static-pie, each checking how it was started.
 boot-elf-test_COMMAND_LINE := test-exit test-elf

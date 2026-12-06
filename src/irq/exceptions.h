@@ -9,6 +9,7 @@
 #include <stdint.h>
 
 #include "arch/idt.h"
+#include "lib/extable.h"
 
 // Declared only, so including this header leaves a file's LOG_PREFIX to it (log/log.h).
 struct Log;
@@ -86,6 +87,14 @@ void exceptionsSetMachineCheck(void (*handler)(struct InterruptFrame *frame));
 // fault is reported and fatal as a kernel one.
 typedef void ExceptionUserFault(struct InterruptFrame *frame, uint64_t cr2);
 void exceptionsSetUserFault(ExceptionUserFault *handler);
+
+// The kernel's exception table (lib/extable.h), sorted, set once by the boot (init/, which has the linker's bounds).
+void exceptionsSetFixups(const struct ExceptionTableEntry *entries, size_t count);
+
+// Linux's fixup_exception from its page fault and #GP handlers: a kernel fault at an instruction the table names goes
+// on at its fixup (frame's RIP moved), true. Never a page fault on a user address with AC clear where SMAP is on: a
+// kernel bug, not a user's bad pointer, so it oopses as Linux's do_user_addr_fault; nor one on a reserved bit.
+bool exceptionsFixup(struct InterruptFrame *frame, uint64_t cr2);
 
 // The one interrupt table, filled and loaded on this core, every gate on the stack the exception came in on.
 void exceptionsStart(void);

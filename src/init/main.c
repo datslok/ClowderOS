@@ -1078,6 +1078,10 @@ static bool screenStarted;
     cpuTablesLoad(&bootCpuTables);
     perCoreStartBoot();
     exceptionsStart();
+    // Sorted while the data read-only after init is still writable; before any user copy can fault.
+    size_t fixupCount = (size_t)(exceptionTableEnd - exceptionTableStart);
+    exceptionTableSort(exceptionTableStart, fixupCount);
+    exceptionsSetFixups(exceptionTableStart, fixupCount);
     syscallStartCore(&bootCpuTables.tss, cpuIsIntel());
     fpuStartBoot();
     // The walk's top is this frame: its two words are the loader's frame pointer and return address, never read.

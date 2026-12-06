@@ -1,6 +1,6 @@
-// Assembler macros the entry and switch files share (interrupt_stubs.S, switch_stacks.S, syscall_entry.S); for the
-// assembler only. Each file is assembled into the Windows tests too, which are COFF: ELF's directives only under
-// __ELF__. clang-format reads this as C and would break the macros, so it is off.
+// Assembler macros the entry, switch and copy files share (interrupt_stubs.S, switch_stacks.S, syscall_entry.S,
+// user_copy.S); for the assembler only. Each file is assembled into the Windows tests too, which are COFF: ELF's
+// directives only under __ELF__. clang-format reads this as C and would break the macros, so it is off.
 #pragma once
 
 #ifdef __ASSEMBLER__
@@ -83,6 +83,28 @@
     je .Lno_clac\@
     clac
 .Lno_clac\@:
+.endm
+
+// Linux's STAC where SMAP is on: user pages open to the kernel until the next CLAC, around a user copy alone.
+.macro STAC_IF_SMAP
+    cmpb $0, entryClac(%rip)
+    je .Lno_stac\@
+    stac
+.Lno_stac\@:
+.endm
+
+// Linux's _ASM_EXTABLE_UA: a fault at instruction goes on at fixup (lib/extable.h's entry, offsets from each field).
+// The section holds no addresses to fix, so the Windows tests take it as read-only data.
+.macro EXCEPTION_TABLE instruction, fixup
+#ifdef __ELF__
+    .pushsection __ex_table, "a"
+#else
+    .pushsection __ex_table, "dr"
+#endif
+    .balign 4
+    .long \instruction - .
+    .long \fixup - .
+    .popsection
 .endm
 
 // Linux's FENCE_SWAPGS_USER_ENTRY and FENCE_SWAPGS_KERNEL_ENTRY: an LFENCE on both paths after the CS test, so a

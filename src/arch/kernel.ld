@@ -69,6 +69,11 @@ SECTIONS {
     .data : {
         kernelDataStart = .;
         *(.data..ro_after_init)
+        /* The exception table (lib/extable.h): sorted by the boot, then read-only with the rest. */
+        . = ALIGN(4);
+        exceptionTableStart = .;
+        KEEP(*(__ex_table))
+        exceptionTableEnd = .;
         . = ALIGN(CONSTANT(MAXPAGESIZE));
         kernelRoAfterInitEnd = .;
         KEEP(*(.limine_requests_start))

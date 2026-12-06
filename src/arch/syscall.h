@@ -84,7 +84,8 @@ bool syscallDispatch(struct InterruptFrame *frame, int64_t number);
 void syscallExitToUser(struct InterruptFrame *frame);
 
 // Read by the entries' assembly. CLAC on every entry from an interrupt, where SMAP is on (CLAC faults without it): user
-// code may set AC, which would lift SMAP in the kernel (Linux's ASM_CLAC). Set once the CR4 bit is.
+// code may set AC, which would lift SMAP in the kernel (Linux's ASM_CLAC). Set once the CR4 bit is. User copies'
+// STAC and CLAC read it too (arch/user_copy.S).
 extern bool entryClac;
 void entryUseClac(void);
 
