@@ -48,12 +48,18 @@ static void stopCores(void) {
     free(cores.topology.memory);
 }
 
-// core runs a thread of nice 0, threads queued in all (the running one included), each of nice 0.
+// core's load average, as other cores read it (sched/fair.h's fairLoadAt) at time 0.
+static void setLoad(unsigned core, uint64_t load) {
+    queues[core].fair.published.average.loadAvg = load;
+}
+
+// core runs a thread of nice 0, threads queued in all (the running one included), each of nice 0 and always queued.
 static void makeBusy(unsigned core, unsigned threads) {
     queues[core].current = &running[core];
     queues[core].fair.current = &running[core].fair;
     queues[core].fair.queued = threads;
     queues[core].fair.load = threads * NICE_0_WEIGHT;
+    setLoad(core, threads * NICE_0_WEIGHT);
 }
 
 // Each core named runs one thread.
@@ -68,12 +74,14 @@ static void makeIdle(unsigned core) {
     queues[core].fair.current = nullptr;
     queues[core].fair.queued = 0;
     queues[core].fair.load = 0;
+    setLoad(core, 0);
 }
 
-// A thread asleep, last run on previous.
+// A thread asleep, last run on previous, its load average a nice-0 thread's always queued until it slept.
 static struct Thread sleeper(unsigned previous) {
     struct Thread thread = {.queue = &queues[previous], .recentCore = previous};
     fairEntityInit(&thread.fair, 0);
+    thread.fair.average.loadAvg = NICE_0_WEIGHT;
     return thread;
 }
 
@@ -117,15 +125,22 @@ TEST(anIdleWakerSharingTheCacheTakesTheThread) {
     stopCores();
 }
 
-// An idle waker under another cache is only weighed: it takes a thread of nice 0 (its 1024 against the previous
-// core's 1024 x 108%), not one of nice -5 (3121), which stays under its own cache, on its previous core's idle sibling.
+// An idle waker under another cache is only weighed, by PELT's load: the thread's own, still in its previous core's
+// sum, moves from there to here. Of nice 0, its 1024 here against the previous core's 2048 less it, x 108%: it comes.
+// Of nice -5 (3121) it stays under its own cache, on its previous core's idle sibling; so does the light one when
+// its share is all the previous core's load (the thread running there new, its average still near 0).
 TEST(anIdleWakerUnderAnotherCacheIsWeighed) {
     startCores(TWO_CACHES);
     makeBusy(2, 1);
     struct Thread light = sleeper(2);
+    setLoad(2, 2 * NICE_0_WEIGHT);
     CHECK_EQUAL(place(0, &light), 0u);
+    setLoad(2, NICE_0_WEIGHT);
+    CHECK_EQUAL(place(0, &light), 6u);
     struct Thread heavy = sleeper(2);
     fairEntityInit(&heavy.fair, -5);
+    heavy.fair.average.loadAvg = 3121;
+    setLoad(2, NICE_0_WEIGHT + 3121);
     CHECK_EQUAL(place(0, &heavy), 6u);
     stopCores();
 }
@@ -154,8 +169,8 @@ TEST(aCoreWithWorkComingIsNotIdle) {
     stopCores();
 }
 
-// Linux's wake_affine_weight, with the queued weights for its load: to the waker's core when the previous one holds
-// more than the waker's would with it, past the domain's half imbalance (117 a cache: 108%).
+// Linux's wake_affine_weight: to the waker's core when the previous one, the thread's share taken off, holds more
+// than the waker's would with it, past the domain's half imbalance (117 a cache: 108%).
 TEST(theWakersCoreTakesItWhenThePreviousIsLoaded) {
     startCores(TWO_CACHES);
     BUSY(0, 4, 5);
@@ -235,11 +250,13 @@ TEST(theCoreUsedBeforeComesBeforeTheScan) {
 }
 
 // Linux's wake_wide: a waker switching among many wakees (flips at least the cache's size times the wakee's, itself
-// at least the cache's size) wakes each where it slept, not on its own core.
+// at least the cache's size) wakes each where it slept, not on its own core. The previous core's load holds the
+// thread running there and the sleeper's share.
 TEST(aWakerOfManyLeavesThemWhereTheySlept) {
     startCores(TWO_CACHES);
     makeBusy(2, 1);
     struct Thread thread = sleeper(2);
+    setLoad(2, 2 * NICE_0_WEIGHT);
     CHECK_EQUAL(place(0, &thread), 0u);
     idles[0].wakeeFlips = 8;
     idles[0].lastWakee = &thread;

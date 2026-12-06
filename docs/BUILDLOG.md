@@ -120,7 +120,7 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 - No update at the slice's end: one long step or many short ones give the same sums.
 - A first test compared averages and failed by up to 1.4%: averages are only worked out at a period's end, so a queue updated often runs a period ahead of a thread. The sums match within two average units a thread; the test compares those.
 - A `FairEntity` grows from 136 to 200 bytes.
-- Planted bugs: 46 of 46 caught, after 5 first missed (the sum floor, the attach's load per weight, util_est's flag, its delayed cases) and the tests were sharpened; 12 first failed to build on unused names, rerun once the script rebuilt them with those as warnings. The new cross-core check and the seqcount race passed 200 runs of 200.
+- Planted bugs: 46 of 46 caught, after 5 first missed (the sum floor, the attach's load per weight, util_est's flag, its delayed cases) and the tests were sharpened; 12 first failed to build on unused names, rerun once the script rebuilt them with those as warnings. The new cross-core wake check and the seqcount race ran 200 times together, with no failure.
 
 ### `plant-tool`: the plant script kept in the repo (Dec 6, 2026)
 
@@ -137,3 +137,14 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 - So pinning, not priority: the runner pins itself to all cores but 2 before it starts anything, and Windows passes the pin to all it starts. The suite keeps normal priority on its cores, so every run sees the same machine.
 - Checked by a child process started after the pin: same mask as the runner's, all but the last 2 cores' threads; in the first pinned run every QEMU and `make` carried it.
 - That run went on during the user's call and passed, all 59 boot tests, `boot-slice-test` included.
+
+### `pelt-balance`: placement and the balance weigh PELT, the load tracking's third stage (Dec 6, 2026)
+
+- Every count the balancer used becomes Linux's PELT measure: group load, util and runnable summed from each core's averages as of now; overloaded and has-capacity by Linux's margins (110% within a core, 117% above); the source queue by load or boosted util; a thread's share by its load average or `task_util_est`; the wake's weighing by `cpu_load`, the thread's own load taken off its previous core.
+- Read in Linux's `fair.c` first: `LB_MIN`, in the design shown, is off in Linux's `features.h`, so left out.
+- Behaviour that changes: a group with more threads than cores is overloaded only when they use it, so light threads that mostly sleep no longer read as a crowd.
+- Tests queued their threads on a frozen clock, where new threads read light (two on a core, util 768, below the margin). `fill` now queues them 400 ms back, so the averages read as of the clock have settled, without moving the clock that times the balance intervals.
+- Two existing placement tests set only the previous core's weights; with the thread's own load taken off, their setups now count it in the previous core's load, as it is.
+- Planted bugs: 22 of 22 caught, after 6 first missed: settled averages equal the weights, and `fairCoreUtil` had no direct test; cases of threads that slept, a just-woken core and unit tests of both util readers were added.
+- `sched-cores.md` passed its 20 KB budget, so the pull and the kick moved to `sched-balance.md`.
+- The queue's weight sum is no longer read without the lock, so its atomic stores became plain ones.

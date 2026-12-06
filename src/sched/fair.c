@@ -572,6 +572,20 @@ struct FairLoad fairLoadAt(const struct FairQueue *queue, uint64_t now) {
     return load;
 }
 
+uint64_t fairCoreUtil(const struct FairLoad *load, bool boost) {
+    uint64_t util = load->average.utilAvg;
+    if (boost && load->average.runnableAvg > util) {
+        util = load->average.runnableAvg;
+    }
+    util = load->utilEst > util ? load->utilEst : util;
+    return util < SCHED_CAPACITY_SCALE ? util : SCHED_CAPACITY_SCALE;
+}
+
+uint64_t fairThreadUtil(const struct FairEntity *entity) {
+    uint64_t estimate = entity->utilEst & ~UTIL_AVG_UNCHANGED;
+    return estimate > entity->average.utilAvg ? estimate : entity->average.utilAvg;
+}
+
 // Linux's requeue_delayed_entity: a delayed thread woken; placed again only if its lag was clamped.
 static void requeueDelayed(struct FairQueue *queue, struct FairEntity *entity, uint64_t now) {
     if (updateLag(queue, entity)) {
@@ -608,7 +622,7 @@ void fairEnqueue(struct FairQueue *queue, struct FairEntity *entity, bool isNew,
     updateLoad(queue, entity, now, LOAD_ATTACH);
     place(queue, entity, isNew, queue->queued);
     __atomic_store_n(&entity->onQueue, true, __ATOMIC_RELAXED);
-    __atomic_store_n(&queue->load, queue->load + entity->weight, __ATOMIC_RELAXED);
+    queue->load += entity->weight;
     // Atomic, as load: other cores' balancing counts them without the lock.
     __atomic_store_n(&queue->queued, queue->queued + 1, __ATOMIC_RELAXED);
     __atomic_store_n(&queue->runnable, queue->runnable + 1, __ATOMIC_RELAXED);
@@ -652,7 +666,7 @@ static bool dequeue(struct FairQueue *queue, struct FairEntity *entity, bool sle
         // Linux's __block_task: release, so a waker seeing it off the queue sees the dequeue done.
         __atomic_store_n(&entity->onQueue, false, __ATOMIC_RELEASE);
     }
-    __atomic_store_n(&queue->load, queue->load - entity->weight, __ATOMIC_RELAXED);
+    queue->load -= entity->weight;
     __atomic_store_n(&queue->queued, queue->queued - 1, __ATOMIC_RELAXED);
     if (!wasDelayed) {
         __atomic_store_n(&queue->runnable, queue->runnable - 1, __ATOMIC_RELAXED);

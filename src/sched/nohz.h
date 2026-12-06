@@ -1,4 +1,4 @@
-// The kick to an idle core, Linux's NOHZ idle balancing (kernel/sched/fair.c; docs/architecture/sched-cores.md): no
+// The kick to an idle core, Linux's NOHZ idle balancing (kernel/sched/fair.c; docs/architecture/sched-balance.md): no
 // idle core has a tick, so none balances itself; a core with threads waiting (its slice timer's expiry, at most once
 // a millisecond for the whole machine) kicks one idle core, a wholly idle core first, and that core balances for every
 // idle core due one, itself last, from its idle loop. Idle cores cost nothing; the check costs only overloaded cores.

@@ -459,3 +459,25 @@ TEST(aDelayedThreadLeavingAtLastTakesNoUtilEstOffAgain) {
     CHECK(!hog.onQueue);
     CHECK_EQUAL(fairLoadAt(&queue, now).utilEst, 200u);
 }
+
+// Linux's cpu_util for balancing: the larger of util and the runnable threads' util_est, and of runnable when boosted
+// (cpu_util_cfs_boost), at most a core's capacity.
+TEST(aCoresUtilForBalancingIsItsLargestMeasureUpToACore) {
+    struct FairLoad load = {.average = {.utilAvg = 300, .runnableAvg = 700}, .utilEst = 500};
+    CHECK_EQUAL(fairCoreUtil(&load, false), 500ull);
+    CHECK_EQUAL(fairCoreUtil(&load, true), 700ull);
+    load.utilEst = 100;
+    CHECK_EQUAL(fairCoreUtil(&load, false), 300ull);
+    load.average.runnableAvg = 1500;
+    CHECK_EQUAL(fairCoreUtil(&load, true), 1024ull);
+    load.average.utilAvg = 1100;
+    CHECK_EQUAL(fairCoreUtil(&load, false), 1024ull);
+}
+
+// Linux's task_util_est: the larger of a thread's util and its util_est, the sample's flag left out.
+TEST(aThreadsUtilForBalancingIsTheLargerOfUtilAndItsEstimate) {
+    struct FairEntity entity = {.average = {.utilAvg = 300}, .utilEst = 500 | UNCHANGED};
+    CHECK_EQUAL(fairThreadUtil(&entity), 500ull);
+    entity.utilEst = 100;
+    CHECK_EQUAL(fairThreadUtil(&entity), 300ull);
+}

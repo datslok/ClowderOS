@@ -111,8 +111,8 @@ struct FairQueue {
     // Queued threads, the running one and delayed ones included (Linux's h_nr_queued); runnable ones, not delayed.
     unsigned queued;
     unsigned runnable;
-    // The queued threads' weights, the running one and delayed ones included, Linux's cfs_rq->load: read by other
-    // cores' placement (sched/place.h) without the lock, so written atomically.
+    // The queued threads' weights, the running one and delayed ones included, Linux's cfs_rq->load: the load
+    // average's input. Other cores read the average (fairLoadAt), not this.
     uint64_t load;
     uint64_t baseSlice;
     // Its threads' averages summed, sleeping ones included as they fade, and the runnable ones' util_est: kept under
@@ -202,3 +202,11 @@ void fairMoveAsleep(struct FairQueue *from, struct FairEntity *entity, uint64_t 
 // A queue's load tracking as of now, without its lock, from any core: as published at its last event, threads moved
 // off since taken off, aged to now. Exact, as nothing changes between events.
 struct FairLoad fairLoadAt(const struct FairQueue *queue, uint64_t now);
+
+// A core's util for balancing, Linux's cpu_util without a thread to add or take off: the larger of its util and its
+// runnable threads' util_est (and its runnable average, boost, as cpu_util_cfs_boost), at most a core's capacity, as
+// a core's share above it is rounding or threads just moved.
+uint64_t fairCoreUtil(const struct FairLoad *load, bool boost);
+
+// A thread's util for balancing, Linux's task_util_est: the larger of its util and its util_est. Its queue's lock held.
+uint64_t fairThreadUtil(const struct FairEntity *entity);

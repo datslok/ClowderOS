@@ -2,7 +2,7 @@
 
 Covers: `src/sched/pelt.c`, `src/sched/pelt.h`, `tests/pelt_test.c`, `tests/fair_load_test.c`
 
-How busy each thread and each core has been: Linux's PELT, its arithmetic followed, read as of now as Managarm's (the plan and its sources: `docs/research/PELT.md`). Built in stages (`ROADMAP.md`): the arithmetic, then the averages kept at each event of the fair queue (`sched/fair.c`); placement and the balance weigh them next.
+How busy each thread and each core has been: Linux's PELT, its arithmetic followed, read as of now as Managarm's (the plan and its sources: `docs/research/PELT.md`). Built in stages (`ROADMAP.md`): the arithmetic, then the averages kept at each event of the fair queue (`sched/fair.c`), then placement and the balance weighing them (`docs/architecture/sched-balance.md`, `sched-cores.md`).
 
 ## The arithmetic
 
