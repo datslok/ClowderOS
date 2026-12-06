@@ -235,10 +235,11 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
   - [x] 1. The headers checked as untrusted input into a plan of segments, Linux's errors, pure (`elf-check`)
   - [x] 2. The initial stack built in a buffer: strings, AT_RANDOM, the auxiliary vector in Linux's order (`elf-stack`)
   - [x] 3. Segments copied into a new space, bss, random bases, Linux's registers; a boot test (`elf-load`)
+- [ ] `write` to the console until files exist, `exit_group`: a static "hello world" built by Clang runs
 - [ ] The stack grown on fault up to its limit, as Linux's `VM_GROWSDOWN`; anonymous pages on first touch
+- [ ] `brk`, `mmap` (anonymous), `arch_prctl`, each lazy: pages on first touch
 - [ ] Program files' pages mapped from the page cache, copied on write, as FreeBSD and Asterinas, once files exist
 - [ ] Dynamic programs: `PT_INTERP`'s loader loaded at Linux's base, `AT_BASE`; the vDSO and `AT_SYSINFO_EHDR`
-- [ ] `write`, `exit_group`, `brk`, `mmap` (anonymous), `arch_prctl`
 - [ ] A space's pages freed at its last thread's exit, lazy cores flushed: Linux's `mm_users`, `mm_count`, `mm_cpumask`
 - [ ] Protection keys (PKRU in XCR0, `pkey_alloc`, `pkey_mprotect`); AMX's `arch_prctl` permission, XFD, where a CPU has it
 - [ ] KPTI on CPUs with Meltdown (the test laptop's): Linux's trampoline stack, a user page table a process
