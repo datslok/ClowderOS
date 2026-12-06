@@ -11,6 +11,7 @@
 // the two orders them, so a wake is never lost between the test and the sleep.
 #pragma once
 
+#include "arch/idt.h"
 #include "arch/spinlock.h"
 #include "lib/lock_free_list.h"
 #include "lib/refcount.h"
@@ -94,6 +95,8 @@ struct Thread {
     // The address space it runs in, holding a reference until it exits (Linux's mm); nullptr for a kernel thread,
     // which runs in whatever its core has loaded (active_mm).
     struct AddressSpace *space;
+    // How it ended, Linux's exit_code: exit's status in bits 8-15, as wait4 reports it.
+    int exitCode;
     char name[THREAD_NAME_SIZE];
 };
 
@@ -220,6 +223,12 @@ struct Thread *threadMake(struct RunQueue *queue, ThreadFunction *function, void
 
 // A thread made and not yet queued runs in space, holding its own reference until it exits.
 void threadSetSpace(struct Thread *thread, struct AddressSpace *space);
+
+// Where a thread's user registers are kept while it is in the kernel: the top of its stack, where an entry from user
+// mode builds its frame (Linux's task_pt_regs). Every thread's kernel stack starts below it.
+static inline struct InterruptFrame *threadUserFrame(const struct Thread *thread) {
+    return (struct InterruptFrame *)((uintptr_t)thread->stack + KERNEL_STACK_SIZE) - 1;
+}
 
 // A new thread queued, on this core or another, Linux's wake_up_new_task: at V with half a slice's deadline. The idle
 // thread running is preempted at once, when preemption allows; another only by a shorter slice. A running thread now

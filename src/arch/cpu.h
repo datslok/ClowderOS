@@ -106,6 +106,33 @@ static constexpr uint32_t MSR_GS_BASE = 0xc0000101;
 static constexpr uint32_t MSR_KERNEL_GS_BASE = 0xc0000102;
 // EFER: the no-execute bit in page entries honoured; without it the bit is reserved and faults.
 static constexpr uint64_t EFER_NO_EXECUTE = 1ull << 11;
+// EFER: the syscall and sysret instructions allowed; without it they raise #UD.
+static constexpr uint64_t EFER_SYSCALL = 1ull << 0;
+// What syscall loads: the segments' selectors, the 64-bit and 32-bit entries, the flags it clears.
+static constexpr uint32_t MSR_STAR = 0xc0000081;
+static constexpr uint32_t MSR_LSTAR = 0xc0000082;
+static constexpr uint32_t MSR_CSTAR = 0xc0000083;
+static constexpr uint32_t MSR_SYSCALL_MASK = 0xc0000084;
+// What sysenter loads: its code segment, 0 making it fault, its stack and its entry.
+static constexpr uint32_t MSR_SYSENTER_CS = 0x174;
+static constexpr uint32_t MSR_SYSENTER_ESP = 0x175;
+static constexpr uint32_t MSR_SYSENTER_EIP = 0x176;
+
+// RFLAGS' bits (Intel SDM vol. 1, 3.4.3), Linux's X86_EFLAGS_*; the interrupt flag is arch/interrupt_flag.h's.
+static constexpr uint64_t CPU_FLAGS_CARRY = 1ull << 0;
+static constexpr uint64_t CPU_FLAGS_FIXED = 1ull << 1;
+static constexpr uint64_t CPU_FLAGS_PARITY = 1ull << 2;
+static constexpr uint64_t CPU_FLAGS_ADJUST = 1ull << 4;
+static constexpr uint64_t CPU_FLAGS_ZERO = 1ull << 6;
+static constexpr uint64_t CPU_FLAGS_SIGN = 1ull << 7;
+static constexpr uint64_t CPU_FLAGS_TRAP = 1ull << 8;
+static constexpr uint64_t CPU_FLAGS_DIRECTION = 1ull << 10;
+static constexpr uint64_t CPU_FLAGS_OVERFLOW = 1ull << 11;
+static constexpr uint64_t CPU_FLAGS_IOPL = 3ull << 12;
+static constexpr uint64_t CPU_FLAGS_NESTED_TASK = 1ull << 14;
+static constexpr uint64_t CPU_FLAGS_RESUME = 1ull << 16;
+static constexpr uint64_t CPU_FLAGS_ALIGNMENT_CHECK = 1ull << 18;
+static constexpr uint64_t CPU_FLAGS_ID = 1ull << 21;
 
 #define CPU_CONTROL_REGISTER(number)                                                                                   \
     static inline uint64_t cpuReadCr##number(void) {                                                                   \

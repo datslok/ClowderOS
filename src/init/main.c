@@ -16,10 +16,12 @@
 #include "arch/per_core.h"
 #include "arch/qemu.h"
 #include "arch/sections.h"
+#include "arch/syscall.h"
 #include "boot/boot.h"
 #include "init/commands.h"
 #include "init/memory.h"
 #include "init/thread_tests.h"
+#include "init/user_tests.h"
 #include "init/version.h"
 #include "irq/apic.h"
 #include "irq/exceptions.h"
@@ -121,6 +123,8 @@ static bool testThreadPanic;
 static bool testThreadOverflow;
 static bool testPreempt;
 static bool testSpaces;
+// test-user: init/user_tests.h.
+static bool testUser;
 static bool testWake;
 static bool testBalance;
 static bool testWakeStress;
@@ -161,6 +165,7 @@ static const struct Setting TEST_SETTINGS[] = {
     {.name = "test-thread-overflow", .type = SETTING_BOOL, .variable = &testThreadOverflow},
     {.name = "test-preempt", .type = SETTING_BOOL, .variable = &testPreempt},
     {.name = "test-spaces", .type = SETTING_BOOL, .variable = &testSpaces},
+    {.name = "test-user", .type = SETTING_BOOL, .variable = &testUser},
     {.name = "test-wake", .type = SETTING_BOOL, .variable = &testWake},
     {.name = "test-balance", .type = SETTING_BOOL, .variable = &testBalance},
     {.name = "test-wake-stress", .type = SETTING_BOOL, .variable = &testWakeStress},
@@ -918,6 +923,9 @@ static void runThreadTests(void) {
     if (testSpaces) {
         threadTestSpaces(&kernelMemory.spaces);
     }
+    if (testUser) {
+        userTestSyscalls(&kernelMemory.spaces);
+    }
     if (testWake) {
         threadTestWake();
     }
@@ -1058,6 +1066,7 @@ static bool screenStarted;
     cpuTablesLoad(&bootCpuTables);
     perCoreStartBoot();
     exceptionsStart();
+    syscallStartCore(&bootCpuTables.tss, cpuIsIntel());
     // The walk's top is this frame: its two words are the loader's frame pointer and return address, never read.
     panicSettings = (struct PanicSetup){
         .codeStart = (uintptr_t)kernelCodeStart,

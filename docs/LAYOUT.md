@@ -28,9 +28,9 @@ The kernel's folders under `src/`, lowest layer first. A folder includes only fr
 | 13 | `net/` | Our TCP/IP stack, sockets |
 | 14 | `proc/` | Processes, their memory areas on an address space, ELF loading, signals, namespaces |
 | 15 | `nvidia/` | The glue answering the Linux kernel functions NVIDIA's open module calls |
-| 16 | `syscall/` | Linux's system call table and its handlers |
+| 16 | `syscall/` | Linux's system call table and its handlers; the entry's dispatch, the work before a return to user mode, user threads started |
 | 17 | `init/` | The kernel's entry: brings each system up in order |
 
 Outside `src/`: `external/` (Limine, uACPI, later NVIDIA's module; vendored unmodified), `tests/` (unit tests on Windows, boot tests in QEMU), `tools/` (scripts), `docs/`.
 
-Planned from `docs/research/OS_PLAN.md` and changed as code shows a better order; each change says why in `docs/BUILDLOG.md`. Folders are created as phases need them: `lib/`, `arch/`, `boot/`, `settings/`, `log/`, `mm/`, `random/`, `acpi/`, `irq/`, `time/`, `smp/`, `mce/`, `sched/` and `init/` exist so far. `tools/docs_check.py` checks includes against this table.
+Planned from `docs/research/OS_PLAN.md` and changed as code shows a better order; each change says why in `docs/BUILDLOG.md`. Folders are created as phases need them: `lib/`, `arch/`, `boot/`, `settings/`, `log/`, `mm/`, `random/`, `acpi/`, `irq/`, `time/`, `smp/`, `mce/`, `sched/`, `syscall/` and `init/` exist so far. `tools/docs_check.py` checks includes against this table.

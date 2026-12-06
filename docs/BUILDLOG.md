@@ -160,3 +160,15 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 - The table-page count became atomic: spaces make and free tables on every core.
 - A trace mistake: the first space test expected 2 references while the thread ran, but `runQueueAdd` preempts the idle thread at once, before the test let go of its own; the tests now add with preemption held.
 - Planted bugs: 28 of 28 caught; the boot's `test-spaces` passed on its first run.
+
+### `user-mode` stage 2: the `syscall` entry and the way back (Dec 6, 2026)
+
+- The entry builds the interrupt stubs' frame, the number in the error code's slot, so everything returning to user mode reads one layout; the registers' macros moved to `arch/asm.h`, shared by the three assembly files.
+- The kernel is position-independent, so an absolute `%gs:name` cannot link; Linux's own `PER_CPU_VAR` is `%gs:name(%rip)`, which fits our GS base (the copy's distance from the template) exactly.
+- Every thread's stack now keeps 176 bytes at its top for the user frame, Linux's `task_pt_regs`, else a new user thread's first frames would lie under the frame it writes.
+- Numbers and names generated from Linux's table at v7.4-rc5; the generator was a scratchpad script, the files carry their source. Holes go 337 to 423.
+- `syscall/` is the top layer: the dispatch's glue, the work before returning, and user threads live there; the pure dispatch is unit-tested, the glue left out of the tests as `sched/`'s is, and the tests define the dispatch the entry's assembly calls.
+- Interrupts in user mode wait for stage 3: one arriving there would run the kernel on the user's GS. The boot's program runs with interrupts off until then.
+- A `.c` and a `.S` of one name make one object, so the boot's user programs are `user_programs.S`.
+- Planted bugs: 24 of 25 first; dropping the table's last slot was missed, so a test puts a handler there. Two planted in the entry's assembly by hand (no user stack on `sysret`, a register lost) failed `boot-user-test` as they should.
+- `boot-user-test` passed on its first boot.

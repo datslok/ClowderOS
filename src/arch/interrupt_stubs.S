@@ -3,48 +3,12 @@
 // leaves one frame (struct InterruptFrame, arch/idt.h) for one C function. Assembled into the Windows tests too, which
 // read the stubs' bytes: no ELF-only directives. From user mode (phase 4) the common path adds swapgs and clears the
 // registers against speculation, as Linux's.
+#include "arch/asm.h"
 #include "arch/idt.h"
 
 // RFLAGS' direction flag, and its bit 1, always set.
 #define RFLAGS_DIRECTION 0x400
 #define RFLAGS_FIXED 0x2
-
-// The registers in the reverse of struct InterruptFrame's order, and back.
-.macro PUSH_REGISTERS
-    pushq %rdi
-    pushq %rsi
-    pushq %rdx
-    pushq %rcx
-    pushq %rax
-    pushq %r8
-    pushq %r9
-    pushq %r10
-    pushq %r11
-    pushq %rbx
-    pushq %rbp
-    pushq %r12
-    pushq %r13
-    pushq %r14
-    pushq %r15
-.endm
-
-.macro POP_REGISTERS
-    popq %r15
-    popq %r14
-    popq %r13
-    popq %r12
-    popq %rbp
-    popq %rbx
-    popq %r11
-    popq %r10
-    popq %r9
-    popq %r8
-    popq %rax
-    popq %rcx
-    popq %rdx
-    popq %rsi
-    popq %rdi
-.endm
 
     .text
     .globl interruptStubs

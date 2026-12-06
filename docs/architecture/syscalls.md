@@ -1,0 +1,43 @@
+# System calls and user mode
+
+Covers: `src/arch/syscall.c`, `src/arch/syscall.h`, `src/arch/syscall_entry.S`, `src/arch/asm.h`, `src/syscall/`, `src/init/user_tests.c`, `src/init/user_tests.h`, `src/init/user_programs.S`
+
+How a program's code runs in ring 3 and calls the kernel with `syscall`, and the two ways back. Why each choice: `docs/research/USER_MODE.md`. The address spaces it runs in: `address-spaces.md`; the GDT and the frame interrupts build: `interrupts.md`.
+
+## Each core's MSRs
+
+`syscallStartCore`, at each core's start beside its exception setup, writes what Linux's `syscall_init` does:
+
+- **EFER's syscall bit;** `STAR` 0x0023001000000000: the kernel's code 0x10 for `syscall`, the base 0x23 for `sysret`, which takes CS 0x33 and SS 0x2b from it (the GDT's user data between its two user codes, `interrupts.md`).
+- **`LSTAR`** the 64-bit entry; **`CSTAR`**, on CPUs other than Intel's, a 32-bit entry answering -ENOSYS straight back (Linux's `entry_SYSCALL32_ignore`), until 32-bit programs run; Intel has no 32-bit `syscall`. **sysenter's** code segment 0, so a 32-bit program's sysenter faults whatever the firmware left there.
+- **The mask** 0x257fd5, Linux's: CF PF AF ZF SF TF IF DF OF IOPL NT RF AC ID cleared on entry, so the entry starts with interrupts off and AC clear (SMAP in force).
+- **The core's TSS** is noted, whose RSP0 each switch writes.
+
+## The entry
+
+`syscallEntry` (`arch/syscall_entry.S`), Linux's `entry_SYSCALL_64` in our own words:
+
+- **`swapgs`,** the user's stack pointer kept in a per-core word, the running thread's stack top loaded. Per-core words are read `%gs:name(%rip)`, Linux's `PER_CPU_VAR`: the kernel is position-independent, and GS's base is the core's copy's distance from the template (`per-core.md`), so the template's address taken relative to RIP lands on the copy.
+- **The frame is an interrupt's** (`struct InterruptFrame`, Linux's `pt_regs` order): SS 0x2b, the user's RSP, R11 as RFLAGS, CS 0x33, RCX as RIP; the call's number where an exception's error code goes (Linux's `orig_ax`), the vector slot all ones (`SYSCALL_FRAME_VECTOR`); the registers, RAX's slot -ENOSYS; then every register cleared (Linux's `CLEAR_REGS`). One layout for everything that returns to user mode.
+- **`syscallDispatch(frame, number)`,** the number sign-extended from 32 bits as Linux reads it, interrupts off; it turns them on for the call. Its answer picks the way back.
+- **`sysret`** only under Linux's checks (`syscallCanSysret`): RCX and R11 still RIP and RFLAGS, CS and SS STAR's, RIP below `USER_SPACE_END` (Intel's `sysret` to a non-canonical address faults in the kernel on the user's stack), neither RF nor TF set. The registers popped, the user's stack, `swapgs`, `sysretq`.
+- **`iret`** otherwise, and for a new thread (`syscallReturnToUser`): the registers popped, a check that the frame returns to ring 3 (else `ud2`, Linux's too), `swapgs`, `iretq`.
+- **Stacks:** each thread's stack keeps the frame's 176 bytes at its top, its kernel stack starting below (`threadUserFrame`, Linux's `task_pt_regs`), so an entry's frame lands on the room kept. At each switch the next thread's stack top goes to the per-core word and the TSS's RSP0 (`syscallSetStack`, as FreeBSD writes RSP0; Linux's trampoline stack comes with KPTI).
+
+## The calls
+
+`syscall/`: Linux's numbers, a table of handlers, the dispatch. Tests: `tests/syscall_test.c`.
+
+- **Numbers and names** (`syscall/numbers.h`, `names.c`) are generated from Linux's `syscall_64.tbl` at v7.4-rc5, its common and 64 entries: 473 numbers, 386 names, `SYS_<name>` (glibc's spelling of Linux's `__NR_<name>`).
+- **The table** (`syscall/table.c`): one line a call, `[SYS_exit] = sysExit`; handlers read their arguments from the frame (`syscallArgument`: RDI, RSI, RDX, R10, R8, R9) and return a value or a negative error code for RAX.
+- **`syscallRun`,** Linux's `do_syscall_x64`: the number compared unsigned against the table, then clamped (`indexNospec`, Linux's `array_index_nospec`: `cmp` and `sbb`, no branch to mispredict); no handler is -ENOSYS (Linux's `sys_ni_syscall`); past the table -ENOSYS, but -1 leaves RAX as the entry set it, Linux's "historical bogosity".
+- **Unknown calls are logged,** where Linux logs nothing: `<thread>: system call <n> (<Linux's name, or no such call>) not implemented`, rate-limited as `printk_ratelimited`, its lock tried, never waited on. A program's first missing call is what to build next.
+- **Answered so far:** `exit` (60), the thread ending with the status's low 8 bits in bits 8-15 of its exit code (Linux's `do_exit`); `sched_yield` (24), 0.
+- **Before every return** (`syscallExitToUser`, Linux's `exit_to_user_mode_loop`): while a reschedule is wanted, interrupts on and the scheduler run, then off and checked again.
+- **A user thread** (`userThreadCreateOn`, Linux's `start_thread`): bound to a core, in an address space, its frame at its stack's top: RIP, RSP, user segments, interrupts on, every register zero. Its first code in the kernel does the work above and leaves by `iret`.
+
+**Cost:** a call is 22 pushes and their pops, 13 clears, a compare, a table read and `sysret`; the switch writes two words more. Nothing when no program runs.
+
+## At boot
+
+`boot-user-test` (`test-user`, 2 CPUs) runs a program from `init/user_programs.S` on CPU 1, copied onto a user page through the direct map: an unknown number and -1 are -ENOSYS and both logged, `sched_yield` is 0, every register a call keeps comes back, RCX holds the return address, the stack is unmoved; it exits with 0. Until interrupts from user mode switch GS (the next stage), the program runs with interrupts off.

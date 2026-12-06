@@ -117,7 +117,8 @@ struct Thread *threadMake(struct RunQueue *queue, ThreadFunction *function, void
     fairEntityInit(&thread->fair, 0);
     copyName(thread, name);
     markStackEnd(stack);
-    thread->stackPointer = archSwitchFrameInit((uintptr_t)stack + KERNEL_STACK_SIZE, threadStart, thread);
+    // Below the room for its user frame, as Linux starts a thread's kernel stack below its pt_regs.
+    thread->stackPointer = archSwitchFrameInit((uintptr_t)threadUserFrame(thread), threadStart, thread);
     return thread;
 }
 

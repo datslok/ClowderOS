@@ -228,7 +228,7 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
   - [x] 3. Placement and the balance weigh PELT's load, util and runnable, as Linux's `cpu_load`, `cpu_util` (`pelt-balance`)
 - [ ] User mode, the `syscall` entry, Linux's numbers and error codes; unknown calls logged ([plan](docs/research/USER_MODE.md))
   - [x] 1. Address spaces: the kernel half's top entries made at boot and copied; CR3 switched, kernel threads borrow (`user-mode`)
-  - [ ] 2. In and out: the MSRs, the entry, `sysret` under Linux's checks else `iret`, RSP0, the table, `exit`, `sched_yield`
+  - [x] 2. In and out: the MSRs, the entry, `sysret` under Linux's checks else `iret`, RSP0, the table, `exit` (`user-mode`)
   - [ ] 3. Interrupts and exceptions from user mode: `swapgs` and LFENCE, FSGSBASE's paranoid GS, user faults end the thread
   - [ ] 4. The vector registers: an XSAVE area a user thread, saved at a switch, restored on return to user when not held
 - [ ] ELF loading, the initial stack Linux builds (arguments, environment, auxiliary vector)
