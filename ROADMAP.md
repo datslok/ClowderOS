@@ -221,6 +221,7 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
 - [x] A hook blocks any heredoc writing or feeding Python, not only one holding a backslash (`docs/MISTAKES.md`, at 3) (`heredoc-hook`)
 - [x] The heredoc hook's pattern sees a heredoc with an empty body, or none closed (`docs/MISTAKES.md`) (`heredoc-empty`)
 - [x] The plant script in `tools/`: unused names as warnings, restores retried and checked (`docs/MISTAKES.md`, at 37) (`plant-tool`)
+- [x] The visible runner pinned to all cores but 2, so the user's own programs (a call) always have cores free (`suite-pinned`)
 - [ ] Linux's PELT load averages, for balancing (now the queued weights) and later the frequency's choice (`docs/research/PELT.md`)
   - [x] 1. PELT's arithmetic, pure: the decay, the sums and averages over time, a queue's averages read as of now (`pelt-math`)
   - [x] 2. Each thread's and queue's averages kept: queued, dequeued, switched, moved, new; util_est; read through a seqcount (`pelt-track`)
