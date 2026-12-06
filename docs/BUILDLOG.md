@@ -130,3 +130,10 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 - Added beyond the design: the named tests are run once before any plant, as tests already failing would make every plant look caught; and each file is put back before the next plant, so a plant in a second file is tested alone.
 - Its tests (19) fake the build and the test run. Planted bugs in the tool: 17 of 17 caught, after the put-back between plants first missed and a test with two files was added.
 - A trial on `pelt-track`'s code: 4 plants, the unused-name rebuild caught a plant leaving `estimate` unused, a bad plant reported, `fair.c` back byte for byte and no backup left.
+
+### `suite-pinned`: the visible runner leaves 2 cores free (Dec 6, 2026)
+
+- The suite's QEMUs took enough of the machine that the user's call lost packets. Lowering a running suite to Idle priority freed the call, but `boot-slice-test` then saw 2 turns of 3 in its 50 ms and panicked: its clock is real time, and QEMU waited behind other programs.
+- So pinning, not priority: the runner pins itself to all cores but 2 before it starts anything, and Windows passes the pin to all it starts. The suite keeps normal priority on its cores, so every run sees the same machine.
+- Checked by a child process started after the pin: same mask as the runner's, all but the last 2 cores' threads; in the first pinned run every QEMU and `make` carried it.
+- That run went on during the user's call and passed, all 59 boot tests, `boot-slice-test` included.

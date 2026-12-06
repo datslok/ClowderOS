@@ -1,6 +1,6 @@
-# Runs the whole suite (make test) in a window of its own, so the run shows on the screen while someone else starts
-# it (an AI's shell has no visible console): builds tests.exe, runs the suite in a new window that draws the progress
-# bar and closes when it ends, then prints what it wrote and exits with its code. On a failure the window shows what
+# Runs the whole suite (make test), pinned to all cores but $freeCores, in a window of its own, so the run shows on
+# the screen while someone else starts it (an AI's shell has no visible console): builds tests.exe, runs the suite in
+# a new window that draws the progress bar and closes when it ends, then prints what it wrote and exits with its code. On a failure the window shows what
 # failed and stays open until closed or a minute passes (never forever: a run started by an AI would hang).
 #   powershell -File tools/visible_tests.ps1 [-Arguments "--times name ..."]
 # -InWindow and -Log are this script's own, for the part that runs inside the window.
@@ -13,6 +13,26 @@ param(
 $env:PATH = "C:\msys64\ucrt64\bin;C:\msys64\usr\bin;" + $env:PATH
 $root = Split-Path -Parent $PSScriptRoot
 Set-Location $root
+
+# Whole cores left free for the user's own programs (a call, a game) while the suite runs (the user's choice, Dec 6,
+# 2026): the suite is pinned to the others, at normal priority, so its timing tests see the same machine every run.
+$freeCores = 2
+
+# Pins this process to every core but the free ones, keeping the low-numbered threads: Windows numbers a core's
+# threads next to each other, so the free cores are whole. Everything started from here (the window, make, tests.exe,
+# QEMU) inherits the pin. Prints what it chose; pins nothing with too few cores, or past 63 threads (one mask word).
+function Set-SuiteAffinity {
+    $processors = Get-CimInstance Win32_Processor
+    $cores = ($processors | Measure-Object -Property NumberOfCores -Sum).Sum
+    $threads = ($processors | Measure-Object -Property NumberOfLogicalProcessors -Sum).Sum
+    if ($cores -le $freeCores -or $threads -gt 63) {
+        Write-Host "Suite not pinned: $cores cores, $threads threads."
+        return
+    }
+    $used = $threads - $freeCores * ($threads / $cores)
+    [System.Diagnostics.Process]::GetCurrentProcess().ProcessorAffinity = [IntPtr](([long]1 -shl $used) - 1)
+    Write-Host "Suite pinned to threads 0-$($used - 1) of $threads; $freeCores cores left free."
+}
 
 # How long the window stays open on a failure. No key closes it: the window takes the keyboard when it opens, so
 # someone typing elsewhere would close it by accident. Its close button ends it early.
@@ -34,6 +54,7 @@ if ($InWindow) {
     exit $code
 }
 
+Set-SuiteAffinity
 make tests
 if ($LASTEXITCODE -ne 0) {
     exit $LASTEXITCODE
