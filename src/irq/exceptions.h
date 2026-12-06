@@ -88,6 +88,17 @@ void exceptionsSetMachineCheck(void (*handler)(struct InterruptFrame *frame));
 typedef void ExceptionUserFault(struct InterruptFrame *frame, uint64_t cr2);
 void exceptionsSetUserFault(ExceptionUserFault *handler);
 
+// What a page fault at a user address runs first (syscall/kernel_syscall.h), Linux's do_user_addr_fault past its oops
+// checks: from user mode, and from kernel mode where the fault is no reserved bit and no SMAP refusal (a copy from
+// user memory). True when it dealt with the fault, a page mapped or the thread marked to die; false sends it on to the
+// user fault's signal, or to the exception table and the oops.
+typedef bool ExceptionPageFault(struct InterruptFrame *frame, uint64_t cr2);
+void exceptionsSetPageFault(ExceptionPageFault *handler);
+
+// The dispatch's step before the user fault and the exception table: true when frame is a page fault at user
+// address cr2 that the page fault handler, called as above, dealt with.
+bool exceptionsPageFault(struct InterruptFrame *frame, uint64_t cr2);
+
 // The kernel's exception table (lib/extable.h), sorted, set once by the boot (init/, which has the linker's bounds).
 void exceptionsSetFixups(const struct ExceptionTableEntry *entries, size_t count);
 

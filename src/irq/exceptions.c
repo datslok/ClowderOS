@@ -53,17 +53,6 @@ const char *exceptionName(unsigned vector) {
     return NAMES[vector] != nullptr ? NAMES[vector] : "reserved exception";
 }
 
-// The page fault's error code (SDM figure 7-11), Linux's X86_PF_* bits.
-enum : uint64_t {
-    PAGE_FAULT_PROTECTION = 1 << 0,
-    PAGE_FAULT_WRITE = 1 << 1,
-    PAGE_FAULT_USER = 1 << 2,
-    PAGE_FAULT_RESERVED = 1 << 3,
-    PAGE_FAULT_FETCH = 1 << 4,
-    PAGE_FAULT_KEY = 1 << 5,
-    PAGE_FAULT_RMP = 1ull << 31,
-};
-
 static const char *pageFaultReason(uint64_t code) {
     if ((code & PAGE_FAULT_PROTECTION) == 0) {
         return "not-present page";
@@ -361,6 +350,12 @@ void exceptionsSetUserFault(ExceptionUserFault *handler) {
     userFault = handler;
 }
 
+RO_AFTER_INIT static ExceptionPageFault *pageFault;
+
+void exceptionsSetPageFault(ExceptionPageFault *handler) {
+    pageFault = handler;
+}
+
 RO_AFTER_INIT static struct {
     const struct ExceptionTableEntry *entries;
     size_t count;
@@ -398,6 +393,12 @@ bool exceptionsFixup(struct InterruptFrame *frame, uint64_t cr2) {
     return true;
 }
 
+// pageFaultFixable's SMAP test never holds from user mode, as the error code has the user bit.
+bool exceptionsPageFault(struct InterruptFrame *frame, uint64_t cr2) {
+    return frame->vector == VECTOR_PAGE_FAULT && pageFault != nullptr && pageIsUserHalf(cr2) &&
+           pageFaultFixable(frame, cr2) && pageFault(frame, cr2);
+}
+
 // A fault user code raised, on its thread's stack: the higher layer's, never the kernel's oops. A #DF or #MC is the
 // machine's or the kernel's trouble, whoever ran.
 static bool isUserFault(const struct InterruptFrame *frame) {
@@ -428,6 +429,9 @@ void interruptDispatch(struct InterruptFrame *frame) {
     }
     if (frame->vector == VECTOR_MACHINE_CHECK && machineCheck != nullptr) {
         machineCheck(frame);
+        return;
+    }
+    if (exceptionsPageFault(frame, cr2)) {
         return;
     }
     if (isUserFault(frame)) {

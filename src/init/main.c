@@ -39,6 +39,7 @@
 #include "log/serial.h"
 #include "mce/kernel_mce.h"
 #include "mce/mce.h"
+#include "mm/address_space.h"
 #include "mm/kernel_mtrr.h"
 #include "mm/layout.h"
 #include "mm/memory_stress.h"
@@ -246,7 +247,7 @@ static void reportSettingNotice(void *context, const char *format, va_list argum
 static const struct SettingsReport settingsReport = {.error = reportSettingError, .notice = reportSettingNotice};
 
 // Every system's settings, filled by applySettings, kept for the serial command `settings`.
-static struct SettingsTable allSettings[18];
+static struct SettingsTable allSettings[19];
 static size_t allSettingsCount;
 
 // Every system's settings, each table named once (docs/architecture/settings.md). Before the screen console starts,
@@ -255,12 +256,25 @@ static int applySettings(const struct BootInfo *info) {
     if (info->commandLineCut) {
         logWarning("command line cut at %zu bytes, Linux's limit", COMMAND_LINE_SIZE - 1);
     }
-    const struct SettingsTable tables[] = {logSettings,          panicInfoSettings, fontSettings,
-                                           buddySettings,        layoutSettings,    acpiSettings,
-                                           apicSettings,         clockSettings,     hpetSettings,
-                                           nmiSettings,          mceSettings,       smpSettings,
-                                           smpBacktraceSettings, mtrrSettings,      schedSettings,
-                                           commandSettings,      execSettings,      SETTINGS_TABLE(TEST_SETTINGS)};
+    const struct SettingsTable tables[] = {logSettings,
+                                           panicInfoSettings,
+                                           fontSettings,
+                                           buddySettings,
+                                           addressSpaceSettings,
+                                           layoutSettings,
+                                           acpiSettings,
+                                           apicSettings,
+                                           clockSettings,
+                                           hpetSettings,
+                                           nmiSettings,
+                                           mceSettings,
+                                           smpSettings,
+                                           smpBacktraceSettings,
+                                           mtrrSettings,
+                                           schedSettings,
+                                           commandSettings,
+                                           execSettings,
+                                           SETTINGS_TABLE(TEST_SETTINGS)};
     static_assert(sizeof(tables) == sizeof(allSettings));
     allSettingsCount = sizeof(tables) / sizeof(tables[0]);
     memcpy(allSettings, tables, sizeof(tables));
@@ -1013,6 +1027,7 @@ static bool screenStarted;
     startExceptionStacks();
     // Before the data read-only after init is sealed: the hook is there.
     exceptionsSetUserFault(syscallUserFault);
+    exceptionsSetPageFault(syscallPageFault);
     logFpu();
     schedStartCore();
     logInfo("sched: %s the boot core's idle thread; threads on %llu KiB stacks, %zu freed ones kept a core",

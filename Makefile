@@ -444,23 +444,28 @@ boot-user-max-test_RUN := --smp 2 --cpu max \
     --expect "] test-user: tty writes over a page's end: a whole chunk before a fault, -EFAULT for one in the first"
 # A Linux program built by Clang (tests/programs/stack_check.c), handed over by Limine, loaded by the kernel and run on
 # CPU 1 (init/user_tests.h): as a static program, then twice as a static-pie, each checking how it was started;
-# then tests/programs/hello.c, whose greeting through write(2) must reach the serial log before its line.
+# then tests/programs/hello.c, whose greeting through write(2) must reach the serial log before its line; then
+# tests/programs/lazy_memory.c, its bss and stack mapped on first touch, its line before the kernel's, then SIGSEGV.
 boot-elf-test_COMMAND_LINE := test-exit test-elf
-boot-elf-test_MODULES := stack_check stack_check_pie hello
+boot-elf-test_MODULES := stack_check stack_check_pie hello lazy_memory
 boot-elf-test_RUN := --smp 2 \
     --expect "] test-elf: stack_check, a static program, found its registers, stack and memory as Linux starts them" \
     --expect "] test-elf: stack_check_pie, a static-pie at 0x" --expect ", the same" \
     --expect "] test-elf: two loads of stack_check_pie: different bases, stacks and mmap bases, each below its stack" \
-    --expect-before "Hello, world!" "] test-elf: hello: write's refusals as Linux's, its greeting, exit_group(0)"
+    --expect-before "Hello, world!" "] test-elf: hello: write's refusals as Linux's, its greeting, exit_group(0)" \
+    --expect-before "lazy_memory: 4 MiB of bss and of stack, each page on first touch" \
+    "] test-elf: lazy_memory: SIGSEGV past its 8 MiB stack limit"
 # The same with Linux's norandmaps: the stack at user space's top, mmap's base 128 MiB below it, the static-pie under
 # that, at the same places each time.
 boot-elf-norandmaps-test_COMMAND_LINE := test-exit test-elf norandmaps
-boot-elf-norandmaps-test_MODULES := stack_check stack_check_pie hello
+boot-elf-norandmaps-test_MODULES := stack_check stack_check_pie hello lazy_memory
 boot-elf-norandmaps-test_RUN := --smp 2 \
     --expect "] test-elf: stack_check, a static program, found its registers, stack and memory as Linux starts them" \
     --expect "] test-elf: stack_check_pie, a static-pie at 0x7ffff7ff" \
     --expect "] test-elf: norandmaps: two loads of stack_check_pie at the same places, the stack's top at 0x7ffffffff000" \
-    --expect-before "Hello, world!" "] test-elf: hello: write's refusals as Linux's, its greeting, exit_group(0)"
+    --expect-before "Hello, world!" "] test-elf: hello: write's refusals as Linux's, its greeting, exit_group(0)" \
+    --expect-before "lazy_memory: 4 MiB of bss and of stack, each page on first touch" \
+    "] test-elf: lazy_memory: SIGSEGV past its 8 MiB stack limit"
 # The preemption test with the base slice set (sched_base_slice_ns=): 2 ms on 2 cores, not the scaled 1.4 ms; a
 # longer slice leaves too few turns in its 50 ms (5 ms gave 3 and 2, the first holding a lock for 3 slices).
 boot-slice-test_COMMAND_LINE := test-exit test-preempt sched_base_slice_ns=2000000

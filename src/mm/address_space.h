@@ -9,6 +9,7 @@
 #include "lib/rbtree.h"
 #include "lib/refcount.h"
 #include "mm/page_table.h"
+#include "settings/settings.h"
 
 #include <stdint.h>
 
@@ -47,6 +48,15 @@ struct AddressSpaceMemory {
     void (*freeRegion)(void *context, struct Region *region);
     // A reference count misused, now saturated (lib/refcount.h), problem in Linux's words: the kernel warns.
     void (*referenceBroken)(void *context, struct AddressSpace *space, const char *problem);
+    // Linux's empty_zero_page: one zeroed page every space maps read-only where user code read before it wrote. Never
+    // written, never freed with a space.
+    uint64_t zeroPage;
+    // This core's TLB entry for the user page at virtual, after a fault changed a present entry (invlpg).
+    void (*flushPage)(void *context, uint64_t virtual);
+    // Linux's stack_guard_gap and mmap_min_addr (addressSpaceSettings): how far a stack stays above the region below
+    // it, and the lowest address it grows to.
+    uint64_t stackGuardGap;
+    uint64_t mmapMinAddress;
     void *context;
 };
 
@@ -61,9 +71,30 @@ struct AddressSpace {
     uint64_t mmapBase;
     uint64_t startBrk;
     uint64_t brk;
+    // RLIMIT_STACK's soft limit at exec, the most a stack region grows to; Linux reads the process's limit at each
+    // fault, which comes with processes' limits (setrlimit).
+    uint64_t stackLimit;
+    // Linux's tlb_gen: raised each time a fault changes a present entry, so a core that kept the space loaded while
+    // running kernel threads flushes it before running the space again (sched/thread.h).
+    uint64_t tlbGeneration;
     // The regions, by address.
     struct RbTree regions;
 };
+
+// The page fault's outcome, Linux's SIGSEGV codes where it is refused: SEGV_MAPERR for no region there (a stack
+// that may not grow to it too), SEGV_ACCERR for a region not allowing the access.
+enum AddressSpaceFault {
+    FAULT_HANDLED = 0,
+    FAULT_MAP_ERROR = 1,
+    FAULT_ACCESS_ERROR = 2,
+    // No page or table to map: Linux's VM_FAULT_OOM.
+    FAULT_OUT_OF_MEMORY = 3,
+};
+
+extern const struct SettingsTable addressSpaceSettings;
+// The settings' values, for the kernel's AddressSpaceMemory.
+uint64_t addressSpaceStackGuardGap(void);
+uint64_t addressSpaceMmapMinAddress(void);
 
 // A new space holding one reference, the kernel half shared, no user page: 0, or -ENOMEM.
 int addressSpaceCreate(const struct AddressSpaceMemory *memory, struct AddressSpace **space);
@@ -85,6 +116,15 @@ int addressSpaceCopyIn(struct AddressSpace *space, uint64_t virtual, const void 
 int addressSpaceAddRegion(struct AddressSpace *space, uint64_t start, uint64_t size, enum RegionFlags flags);
 // Linux's find_vma: the region holding address, else the lowest above it, else nullptr. O(log n).
 const struct Region *addressSpaceFindRegion(const struct AddressSpace *space, uint64_t address);
+
+// Linux's do_user_addr_fault after its oops checks, for a fault at address with the page fault's error code
+// (arch/paging.h): the region holding it, or a stack region above grown down to it (expand_downwards: not below
+// mmapMinAddress, not within stackGuardGap of an accessible region below that does not grow down, not past
+// stackLimit), the access checked as access_error, then do_anonymous_page: a read maps the zero page read-only, a
+// write a new zeroed page; a write to the zero page replaces it with a new one, no copy (wp_page_copy), the old entry
+// flushed here and tlbGeneration raised. A fault where a page with the rights is already mapped is handled (a stale
+// TLB entry). O(log n), n the regions, and at most one page and the tables above it.
+enum AddressSpaceFault addressSpaceFault(struct AddressSpace *space, uint64_t address, uint64_t errorCode);
 
 void addressSpaceGet(struct AddressSpace *space);
 

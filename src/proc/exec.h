@@ -73,10 +73,10 @@ struct ExecImage {
     struct ExecLayout layout;
 };
 
-// The file of fileSize bytes loaded into a new space, as Linux maps it: the stack mapped first, each segment's pages
-// with its rights (none for a segment with none, so touching it faults), its file bytes copied through the page
-// holding them, the rest zero; the space's mmap base and break set. 0; the header checks' errors (-ENOEXEC, -EINVAL),
-// -E2BIG for the strings, -EEXIST for a segment over the stack, -ENOMEM; then no space is left. Costs the segments'
-// pages, the stack's (its strings and tables, 128 KiB more as Linux maps it, within the limit) and the bytes copied.
+// The file of fileSize bytes loaded into a new space, as Linux maps it: the stack's region first, each segment's with
+// its rights (none for a segment with none, so touching it faults); only the pages holding the file's bytes and the
+// stack's are mapped, the bss and the stack's room left to faults; the space's mmap base, break and stack limit set.
+// 0; the header checks' errors (-ENOEXEC, -EINVAL), -E2BIG for the strings, -EEXIST for a segment over the stack,
+// -ENOMEM; then no space is left. Costs the pages holding the file's bytes and the stack's, and the bytes copied.
 int execLoad(const struct ExecContext *context, const uint8_t *file, uint64_t fileSize,
              const struct ExecArguments *arguments, struct ExecImage *image);

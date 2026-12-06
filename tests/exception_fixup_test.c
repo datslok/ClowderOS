@@ -93,3 +93,62 @@ TEST(userModeFaultsAndOtherVectorsAreNotFixed) {
     frame.vector = 6;
     CHECK(!exceptionsFixup(&frame, USER_ADDRESS));
 }
+
+// The page fault handler the tests set: the calls and what it answers.
+static unsigned pageFaultCalls;
+static bool pageFaultAnswer;
+
+static bool countPageFault(struct InterruptFrame *frame, uint64_t cr2) {
+    (void)frame;
+    (void)cr2;
+    pageFaultCalls++;
+    return pageFaultAnswer;
+}
+
+static bool pageFaultSeen(struct InterruptFrame frame, uint64_t cr2, bool answer) {
+    exceptionsSetPageFault(countPageFault);
+    pageFaultCalls = 0;
+    pageFaultAnswer = answer;
+    bool dealt = exceptionsPageFault(&frame, cr2);
+    exceptionsSetPageFault(nullptr);
+    return dealt;
+}
+
+// do_user_addr_fault: user code's fault and a copy's go to the handler, which says whether it dealt with them.
+TEST(aPageFaultAtAUserAddressGoesToTheHandler) {
+    entryClac = true;
+    struct InterruptFrame frame = copyFault();
+    CHECK(pageFaultSeen(frame, USER_ADDRESS, true));
+    CHECK_EQUAL(pageFaultCalls, 1u);
+    frame.cs = 0x33;
+    frame.errorCode = 1 << 2;
+    frame.rflags = 0;
+    CHECK(pageFaultSeen(frame, USER_ADDRESS, true));
+    CHECK_EQUAL(pageFaultCalls, 1u);
+    CHECK(!pageFaultSeen(frame, USER_ADDRESS, false));
+    CHECK_EQUAL(pageFaultCalls, 1u);
+    entryClac = false;
+}
+
+// Never a kernel address, another vector, a reserved bit, or SMAP's refusal: those go on to the oops checks.
+TEST(onlyAFixablePageFaultAtAUserAddressGoesToTheHandler) {
+    entryClac = true;
+    struct InterruptFrame frame = copyFault();
+    CHECK(!pageFaultSeen(frame, 0xffff800000000000, true));
+    CHECK_EQUAL(pageFaultCalls, 0u);
+    frame.vector = VECTOR_GENERAL_PROTECTION;
+    CHECK(!pageFaultSeen(frame, USER_ADDRESS, true));
+    CHECK_EQUAL(pageFaultCalls, 0u);
+    frame = copyFault();
+    frame.errorCode = 1 << 3 | 1;
+    CHECK(!pageFaultSeen(frame, USER_ADDRESS, true));
+    CHECK_EQUAL(pageFaultCalls, 0u);
+    frame = copyFault();
+    frame.rflags = 0;
+    CHECK(!pageFaultSeen(frame, USER_ADDRESS, true));
+    CHECK_EQUAL(pageFaultCalls, 0u);
+    // Without a handler, nothing is dealt with.
+    frame = copyFault();
+    CHECK(!exceptionsPageFault(&frame, USER_ADDRESS));
+    entryClac = false;
+}

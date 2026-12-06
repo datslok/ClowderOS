@@ -111,8 +111,6 @@ static bool zeroes(uint64_t address, uint64_t size) {
     return true;
 }
 
-// Each segment's pages with its rights; a page holds the file's bytes around the segment's, as Linux maps whole
-// pages of the file, except past a file part followed by a bss, which padzero clears.
 // The region find_vma gives for address in the loaded space.
 static void checkRegion(uint64_t address, uint64_t start, uint64_t end, enum RegionFlags flags) {
     const struct Region *region = addressSpaceFindRegion(image.space, address);
@@ -122,6 +120,9 @@ static void checkRegion(uint64_t address, uint64_t start, uint64_t end, enum Reg
     CHECK_EQUAL((unsigned)region->flags, (unsigned)flags);
 }
 
+// The pages holding each segment's file bytes, with its rights; a page holds the file's bytes around the segment's,
+// as Linux maps whole pages of the file, except past a file part followed by a bss, which padzero clears. The bss's
+// pages past them come on first touch (mm/address_space.h's addressSpaceFault).
 TEST(aStaticProgramIsMappedAsLinuxMapsIt) {
     prepare(FAKE_PHYSICAL_PAGES);
     REQUIRE_EQUAL(load(), 0);
@@ -130,11 +131,11 @@ TEST(aStaticProgramIsMappedAsLinuxMapsIt) {
     CHECK(sameAsFile(0x400000, 0, 0x1000));
     CHECK_EQUAL(fakeSpaceTranslate(image.space, 0x401000).flags, PRESENT);
     CHECK(sameAsFile(0x401000, 0x1000, 0x1000));
-    for (uint64_t page = 0x402000; page < 0x406000; page += PAGE_SIZE) {
-        CHECK_EQUAL(fakeSpaceTranslate(image.space, page).flags, PAGE_WRITE | PAGE_NO_EXECUTE | PRESENT);
-    }
+    CHECK_EQUAL(fakeSpaceTranslate(image.space, 0x402000).flags, PAGE_WRITE | PAGE_NO_EXECUTE | PRESENT);
     CHECK(sameAsFile(0x402000, 0x2000, 0x100));
-    CHECK(zeroes(0x402100, 0x3f00));
+    CHECK(zeroes(0x402100, 0xf00));
+    CHECK(!mapped(0x403000));
+    CHECK(!mapped(0x405000));
     CHECK(!mapped(0x406000));
     CHECK(!mapped(0x3ff000));
     CHECK_EQUAL(buffersOut, 0u);
@@ -157,7 +158,8 @@ TEST(theSpaceKeepsTheLayout) {
 
 // The stack as elfBuildStack lays it out from the stack top (traced in tests/elf_stack_test.c's terms: strings to
 // T - 33, rounded to T - 0x30, "x86_64" and the random bytes to T - 0x47, the vector to T - 0x187, 6 words to
-// T - 0x1b7, rounded to T - 0x1c0); mapped 128 KiB below its last page, as setup_arg_pages grows it, no further.
+// T - 0x1b7, rounded to T - 0x1c0); its region 128 KiB below its last page, as setup_arg_pages grows it, only that
+// page mapped, the rest and the growth to the limit left to faults.
 TEST(itsStackIsBuiltAndMapped) {
     prepare(FAKE_PHYSICAL_PAGES);
     REQUIRE_EQUAL(load(), 0);
@@ -180,8 +182,9 @@ TEST(itsStackIsBuiltAndMapped) {
     CHECK_EQUAL(userWord(TOP - 0x47), randomWord + EXEC_RANDOM_BYTES);
     CHECK_EQUAL(userWord(TOP - 0x3f), randomWord + EXEC_RANDOM_BYTES + 1);
     CHECK_EQUAL(fakeSpaceTranslate(image.space, TOP - PAGE_SIZE).flags, PAGE_WRITE | PAGE_NO_EXECUTE | PRESENT);
-    CHECK(mapped(TOP - 0x21000));
-    CHECK(!mapped(TOP - 0x22000));
+    CHECK(!mapped(TOP - 2 * PAGE_SIZE));
+    CHECK(!mapped(TOP - 0x21000));
+    CHECK_EQUAL(image.space->stackLimit, 8 * MIB);
     // One region over it, growing down as Linux's VM_STACK_FLAGS; nothing above.
     checkRegion(0x406000, TOP - 0x21000, TOP, REGION_READ | REGION_WRITE | REGION_GROWS_DOWN);
     CHECK(addressSpaceFindRegion(image.space, TOP) == nullptr);
@@ -239,7 +242,8 @@ TEST(aStaticPieIsLoadedAtItsBias) {
     CHECK_EQUAL(image.layout.bias, bias);
     CHECK_EQUAL(image.entry, bias + 0x1000);
     CHECK(sameAsFile(bias + 0x1000, 0x1000, 0x80));
-    CHECK(zeroes(bias + 0x2100, 0x3f00));
+    CHECK(zeroes(bias + 0x2100, 0xf00));
+    CHECK(!mapped(bias + 0x3000));
     CHECK_EQUAL(userWord(TOP - 0x190 + 16 * 4 + 8), bias + 0x40);
     CHECK_EQUAL(userWord(TOP - 0x190 + 16 * 9 + 8), bias + 0x1000);
 }
@@ -305,11 +309,19 @@ TEST(aSegmentOverTheStackIsEexist) {
 }
 
 TEST(runningOutOfMemoryIsEnomem) {
-    for (size_t pages = FAKE_SPACE_KERNEL_PAGES; pages < 50; pages += 3) {
+    // Every count of pages short of what the load takes.
+    size_t pages = FAKE_SPACE_KERNEL_PAGES;
+    for (;; pages++) {
         prepare(pages);
-        CHECK_EQUAL(load(), -ENOMEM);
+        int error = load();
+        if (error == 0) {
+            break;
+        }
+        CHECK_EQUAL(error, -ENOMEM);
         checkNothingLeft();
     }
+    // The root, 3 tables for the program and 3 for the stack, a page each for 3 segments and the stack's.
+    CHECK_EQUAL(pages, FAKE_SPACE_KERNEL_PAGES + 11);
     prepare(FAKE_PHYSICAL_PAGES);
     buffersFail = true;
     CHECK_EQUAL(load(), -ENOMEM);

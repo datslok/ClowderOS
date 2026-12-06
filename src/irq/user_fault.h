@@ -9,7 +9,8 @@
 #include <stdint.h>
 
 // Linux's signal numbers on x86-64 (signal(7)) for the exceptions a program can raise.
-enum : int { SIGNAL_ILL = 4, SIGNAL_TRAP = 5, SIGNAL_BUS = 7, SIGNAL_FPE = 8, SIGNAL_SEGV = 11 };
+// SIGKILL for a fault the OOM killer would end.
+enum : int { SIGNAL_ILL = 4, SIGNAL_TRAP = 5, SIGNAL_BUS = 7, SIGNAL_FPE = 8, SIGNAL_KILL = 9, SIGNAL_SEGV = 11 };
 
 // The signal Linux's traps.c and fault.c send for vector: its do_error_trap's, math_error's, the page fault's; any
 // other vector SIGSEGV, as Linux's die() kills the task.

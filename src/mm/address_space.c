@@ -4,6 +4,30 @@
 #include "lib/errno.h"
 #include "lib/memory.h"
 
+// Linux's stack_guard_gap= takes pages, 256 by default (1 MiB). Linux's vm.mmap_min_addr is a sysctl, set on the
+// command line as sysctl.vm.mmap_min_addr= since 5.8; its own default is 4 KiB (CONFIG_DEFAULT_MMAP_MIN_ADDR), the
+// 64 KiB here what Debian, Fedora and Ubuntu set, as Linux's Kconfig help advises for x86.
+static int stackGuardGapPages = 256;
+static uint64_t mmapMinAddress = 64 * 1024;
+
+static const struct Setting ADDRESS_SPACE_SETTINGS[] = {
+    {.name = "stack_guard_gap",
+     .type = SETTING_INTEGER,
+     .variable = &stackGuardGapPages,
+     .minimum = 0,
+     .maximum = INT32_MAX},
+    {.name = "sysctl.vm.mmap_min_addr", .type = SETTING_SIZE, .variable = &mmapMinAddress, .maximum = USER_SPACE_END},
+};
+const struct SettingsTable addressSpaceSettings = SETTINGS_TABLE(ADDRESS_SPACE_SETTINGS);
+
+uint64_t addressSpaceStackGuardGap(void) {
+    return (uint64_t)stackGuardGapPages * PAGE_SIZE;
+}
+
+uint64_t addressSpaceMmapMinAddress(void) {
+    return mmapMinAddress;
+}
+
 int addressSpaceCreate(const struct AddressSpaceMemory *memory, struct AddressSpace **space) {
     struct AddressSpace *made = memory->allocate(memory->context);
     if (made == nullptr) {
@@ -99,6 +123,113 @@ const struct Region *addressSpaceFindRegion(const struct AddressSpace *space, ui
 }
 
 static constexpr enum RegionFlags REGION_FLAGS = REGION_READ | REGION_WRITE | REGION_EXEC | REGION_GROWS_DOWN;
+// Linux's VM_ACCESS_FLAGS: a region without any is PROT_NONE.
+static constexpr enum RegionFlags REGION_ACCESS = REGION_READ | REGION_WRITE | REGION_EXEC;
+
+// expand_downwards and acct_stack_growth: region, growing down, takes the page holding address. Only the start moves,
+// and no region lies between, so the tree's order holds. Linux's RLIMIT_AS, mlock and overcommit checks come with
+// those limits.
+static bool growStack(struct AddressSpace *space, struct Region *region, uint64_t address) {
+    const struct AddressSpaceMemory *memory = space->memory;
+    uint64_t start = address & ~(PAGE_SIZE - 1);
+    if ((region->flags & REGION_GROWS_DOWN) == 0 || start < memory->mmapMinAddress) {
+        return false;
+    }
+    struct RbNode *before = rbPrevious(&region->node);
+    if (before != nullptr) {
+        const struct Region *below = regionOf(before);
+        if ((below->flags & REGION_GROWS_DOWN) == 0 && (below->flags & REGION_ACCESS) != 0 &&
+            start - below->end < memory->stackGuardGap) {
+            return false;
+        }
+    }
+    if (region->end - start > space->stackLimit) {
+        return false;
+    }
+    region->start = start;
+    return true;
+}
+
+// Linux's access_error, without its shadow stack and SGX bits, which nothing enables. No look at REGION_EXEC, as
+// Linux: a fetch from a region without it maps a page without execute rights, and faults again on it, present.
+static bool accessError(uint64_t errorCode, const struct Region *region) {
+    if ((errorCode & PAGE_FAULT_KEY) != 0) {
+        return true;
+    }
+    if ((errorCode & PAGE_FAULT_WRITE) != 0) {
+        return (region->flags & REGION_WRITE) == 0;
+    }
+    if ((errorCode & PAGE_FAULT_PROTECTION) != 0) {
+        return true;
+    }
+    return (region->flags & REGION_ACCESS) == 0;
+}
+
+// A new zeroed page at page: FAULT_HANDLED, or FAULT_OUT_OF_MEMORY with nothing mapped (tables made stay).
+static enum AddressSpaceFault mapNewPage(struct AddressSpace *space, uint64_t page, uint64_t rights) {
+    const struct AddressSpaceMemory *memory = space->memory;
+    uint64_t physical = 0;
+    if (memory->pages->allocate(memory->pages->context, &physical) != 0) {
+        return FAULT_OUT_OF_MEMORY;
+    }
+    if (pageTableMap(memory->tables, space->root, page, physical, PAGE_SIZE, rights, PAGE_SIZE) != 0) {
+        memory->pages->free(memory->pages->context, physical);
+        return FAULT_OUT_OF_MEMORY;
+    }
+    return FAULT_HANDLED;
+}
+
+// wp_page_copy from the zero page: a zeroed page, so nothing to copy. The page is had first, so running out leaves
+// the zero page mapped; the old entry is flushed here, and the generation raised after the entry changed (release),
+// for the cores that kept the space loaded.
+static enum AddressSpaceFault replaceZeroPage(struct AddressSpace *space, uint64_t page, uint64_t rights) {
+    const struct AddressSpaceMemory *memory = space->memory;
+    uint64_t physical = 0;
+    if (memory->pages->allocate(memory->pages->context, &physical) != 0) {
+        return FAULT_OUT_OF_MEMORY;
+    }
+    // Neither can fail: the page is mapped, 4 KiB, its tables there.
+    pageTableUnmap(memory->tables, space->root, page, PAGE_SIZE);
+    pageTableMap(memory->tables, space->root, page, physical, PAGE_SIZE, rights, PAGE_SIZE);
+    memory->flushPage(memory->context, page);
+    __atomic_add_fetch(&space->tlbGeneration, 1, __ATOMIC_RELEASE);
+    return FAULT_HANDLED;
+}
+
+// handle_mm_fault for anonymous memory: do_anonymous_page where nothing is mapped, do_wp_page on the zero page; a
+// page already as the access needs was a stale TLB entry. Rights from the region's flags.
+static enum AddressSpaceFault mapPage(struct AddressSpace *space, const struct Region *region, uint64_t address,
+                                      uint64_t errorCode) {
+    const struct AddressSpaceMemory *memory = space->memory;
+    uint64_t page = address & ~(PAGE_SIZE - 1);
+    bool write = (errorCode & PAGE_FAULT_WRITE) != 0;
+    uint64_t rights = PAGE_USER | ((region->flags & REGION_EXEC) != 0 ? 0 : PAGE_NO_EXECUTE);
+    uint64_t writable = (region->flags & REGION_WRITE) != 0 ? PAGE_WRITE : 0;
+    struct PageTranslation translation = {};
+    if (pageTableTranslate(memory->tables, space->root, page, &translation) != 0) {
+        if (!write) {
+            int error = pageTableMap(memory->tables, space->root, page, memory->zeroPage, PAGE_SIZE, rights, PAGE_SIZE);
+            return error == 0 ? FAULT_HANDLED : FAULT_OUT_OF_MEMORY;
+        }
+        return mapNewPage(space, page, rights | writable);
+    }
+    if (write && (translation.flags & PAGE_WRITE) == 0 && translation.physical == memory->zeroPage) {
+        return replaceZeroPage(space, page, rights | writable);
+    }
+    return FAULT_HANDLED;
+}
+
+enum AddressSpaceFault addressSpaceFault(struct AddressSpace *space, uint64_t address, uint64_t errorCode) {
+    // No region reaches USER_SPACE_END, so nothing is found at or past it.
+    struct Region *region = findRegion(&space->regions, address);
+    if (region == nullptr || (region->start > address && !growStack(space, region, address))) {
+        return FAULT_MAP_ERROR;
+    }
+    if (accessError(errorCode, region)) {
+        return FAULT_ACCESS_ERROR;
+    }
+    return mapPage(space, region, address, errorCode);
+}
 
 int addressSpaceAddRegion(struct AddressSpace *space, uint64_t start, uint64_t size, enum RegionFlags flags) {
     if (!userRangeIsValid(start, size) || (flags & ~REGION_FLAGS) != 0) {
@@ -158,11 +289,14 @@ void addressSpaceGet(struct AddressSpace *space) {
     }
 }
 
-// Only 4 KiB pages are mapped (addressSpaceMapZeroed), each one page from pages.
+// Only 4 KiB pages are mapped (addressSpaceMapZeroed, addressSpaceFault), each one page from pages but the zero page,
+// every space's.
 static void freeUserPage(void *context, uint64_t physical, uint64_t size) {
     (void)size;
-    const struct PageTableMemory *pages = context;
-    pages->free(pages->context, physical);
+    const struct AddressSpaceMemory *memory = context;
+    if (physical != memory->zeroPage) {
+        memory->pages->free(memory->pages->context, physical);
+    }
 }
 
 void addressSpacePut(struct AddressSpace *space) {
@@ -175,7 +309,7 @@ void addressSpacePut(struct AddressSpace *space) {
     }
     const struct AddressSpaceMemory *memory = space->memory;
     freeRegions(space);
-    pageTableFreeUserHalf(memory->tables, space->root, freeUserPage, (void *)memory->pages);
+    pageTableFreeUserHalf(memory->tables, space->root, freeUserPage, (void *)memory);
     memory->tables->free(memory->tables->context, space->root);
     memory->free(memory->context, space);
 }

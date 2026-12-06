@@ -175,9 +175,10 @@ static int buildStack(struct Load *load, const struct ElfStackInfo *info, uint64
     return elfBuildStack(info, load->stack, load->stackSize, stackTop, stackPointer);
 }
 
-// setup_arg_pages: the stack's region and pages, 128 KiB more than the exec used, within the limit; growing down, as
-// Linux's VM_STACK_FLAGS; executable only when PT_GNU_STACK asks. Made before the segments, so one over it is refused.
-// Then its bytes from the stack pointer up.
+// setup_arg_pages: the stack's region, 128 KiB more than the exec used, within the limit; growing down, as Linux's
+// VM_STACK_FLAGS; executable only when PT_GNU_STACK asks. Made before the segments, so one over it is refused. Only
+// the pages its bytes fill are mapped, as Linux's bprm pages; the rest come on first touch, and the stack grows past
+// the region up to the limit (addressSpaceFault).
 static int mapStack(struct Load *load, const struct ExecArguments *arguments, uint64_t stackTop,
                     uint64_t stackPointer) {
     uint64_t used = pageUp(load->stackSize);
@@ -191,7 +192,8 @@ static int mapStack(struct Load *load, const struct ExecArguments *arguments, ui
     if (error != 0) {
         return error;
     }
-    error = addressSpaceMapZeroed(load->space, stackTop - size, size, PAGE_WRITE | (executable ? 0 : PAGE_NO_EXECUTE));
+    load->space->stackLimit = arguments->stackLimit;
+    error = addressSpaceMapZeroed(load->space, stackTop - used, used, PAGE_WRITE | (executable ? 0 : PAGE_NO_EXECUTE));
     if (error != 0) {
         return error;
     }
@@ -214,8 +216,9 @@ static int copySegment(struct AddressSpace *space, const struct ElfSegment *segm
     return addressSpaceCopyIn(space, address - offset, file + from, size);
 }
 
-// elf_load: a segment's region and pages with its rights, its file bytes copied in. One with no rights is Linux's
-// PROT_NONE mapping, a region that faults when touched, so no page is mapped; one of no size makes nothing, as elf_map.
+// elf_load: a segment's region with its rights, the pages holding its file bytes mapped and filled; the bss past them
+// comes on first touch, as Linux's anonymous mapping for it. One with no rights is Linux's PROT_NONE mapping, a region
+// that faults when touched, so no page is mapped; one of no size makes nothing, as elf_map.
 static int mapSegment(struct AddressSpace *space, const struct ElfSegment *segment, uint64_t bias, const uint8_t *file,
                       uint64_t fileSize) {
     if (segment->memorySize == 0) {
@@ -227,13 +230,14 @@ static int mapSegment(struct AddressSpace *space, const struct ElfSegment *segme
                              ((segment->flags & PF_W) != 0 ? REGION_WRITE : 0) |
                              ((segment->flags & PF_X) != 0 ? REGION_EXEC : 0);
     int error = addressSpaceAddRegion(space, start, size, flags);
-    if (error != 0 || flags == 0) {
+    if (error != 0 || flags == 0 || segment->fileSize == 0) {
         return error;
     }
     uint64_t rights =
         ((segment->flags & PF_W) != 0 ? PAGE_WRITE : 0) | ((segment->flags & PF_X) != 0 ? 0 : PAGE_NO_EXECUTE);
-    error = addressSpaceMapZeroed(space, start, size, rights);
-    if (error != 0 || segment->fileSize == 0) {
+    uint64_t filled = pageUp(segment->address + bias + segment->fileSize) - start;
+    error = addressSpaceMapZeroed(space, start, filled, rights);
+    if (error != 0) {
         return error;
     }
     return copySegment(space, segment, bias, file, fileSize);

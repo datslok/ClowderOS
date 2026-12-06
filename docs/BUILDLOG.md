@@ -123,3 +123,14 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 - Exec records the stack (growing down) and each segment, a `PROT_NONE` one too, so nothing is placed over it, as Linux keeps its VMA. Pages are still mapped at load; stage 2 maps them on fault.
 - The first free walk went `rbNext` through records already freed; seen on rereading, before any run. Freed children first now, and the fake poisons freed records so a test sees such a walk.
 - Planted bugs: 12 of 13 caught. Missed: the lookup not stopping at a region's first byte, which only walks further left and returns the same region, a speed difference no test can see.
+
+### `fault`: stack growth stage 2, the page fault (Dec 6, 2026)
+
+- `addressSpaceFault` follows Linux v6.12's `do_user_addr_fault`, `access_error`, `expand_downwards` and `do_anonymous_page`, read in source: the zero page on reads, a page on writes, the zero page swapped for a zeroed one on a later write, the stack grown under `RLIMIT_STACK`, `stack_guard_gap` and `mmap_min_addr`. Linux's `fault.c` never looks at the stack pointer, so neither does ours.
+- Exec now maps only the pages holding file bytes and the stack's contents: a load of the made-up test program takes 11 pages instead of 16 (bss and 128 KiB of stack room left to faults).
+- A copy from user memory tries the fault before the exception table, as Linux; the hook sits in `irq/` and its handler in `syscall/`, which knows the thread's space, so the layers keep their order. The page-fault bits moved from `irq/exceptions.c` to `arch/paging.h` so `mm/` reads them too.
+- The plan missed one case, found while writing: a core that kept a space loaded while running kernel threads could keep the zero page's read-only entry after a fault elsewhere swapped it. Linux's `tlb_gen` answers it: the space counts such changes, a core switching back reloads CR3 if the count moved. Threads sharing a space on several cores will need the change sent to them, a roadmap item with `clone`.
+- Out of memory in a fault kills the user thread (`SIGKILL`) until an OOM killer exists; Linux's would pick its victim by `oom_score`. A roadmap item.
+- `mmap_min_addr` is a sysctl in Linux, set on the command line as `sysctl.vm.mmap_min_addr=` since 5.8; that dotted name is the setting's, and a test sets it. 64 KiB by default, as the distributions ship, not Linux's 4 KiB.
+- The boot test's program first ran its recursion as a loop: Clang turned `deeper(depth + 1) + frame[1]` into one, so the stack never passed 8 MiB. Each frame is now handed down and read after the call.
+- Planted bugs: 32 of 32 caught in unit tests (the fault 20, the switch 3, exec 3, the hook 4, the settings 2), and one by hand in the boot test: kernel-mode faults not handled, which failed `lazy_memory`'s copy check.
