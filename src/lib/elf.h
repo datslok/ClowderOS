@@ -69,3 +69,71 @@ int elfCheckHeader(const uint8_t *bytes, uint64_t fileSize, struct ElfHeader *he
 // part outside the file, or a PT_INTERP, until dynamic programs load.
 int elfCheckSegments(const struct ElfHeader *header, const uint8_t *programHeaders, uint64_t fileSize, uint64_t userEnd,
                      struct ElfProgram *program);
+
+// The auxiliary vector's keys, as include/uapi/linux/auxvec.h numbers them.
+static constexpr uint64_t AT_NULL = 0;
+static constexpr uint64_t AT_PHDR = 3;
+static constexpr uint64_t AT_PHENT = 4;
+static constexpr uint64_t AT_PHNUM = 5;
+static constexpr uint64_t AT_PAGESZ = 6;
+static constexpr uint64_t AT_BASE = 7;
+static constexpr uint64_t AT_FLAGS = 8;
+static constexpr uint64_t AT_ENTRY = 9;
+static constexpr uint64_t AT_UID = 11;
+static constexpr uint64_t AT_EUID = 12;
+static constexpr uint64_t AT_GID = 13;
+static constexpr uint64_t AT_EGID = 14;
+static constexpr uint64_t AT_PLATFORM = 15;
+static constexpr uint64_t AT_HWCAP = 16;
+static constexpr uint64_t AT_CLKTCK = 17;
+static constexpr uint64_t AT_SECURE = 23;
+static constexpr uint64_t AT_RANDOM = 25;
+static constexpr uint64_t AT_HWCAP2 = 26;
+static constexpr uint64_t AT_EXECFN = 31;
+static constexpr uint64_t AT_MINSIGSTKSZ = 51;
+
+// Linux's MAX_ARG_STRLEN (include/uapi/linux/binfmts.h): an argument or environment string, its '\0' counted.
+static constexpr size_t ELF_STRING_MAX = 32 * 4096;
+// Linux's MAX_ARG_STRINGS: arguments, and environment strings, each at most this many.
+static constexpr size_t ELF_STRINGS_MAX = 0x7fffffff;
+// arch_align_stack's random shift is below this.
+static constexpr uint32_t ELF_STACK_SHIFT_MAX = 8192;
+
+// What a new program's initial stack holds: its strings, and the auxiliary vector's values, addresses with the
+// load bias added. random and shift are the caller's, so tests can fix them; shift below ELF_STACK_SHIFT_MAX.
+// stackLimit is RLIMIT_STACK's soft limit, which bounds the strings.
+struct ElfStackInfo {
+    const char *const *arguments;
+    size_t argumentCount;
+    const char *const *environment;
+    size_t environmentCount;
+    const char *fileName;
+    uint64_t entry;
+    uint64_t programHeaders;
+    uint16_t programHeaderCount;
+    uint64_t interpreterBase;
+    uint64_t hardwareCaps;
+    uint64_t hardwareCaps2;
+    uint64_t signalStackMin;
+    uint32_t uid;
+    uint32_t euid;
+    uint32_t gid;
+    uint32_t egid;
+    bool secure;
+    uint8_t random[16];
+    uint32_t shift;
+    uint64_t stackLimit;
+};
+
+// The bytes an exec's strings and their pointers may take under a stack limit of stackLimit, as Linux's
+// bprm_stack_limits: a quarter of it, at most 6 MiB, at least 128 KiB.
+uint64_t elfArgumentSpace(uint64_t stackLimit);
+
+// The initial stack of Linux's fs/exec.c and create_elf_tables, built in buffer, which stands for the user addresses
+// from stackTop - bufferSize to stackTop (bufferSize at most stackTop). From the top: 8 zero bytes, the file name,
+// the environment's and the arguments' strings, "x86_64", the random bytes, then from the returned stackPointer,
+// 16-aligned: argc, argv, NULL, envp, NULL and the auxiliary vector. No arguments: an empty argv[0], argc 1, as Linux.
+// Gaps are zeroed. Costs the strings' bytes. 0; -E2BIG as Linux (a string over ELF_STRING_MAX, too many strings,
+// strings and pointers over elfArgumentSpace) or when it does not fit in the buffer, then the buffer is undefined.
+int elfBuildStack(const struct ElfStackInfo *info, uint8_t *buffer, size_t bufferSize, uint64_t stackTop,
+                  uint64_t *stackPointer);
