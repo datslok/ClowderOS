@@ -9,10 +9,10 @@ How a program file becomes a space a thread can start in, as Linux v6.12's `load
 **`execLoad(&context, file, fileSize, &arguments, &image)`** (`src/proc/exec.h`) checks the file, picks the layout, builds the stack, then makes the space. The image holds the space (one reference, the caller's), the entry and the stack pointer; the caller starts the thread (`userThreadCreateOn`), as `src/syscall/` sits above `src/proc/`. Pure: memory, random words and buffers come through `struct ExecContext`, so the Windows tests run it on fake pages.
 
 - **Nothing taken before it can fail cheaply:** the headers, the layout and the stack (`-E2BIG`) are settled in kernel buffers before any page is.
-- **The stack first,** as `setup_arg_pages`: its pages are what the exec put there plus 128 KiB, within the stack limit, writable, executable only when `PT_GNU_STACK` asks. A segment over it is `-EEXIST`, as Linux's `MAP_FIXED_NOREPLACE`.
-- **Each segment's pages** with its rights (`PF_W` writable, else read-only; `PF_X` executable, else no-execute), then its bytes copied through the kernel's view (`addressSpaceCopyIn`), so a code page is never writable to the program.
+- **The stack first,** as `setup_arg_pages`: a region growing down (`address-spaces.md`) and its pages, what the exec put there plus 128 KiB, within the stack limit, writable, executable only when `PT_GNU_STACK` asks. A segment over it is `-EEXIST`, as Linux's `MAP_FIXED_NOREPLACE`.
+- **Each segment's region and pages** with its rights (`PF_W` writable, else read-only; `PF_X` executable, else no-execute), then its bytes copied through the kernel's view (`addressSpaceCopyIn`), so a code page is never writable to the program.
 - **Whole file pages, as Linux maps them:** the bytes before a segment on its first page, and after it on its last, come from the file too, except after a file part followed by a bss, which `padzero` clears. Past the file's end they stay zero, where Linux's touch would be `SIGBUS`.
-- **Not mapped:** a segment with no rights (Linux's `PROT_NONE` mapping faults when touched) or no size.
+- **Not mapped:** a segment with no rights, Linux's `PROT_NONE` mapping, which faults when touched: its region is kept, so nothing is placed over it. One of no size makes nothing.
 - **The space keeps** mmap's base and the break (`mmapBase`, `startBrk`, `brk`) for `brk` and `mmap`.
 - **On an error** every buffer, page and table is given back, and `image.space` is null.
 
