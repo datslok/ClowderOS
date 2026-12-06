@@ -403,3 +403,133 @@ TEST(badChangesAreEinval) {
     CHECK_EQUAL(pageTableChange(&memory, root, VIRTUAL, 0, 0, PAGE_WRITE), -EINVAL);
     CHECK((translate(VIRTUAL).flags & PAGE_WRITE) != 0);
 }
+
+// A user address 2 MiB-aligned (Linux's old 4 MiB program start), and the user half's last page.
+static constexpr uint64_t USER_VIRTUAL = 0x400000;
+static constexpr uint64_t USER_TOP_PAGE = USER_SPACE_END - PAGE_SIZE;
+static constexpr uint64_t USER_FLAGS = PAGE_USER | PAGE_WRITE | PAGE_NO_EXECUTE;
+// One top-level entry's reach, 512 GiB.
+static constexpr uint64_t TOP_SLOT = 1ull << 39;
+
+static size_t topIndex(uint64_t virtual) {
+    return (virtual >> 39) & (PAGE_TABLE_ENTRIES - 1);
+}
+
+// Each table entry on the way to a user page carries the user bit, as Linux's _PAGE_TABLE: the CPU lets user code
+// through only when every level allows it. The kernel half's tables keep it clear (_KERNPG_TABLE).
+TEST(tablesOfTheUserHalfLetUserCodeThrough) {
+    start(FAKE_PHYSICAL_PAGES);
+    REQUIRE_EQUAL(pageTableMap(&memory, root, USER_VIRTUAL, PHYSICAL, PAGE_SIZE, USER_FLAGS, PAGE_SIZE), 0);
+    REQUIRE_EQUAL(pageTableMap(&memory, root, VIRTUAL, PHYSICAL, PAGE_SIZE, KERNEL_FLAGS, PAGE_SIZE), 0);
+    uint64_t userTable = root;
+    uint64_t kernelTable = root;
+    for (unsigned level = 0; level < PAGE_LEVELS - 1; level++) {
+        uint64_t user = fakeEntry(&fake, userTable, (USER_VIRTUAL >> PAGE_LEVEL_SHIFTS[level]) & 511);
+        uint64_t kernel = fakeEntry(&fake, kernelTable, (VIRTUAL >> PAGE_LEVEL_SHIFTS[level]) & 511);
+        CHECK_EQUAL(user & (PAGE_USER | PAGE_WRITE | PAGE_PRESENT), PAGE_USER | PAGE_WRITE | PAGE_PRESENT);
+        CHECK_EQUAL(kernel & PAGE_USER, 0ull);
+        userTable = user & PAGE_ADDRESS_MASK;
+        kernelTable = kernel & PAGE_ADDRESS_MASK;
+    }
+    CHECK_EQUAL(translate(USER_VIRTUAL).flags, USER_FLAGS | PAGE_PRESENT | PAGE_ACCESSED | PAGE_DIRTY);
+}
+
+// Linux's preallocate_vmalloc_pages: a table under every top-level slot the range touches, so the kernel half's top
+// entries never change after boot and an address space's copy of them never goes stale. From 4 KiB before a slot's
+// end, two slots long: three slots, three tables beside the root.
+TEST(everyTopSlotOfARangeGetsATable) {
+    start(FAKE_PHYSICAL_PAGES);
+    uint64_t first = VIRTUAL - VIRTUAL % TOP_SLOT + TOP_SLOT - PAGE_SIZE;
+    REQUIRE_EQUAL(pageTablePrepareTop(&memory, root, first, 2 * TOP_SLOT), 0);
+    CHECK_EQUAL(fake.used, 4u);
+    for (uint64_t slot = 0; slot < 3; slot++) {
+        uint64_t entry = fakeEntry(&fake, root, topIndex(first) + slot);
+        CHECK_EQUAL(entry & (PAGE_PRESENT | PAGE_WRITE | PAGE_USER), PAGE_PRESENT | PAGE_WRITE);
+    }
+    CHECK_EQUAL(fakeEntry(&fake, root, topIndex(first) + 3), 0ull);
+}
+
+// A slot already holding a table keeps it, and what is mapped under it.
+TEST(preparingKeepsATableAlreadyThere) {
+    start(FAKE_PHYSICAL_PAGES);
+    REQUIRE_EQUAL(pageTableMap(&memory, root, VIRTUAL, PHYSICAL, PAGE_SIZE, KERNEL_FLAGS, PAGE_SIZE), 0);
+    uint64_t before = fakeEntry(&fake, root, topIndex(VIRTUAL));
+    REQUIRE_EQUAL(pageTablePrepareTop(&memory, root, VIRTUAL, PAGE_SIZE), 0);
+    CHECK_EQUAL(fakeEntry(&fake, root, topIndex(VIRTUAL)), before);
+    CHECK_EQUAL(fake.used, 4u);
+    CHECK_EQUAL(translate(VIRTUAL).physical, PHYSICAL);
+}
+
+TEST(preparingABadRangeIsEinvalAndRunningOutEnomem) {
+    start(1);
+    CHECK_EQUAL(pageTablePrepareTop(&memory, root, VIRTUAL + 1, PAGE_SIZE), -EINVAL);
+    CHECK_EQUAL(pageTablePrepareTop(&memory, root, VIRTUAL, 0), -EINVAL);
+    CHECK_EQUAL(pageTablePrepareTop(&memory, root, 0x0000800000000000, PAGE_SIZE), -EINVAL);
+    CHECK_EQUAL(pageTablePrepareTop(&memory, root, VIRTUAL, PAGE_SIZE), -ENOMEM);
+}
+
+// Linux's pgd_ctor: the 256 entries of the kernel half copied, the user half left empty.
+TEST(theKernelHalfIsCopiedAndTheUserHalfNot) {
+    start(FAKE_PHYSICAL_PAGES);
+    REQUIRE_EQUAL(pageTableMap(&memory, root, VIRTUAL, PHYSICAL, PAGE_SIZE, KERNEL_FLAGS, PAGE_SIZE), 0);
+    REQUIRE_EQUAL(pageTableMap(&memory, root, 0xffffff8000000000, PHYSICAL, PAGE_SIZE, KERNEL_FLAGS, PAGE_SIZE), 0);
+    REQUIRE_EQUAL(pageTableMap(&memory, root, USER_VIRTUAL, PHYSICAL, PAGE_SIZE, USER_FLAGS, PAGE_SIZE), 0);
+    uint64_t copy = 0;
+    REQUIRE_EQUAL(pageTableCreate(&memory, &copy), 0);
+    pageTableCopyKernelHalf(&memory, root, copy);
+    for (size_t index = 0; index < PAGE_TABLE_ENTRIES; index++) {
+        uint64_t expected = index < PAGE_TABLE_ENTRIES / 2 ? 0 : fakeEntry(&fake, root, index);
+        CHECK_EQUAL(fakeEntry(&fake, copy, index), expected);
+    }
+    struct PageTranslation translation = {};
+    CHECK_EQUAL(pageTableTranslate(&memory, copy, VIRTUAL, &translation), 0);
+    CHECK_EQUAL(pageTableTranslate(&memory, copy, 0xffffff8000000000, &translation), 0);
+    CHECK_EQUAL(pageTableTranslate(&memory, copy, USER_VIRTUAL, &translation), -EFAULT);
+}
+
+// What freeing the user half handed back as pages, in order.
+static constexpr size_t LEAVES_MOST = 8;
+static uint64_t leaves[LEAVES_MOST];
+static uint64_t leafSizes[LEAVES_MOST];
+static size_t leafCount;
+
+static void freeLeaf(void *context, uint64_t physical, uint64_t size) {
+    (void)context;
+    REQUIRE(leafCount < LEAVES_MOST);
+    leaves[leafCount] = physical;
+    leafSizes[leafCount++] = size;
+}
+
+// Linux's free_pgtables with its pages unmapped: each page mapped in the user half handed to the caller, every table
+// below the root given back, the root's user entries cleared, the kernel half untouched. 0x400000 takes 3 tables;
+// 1 GiB on shares the top slot's and takes 2; a 2 MiB page at 2 GiB shares that too and takes 1 (its 2 MiB table);
+// the last user page, in the last user slot, 3: 9.
+TEST(freeingTheUserHalfGivesBackItsPagesAndTables) {
+    start(FAKE_PHYSICAL_PAGES);
+    leafCount = 0;
+    REQUIRE_EQUAL(pageTableMap(&memory, root, VIRTUAL, PHYSICAL, PAGE_SIZE, KERNEL_FLAGS, PAGE_SIZE), 0);
+    size_t kernelTables = fake.used;
+    REQUIRE_EQUAL(pageTableMap(&memory, root, USER_VIRTUAL, PHYSICAL, PAGE_SIZE, USER_FLAGS, PAGE_SIZE), 0);
+    REQUIRE_EQUAL(pageTableMap(&memory, root, USER_VIRTUAL + PAGE_SIZE_1G, PHYSICAL + PAGE_SIZE, PAGE_SIZE, USER_FLAGS,
+                               PAGE_SIZE),
+                  0);
+    REQUIRE_EQUAL(
+        pageTableMap(&memory, root, 2 * PAGE_SIZE_1G, PHYSICAL + PAGE_SIZE_2M, PAGE_SIZE_2M, USER_FLAGS, PAGE_SIZE_2M),
+        0);
+    REQUIRE_EQUAL(
+        pageTableMap(&memory, root, USER_TOP_PAGE, PHYSICAL + 2 * PAGE_SIZE, PAGE_SIZE, USER_FLAGS, PAGE_SIZE), 0);
+    CHECK_EQUAL(fake.used - kernelTables, 9u);
+    pageTableFreeUserHalf(&memory, root, freeLeaf, nullptr);
+    CHECK_EQUAL(fake.freedCount, 9u);
+    REQUIRE_EQUAL(leafCount, 4u);
+    CHECK_EQUAL(leaves[0], PHYSICAL);
+    CHECK_EQUAL(leafSizes[0], PAGE_SIZE);
+    CHECK_EQUAL(leaves[1], PHYSICAL + PAGE_SIZE);
+    CHECK_EQUAL(leaves[2], PHYSICAL + PAGE_SIZE_2M);
+    CHECK_EQUAL(leafSizes[2], PAGE_SIZE_2M);
+    CHECK_EQUAL(leaves[3], PHYSICAL + 2 * PAGE_SIZE);
+    for (size_t index = 0; index < PAGE_TABLE_ENTRIES / 2; index++) {
+        CHECK_EQUAL(fakeEntry(&fake, root, index), 0ull);
+    }
+    CHECK_EQUAL(translate(VIRTUAL).physical, PHYSICAL);
+}

@@ -26,6 +26,9 @@ struct FakeCore {
     uint64_t atomicCount;
     struct Thread *runningLast;
     unsigned runningCount;
+    // Address spaces loaded (CR3 written), and the last.
+    struct AddressSpace *spaceLoadedLast;
+    unsigned spaceLoads;
     uint64_t nowNs;
     unsigned arms;
     unsigned disarms;

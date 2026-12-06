@@ -39,6 +39,15 @@ static inline bool pageIsCanonical(uint64_t address) {
     return top == 0 || top == 0x1ffff;
 }
 
+// The lower half, user space's; the top-level table's first 256 entries.
+static inline bool pageIsUserHalf(uint64_t address) {
+    return address >> 63 == 0;
+}
+
+// The end of what user code may map, Linux's TASK_SIZE_MAX with 4-level paging: the lower half less its last page, so
+// no user page touches the non-canonical hole (a SYSRET to an address there faults in the kernel on Intel).
+static constexpr uint64_t USER_SPACE_END = (1ull << 47) - PAGE_SIZE;
+
 // Linux's PAT layout (arch/x86/mm/pat/memtype.c): 0 WB, 1 WC, 2 UC-, 3 UC, 4 WB, 5 WP, 6 UC-, 7 WT, WT in slot 7 so
 // an erratum dropping the PAT bit lands on UC, slower but correct. One byte a slot, as the IA32_PAT register holds it.
 static constexpr uint64_t PAT_LAYOUT = 0x0407050600070106;

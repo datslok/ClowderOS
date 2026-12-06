@@ -60,6 +60,22 @@ int pageTableChange(const struct PageTableMemory *memory, uint64_t root, uint64_
 // (Linux assumes it empty; checking costs 512 reads, only here); -EINVAL for virtual not aligned or not canonical.
 int pageTableUnhookEmptyTable(const struct PageTableMemory *memory, uint64_t root, uint64_t virtual, uint64_t *table);
 
+// Linux's preallocate_vmalloc_pages: a table under every top-level entry [virtual, virtual + size) touches, so the
+// kernel half's top entries are all made before any address space copies them and never change after. 0; -EINVAL
+// for addresses or a size not page-aligned, a range not canonical or wrapping; -ENOMEM.
+int pageTablePrepareTop(const struct PageTableMemory *memory, uint64_t root, uint64_t virtual, uint64_t size);
+
+// Linux's pgd_ctor: the kernel half's 256 top-level entries of from copied into to, so to shares every kernel table.
+void pageTableCopyKernelHalf(const struct PageTableMemory *memory, uint64_t from, uint64_t to);
+
+// A page of size bytes at physical leaving the page tables, for its owner to free.
+typedef void PageLeafFree(void *context, uint64_t physical, uint64_t size);
+
+// Linux's free_pgtables over the whole user half, its pages unmapped: each page mapped there handed to freeLeaf, every
+// table below the root freed, the root's user entries cleared; the root and the kernel half stay. The TLB is the
+// caller's: no core may have root loaded.
+void pageTableFreeUserHalf(const struct PageTableMemory *memory, uint64_t root, PageLeafFree *freeLeaf, void *context);
+
 // What one virtual address is mapped to: the physical address it reaches, the size of the page holding it, and the
 // leaf entry's bits other than the address.
 struct PageTranslation {

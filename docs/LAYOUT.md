@@ -9,7 +9,7 @@ The kernel's folders under `src/`, lowest layer first. A folder includes only fr
 | 2 | `boot/` | Limine's hand-over read into our own boot information; the only folder including Limine's header, so the loader can be swapped |
 | 2 | `settings/` | Kernel settings, each in one named place, set from the kernel's command line; below every system that declares settings |
 | 3 | `log/` | Serial output, log levels, the framebuffer console and its font, the panic screen |
-| 4 | `mm/` | Physical memory (the buddy allocator, per-core caches), page tables, the slab allocator, the kernel heap, the vmalloc area and device mappings, the TLB flush, the memory stats and stress test |
+| 4 | `mm/` | Physical memory (the buddy allocator, per-core caches), page tables, address spaces' tables (below the scheduler, which switches them), the slab allocator, the kernel heap, the vmalloc area and device mappings, the TLB flush, the memory stats and stress test |
 | 4 | `random/` | The kernel's random numbers: a base generator seeded at boot and reseeded from the CPU's RDSEED and RDRAND, a ChaCha20 generator a core keyed from it (`lib/random.h`) |
 | 5 | `acpi/` | ACPI tables by our own code; the only folder including uACPI |
 | 6 | `irq/` | Exceptions, the interrupt table, x2APIC, IOAPIC, the old 8259 masked, vectors a core, NMIs, work run after an interrupt |
@@ -26,7 +26,7 @@ The kernel's folders under `src/`, lowest layer first. A folder includes only fr
 | 11 | `drivers/` | One subfolder a driver (virtio, NVMe, xHCI, HID, PS/2, USB storage, RTL8125, HD Audio, USB audio), each registering with its core |
 | 12 | `fs/` | The VFS, mounts, initramfs, tmpfs, `/dev`, `/proc`, `/sys`, ext4 |
 | 13 | `net/` | Our TCP/IP stack, sockets |
-| 14 | `proc/` | Processes, address spaces, ELF loading, signals, namespaces |
+| 14 | `proc/` | Processes, their memory areas on an address space, ELF loading, signals, namespaces |
 | 15 | `nvidia/` | The glue answering the Linux kernel functions NVIDIA's open module calls |
 | 16 | `syscall/` | Linux's system call table and its handlers |
 | 17 | `init/` | The kernel's entry: brings each system up in order |

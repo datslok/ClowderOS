@@ -29,16 +29,23 @@ int pageTableCreate(const struct PageTableMemory *memory, uint64_t *root) {
     return memory->allocate(memory->context, root);
 }
 
+// A table entry's bits for virtual: present and writable, so the leaf alone decides; in the user half also the user
+// bit, which the CPU wants at every level before user code passes (Linux's _PAGE_TABLE and _KERNPG_TABLE).
+static uint64_t tableBitsFor(uint64_t virtual) {
+    return PAGE_PRESENT | PAGE_WRITE | (pageIsUserHalf(virtual) ? PAGE_USER : 0);
+}
+
 // A new table hooked into the empty entry at slot, unless another core hooked one first: then ours goes back and
 // theirs is used, as Linux's __pte_alloc_kernel re-checks under its lock; a compare-exchange makes it with no lock.
 // Released, so a core that reads the entry sees the new table zeroed. Returns the entry as it now stands.
-static int hookTable(const struct PageTableMemory *memory, uint64_t *slot, uint64_t seen, uint64_t *now) {
+static int hookTable(const struct PageTableMemory *memory, uint64_t *slot, uint64_t seen, uint64_t virtual,
+                     uint64_t *now) {
     uint64_t physical = 0;
     int error = memory->allocate(memory->context, &physical);
     if (error != 0) {
         return error;
     }
-    uint64_t made = physical | PAGE_PRESENT | PAGE_WRITE;
+    uint64_t made = physical | tableBitsFor(virtual);
     if (__atomic_compare_exchange_n(slot, &seen, made, false, __ATOMIC_RELEASE, __ATOMIC_ACQUIRE)) {
         *now = made;
         return 0;
@@ -60,7 +67,7 @@ static int entryFor(const struct PageTableMemory *memory, uint64_t root, uint64_
         uint64_t *slot = &tableAt(memory, table)[indexAt(virtual, level)];
         uint64_t value = __atomic_load_n(slot, __ATOMIC_ACQUIRE);
         if ((value & PAGE_PRESENT) == 0) {
-            int error = hookTable(memory, slot, value, &value);
+            int error = hookTable(memory, slot, value, virtual, &value);
             if (error != 0) {
                 return error;
             }
@@ -319,6 +326,59 @@ int pageTableChange(const struct PageTableMemory *memory, uint64_t root, uint64_
     }
     const struct LeafChange rights = {.keep = ~clear, .set = set & ~clear, .holesRefused = true};
     return changeLeaves(memory, root, virtual, size, &rights);
+}
+
+int pageTablePrepareTop(const struct PageTableMemory *memory, uint64_t root, uint64_t virtual, uint64_t size) {
+    if (!rangeIsValid(virtual, 0, size, 0, PAGE_SIZE)) {
+        return -EINVAL;
+    }
+    size_t last = indexAt(virtual + (size - 1), 0);
+    for (size_t index = indexAt(virtual, 0); index <= last; index++) {
+        uint64_t *slot = &tableAt(memory, root)[index];
+        uint64_t value = __atomic_load_n(slot, __ATOMIC_ACQUIRE);
+        if ((value & PAGE_PRESENT) != 0) {
+            continue;
+        }
+        int error = hookTable(memory, slot, value, virtual, &value);
+        if (error != 0) {
+            return error;
+        }
+    }
+    return 0;
+}
+
+void pageTableCopyKernelHalf(const struct PageTableMemory *memory, uint64_t from, uint64_t to) {
+    const uint64_t *source = tableAt(memory, from);
+    uint64_t *target = tableAt(memory, to);
+    for (size_t index = PAGE_TABLE_ENTRIES / 2; index < PAGE_TABLE_ENTRIES; index++) {
+        target[index] = source[index];
+    }
+}
+
+// The first count entries of a table at level: each leaf handed to freeLeaf, each table below freed after its own
+// entries, every entry cleared.
+static void freeEntries(const struct PageTableMemory *memory, uint64_t table, unsigned level, size_t count,
+                        PageLeafFree *freeLeaf, void *context) {
+    uint64_t *entries = tableAt(memory, table);
+    for (size_t index = 0; index < count; index++) {
+        uint64_t entry = entries[index];
+        if ((entry & PAGE_PRESENT) == 0) {
+            continue;
+        }
+        uint64_t pageSize = pageSizeAt(level);
+        if (level == LEVEL_4K || (entry & PAGE_HUGE) != 0) {
+            freeLeaf(context, entry & PAGE_ADDRESS_MASK & ~(pageSize - 1), pageSize);
+        } else {
+            uint64_t below = entry & PAGE_ADDRESS_MASK;
+            freeEntries(memory, below, level + 1, PAGE_TABLE_ENTRIES, freeLeaf, context);
+            memory->free(memory->context, below);
+        }
+        entries[index] = 0;
+    }
+}
+
+void pageTableFreeUserHalf(const struct PageTableMemory *memory, uint64_t root, PageLeafFree *freeLeaf, void *context) {
+    freeEntries(memory, root, 0, PAGE_TABLE_ENTRIES / 2, freeLeaf, context);
 }
 
 int pageTableTranslate(const struct PageTableMemory *memory, uint64_t root, uint64_t virtual,

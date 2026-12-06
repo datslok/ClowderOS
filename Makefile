@@ -398,11 +398,13 @@ boot-mce-broadcast-panic-test_RUN := $(MCE_BROADCAST_RUN) --want panicked \
 # Threads on the boot core (docs/architecture/sched.md): taking turns, exiting, their stacks cached; then two that
 # never yield, preempted by the slice's timer; on 2 cores, so the other adopts its idle thread too and the slice is
 # 1.4 ms.
-boot-threads-test_COMMAND_LINE := test-exit test-threads test-preempt
+boot-threads-test_COMMAND_LINE := test-exit test-threads test-preempt test-spaces
 boot-threads-test_RUN := --smp 2 --expect "] smp: Brought up 1 node, 2 CPUs" \
     --expect "] test-threads: 3 threads, 3 turns each, exited, freed; 2 of 3 stacks cached" \
     --expect "] test-preempt: 2 threads never yielding took " --expect " turns in 50 ms of 1400 us slices" \
-    --expect "] test-preempt: none while a spinlock was held; the slice's timer disarmed after"
+    --expect "] test-preempt: none while a spinlock was held; the slice's timer disarmed after" \
+    --expect "] test-spaces: CPU 1 ran in each space's tables, a kernel thread after each in the one loaded" \
+    --expect "] test-spaces: the first freed once CPU 1 loaded the second"
 # The preemption test with the base slice set (sched_base_slice_ns=): 2 ms on 2 cores, not the scaled 1.4 ms; a
 # longer slice leaves too few turns in its 50 ms (5 ms gave 3 and 2, the first holding a lock for 3 slices).
 boot-slice-test_COMMAND_LINE := test-exit test-preempt sched_base_slice_ns=2000000

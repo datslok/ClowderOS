@@ -148,3 +148,15 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 - Planted bugs: 22 of 22 caught, after 6 first missed: settled averages equal the weights, and `fairCoreUtil` had no direct test; cases of threads that slept, a just-woken core and unit tests of both util readers were added.
 - `sched-cores.md` passed its 20 KB budget, so the pull and the kick moved to `sched-balance.md`.
 - The queue's weight sum is no longer read without the lock, so its atomic stores became plain ones.
+
+### `user-mode` stage 1: address spaces (Dec 6, 2026)
+
+- Research first (`docs/research/USER_MODE.md`), from Linux's master of Dec 2026 and FreeBSD: the `syscall` entry, its two returns, interrupts from user mode, address spaces, the vector registers. Four stages on the roadmap; KPTI (the test laptop has Meltdown) and per-CPU speculation defences got lines of their own.
+- Address spaces sit in `mm/`, below the scheduler that switches them; `proc/` will build processes on them. A space is Linux's `mm_struct`'s page-table part: a root copying the kernel half, user pages, one reference count.
+- The kernel half's top-level entries never change after boot, as Linux's: the vmalloc area's 64 are made at boot (256 KiB), the only region that grows.
+- Tables in the user half now carry the user bit at every level, as the CPU wants it at each; a leaf without it stays the kernel's whatever the tables above say.
+- Kernel threads borrow the loaded space; a core holds a reference to it, let go after the switch, never under the queue's lock.
+- One count, not Linux's two: a dead process's space lives until its core loads another (one a core at most); the split, with the cores to flush, waits for `exit_group` and `munmap` (its own roadmap line).
+- The table-page count became atomic: spaces make and free tables on every core.
+- A trace mistake: the first space test expected 2 references while the thread ran, but `runQueueAdd` preempts the idle thread at once, before the test let go of its own; the tests now add with preemption held.
+- Planted bugs: 28 of 28 caught; the boot's `test-spaces` passed on its first run.

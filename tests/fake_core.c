@@ -64,6 +64,12 @@ static void running(void *context, struct Thread *thread) {
     core->runningCount++;
 }
 
+static void loadSpace(void *context, struct AddressSpace *space) {
+    struct FakeCore *core = context;
+    core->spaceLoadedLast = space;
+    core->spaceLoads++;
+}
+
 static uint64_t now(void *context) {
     return __atomic_load_n(&((struct FakeCore *)context)->nowNs, __ATOMIC_RELAXED);
 }
@@ -121,6 +127,7 @@ void fakeCoreStart(struct FakeCore *core, uint64_t baseSlice, uint64_t nowNs) {
                      .referenceBroken = referenceBroken,
                      .schedulingWhileAtomic = schedulingWhileAtomic,
                      .running = running,
+                     .loadSpace = loadSpace,
                      .now = now,
                      .armSlice = armSlice,
                      .disarmSlice = disarmSlice,

@@ -256,24 +256,60 @@ static struct Thread *pickNext(struct RunQueue *queue, uint64_t *now) {
     return next;
 }
 
+// What a switch leaves for the next thread to let go once the queue's lock is: the thread that exited, the address
+// space the core no longer has loaded.
+struct SwitchLeftovers {
+    struct Thread *dead;
+    struct AddressSpace *dropped;
+};
+
 // Once on the next thread's stack, the lock still held: the thread switched away from let go (Linux's finish_task),
-// this one's stack watched, and the thread that exited taken, freed by freeDead once the lock is let go.
-static struct Thread *finishSwitch(struct RunQueue *queue, struct Thread *from) {
+// this one's stack watched, and what the switch left taken, let go by letGo once the lock is.
+static struct SwitchLeftovers finishSwitch(struct RunQueue *queue, struct Thread *from) {
     __atomic_store_n(&from->onCore, false, __ATOMIC_RELEASE);
     queue->hooks.running(queue->hooks.context, queue->current);
-    struct Thread *dead = queue->dead;
+    struct SwitchLeftovers leftovers = {.dead = queue->dead, .dropped = queue->droppedSpace};
     queue->dead = nullptr;
-    return dead;
+    queue->droppedSpace = nullptr;
+    return leftovers;
 }
 
-// Linux's finish_task_switch after the lock: put_task_stack, the stack given back at once, and
-// put_task_struct_rcu_user, the thread's own reference let go.
-static void freeDead(struct Thread *dead) {
+// Linux's finish_task_switch after the lock: mmdrop_lazy_tlb, the space no core holds now, its last put freeing it;
+// put_task_stack, the dead thread's stack given back at once; exit_mm's mmput, its space; put_task_struct_rcu_user,
+// its own reference.
+static void letGo(struct SwitchLeftovers leftovers) {
+    if (leftovers.dropped != nullptr) {
+        addressSpacePut(leftovers.dropped);
+    }
+    struct Thread *dead = leftovers.dead;
     if (dead == nullptr) {
         return;
     }
     giveStack(dead->stack);
+    if (dead->space != nullptr) {
+        addressSpacePut(dead->space);
+        dead->space = nullptr;
+    }
     threadPut(dead);
+}
+
+void threadSetSpace(struct Thread *thread, struct AddressSpace *space) {
+    addressSpaceGet(space);
+    thread->space = space;
+}
+
+// Linux's switch_mm_irqs_off, or enter_lazy_tlb for a kernel thread, which keeps what is loaded: next's space loaded
+// unless the core has it, the core's reference moved to it, the old one left for after the switch. Lock held,
+// interrupts off.
+static void switchSpace(struct RunQueue *queue, struct Thread *next) {
+    struct AddressSpace *space = next->space;
+    if (space == nullptr || space == queue->loadedSpace) {
+        return;
+    }
+    addressSpaceGet(space);
+    queue->hooks.loadSpace(queue->hooks.context, space);
+    queue->droppedSpace = queue->loadedSpace;
+    queue->loadedSpace = space;
 }
 
 static void reportReference(struct Thread *thread, enum RefcountResult result) {
@@ -299,13 +335,14 @@ void threadPut(struct Thread *thread) {
 }
 
 // Linux's context_switch, the lock held and interrupts off; schedule_debug checks the stack end of the thread
-// leaving. Returns, on this thread's stack once it runs again, the thread that exited before; queue becomes the
+// leaving. Returns, on this thread's stack once it runs again, what the switch into it left; queue becomes the
 // queue of the core it runs on then, whose lock the switch into it holds: as Linux's finish_task_switch takes
 // this_rq(), since a thread woken elsewhere resumes on another core than it left.
-static struct Thread *switchTo(struct RunQueue **queue, struct Thread *previous, struct Thread *next) {
+static struct SwitchLeftovers switchTo(struct RunQueue **queue, struct Thread *previous, struct Thread *next) {
     if (*(const uint64_t *)previous->stack != STACK_END_MAGIC) {
         (*queue)->hooks.stackCorrupted((*queue)->hooks.context, previous);
     }
+    switchSpace(*queue, next);
     struct Thread *from = archSwitchStacks(&previous->stackPointer, next->stackPointer, previous);
     *queue = runQueueThisCore();
     return finishSwitch(*queue, from);
@@ -344,9 +381,9 @@ static void schedule(struct RunQueue *queue, bool preempted) {
     struct Thread *next = pickNext(queue, &now);
     clearNeedResched();
     setSliceTimer(queue, now);
-    struct Thread *dead = next != previous ? switchTo(&queue, previous, next) : nullptr;
+    struct SwitchLeftovers leftovers = next != previous ? switchTo(&queue, previous, next) : (struct SwitchLeftovers){};
     spinUnlockIrqRestore(&queue->lock, flags);
-    freeDead(dead);
+    letGo(leftovers);
 }
 
 // Linux's schedule and preempt_schedule's loop: again while a reschedule is still wanted. The queue is this core's,
@@ -563,10 +600,10 @@ void runQueueKicked(struct RunQueue *queue) {
 [[noreturn, gnu::sysv_abi]] static void threadStart(void *from, void *argument) {
     struct Thread *thread = argument;
     struct RunQueue *queue = thread->queue;
-    struct Thread *dead = finishSwitch(queue, from);
+    struct SwitchLeftovers leftovers = finishSwitch(queue, from);
     spinUnlock(&queue->lock);
     cpuInterruptsOn();
-    freeDead(dead);
+    letGo(leftovers);
     preemptEnable();
     thread->function(thread->argument);
     // Not queue: the thread may have moved since it started.

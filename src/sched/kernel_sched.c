@@ -1,6 +1,7 @@
 // The kernel's threads on each core's run queue (sched/kernel_sched.h).
 #include "sched/kernel_sched.h"
 
+#include "arch/cpu.h"
 #include "arch/per_core.h"
 #include "arch/preempt.h"
 #include "irq/apic.h"
@@ -58,6 +59,12 @@ static struct Thread *allocateThread(void *) {
 
 static void freeThread(void *, struct Thread *thread) {
     kfree(thread);
+}
+
+// Linux's load_new_mm_cr3, without PCID yet: the write flushes every non-global TLB entry, so nothing of the space
+// before stays (ROADMAP: PCID per address space).
+static void loadSpace(void *, struct AddressSpace *space) {
+    cpuWriteCr3(space->root);
 }
 
 // Linux's words, from schedule_debug.
@@ -144,6 +151,7 @@ void schedStartCore(void) {
                      .referenceBroken = referenceBroken,
                      .schedulingWhileAtomic = schedulingWhileAtomic,
                      .running = running,
+                     .loadSpace = loadSpace,
                      .now = now,
                      .armSlice = armSlice,
                      .disarmSlice = disarmSlice,

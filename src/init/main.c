@@ -114,11 +114,13 @@ static constexpr uint64_t TEST_STOP_DEAF_NS = 20'000'000;
 // test-backtrace: once every core runs, the boot core asks every core for its NMI backtrace, as Linux's sysrq 'l'.
 static bool testBacktrace;
 
-// test-threads, test-thread-panic, test-thread-overflow, test-preempt, test-wake, test-balance: init/thread_tests.h.
+// test-threads, test-thread-panic, test-thread-overflow, test-preempt, test-spaces, test-wake, test-balance:
+// init/thread_tests.h.
 static bool testThreads;
 static bool testThreadPanic;
 static bool testThreadOverflow;
 static bool testPreempt;
+static bool testSpaces;
 static bool testWake;
 static bool testBalance;
 static bool testWakeStress;
@@ -158,6 +160,7 @@ static const struct Setting TEST_SETTINGS[] = {
     {.name = "test-thread-panic", .type = SETTING_BOOL, .variable = &testThreadPanic},
     {.name = "test-thread-overflow", .type = SETTING_BOOL, .variable = &testThreadOverflow},
     {.name = "test-preempt", .type = SETTING_BOOL, .variable = &testPreempt},
+    {.name = "test-spaces", .type = SETTING_BOOL, .variable = &testSpaces},
     {.name = "test-wake", .type = SETTING_BOOL, .variable = &testWake},
     {.name = "test-balance", .type = SETTING_BOOL, .variable = &testBalance},
     {.name = "test-wake-stress", .type = SETTING_BOOL, .variable = &testWakeStress},
@@ -911,6 +914,9 @@ static void runThreadTests(void) {
     }
     if (testPreempt) {
         threadTestPreempt();
+    }
+    if (testSpaces) {
+        threadTestSpaces(&kernelMemory.spaces);
     }
     if (testWake) {
         threadTestWake();
