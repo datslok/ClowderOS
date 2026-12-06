@@ -85,22 +85,31 @@ void stopCores(void) {
 
 void fillNice(unsigned core, unsigned count, int nice) {
     struct RunQueue *queue = &queues[core];
+    uint64_t queuedAt = clockNs - SETTLE_NS;
     for (unsigned index = 0; index < count; index++) {
         struct Thread *thread = &threads[core][index];
         *thread = (struct Thread){.queue = queue};
         fairEntityInit(&thread->fair, nice);
-        fairEnqueue(&queue->fair, &thread->fair, true, clockNs);
+        fairEnqueue(&queue->fair, &thread->fair, true, queuedAt);
         if (queue->fair.queued == 2) {
             balanceQueuedSecond(queue);
         }
     }
-    fairSetNext(&queue->fair, &threads[core][0].fair, clockNs);
+    fairSetNext(&queue->fair, &threads[core][0].fair, queuedAt);
     queue->current = &threads[core][0];
     threads[core][0].onCore = true;
 }
 
 void fill(unsigned core, unsigned count) {
     fillNice(core, count, 0);
+}
+
+void setPelt(unsigned core, uint64_t load, uint64_t runnable, uint64_t util) {
+    struct PeltAverage *average = &queues[core].fair.published.average;
+    average->lastUpdate = clockNs;
+    average->loadAvg = load;
+    average->runnableAvg = runnable;
+    average->utilAvg = util;
 }
 
 bool idleOn(unsigned core) {

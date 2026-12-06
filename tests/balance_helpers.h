@@ -29,9 +29,18 @@ extern const struct SchedPlace PLAIN[CORES];
 void startCores(const struct SchedPlace places[]);
 void stopCores(void);
 
-// core runs its first thread, count - 1 waiting behind it, each of nice; the waiting ones last ran long ago.
+// How long ago fill queued its threads: the averages read as of the clock have settled (PELT's half-life is 32 ms,
+// so 400 ms leaves 2^-12 of where they started), without moving the clock, against which balances are timed.
+static constexpr uint64_t SETTLE_NS = 400 * MS;
+
+// core runs its first thread, count - 1 waiting behind it, each of nice, since SETTLE_NS ago; the waiting ones last
+// ran long ago.
 void fillNice(unsigned core, unsigned count, int nice);
 void fill(unsigned core, unsigned count);
+
+// core's averages as of the clock set by hand (its sleepers' fading shares, or a load between events), as other cores
+// read them; the queue's own inputs (weights, runnable, running) kept, its next event recomputing them.
+void setPelt(unsigned core, uint64_t load, uint64_t runnable, uint64_t util);
 
 // core's thread has just gone to sleep, nothing queued: its pull, with its lock held as the scheduler holds it.
 bool idleOn(unsigned core);

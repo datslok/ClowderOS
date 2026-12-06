@@ -2,7 +2,7 @@
 
 Covers: `src/sched/pelt.c`, `src/sched/pelt.h`, `tests/pelt_test.c`, `tests/fair_load_test.c`
 
-How busy each thread and each core has been: Linux's PELT, its arithmetic followed, read as of now as Managarm's (the plan and its sources: `docs/research/PELT.md`). Built in stages (`ROADMAP.md`): the arithmetic, then the averages kept at each event of the fair queue (`sched/fair.c`); placement and the balance weigh them next.
+How busy each thread and each core has been: Linux's PELT, its arithmetic followed, read as of now as Managarm's (the plan and its sources: `docs/research/PELT.md`). Built in stages (`ROADMAP.md`): the arithmetic, then the averages kept at each event of the fair queue (`sched/fair.c`), then placement and the balance weighing them (`docs/architecture/sched-balance.md`, `sched-cores.md`).
 
 ## The arithmetic
 
@@ -10,7 +10,7 @@ How busy each thread and each core has been: Linux's PELT, its arithmetic follow
 
 - **The sums** (`struct PeltAverage`, Linux's `sched_avg`): time in units of 1024 ns, periods of 1024 units; a period's share counts y times the next newer one's, y^32 = 1/2. `lastUpdate` moves by whole units, so updates closer than a unit lose nothing.
 - **An update** (`peltUpdate`, Linux's `___update_load_sum` then `___update_load_avg`) adds the time since the last one as spent with the load, runnable count and running flag unchanged, then recomputes the averages if a period ended; nothing counts while load is 0. Time going backwards only moves `lastUpdate`.
-- **A thread** (`peltUpdateThread`): load 1 while queued, runnable 1 while queued and not delayed (asleep but kept queued owing time), util while running; its load average times its weight. **A queue** (`peltUpdateQueue`): load its queued weights, runnable its runnable threads, util while one runs.
+- **A thread** (`peltUpdateThread`): load 1 while queued, runnable 1 while queued and not delayed (asleep but kept queued owing time), util while running; its load average times its weight. **A queue** (`peltUpdateQueue`): load its queued weights (the queue's `load`, Linux's `cfs_rq->load`, the running and delayed threads included), runnable its runnable threads, util while one runs.
 - **Read as of now** (`peltQueueAt`): an update of a copy. A queue changes only at its updates, so this is exact: an idle core's sleepers fade with no one touching it, unlike Linux's 32 ms kicks.
 - **The decay** (`peltDecay`): a shift for each 32 periods, a 32-bit table product for the rest (a 128-bit product), 0 past 2016; the table and `LOAD_AVG_MAX` (47742) are Linux's, from its formula.
 - **Cost:** an update is three decays when a period ended (a shift and a product each) and two more for the time between; else a few additions.

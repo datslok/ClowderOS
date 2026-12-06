@@ -32,8 +32,6 @@ static constexpr uint64_t NEWIDLE_NEXT_NS = 1'000'000'000;
 // Linux's sched_balance_domains starts it a minute on (60*HZ).
 static constexpr uint64_t IDLE_NEXT_NS = 60'000'000'000;
 
-// Linux's SCHED_CAPACITY_SCALE: one core's capacity, every core alike until asymmetric cores.
-static constexpr uint64_t CAPACITY = 1024;
 // Linux's update_avg: an average moving an eighth of the way to each sample.
 static constexpr int64_t AVERAGE_WEIGHT = 8;
 // Seconds of decay after which a cost is gone (253/256 to the 4096th is below 2^-60).
@@ -47,17 +45,20 @@ struct Domain {
     const uint64_t *span;
 };
 
-// A group's counts, Linux's sg_lb_stats in threads: queued is sum_nr_running (delayed threads included), runnable
-// sum_h_nr_runnable, busy the cores holding a thread (the utilisation, a busy core counting full).
+// A group's measures, Linux's sg_lb_stats: its cores' PELT load, util (sched/fair.h's fairCoreUtil) and runnable
+// averages summed; queued is sum_nr_running (delayed threads included), runnable sum_h_nr_runnable. Its capacity is
+// a core's, SCHED_CAPACITY_SCALE, for each core (every core alike until asymmetric cores).
 struct GroupStats {
     unsigned first;
     const uint64_t *span;
     uint64_t load;
     uint64_t avgLoad;
+    uint64_t util;
+    uint64_t runnableAverage;
+    uint64_t capacity;
     unsigned queued;
     unsigned runnable;
     unsigned idle;
-    unsigned busy;
     unsigned weight;
     unsigned cores;
     // The flags of the lowest level spanning the group, as Linux's sg->flags (cleared for a group of one core): one
@@ -73,6 +74,8 @@ struct Balance {
     struct RunQueue *queue;
     const struct Domain *domain;
     enum CpuIdleType idle;
+    // The time the queues' averages are read as of: the level's start.
+    uint64_t now;
     // The level's failed balances so far, Linux's nr_balance_failed.
     unsigned failed;
     // Cores ruled out, possible bits (Linux's env->cpus, inverted).
@@ -158,36 +161,70 @@ static size_t groupNext(const struct Balance *balance, const struct GroupStats *
     for (size_t core = groupNext((balance), (group), 0); core < (balance)->cores->topology.possible;                   \
          core = groupNext((balance), (group), core + 1))
 
-// Linux's group_classify by counts: more threads than cores is overloaded (its utilisation then above capacity), as
-// many is fully busy, fewer has spare; an SMT group of a core with two threads runnable is smt_balance. Its "two" no
-// result shows here: a core of one thread has none waiting, so an idle core pulls nothing from it either way.
-static enum GroupType classify(const struct GroupStats *group, bool local) {
-    if (group->queued > group->weight) {
+static uint64_t averageLoad(uint64_t load, uint64_t capacity) {
+    return load * SCHED_CAPACITY_SCALE / capacity;
+}
+
+// Linux's sd->imbalance_pct, the margin a level tolerates: 110% between a core's threads, 117% above.
+static unsigned imbalancePercent(const struct Domain *domain) {
+    return domain->level == SCHED_LEVEL_SMT ? PLACE_IMBALANCE_SIBLINGS : PLACE_IMBALANCE;
+}
+
+// Linux's group_is_overloaded: more threads than cores, and util or runnable past the capacity by the margin.
+static bool overloadedBy(const struct GroupStats *group, unsigned percent) {
+    if (group->queued <= group->weight) {
+        return false;
+    }
+    return group->capacity * 100 < group->util * percent || group->capacity * percent < group->runnableAverage * 100;
+}
+
+// Linux's group_has_capacity: fewer threads than cores, or runnable within the margin and util under it. Its margins
+// show only between a group holding as many threads as cores and others; there, an idle core's balance finds a
+// waiting thread only when one core holds two.
+static bool hasCapacity(const struct GroupStats *group, unsigned percent) {
+    if (group->queued < group->weight) {
+        return true;
+    }
+    if (group->capacity * percent < group->runnableAverage * 100) {
+        return false;
+    }
+    return group->capacity * 100 > group->util * percent;
+}
+
+// Linux's group_classify, the types an idle core meets; an SMT group of a core with two threads runnable is
+// smt_balance. Its "two" no result shows here: a core of one thread has none waiting, so an idle core pulls nothing
+// from it either way.
+static enum GroupType classify(const struct GroupStats *group, bool local, unsigned percent) {
+    if (overloadedBy(group, percent)) {
         return GROUP_OVERLOADED;
     }
     if (!local && group->smt && group->runnable > 1) {
         return GROUP_SMT_BALANCE;
     }
-    return group->queued >= group->weight ? GROUP_FULLY_BUSY : GROUP_HAS_SPARE;
+    return hasCapacity(group, percent) ? GROUP_HAS_SPARE : GROUP_FULLY_BUSY;
 }
 
-// Linux's update_sg_lb_stats: the group's counts read without locks, as Linux's; the root's overload seen on the way.
+// Linux's update_sg_lb_stats: the group's measures read without locks, as Linux's, each core's averages as of now
+// (sched/fair.h's fairLoadAt); the root's overload seen on the way.
 static void groupStats(const struct Balance *balance, struct GroupStats *group, bool local, bool *overloaded) {
     const struct SchedTopology *topology = &balance->cores->topology;
     GROUP_FOR_EACH(core, balance, group) {
         const struct RunQueue *queue = balance->cores->queues[core];
+        struct FairLoad pelt = fairLoadAt(&queue->fair, balance->now);
         unsigned queued = queuedOf(queue);
-        group->load += __atomic_load_n(&queue->fair.load, __ATOMIC_RELAXED);
+        group->load += pelt.average.loadAvg;
+        group->util += fairCoreUtil(&pelt, false);
+        group->runnableAverage += pelt.average.runnableAvg;
         group->queued += queued;
         group->runnable += runnableOf(queue);
         if (queued == 0 && schedCoreIdle(balance->cores, (unsigned)core)) {
             group->idle++;
             continue;
         }
-        group->busy += queued != 0;
         *overloaded |= queued > 1;
     }
     group->weight = group->span != nullptr ? (unsigned)bitmapCount(group->span, topology->possible) : 1;
+    group->capacity = group->weight * SCHED_CAPACITY_SCALE;
     group->cores = 1;
     if (group->span != nullptr) {
         group->cores = 0;
@@ -200,9 +237,9 @@ static void groupStats(const struct Balance *balance, struct GroupStats *group, 
     group->smt = group->weight > 1 && group->weight == threads;
     // For a group of one core no result shows it: its sibling imbalance and its weight of 1 lead the same way.
     group->preferSibling = group->weight > 1;
-    group->type = classify(group, local);
+    group->type = classify(group, local, imbalancePercent(balance->domain));
     if (group->type == GROUP_OVERLOADED) {
-        group->avgLoad = group->load * CAPACITY / (group->weight * CAPACITY);
+        group->avgLoad = averageLoad(group->load, group->capacity);
     }
 }
 
@@ -264,7 +301,7 @@ static void surveyGroups(struct Balance *balance, bool top) {
         bool local = groupHolds(&group, balance->queue->number);
         groupStats(balance, &group, local, &overloaded);
         balance->totalLoad += group.load;
-        balance->totalCapacity += group.weight * CAPACITY;
+        balance->totalCapacity += group.capacity;
         if (local) {
             balance->local = group;
         } else if (pickBusiest(balance, &group)) {
@@ -297,10 +334,6 @@ static uint64_t siblingImbalance(const struct Balance *balance) {
     return imbalance;
 }
 
-static uint64_t averageLoad(uint64_t load, uint64_t capacity) {
-    return load * CAPACITY / capacity;
-}
-
 // Linux's calculate_imbalance, the cases an idle core meets.
 static void calculateImbalance(struct Balance *balance) {
     struct GroupStats *local = &balance->local;
@@ -313,11 +346,9 @@ static void calculateImbalance(struct Balance *balance) {
     }
     if (local->type == GROUP_HAS_SPARE) {
         if (busiest->type > GROUP_FULLY_BUSY && !sharesCache) {
-            // Linux's max(capacity, util) - util: the local group's room, in counts.
-            uint64_t capacity = local->weight * CAPACITY;
-            uint64_t utilisation = local->busy * CAPACITY;
+            // Linux's max(capacity, util) - util: the local group's room.
             balance->migration = MIGRATE_UTIL;
-            balance->imbalance = (capacity > utilisation ? capacity : utilisation) - utilisation;
+            balance->imbalance = (local->capacity > local->util ? local->capacity : local->util) - local->util;
             if (balance->imbalance == 0) {
                 balance->migration = MIGRATE_TASK;
                 balance->imbalance = 1;
@@ -337,17 +368,17 @@ static void calculateImbalance(struct Balance *balance) {
     }
     uint64_t average = averageLoad(balance->totalLoad, balance->totalCapacity);
     if (local->type < GROUP_OVERLOADED) {
-        local->avgLoad = averageLoad(local->load, local->weight * CAPACITY);
+        local->avgLoad = averageLoad(local->load, local->capacity);
         if (local->avgLoad >= busiest->avgLoad || local->avgLoad >= average) {
             balance->imbalance = 0;
             return;
         }
     }
     // Unsigned as Linux's: a busiest group below the average wraps, and the minimum is the local side.
-    uint64_t fromBusiest = (busiest->avgLoad - average) * (busiest->weight * CAPACITY);
-    uint64_t toLocal = (average - local->avgLoad) * (local->weight * CAPACITY);
+    uint64_t fromBusiest = (busiest->avgLoad - average) * busiest->capacity;
+    uint64_t toLocal = (average - local->avgLoad) * local->capacity;
     balance->migration = MIGRATE_LOAD;
-    balance->imbalance = (fromBusiest < toLocal ? fromBusiest : toLocal) / CAPACITY;
+    balance->imbalance = (fromBusiest < toLocal ? fromBusiest : toLocal) / SCHED_CAPACITY_SCALE;
 }
 
 // Linux's sched_balance_find_src_group for an idle core: whether the busiest group is worth pulling from, and
@@ -360,7 +391,7 @@ static bool findSourceGroup(struct Balance *balance, bool top) {
         return false;
     }
     if (local->type == GROUP_OVERLOADED) {
-        unsigned percent = balance->domain->level == SCHED_LEVEL_SMT ? PLACE_IMBALANCE_SIBLINGS : PLACE_IMBALANCE;
+        unsigned percent = imbalancePercent(balance->domain);
         uint64_t average = averageLoad(balance->totalLoad, balance->totalCapacity);
         if (local->avgLoad >= busiest->avgLoad || local->avgLoad >= average ||
             100 * busiest->avgLoad <= percent * local->avgLoad) {
@@ -385,7 +416,8 @@ static bool findSourceGroup(struct Balance *balance, bool top) {
     return balance->imbalance != 0;
 }
 
-// Linux's sched_balance_find_src_rq: the busiest group's queue to pull from, by the migration's measure.
+// Linux's sched_balance_find_src_rq: the busiest group's queue to pull from, by the migration's measure: PELT's load,
+// its util boosted by runnable (contention shows as runnable above util), or its runnable threads.
 static struct RunQueue *findSourceQueue(const struct Balance *balance) {
     struct RunQueue *busiest = nullptr;
     uint64_t busiestMeasure = 0;
@@ -397,7 +429,7 @@ static struct RunQueue *findSourceQueue(const struct Balance *balance) {
         }
         uint64_t measure = runnable;
         if (balance->migration == MIGRATE_LOAD) {
-            measure = __atomic_load_n(&queue->fair.load, __ATOMIC_RELAXED);
+            measure = fairLoadAt(&queue->fair, balance->now).average.loadAvg;
             if (runnable == 1 && measure > balance->imbalance) {
                 continue;
             }
@@ -405,7 +437,8 @@ static struct RunQueue *findSourceQueue(const struct Balance *balance) {
             if (runnable <= 1) {
                 continue;
             }
-            measure = CAPACITY;
+            struct FairLoad pelt = fairLoadAt(&queue->fair, balance->now);
+            measure = fairCoreUtil(&pelt, true);
         }
         if (measure > busiestMeasure) {
             busiestMeasure = measure;
@@ -460,15 +493,15 @@ static uint64_t shiftBound(uint64_t value, unsigned shift) {
     return value >> (shift < 63 ? shift : 63);
 }
 
-// Linux's detach_tasks' measure of entity against the imbalance, taken off it if it fits: its weight for load (each
-// failure halving it), a whole core's capacity for utilisation (a thread counts full, as a busy core does), one for
-// threads.
+// Linux's detach_tasks' measure of entity against the imbalance, taken off it if it fits (each failure halving it):
+// its load average (at least 1, so the imbalance always shrinks) for load, its util or util_est for util, one for
+// threads. Linux's LB_MIN, skipping loads under 16, is off by default, and so left out.
 static bool takeShare(struct Balance *balance, const struct FairEntity *entity) {
     uint64_t amount = 1;
     if (balance->migration == MIGRATE_LOAD) {
-        amount = entity->weight;
+        amount = entity->average.loadAvg > 1 ? entity->average.loadAvg : 1;
     } else if (balance->migration == MIGRATE_UTIL) {
-        amount = CAPACITY;
+        amount = fairThreadUtil(entity);
     }
     if (balance->migration != MIGRATE_TASK && shiftBound(amount, balance->failed) > balance->imbalance) {
         return false;
@@ -582,10 +615,10 @@ struct LevelOutcome {
 };
 
 // Linux's sched_balance_rq, queue's lock not held: a queue whose threads are all bound is ruled out and the level
-// surveyed again (LBF_ALL_PINNED). self is the core balancing, whose scratch map it uses. Linux's group_imbalance and
-// LBF_DST_PINNED follow affinity masks, not built.
+// surveyed again (LBF_ALL_PINNED). self is the core balancing, whose scratch map it uses; the averages are read as of
+// now. Linux's group_imbalance and LBF_DST_PINNED follow affinity masks, not built.
 static struct LevelOutcome balanceLevel(struct RunQueue *self, struct RunQueue *queue, const struct Domain *domain,
-                                        enum CpuIdleType idle, bool top) {
+                                        enum CpuIdleType idle, bool top, uint64_t now) {
     struct SchedCores *cores = __atomic_load_n(&queue->cores, __ATOMIC_ACQUIRE);
     uint64_t *excluded = cores->balanceMasks + self->number * bitmapWords(cores->topology.possible);
     for (size_t word = 0; word < bitmapWords(cores->topology.possible); word++) {
@@ -595,7 +628,14 @@ static struct LevelOutcome balanceLevel(struct RunQueue *self, struct RunQueue *
     bool allPinned = false;
     for (;;) {
         struct Balance balance = {
-            .cores = cores, .queue = queue, .domain = domain, .idle = idle, .failed = failed, .excluded = excluded};
+            .cores = cores,
+            .queue = queue,
+            .domain = domain,
+            .idle = idle,
+            .now = now,
+            .failed = failed,
+            .excluded = excluded,
+        };
         if (!shouldWeBalance(&balance)) {
             return (struct LevelOutcome){.allPinned = allPinned, .stop = true};
         }
@@ -715,7 +755,8 @@ bool balanceNewIdle(struct RunQueue *queue) {
         if (idle->average < spent + idle->levelCost[level]) {
             break;
         }
-        struct LevelOutcome outcome = balanceLevel(queue, queue, &domains[index], CPU_NEWLY_IDLE, index == count - 1);
+        struct LevelOutcome outcome =
+            balanceLevel(queue, queue, &domains[index], CPU_NEWLY_IDLE, index == count - 1, start);
         pulled = outcome.moved != 0;
         uint64_t end = timeNow(queue);
         uint64_t cost = end - start;
@@ -775,7 +816,7 @@ uint64_t balanceIdleCore(struct RunQueue *self, struct RunQueue *queue, uint64_t
         const struct Domain *domain = &domains[index];
         uint64_t *last = &queue->balance.last[domain->level];
         if (now >= __atomic_load_n(last, __ATOMIC_RELAXED) + intervalOf(queue, cores, domain)) {
-            struct LevelOutcome outcome = balanceLevel(self, queue, domain, CPU_IDLE, index == count - 1);
+            struct LevelOutcome outcome = balanceLevel(self, queue, domain, CPU_IDLE, index == count - 1, now);
             levelOutcome(queue, cores, domain, outcome);
             __atomic_store_n(last, now, __ATOMIC_RELAXED);
             // Linux goes on above as a busy core (CPU_NOT_IDLE) once a thread moved here: that balance is its own

@@ -21,8 +21,9 @@ bool schedSiblingsIdle(const struct SchedCores *cores, unsigned core) {
     return true;
 }
 
-static uint64_t coreLoad(const struct SchedCores *cores, unsigned core) {
-    return __atomic_load_n(&cores->queues[core]->fair.load, __ATOMIC_RELAXED);
+// Linux's cpu_load: the core's PELT load as of now.
+static uint64_t coreLoad(const struct SchedCores *cores, unsigned core, uint64_t now) {
+    return fairLoadAt(&cores->queues[core]->fair, now).average.loadAvg;
 }
 
 static bool sharesCache(const struct SchedCores *cores, unsigned one, unsigned other) {
@@ -67,23 +68,25 @@ static unsigned wakeAffineIdle(const struct SchedCores *cores, unsigned here, un
     return schedCoreIdle(cores, previous) ? previous : NO_CORE;
 }
 
-// Linux's wake_affine_weight (WA_BIAS) with the queued weights for load: the waker's core with the thread against the
-// previous one, which may hold half the domain's imbalance more. The thread is not on the previous core's load (PELT
-// would still count it there), so none is taken off; cores of equal capacity.
+// Linux's wake_affine_weight (WA_BIAS) with PELT's load: the waker's core with the thread against the previous one
+// without it, which may hold half the domain's imbalance more; cores of equal capacity. The thread's load, written at
+// its sleep, still sits in the previous core's (the move takes it off after placement, sched/fair.h's
+// fairMoveAsleep). Signed, as Linux's: a previous core whose load decayed below the thread's own reads below 0.
 static unsigned wakeAffineWeight(const struct SchedCores *cores, const struct Thread *thread, unsigned here,
-                                 unsigned previous) {
+                                 unsigned previous, uint64_t now) {
     unsigned imbalance = siblings(cores, here, previous) ? PLACE_IMBALANCE_SIBLINGS : PLACE_IMBALANCE;
-    uint64_t hereLoad = (coreLoad(cores, here) + thread->fair.weight) * 100;
-    uint64_t previousLoad = coreLoad(cores, previous) * (100 + (imbalance - 100) / 2);
+    int64_t threadLoad = (int64_t)thread->fair.average.loadAvg;
+    int64_t hereLoad = ((int64_t)coreLoad(cores, here, now) + threadLoad) * 100;
+    int64_t previousLoad = ((int64_t)coreLoad(cores, previous, now) - threadLoad) * (100 + (imbalance - 100) / 2);
     return hereLoad < previousLoad ? here : NO_CORE;
 }
 
 // Linux's wake_affine: the waker's core or the previous one.
 static unsigned wakeAffine(const struct SchedCores *cores, const struct Thread *thread, unsigned here,
-                           unsigned previous) {
+                           unsigned previous, uint64_t now) {
     unsigned target = wakeAffineIdle(cores, here, previous);
     if (target == NO_CORE) {
-        target = wakeAffineWeight(cores, thread, here, previous);
+        target = wakeAffineWeight(cores, thread, here, previous, now);
     }
     return target == here ? here : previous;
 }
@@ -219,7 +222,7 @@ struct RunQueue *placeWake(struct RunQueue *here, struct Thread *waker, struct T
     unsigned target = previous;
     struct SchedCache *cache = cores->topology.caches[here->number];
     if (cache != nullptr && !wakeWide(waker, thread, cache->size) && here->number != previous) {
-        target = wakeAffine(cores, thread, here->number, previous);
+        target = wakeAffine(cores, thread, here->number, previous, now);
     }
     return cores->queues[selectIdleSibling(cores, waker, thread, here->number, previous, target)];
 }

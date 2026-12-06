@@ -167,6 +167,75 @@ TEST(theHeavierOverloadedGroupGives) {
     stopCores();
 }
 
+// The heavier by PELT's load, not by weights: core 2's threads of nice -5 (6242) slept until lately and averaged 1500,
+// under core 1's 2048, found first and not passed by core 3's equal 2048.
+TEST(theHeavierOverloadedGroupIsHeavierByAveragedLoad) {
+    startCores(PLAIN);
+    fill(1, 2);
+    fillNice(2, 2, -5);
+    fill(3, 2);
+    setPelt(2, 1500, 2 * SCHED_CAPACITY_SCALE, SCHED_CAPACITY_SCALE);
+    CHECK(idleOn(0));
+    CHECK(pulledFrom(0, 1, 1));
+    stopCores();
+}
+
+// Which core core 0 pulls from, core 1 or 2, each with two threads, core 1's runnable and util set: core 1 is found
+// first, so of two overloaded cores (equal load) it gives.
+static unsigned overloadedGiver(uint64_t runnable, uint64_t util) {
+    startCores(PLAIN);
+    fill(1, 2);
+    fill(2, 2);
+    setPelt(1, 2 * NICE_0_WEIGHT, runnable, util);
+    REQUIRE(idleOn(0));
+    unsigned giver = pulledFrom(0, 1, 1) ? 1 : pulledFrom(0, 2, 1) ? 2 : CORES;
+    stopCores();
+    return giver;
+}
+
+// Linux's group_is_overloaded: more threads than cores is overloaded only once util or runnable passes the capacity
+// by the level's margin (117% in a cache): util 876 (x 117 > 1024 x 100) or runnable 1199 (x 100 > 1024 x 117).
+// Below both, core 1 has spare room, and core 2, overloaded, is busier.
+TEST(twoThreadsOnACoreAreOverloadedOnlyPastTheMargin) {
+    CHECK_EQUAL(overloadedGiver(875, 875), 2u);
+    CHECK_EQUAL(overloadedGiver(875, 876), 1u);
+    CHECK_EQUAL(overloadedGiver(1198, 875), 2u);
+    CHECK_EQUAL(overloadedGiver(1199, 875), 1u);
+}
+
+// Whether core 0 pulls from core 4, whose two threads leave its cache {4, 5} fully busy only if core 5's sleepers'
+// runnable or util, set, pass group_has_capacity's margin. Caches: {0, 6, 7} idle, {1, 2, 3} fully busy (a thread
+// each), found first; of two fully busy the later is busier (Linux's avg_load is 0 there), else {4, 5} has spare
+// and {1, 2, 3}, whose threads run alone, gives nothing.
+static bool pulledFromAFullyBusyPair(uint64_t runnable, uint64_t util) {
+    static const struct SchedPlace places[CORES] = {
+        {.core = 0, .cache = 0, .online = true}, {.core = 1, .cache = 1, .online = true},
+        {.core = 2, .cache = 1, .online = true}, {.core = 3, .cache = 1, .online = true},
+        {.core = 4, .cache = 2, .online = true}, {.core = 5, .cache = 2, .online = true},
+        {.core = 6, .cache = 0, .online = true}, {.core = 7, .cache = 0, .online = true},
+    };
+    startCores(places);
+    fill(1, 1);
+    fill(2, 1);
+    fill(3, 1);
+    fill(4, 2);
+    setPelt(4, 2 * NICE_0_WEIGHT, 2 * SCHED_CAPACITY_SCALE, SCHED_CAPACITY_SCALE);
+    setPelt(5, 0, runnable, util);
+    bool pulled = idleOn(0) && pulledFrom(0, 4, 1);
+    stopCores();
+    return pulled;
+}
+
+// Linux's group_has_capacity: as many threads as cores still has room while util is under the capacity by the
+// margin and runnable not over it: {4, 5} of capacity 2048 is full from util 1751 (x 117 > 2048 x 100) or runnable
+// 2397 (x 100 > 2048 x 117), core 4's 1024 and 2048 included.
+TEST(asManyThreadsAsCoresIsFullOnlyPastTheMargin) {
+    CHECK(!pulledFromAFullyBusyPair(0, 726));
+    CHECK(pulledFromAFullyBusyPair(0, 727));
+    CHECK(!pulledFromAFullyBusyPair(348, 0));
+    CHECK(pulledFromAFullyBusyPair(349, 0));
+}
+
 // Of groups with spare room, the busiest has the fewest idle cores, not the most threads: cache {1, 2}, one thread
 // and one idle core, against {3-7}, two threads on core 3 and three idle cores. Its one thread is running, so
 // nothing moves, though core 3 has one waiting. Core 0 is a cache of its own, so its only level is the machine's,
@@ -305,6 +374,47 @@ TEST(movingLoadTheHeaviestQueueGives) {
     fillNice(3, 2, -3);
     fill(6, 1);
     fill(7, 1);
+    CHECK(idleOn(0));
+    CHECK(pulledFrom(0, 3, 1));
+    stopCores();
+}
+
+// The queue with the most load by PELT gives, not by queued weights: core 3's two threads of nice -3 (3982) have
+// averaged 3000 (they slept until lately), under core 2's three of nice 0 (3072). The rest as above.
+TEST(movingLoadTheQueueWithTheMostAveragedLoadGives) {
+    startCores(TWO_CACHES);
+    fillNice(1, 3, 19);
+    for (unsigned index = 0; index < 3; index++) {
+        threads[1][index].pinned = true;
+    }
+    fillNice(4, 1, 19);
+    fillNice(5, 1, 19);
+    fill(2, 3);
+    fillNice(3, 2, -3);
+    fill(6, 1);
+    fill(7, 1);
+    setPelt(3, 3000, 2 * SCHED_CAPACITY_SCALE, SCHED_CAPACITY_SCALE);
+    CHECK(idleOn(0));
+    CHECK(pulledFrom(0, 2, 1));
+    stopCores();
+}
+
+// A thread counts at its load average against the imbalance, not its weight: core 3's waiting thread of nice -10
+// (9548) averaged 1991, under the imbalance of min(2275 - 1147, 1147 - 18) x 4 = 4512 (core 3 at 3982 as above).
+TEST(aThreadMovesByItsAveragedLoad) {
+    startCores(TWO_CACHES);
+    fillNice(1, 3, 19);
+    for (unsigned index = 0; index < 3; index++) {
+        threads[1][index].pinned = true;
+    }
+    fillNice(4, 1, 19);
+    fillNice(5, 1, 19);
+    fill(2, 3);
+    fillNice(3, 2, -10);
+    fill(6, 1);
+    fill(7, 1);
+    setPelt(3, 3982, 2 * SCHED_CAPACITY_SCALE, SCHED_CAPACITY_SCALE);
+    threads[3][1].fair.average.loadAvg = 1991;
     CHECK(idleOn(0));
     CHECK(pulledFrom(0, 3, 1));
     stopCores();
@@ -536,7 +646,7 @@ TEST(aCacheHotThreadMovesOnceTheLevelFailedMoreThanItsTries) {
 
 // Linux's should_we_balance: above a core's own threads, one core of the group balances, its first wholly idle core.
 // Core 0's sibling 4 is busy, core 1 and its sibling 5 idle: core 1 takes from the other, overloaded cache, core 0 not.
-// Threads count full, so core 1 takes all it has room for: two of core 2's three.
+// Its room, 3072 of util, holds both of core 2's waiting threads (new, util 256 and 128).
 TEST(aGroupsFirstWhollyIdleCoreBalancesForIt) {
     startCores(TWO_CACHES);
     fill(4, 1);
@@ -549,6 +659,53 @@ TEST(aGroupsFirstWhollyIdleCoreBalancesForIt) {
     balanceFor(1, 0);
     CHECK_EQUAL(queues[1].fair.queued, 2u);
     CHECK_EQUAL(queues[2].fair.queued, 1u);
+    stopCores();
+}
+
+// Threads core 1 takes from core 2's three, whose two waiting threads have util and util_est set: core 1's cache
+// {0, 1, 4, 5}, core 4 busy and cores 0 and 5 holding sleepers' util, faces the other, overloaded cache.
+static unsigned movedByUtil(uint64_t sleepersUtil, uint64_t threadUtil, uint32_t threadEstimate) {
+    startCores(TWO_CACHES);
+    fill(4, 1);
+    fill(2, 3);
+    fill(3, 1);
+    fill(6, 1);
+    fill(7, 1);
+    setPelt(4, NICE_0_WEIGHT, SCHED_CAPACITY_SCALE, SCHED_CAPACITY_SCALE);
+    setPelt(0, 0, 0, sleepersUtil);
+    setPelt(5, 0, 0, sleepersUtil);
+    for (unsigned index = 1; index < 3; index++) {
+        threads[2][index].fair.average.utilAvg = threadUtil;
+        threads[2][index].fair.utilEst = threadEstimate;
+    }
+    balanceFor(1, 1);
+    unsigned moved = queues[1].fair.queued;
+    stopCores();
+    return moved;
+}
+
+// Linux's migrate_util: an idle cache facing an overloaded one under another fills its room, its capacity less its
+// util (sleepers' fading shares included), each thread counted by the larger of its util and util_est. Room 4096 -
+// 3024 = 1072 takes one thread of 600; 4096 - 2796 = 1300 both; 1072 one of estimate 800 though its util is 300.
+TEST(anIdleCacheFillsItsRoomByUtil) {
+    CHECK_EQUAL(movedByUtil(1000, 600, 0), 1u);
+    CHECK_EQUAL(movedByUtil(886, 600, 0), 2u);
+    CHECK_EQUAL(movedByUtil(1000, 300, 800), 1u);
+}
+
+// Moving util, the queue with the most util gives (boosted by runnable, Linux's cpu_util_cfs_boost), not the most
+// threads: core 2's three just woke, util and runnable 900, under core 3's two at a full 1024.
+TEST(movingUtilTheBusiestQueueGives) {
+    startCores(TWO_CACHES);
+    fill(4, 1);
+    fill(2, 3);
+    fill(3, 2);
+    fill(6, 1);
+    fill(7, 1);
+    setPelt(2, 3 * NICE_0_WEIGHT, 900, 900);
+    balanceFor(1, 1);
+    CHECK_EQUAL(queues[1].fair.queued, 1u);
+    CHECK(threads[3][1].queue == &queues[1]);
     stopCores();
 }
 
