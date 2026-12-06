@@ -244,7 +244,7 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
   - [x] 3. Linux's `mmap_lock`: a sleeping reader-writer lock, the fault run with interrupts on (`mmap-lock`)
 - [ ] `brk`, `mmap` (anonymous), `arch_prctl`, each lazy; regions' largest gap for mmap's search, `max_map_count`
   - [x] 1. Regions: each node's largest gap and its search, neighbours merged, a range unmapped, tables freed, `max_map_count` (`unmap`)
-  - [ ] 2. `mmap` and `munmap`: Linux's flags, the top-down search and its fallback, `MAP_FIXED`, the overcommit guess; a boot test (`mmap`)
+  - [x] 2. `mmap` and `munmap`: Linux's flags, the top-down search and its fallback, `MAP_FIXED`, the overcommit guess; a boot test (`mmap`)
   - [ ] 3. `brk`: grown and shrunk as Linux's, the guard gap kept; a boot test (`brk`)
   - [ ] 4. `arch_prctl`: FS and GS bases a thread, kept over switches; FSGSBASE and `AT_HWCAP2`'s bit; a boot test (`arch-prctl`)
 - [ ] Regions in a maple tree, faults under per-region locks and RCU (Linux 6.4), once threads share a space ([plan](docs/research/FAULTS.md))
@@ -253,7 +253,12 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
 - [ ] A space's pages freed at its last thread's exit, lazy cores flushed: Linux's `mm_users`, `mm_count`, `mm_cpumask`
 - [ ] With `mm_cpumask`: lazy cores flushed before an unmap frees tables, as Linux's `freed_tables`, not only by generation
 - [ ] With `fork`: shared anonymous memory as Linux's shmem; until then `MAP_SHARED` anonymous behaves as private
-- [ ] With `setrlimit`: `RLIMIT_DATA` for `brk` and `mmap`, `RLIMIT_MEMLOCK` for `MAP_LOCKED`
+- [ ] With `setrlimit`: `RLIMIT_AS`, `RLIMIT_DATA` for `brk` and `mmap`, `RLIMIT_MEMLOCK`; the legacy layout of an unlimited stack
+- [ ] `mlock`, `munlock`: `VM_LOCKED` regions and `locked_vm`, `MAP_LOCKED` marking its region ([mmap](docs/architecture/mmap.md))
+- [ ] Transparent huge pages: anonymous mappings of 2 MiB multiples aligned to 2 MiB and given 2 MiB pages, as Linux 6.12
+- [ ] The huge page pool (`vm.nr_hugepages`, hugetlbfs) for `MAP_HUGETLB`; 1 GiB pages where the CPU has them
+- [ ] `vm.overcommit_memory`'s modes 1 and 2, the committed pages counted (Linux's `vm_committed_as`, `Committed_AS`)
+- [ ] With credentials: capabilities, `CAP_SYS_RAWIO` mapping below `mmap_min_addr`, `CAP_IPC_LOCK` past `RLIMIT_MEMLOCK`
 - [ ] `mprotect`, `madvise` (`MADV_DONTNEED`, `MADV_FREE`), `mremap`: what memory allocators call
 - [ ] `arch_prctl`'s other options: `ARCH_GET_CPUID`, `ARCH_SET_CPUID` by CPUID faulting, `ARCH_GET_XCOMP_SUPP`
 - [ ] With `clone`: a fault's changed entry flushed on the other cores running the space (`flush_tlb_mm_range`)

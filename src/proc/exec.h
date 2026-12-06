@@ -22,10 +22,11 @@ enum ExecRandom {
     EXEC_RANDOM_WORDS = EXEC_RANDOM_BYTES + 2,
 };
 
-// Where a program's parts go: mmap's top-down search starts at mmapBase, the stack ends at stackTop, an ET_DYN's
-// addresses are moved by bias (0 for ET_EXEC), and the break starts at brk.
+// Where a program's parts go: mmap's top-down search starts at mmapBase, its bottom-up fallback at mmapLegacyBase, the
+// stack ends at stackTop, an ET_DYN's addresses are moved by bias (0 for ET_EXEC), and the break starts at brk.
 struct ExecLayout {
     uint64_t mmapBase;
+    uint64_t mmapLegacyBase;
     uint64_t stackTop;
     uint64_t bias;
     uint64_t brk;

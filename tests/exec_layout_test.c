@@ -48,6 +48,8 @@ TEST(withoutRandomizationTheLayoutIsFixed) {
     REQUIRE_EQUAL(pick(false, UINT64_MAX), 0);
     CHECK_EQUAL(layout.stackTop, USER_TOP);
     CHECK_EQUAL(layout.mmapBase, 0x7ffff7fff000u);
+    // __TASK_UNMAPPED_BASE: a third of user space, page-aligned.
+    CHECK_EQUAL(layout.mmapLegacyBase, 0x2aaaaaaab000u);
     CHECK_EQUAL(layout.bias, 0u);
     CHECK_EQUAL(layout.brk, 0x406000u);
 }
@@ -59,6 +61,7 @@ TEST(randomWordsOfZeroGiveTheLowestShifts) {
     REQUIRE_EQUAL(pick(true, 0), 0);
     CHECK_EQUAL(layout.stackTop, USER_TOP);
     CHECK_EQUAL(layout.mmapBase, 0x7ffbff700000u);
+    CHECK_EQUAL(layout.mmapLegacyBase, 0x2aaaaaaab000u);
     CHECK_EQUAL(layout.brk, 0x406000u + 0x1000);
 }
 
@@ -69,6 +72,8 @@ TEST(randomWordsOfOnesGiveTheHighestShifts) {
     REQUIRE_EQUAL(pick(true, UINT64_MAX), 0);
     CHECK_EQUAL(layout.stackTop, 0x7ffbffffe000u);
     CHECK_EQUAL(layout.mmapBase, 0x7efbff701000u);
+    // mmap_legacy_base: the same shift, upward.
+    CHECK_EQUAL(layout.mmapLegacyBase, 0x2aaaaaaab000u + 0xfffffff000u);
     CHECK_EQUAL(layout.brk, 0x407000u + 0x3ffff000);
 }
 

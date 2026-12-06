@@ -323,23 +323,19 @@ bool addressSpaceGrowStack(struct AddressSpace *space, uint64_t address) {
     return region != nullptr && (region->start <= address || growStack(space, region, address));
 }
 
-int addressSpaceAddRegion(struct AddressSpace *space, uint64_t start, uint64_t size, enum RegionFlags flags) {
-    if (!userRangeIsValid(start, size) || (flags & ~REGION_FLAGS) != 0) {
-        return -EINVAL;
-    }
+// [start, end) as a region, nothing there: merged with a like neighbour, else in spare's record (given back when a
+// merge needs none), else a new one.
+static int addRegion(struct AddressSpace *space, uint64_t start, uint64_t end, enum RegionFlags flags,
+                     struct Region *spare) {
     const struct AddressSpaceMemory *memory = space->memory;
-    if (space->regionCount > memory->maxMapCount) {
-        return -ENOMEM;
-    }
-    uint64_t end = start + size;
     struct Region *above = findRegion(&space->regions, start);
-    if (above != nullptr && above->start < end) {
-        return -EEXIST;
-    }
     struct RbNode *belowNode = above != nullptr ? rbPrevious(&above->node) : rbLast(&space->regions);
     struct Region *below = belowNode != nullptr ? regionOf(belowNode) : nullptr;
     bool joinsBelow = below != nullptr && below->end == start && below->flags == flags;
     bool joinsAbove = above != nullptr && above->start == end && above->flags == flags;
+    if ((joinsBelow || joinsAbove) && spare != nullptr) {
+        memory->freeRegion(memory->context, spare);
+    }
     if (joinsBelow && joinsAbove) {
         uint64_t aboveEnd = above->end;
         eraseRegion(space, above);
@@ -354,13 +350,32 @@ int addressSpaceAddRegion(struct AddressSpace *space, uint64_t start, uint64_t s
         setStart(space, above, start);
         return 0;
     }
-    struct Region *region = memory->allocateRegion(memory->context);
+    struct Region *region = spare != nullptr ? spare : memory->allocateRegion(memory->context);
     if (region == nullptr) {
         return -ENOMEM;
     }
     *region = (struct Region){.start = start, .end = end, .flags = flags};
     insertRegion(space, region);
     return 0;
+}
+
+int addressSpaceAddRegion(struct AddressSpace *space, uint64_t start, uint64_t size, enum RegionFlags flags) {
+    if (!userRangeIsValid(start, size) || (flags & ~REGION_FLAGS) != 0) {
+        return -EINVAL;
+    }
+    if (space->regionCount > space->memory->maxMapCount) {
+        return -ENOMEM;
+    }
+    const struct Region *above = findRegion(&space->regions, start);
+    if (above != nullptr && above->start < start + size) {
+        return -EEXIST;
+    }
+    return addRegion(space, start, start + size, flags, nullptr);
+}
+
+bool addressSpaceRangeIsFree(const struct AddressSpace *space, uint64_t start, uint64_t length) {
+    const struct Region *region = findRegion(&space->regions, start);
+    return region == nullptr || start + length <= startGap(space, region);
 }
 
 // What a gap search wants: length bytes within [low, high), low + length <= high.
@@ -576,6 +591,27 @@ int addressSpaceUnmap(struct AddressSpace *space, uint64_t start, uint64_t size)
     }
     releaseRange(space, start, end);
     return 0;
+}
+
+int addressSpaceMapRegion(struct AddressSpace *space, uint64_t start, uint64_t size, enum RegionFlags flags) {
+    if (!userRangeIsValid(start, size) || (flags & ~REGION_FLAGS) != 0) {
+        return -EINVAL;
+    }
+    const struct AddressSpaceMemory *memory = space->memory;
+    if (space->regionCount > memory->maxMapCount) {
+        return -ENOMEM;
+    }
+    struct Region *spare = memory->allocateRegion(memory->context);
+    if (spare == nullptr) {
+        return -ENOMEM;
+    }
+    int error = addressSpaceUnmap(space, start, size);
+    if (error != 0) {
+        memory->freeRegion(memory->context, spare);
+        return error;
+    }
+    // Cannot fail: the range is free and the record had.
+    return addRegion(space, start, start + size, flags, spare);
 }
 
 // Every record given back children first, as Linux's rbtree_postorder_for_each_entry_safe, so no walk reads a freed

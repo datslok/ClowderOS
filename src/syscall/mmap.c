@@ -1,0 +1,38 @@
+// mmap(2) and munmap(2): the calling thread's space under its mmap_lock, as Linux's vm_mmap_pgoff and __vm_munmap
+// take it; what they do is mm/mmap.h's.
+#include "mm/mmap.h"
+#include "sched/rwsem.h"
+#include "sched/thread.h"
+#include "syscall/handlers.h"
+
+// The populate runs after the write lock is let go, under the read lock, as Linux's mm_populate: faults elsewhere in
+// the space go on meanwhile.
+int64_t sysMmap(struct InterruptFrame *frame) {
+    struct AddressSpace *space = currentThread()->space;
+    const struct MmapRequest request = {
+        .address = syscallArgument(frame, 0),
+        .length = syscallArgument(frame, 1),
+        .prot = syscallArgument(frame, 2),
+        .flags = syscallArgument(frame, 3),
+        .fd = syscallArgument(frame, 4),
+        .offset = syscallArgument(frame, 5),
+    };
+    uint64_t populate = 0;
+    rwsemWriteLock(&space->mmapLock);
+    int64_t result = mmapMap(space, &request, &populate);
+    rwsemWriteUnlock(&space->mmapLock);
+    if (populate != 0) {
+        rwsemReadLock(&space->mmapLock);
+        mmapPopulate(space, (uint64_t)result, populate);
+        rwsemReadUnlock(&space->mmapLock);
+    }
+    return result;
+}
+
+int64_t sysMunmap(struct InterruptFrame *frame) {
+    struct AddressSpace *space = currentThread()->space;
+    rwsemWriteLock(&space->mmapLock);
+    int result = mmapUnmap(space, syscallArgument(frame, 0), syscallArgument(frame, 1));
+    rwsemWriteUnlock(&space->mmapLock);
+    return result;
+}
