@@ -1,5 +1,6 @@
 #include "syscall/kernel_syscall.h"
 
+#include "arch/fpu.h"
 #include "arch/interrupt_flag.h"
 #include "arch/per_core.h"
 #include "arch/preempt.h"
@@ -9,6 +10,7 @@
 #include "lib/ratelimit.h"
 #include "log/log.h"
 #include "log/panic.h"
+#include "mm/slab.h"
 #include "sched/kernel_sched.h"
 #include "syscall/syscall.h"
 #include "time/kernel_clock.h"
@@ -49,6 +51,25 @@ bool syscallDispatch(struct InterruptFrame *frame, int64_t number) {
     threadExit();
 }
 
+// The area whose registers this core holds, Linux's fpu_fpregs_owner_ctx.
+PER_CORE static void *fpuOwner;
+
+// Linux's fpregs_restore_userregs, the last step before user mode: the thread's registers loaded unless this core
+// still holds them, then marked active here (fpregs_mark_activate). Interrupts off.
+static void loadFpu(struct Thread *thread) {
+    struct FpuState *fpu = &thread->fpu;
+    if (fpu->area == nullptr || !fpu->needLoad) {
+        return;
+    }
+    unsigned core = thisCoreNumber();
+    if (fpuMustLoad(fpu, THIS_CORE(fpuOwner), core)) {
+        fpuRestore(&fpuKernel, fpu->area);
+    }
+    THIS_CORE(fpuOwner) = fpu->area;
+    fpu->lastCore = core;
+    fpu->needLoad = false;
+}
+
 void syscallExitToUser(struct InterruptFrame *frame) {
     // Linux's arch_enter_from_user_mode check (under its DEBUG_ENTRY; here always, one compare): every entry from user
     // mode builds its frame at its thread's stack top, the IST's copied there, else a switch would leave it behind.
@@ -57,8 +78,10 @@ void syscallExitToUser(struct InterruptFrame *frame) {
               (void *)threadUserFrame(currentThread()));
     }
     for (;;) {
-        int signal = currentThread()->fatalSignal;
+        struct Thread *thread = currentThread();
+        int signal = thread->fatalSignal;
         if (signal == 0 && !needResched()) {
+            loadFpu(thread);
             return;
         }
         cpuInterruptsOn();
@@ -96,12 +119,25 @@ static void enterUser(void *) {
     syscallReturnToUser(frame);
 }
 
+// XSAVE's areas must be 64-byte aligned; kmalloc aligns a power of two to itself, and every area is 512 bytes or more.
+static constexpr uintptr_t FPU_AREA_ALIGN = 64;
+
 struct Thread *userThreadCreateOn(unsigned core, struct AddressSpace *space, uint64_t rip, uint64_t rsp,
                                   const char *name) {
-    struct Thread *thread = threadCreateOn(core, enterUser, nullptr, name);
-    if (thread == nullptr) {
+    void *area = kmalloc(fpuKernel.size, GFP_KERNEL);
+    if (area == nullptr) {
         return nullptr;
     }
+    if ((uintptr_t)area % FPU_AREA_ALIGN != 0) {
+        panic("an FPU area of %u bytes at %p, not 64-byte aligned", fpuKernel.size, area);
+    }
+    struct Thread *thread = threadCreateOn(core, enterUser, nullptr, name);
+    if (thread == nullptr) {
+        kfree(area);
+        return nullptr;
+    }
+    fpuInitArea(&fpuKernel, area);
+    thread->fpu = fpuFreshState(area);
     threadSetSpace(thread, space);
     *threadUserFrame(thread) = syscallUserFrame(rip, rsp);
     return thread;

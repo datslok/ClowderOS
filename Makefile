@@ -84,7 +84,7 @@ BOOT_TESTS := boot-test boot-panic-test boot-nested-panic-test boot-panic-screen
     boot-mce-poll-test boot-mce-panic-test boot-mce-twice-test boot-mce-intel-test boot-mce-broadcast-test \
     boot-mce-broadcast-panic-test boot-commands-test boot-noapictimer-test boot-noapictimer-smp-test \
     boot-noapictimer-pit-test boot-threads-test boot-thread-panic-test boot-thread-overflow-test boot-wake-test \
-    boot-balance-test boot-slice-test boot-wake-stress-test boot-user-test
+    boot-balance-test boot-slice-test boot-wake-stress-test boot-user-test boot-user-max-test
 boot-test_COMMAND_LINE := test-exit test-idle
 boot-test_RUN := --expect "[    0.000000] ClowderOS, kernel Whisker $(VERSION) (clang " --expect "] Hello!" \
     --expect "[    0.000000] boot: serial console on COM1 at 115200 baud" \
@@ -105,7 +105,7 @@ boot-test_RUN := --expect "[    0.000000] ClowderOS, kernel Whisker $(VERSION) (
     --expect "] boot: IST: \#DF, NMI, \#DB, \#MC each on its own 8 KiB stack, a guard page below it" \
     --expect "] boot: NMI: Linux's nested-NMI entry; an NMI let in by an IRET in the handler runs after it" \
     --expect "] mce: CPU 0: 10 banks, polled every 300 s" --reject "Machine Check" \
-    --expect "] boot: read-only after init: 12 KiB write-protected" \
+    --expect "] boot: read-only after init: 16 KiB write-protected" \
     --expect "] ACPI: RSDP 0x" --expect " (v02 BOCHS )" --expect "] ACPI: XSDT 0x" --expect "] ACPI: FACP 0x" \
     --expect "] ACPI: DSDT 0x" --expect "] ACPI: FACS 0x" --expect "] ACPI: APIC 0x" \
     --expect "] ACPI: PM-Timer IO Port: 0x608" --reject "ACPI BIOS Warning" --reject "] ACPI: no " \
@@ -412,6 +412,9 @@ boot-user-test_COMMAND_LINE := test-exit test-user
 boot-user-test_RUN := --smp 2 --expect "] test-user: system call 9999 (no such call) not implemented" \
     --expect "] test-user: system call -1 (no such call) not implemented" \
     --expect "] test-user: unknown calls and -1 were -ENOSYS, sched_yield 0, every register kept; exit(0)" \
+    --expect "] x86/fpu: x87 FPU will use FXSAVE" \
+    --expect "] test-user: two threads kept their vector registers and MXCSR over 1000 turns each on one core" \
+    --expect "] test-user: a new thread starts with FCW 0x37f and MXCSR 0x1f80, before and after others ran" \
     --expect "] NMI backtrace for cpu 1" --expect "] RIP: 0033:0x40000" \
     --expect "] test-user: a spinner never entering the kernel was preempted on CPU 1, an NMI taken in user mode" \
     --expect "] test-user trap invalid opcode ip:400000 sp:7ffffffff000 error:0" \
@@ -421,6 +424,15 @@ boot-user-test_RUN := --smp 2 --expect "] test-user: system call 9999 (no such c
     --expect "] test-user trap int3 ip:400001 sp:7ffffffff000 error:0" \
     --expect "] test-user trap debug ip:400001 sp:7ffffffff000 error:0" \
     --expect "] test-user trap divide error ip:400000 sp:7ffffffff000 error:0" \
+    --expect "] test-user: 6 faulting programs ended by Linux's signals, the kernel unharmed"
+# The same programs on QEMU's fullest CPU, with XSAVE and AVX: the vector registers saved by XSAVEOPT in the standard
+# format, the upper halves of the YMM registers kept too. QEMU's software CPU has neither XSAVEC nor XSAVES, so the
+# compacted format runs only on real machines.
+boot-user-max-test_COMMAND_LINE := test-exit test-user
+boot-user-max-test_RUN := --smp 2 --cpu max \
+    --expect "] x86/fpu: Enabled xstate features 0x7, context size is 832 bytes, using 'standard' format." \
+    --expect "] test-user: two threads kept their vector registers and MXCSR over 1000 turns each on one core" \
+    --expect "] test-user: a new thread starts with FCW 0x37f and MXCSR 0x1f80, before and after others ran" \
     --expect "] test-user: 6 faulting programs ended by Linux's signals, the kernel unharmed"
 # The preemption test with the base slice set (sched_base_slice_ns=): 2 ms on 2 cores, not the scaled 1.4 ms; a
 # longer slice leaves too few turns in its 50 ms (5 ms gave 3 and 2, the first holding a lock for 3 slices).

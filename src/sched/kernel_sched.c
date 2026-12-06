@@ -2,6 +2,7 @@
 #include "sched/kernel_sched.h"
 
 #include "arch/cpu.h"
+#include "arch/fpu.h"
 #include "arch/per_core.h"
 #include "arch/preempt.h"
 #include "arch/syscall.h"
@@ -58,8 +59,14 @@ static struct Thread *allocateThread(void *) {
     return kzalloc(sizeof(struct Thread), GFP_KERNEL);
 }
 
+// Its vector registers' area with it, as Linux's fpu goes with its task_struct.
 static void freeThread(void *, struct Thread *thread) {
+    kfree(thread->fpu.area);
     kfree(thread);
+}
+
+static void saveFpu(void *, struct Thread *thread) {
+    fpuSave(&fpuKernel, thread->fpu.area);
 }
 
 // Linux's load_new_mm_cr3, without PCID yet: the write flushes every non-global TLB entry, so nothing of the space
@@ -157,6 +164,7 @@ void schedStartCore(void) {
                      .schedulingWhileAtomic = schedulingWhileAtomic,
                      .running = running,
                      .loadSpace = loadSpace,
+                     .saveFpu = saveFpu,
                      .now = now,
                      .armSlice = armSlice,
                      .disarmSlice = disarmSlice,

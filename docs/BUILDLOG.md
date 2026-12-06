@@ -58,3 +58,12 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 - The test's first kernel read hard-coded `0xffffffff80000000`: KASLR had moved the kernel, so error 4 (not present) came instead of 5; the kernel now hands the program a data word's address.
 - A skipped IST frame copy went unnoticed by a dying thread, so every return to user mode checks the frame's place, Linux's DEBUG_ENTRY check, always on (one compare).
 - Planted bugs: 13 of 13 unit ones (signals and lines), after 4 first matched nothing (the formatter had re-laid the table); by hand in the assembly, the frame copy skipped, either `swapgs` dropped and the NMI's GS word misread each failed a boot test.
+
+### `user-mode` stage 4: the vector registers (Dec 6, 2026)
+
+- Linux's lazy scheme: a user thread's registers saved as a switch takes it off a core, loaded on its way back to user mode unless the core still holds them (its last area and core match), so threads switching only with kernel threads load nothing.
+- Five methods in Linux's order of preference, as QEMU's default CPU has only FXSAVE, its `max` XSAVEOPT, and both target machines XSAVES; the compacted format thus runs only on real hardware so far.
+- XCR0 takes x87, SSE, AVX and AVX-512 where present; protection keys and AMX got their own roadmap line.
+- A trace mistake again: the switch test first expected a save at a lone thread's yield, which keeps the core (`docs/MISTAKES.md`, now at 6).
+- The two-thread boot check first used plain yields and missed an emptied save hook: a yield may pick the yielder again, so the threads rarely alternated. Two threads of one space now pass a turn through a shared page, so every turn follows a switch; a failing thread sets the turn to stop, so both exit codes show.
+- Planted bugs: 21 of 21 unit ones; by hand, the save hook emptied and the load skipped each failed `boot-user-test`, the first only after the turns.

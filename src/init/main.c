@@ -8,6 +8,7 @@
 #include "acpi/acpi.h"
 #include "acpi/fadt.h"
 #include "arch/cpu.h"
+#include "arch/fpu.h"
 #include "arch/gdt.h"
 #include "arch/idle.h"
 #include "arch/idt.h"
@@ -979,6 +980,17 @@ static void startExceptionStacks(void) {
     logInfo("NMI: Linux's nested-NMI entry; an NMI let in by an IRET in the handler runs after it");
 }
 
+// Linux's lines for the vector registers' saving (fpu/xstate.c, fpu/init.c), without the boot prefix, as Linux's.
+static void logFpu(void) {
+    if (fpuKernel.method == FPU_FXSAVE) {
+        logWriteTo(&kernelLog, LOG_INFO, "x86/fpu: x87 FPU will use FXSAVE");
+        return;
+    }
+    logWriteTo(&kernelLog, LOG_INFO,
+               "x86/fpu: Enabled xstate features 0x%llx, context size is %u bytes, using '%s' format.",
+               (unsigned long long)fpuKernel.features, fpuKernel.size, fpuFormatName(&fpuKernel));
+}
+
 // Whether each console started.
 static bool serialStarted;
 static bool screenStarted;
@@ -1005,6 +1017,7 @@ static bool screenStarted;
     startExceptionStacks();
     // Before the data read-only after init is sealed: the hook is there.
     exceptionsSetUserFault(syscallUserFault);
+    logFpu();
     schedStartCore();
     logInfo("sched: %s the boot core's idle thread; threads on %llu KiB stacks, %zu freed ones kept a core",
             currentThread()->name, (unsigned long long)KERNEL_STACK_SIZE / 1024, STACK_CACHE_SIZE);
@@ -1070,6 +1083,7 @@ static bool screenStarted;
     perCoreStartBoot();
     exceptionsStart();
     syscallStartCore(&bootCpuTables.tss, cpuIsIntel());
+    fpuStartBoot();
     // The walk's top is this frame: its two words are the loader's frame pointer and return address, never read.
     panicSettings = (struct PanicSetup){
         .codeStart = (uintptr_t)kernelCodeStart,

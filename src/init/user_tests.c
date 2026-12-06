@@ -20,6 +20,10 @@ extern const char userProgramSyscallsEnd[];
 extern const char userProgramSpin[];
 extern const char userProgramSpinFlag[];
 extern const char userProgramSpinEnd[];
+extern const char userProgramFpuDefaults[];
+extern const char userProgramFpuDefaultsEnd[];
+extern const char userProgramFpuKeep[];
+extern const char userProgramFpuKeepEnd[];
 extern const char userProgramInvalid[];
 extern const char userProgramInvalidEnd[];
 extern const char userProgramPrivileged[];
@@ -33,45 +37,74 @@ extern const char userProgramDebugEnd[];
 extern const char userProgramDivide[];
 extern const char userProgramDivideEnd[];
 
-// Where a program's code goes, Linux's old static start; its stack the last user page, starting at its top.
+// Where a program's code goes, Linux's old static start; a data page its threads share (the turn of
+// userProgramFpuKeep); a stack a thread, each a page, the first the last user page, the second two pages below it.
 static constexpr uint64_t USER_CODE = 0x400000;
+static constexpr uint64_t USER_DATA = 0x600000;
 static constexpr uint64_t USER_STACK = USER_SPACE_END - PAGE_SIZE;
+static constexpr uint64_t USER_STACK_SECOND = USER_STACK - 2 * PAGE_SIZE;
 static constexpr uint64_t USER_WAIT_NS = 1'000'000'000;
 // The core the programs run on: not the boot core, which waits for them.
 static constexpr unsigned USER_CORE = 1;
 
-// A program started on USER_CORE: its thread, held, and its code page's bytes as the kernel reaches them.
+// A thread's first RDI, RSI and RDX; every other register starts zero.
+struct ProgramArguments {
+    uint64_t rdi;
+    uint64_t rsi;
+    uint64_t rdx;
+};
+
+// A program's thread on USER_CORE, held, and its code page's bytes as the kernel reaches them.
 struct Program {
     struct Thread *thread;
     unsigned char *code;
 };
 
-// A space holding the program on a page for reading and running, and a stack page; the code written through the
-// direct map, as the kernel never writes a user page through its user address (SMAP). The thread runs in it, argument
-// in RDI, every other register zero.
-static struct Program startProgram(const struct AddressSpaceMemory *memory, const char *code, const char *end,
-                                   uint64_t argument) {
+// A space holding the program on a page for reading and running, the data page and the two stacks; the code written
+// through the direct map, as the kernel never writes a user page through its user address (SMAP).
+static struct AddressSpace *spaceFor(const struct AddressSpaceMemory *memory, const char *code, const char *end,
+                                     unsigned char **page) {
     size_t size = (size_t)(end - code);
     struct AddressSpace *space = nullptr;
+    uint64_t data = PAGE_WRITE | PAGE_NO_EXECUTE;
     if (size > PAGE_SIZE || addressSpaceCreate(memory, &space) != 0 ||
         addressSpaceMapZeroed(space, USER_CODE, PAGE_SIZE, 0) != 0 ||
-        addressSpaceMapZeroed(space, USER_STACK, PAGE_SIZE, PAGE_WRITE | PAGE_NO_EXECUTE) != 0) {
+        addressSpaceMapZeroed(space, USER_DATA, PAGE_SIZE, data) != 0 ||
+        addressSpaceMapZeroed(space, USER_STACK, PAGE_SIZE, data) != 0 ||
+        addressSpaceMapZeroed(space, USER_STACK_SECOND, PAGE_SIZE, data) != 0) {
         panic("test-user: no memory for a program");
     }
     struct PageTranslation translation = {};
     if (pageTableTranslate(memory->tables, space->root, USER_CODE, &translation) != 0) {
         panic("test-user: the program's page is not mapped");
     }
-    unsigned char *page = directMapAddress(translation.physical);
-    memcpy(page, code, size);
-    struct Thread *thread = userThreadCreateOn(USER_CORE, space, USER_CODE, USER_STACK + PAGE_SIZE, "test-user");
+    *page = directMapAddress(translation.physical);
+    memcpy(*page, code, size);
+    return space;
+}
+
+// A thread of space started at the program's start with its stack's top at stackTop, held for waitForExit.
+static struct Thread *startThread(struct AddressSpace *space, uint64_t stackTop, struct ProgramArguments arguments) {
+    struct Thread *thread = userThreadCreateOn(USER_CORE, space, USER_CODE, stackTop, "test-user");
     if (thread == nullptr) {
         panic("test-user: no thread on CPU %u", USER_CORE);
     }
-    addressSpacePut(space);
-    threadUserFrame(thread)->rdi = argument;
+    struct InterruptFrame *frame = threadUserFrame(thread);
+    frame->rdi = arguments.rdi;
+    frame->rsi = arguments.rsi;
+    frame->rdx = arguments.rdx;
     threadGet(thread);
     threadWakeNew(thread);
+    return thread;
+}
+
+// One thread running the program in a space of its own.
+static struct Program startProgram(const struct AddressSpaceMemory *memory, const char *code, const char *end,
+                                   struct ProgramArguments arguments) {
+    unsigned char *page = nullptr;
+    struct AddressSpace *space = spaceFor(memory, code, end, &page);
+    struct Thread *thread = startThread(space, USER_STACK + PAGE_SIZE, arguments);
+    addressSpacePut(space);
     return (struct Program){.thread = thread, .code = page};
 }
 
@@ -90,7 +123,7 @@ static int waitForExit(struct Program program) {
 }
 
 static int runProgram(const struct AddressSpaceMemory *memory, const char *code, const char *end, uint64_t argument) {
-    return waitForExit(startProgram(memory, code, end, argument));
+    return waitForExit(startProgram(memory, code, end, (struct ProgramArguments){.rdi = argument}));
 }
 
 // A word of the kernel's data: mapped, for the kernel alone.
@@ -116,7 +149,7 @@ static void releaseSpinner(void *) {
 // The spinner never enters the kernel: the slice's timer, an interrupt from user mode, hands its core to the
 // releaser; NMIs reach it in user mode meanwhile.
 static void preemptedInUserMode(const struct AddressSpaceMemory *memory) {
-    struct Program spinner = startProgram(memory, userProgramSpin, userProgramSpinEnd, 0);
+    struct Program spinner = startProgram(memory, userProgramSpin, userProgramSpinEnd, (struct ProgramArguments){});
     spinFlag = spinner.code + (userProgramSpinFlag - userProgramSpin);
     // Long enough to be in its loop, so the backtrace's NMI finds it in user mode.
     uint64_t settle = clockNow() + 10'000'000;
@@ -166,8 +199,48 @@ static void faultsEndTheThread(const struct AddressSpaceMemory *memory) {
             sizeof(FAULTS) / sizeof(FAULTS[0]));
 }
 
+// A fresh thread starts in Linux's init state, before and after other threads changed the core's registers.
+static void fpuDefaults(const struct AddressSpaceMemory *memory) {
+    int exitCode = runProgram(memory, userProgramFpuDefaults, userProgramFpuDefaultsEnd, 0);
+    if (exitCode != 0) {
+        panic("test-user: a new thread's %s was not Linux's", exitCode >> 8 == 1 ? "FCW" : "MXCSR");
+    }
+}
+
+// MXCSR's rounding toward minus infinity, so the two threads' differ.
+static constexpr uint64_t MXCSR_ROUND_DOWN = 0x3f80;
+static constexpr uint64_t MXCSR_DEFAULT = 0x1f80;
+
+// Two threads of one space on one core take 1000 turns each, passed by a shared word, each keeping its own vector
+// registers and MXCSR: every turn comes after a switch away and back, each switch saving the one leaving, each return
+// to user mode loading the one arriving. Turns, not plain yields: a yield may pick the yielding thread again.
+static void fpuKept(const struct AddressSpaceMemory *memory) {
+    unsigned char *page = nullptr;
+    struct AddressSpace *space = spaceFor(memory, userProgramFpuKeep, userProgramFpuKeepEnd, &page);
+    struct Program first = {
+        .thread = startThread(space, USER_STACK + PAGE_SIZE,
+                              (struct ProgramArguments){.rdi = 0x1111000000000000, .rsi = MXCSR_ROUND_DOWN, .rdx = 0}),
+    };
+    struct Program second = {
+        .thread = startThread(space, USER_STACK_SECOND + PAGE_SIZE,
+                              (struct ProgramArguments){.rdi = 0x2222000000000000, .rsi = MXCSR_DEFAULT, .rdx = 1}),
+    };
+    addressSpacePut(space);
+    int firstCode = waitForExit(first);
+    int secondCode = waitForExit(second);
+    if (firstCode != 0 || secondCode != 0) {
+        panic("test-user: vector registers changed over the turns (exit codes 0x%x, 0x%x)", (unsigned)firstCode,
+              (unsigned)secondCode);
+    }
+    logInfo("test-user: two threads kept their vector registers and MXCSR over 1000 turns each on one core");
+}
+
 void userTestPrograms(const struct AddressSpaceMemory *memory) {
     syscallsKept(memory);
+    fpuDefaults(memory);
+    fpuKept(memory);
+    fpuDefaults(memory);
+    logInfo("test-user: a new thread starts with FCW 0x37f and MXCSR 0x1f80, before and after others ran");
     preemptedInUserMode(memory);
     faultsEndTheThread(memory);
 }

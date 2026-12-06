@@ -299,6 +299,19 @@ void threadSetSpace(struct Thread *thread, struct AddressSpace *space) {
     thread->space = space;
 }
 
+// Linux's switch_fpu: a user thread's vector registers saved as it leaves, unless still to be loaded (it never got
+// back to user mode since, so its area holds them) or dying (Linux's fpu__drop); then marked to load them on its way
+// back, its core noted, as the core may still hold them then. Lock held, interrupts off.
+static void saveFpu(struct RunQueue *queue, struct Thread *previous) {
+    struct FpuState *fpu = &previous->fpu;
+    if (fpu->area == nullptr || fpu->needLoad || stateOf(previous) == THREAD_DEAD) {
+        return;
+    }
+    queue->hooks.saveFpu(queue->hooks.context, previous);
+    fpu->lastCore = queue->number;
+    fpu->needLoad = true;
+}
+
 // Linux's switch_mm_irqs_off, or enter_lazy_tlb for a kernel thread, which keeps what is loaded: next's space loaded
 // unless the core has it, the core's reference moved to it, the old one left for after the switch. Lock held,
 // interrupts off.
@@ -343,6 +356,7 @@ static struct SwitchLeftovers switchTo(struct RunQueue **queue, struct Thread *p
     if (*(const uint64_t *)previous->stack != STACK_END_MAGIC) {
         (*queue)->hooks.stackCorrupted((*queue)->hooks.context, previous);
     }
+    saveFpu(*queue, previous);
     switchSpace(*queue, next);
     struct Thread *from = archSwitchStacks(&previous->stackPointer, next->stackPointer, previous);
     *queue = runQueueThisCore();

@@ -109,6 +109,114 @@ userProgramSpinFlag:
     .quad 0
 userProgramSpinEnd:
 
+// A new thread's vector state is Linux's init state: FCW 0x37f, MXCSR 0x1f80. exit(1) or exit(2) on a wrong one.
+    .globl userProgramFpuDefaults
+    .globl userProgramFpuDefaultsEnd
+userProgramFpuDefaults:
+    subq $16, %rsp
+    fnstcw (%rsp)
+    movzwl (%rsp), %eax
+    movl $1, %edi
+    cmpl $0x37f, %eax
+    jne 1f
+    stmxcsr (%rsp)
+    movl (%rsp), %eax
+    movl $2, %edi
+    cmpl $0x1f80, %eax
+    jne 1f
+    xorl %edi, %edi
+1:
+    movl $SYS_EXIT, %eax
+    syscall
+userProgramFpuDefaultsEnd:
+
+// Keeps its own values in every vector register over 1000 turns with another thread of its space on its core, the
+// turn passed by a word in the shared data page (USER_TURN): XMMn's halves both RDI + n, YMMn's upper half the same
+// where the CPU has AVX (R15 1), MXCSR RSI; RDX its turn's number, 0 or 1. Between turns it waits by sched_yield, so
+// every turn follows a switch to the other and back. Exit 0, else the turn number (low 8 bits, made odd so never 0)
+// of the first value found changed.
+#define ROUNDS 1000
+#define USER_TURN 0x600000
+#define TURN_STOP 2
+    .globl userProgramFpuKeep
+    .globl userProgramFpuKeepEnd
+userProgramFpuKeep:
+    // AVX in use: CPUID 1 ECX's AVX (28) and OSXSAVE (27) bits, as user code is told to check.
+    movq %rdi, %r12
+    movq %rsi, %r13
+    movq %rdx, %rbp
+    movl $1, %eax
+    cpuid
+    xorl %r15d, %r15d
+    andl $0x18000000, %ecx
+    cmpl $0x18000000, %ecx
+    jne 2f
+    movl $1, %r15d
+2:
+    subq $64, %rsp
+    movl %r13d, (%rsp)
+    ldmxcsr (%rsp)
+    .irp n, 0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15
+    leaq \n(%r12), %rax
+    movq %rax, %xmm\n
+    punpcklqdq %xmm\n, %xmm\n
+    testl %r15d, %r15d
+    jz 3f
+    vinsertf128 $1, %xmm\n, %ymm\n, %ymm\n
+3:
+    .endr
+    movl $1, %r14d
+4:
+    // Wait for this thread's turn, yielding; the other's failure ends the wait.
+    cmpq %rbp, USER_TURN
+    je 7f
+    movl $0xff, %edi
+    cmpq $TURN_STOP, USER_TURN
+    je 9f
+    movl $SYS_SCHED_YIELD, %eax
+    syscall
+    jmp 4b
+7:
+    stmxcsr (%rsp)
+    cmpl %r13d, (%rsp)
+    jne 8f
+    .irp n, 0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15
+    leaq \n(%r12), %rax
+    testl %r15d, %r15d
+    jz 5f
+    vmovdqu %ymm\n, (%rsp)
+    cmpq %rax, 16(%rsp)
+    jne 8f
+    cmpq %rax, 24(%rsp)
+    jne 8f
+    jmp 6f
+5:
+    movdqu %xmm\n, (%rsp)
+6:
+    cmpq %rax, (%rsp)
+    jne 8f
+    cmpq %rax, 8(%rsp)
+    jne 8f
+    .endr
+    // The other's turn: 1 - RDX.
+    movl $1, %eax
+    subq %rbp, %rax
+    movq %rax, USER_TURN
+    incl %r14d
+    cmpl $ROUNDS, %r14d
+    jbe 4b
+    xorl %edi, %edi
+    jmp 9f
+8:
+    // A changed value: the turn set to STOP, so the other thread ends too (with 0xff) and both exit codes tell.
+    movl %r14d, %edi
+    orl $1, %edi
+    movq $TURN_STOP, USER_TURN
+9:
+    movl $SYS_EXIT, %eax
+    syscall
+userProgramFpuKeepEnd:
+
 // Faulting programs, each at the page's start with every register zero; reaching exit(0) means no fault came.
 .macro FAULT_PROGRAM name
     .globl \name

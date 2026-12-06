@@ -5,6 +5,7 @@
 
 #include "arch/apic.h"
 #include "arch/cpu.h"
+#include "arch/fpu.h"
 #include "arch/gdt.h"
 #include "arch/idle.h"
 #include "arch/interrupt_flag.h"
@@ -111,6 +112,7 @@ static void waitForGo(struct SmpCoreStart *start) {
     perCoreUse(start->perCoreOffset);
     exceptionsStartCore(start->tables);
     syscallStartCore(&start->tables->tss, cpuIsIntel());
+    fpuStartCore(&fpuKernel);
     exceptionsWatchTask(start->stackBottom, start->stackTop);
     mtrrKernelSyncThisCore(start->number);
     if (hasTscAdjust) {

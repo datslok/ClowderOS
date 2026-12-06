@@ -11,6 +11,7 @@
 // the two orders them, so a wake is never lost between the test and the sleep.
 #pragma once
 
+#include "arch/fpu.h"
 #include "arch/idt.h"
 #include "arch/spinlock.h"
 #include "lib/lock_free_list.h"
@@ -95,6 +96,8 @@ struct Thread {
     // The address space it runs in, holding a reference until it exits (Linux's mm); nullptr for a kernel thread,
     // which runs in whatever its core has loaded (active_mm).
     struct AddressSpace *space;
+    // Its vector registers' area and state; no area for a kernel thread, which has none.
+    struct FpuState fpu;
     // How it ended, Linux's exit_code: exit's status in bits 8-15, as wait4 reports it; a signal's number when one
     // killed it.
     int exitCode;
@@ -122,6 +125,8 @@ struct RunQueueHooks {
     void (*running)(void *context, struct Thread *thread);
     // Loads space's tables on this core (CR3), before the switch onto a thread running in it.
     void (*loadSpace)(void *context, struct AddressSpace *space);
+    // Saves the leaving thread's vector registers into its area (arch/fpu.h), before the switch.
+    void (*saveFpu)(void *context, struct Thread *thread);
     // The clock, in nanoseconds.
     uint64_t (*now)(void *context);
     // The slice's timer on this core: armed for the clock's deadlineNs, replacing what it held, or disarmed. Its

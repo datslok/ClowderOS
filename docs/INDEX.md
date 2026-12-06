@@ -54,6 +54,7 @@ Every doc, one line each.
 | `docs/architecture/sched-pelt.md` | Load tracking: Linux's PELT averages of how busy each thread and core has been, kept at each event of the fair queue, read as of now without the lock |
 | `docs/architecture/address-spaces.md` | Address spaces in `src/mm/`: a root sharing the kernel half, zeroed user pages, freed at the last reference; a core loading one only when it changes, kernel threads borrowing it |
 | `docs/architecture/syscalls.md` | System calls and user mode in `src/arch/` and `src/syscall/`: each core's MSRs, the `syscall` entry and its frame, `sysret` or `iret`, Linux's numbers, the dispatch, unknown calls logged, user threads |
+| `docs/architecture/fpu.md` | The vector registers in `src/arch/`: the method and size from CPUID, each core's setup, a thread's area and first state, saved at a switch, loaded on return to user mode unless still held |
 | `docs/architecture/sched.md` | Threads in `src/sched/`: a thread's stack and struct, the switch between stacks and a new thread's first frame, each core's idle thread and run queue, exiting, the stack cache, the stack watch |
 | `docs/architecture/acpi.md` | ACPI's tables in `src/acpi/`: the RSDP checked, the XSDT or RSDT, each table's header, Linux's log lines, checksums on first use, `acpi=` |
 | `docs/architecture/random.md` | Random numbers: ChaCha20 in `src/lib/`, the generator with fast key erasure and `randomBelow`, seeding at boot from RDSEED and RDRAND in `src/random/`, the panic without them |
