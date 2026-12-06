@@ -14,7 +14,7 @@ The page tables a process's code runs in, and how a core moves between them at a
 - **Regions:** the ranges that are the program's memory, Linux's VMAs (`struct Region`: start, end, flags with Linux's `VM_READ`, `VM_WRITE`, `VM_EXEC` and `VM_GROWSDOWN` values), in a red-black tree by address (`docs/architecture/rbtree.md`); why not Linux's maple tree yet: `docs/research/FAULTS.md`. `addressSpaceAddRegion` maps nothing and refuses an overlap with `-EEXIST`, as `MAP_FIXED_NOREPLACE`; `addressSpaceFindRegion` is `find_vma`, the region holding an address or else the lowest above it. Both O(log n), n the regions; a record each (`kmalloc`), freed children first at the last put.
 - **Linux's `mm_struct` fields for programs:** `mmapBase`, `startBrk` and `brk`, set by the loader (`docs/architecture/exec.md`) for `brk` and `mmap`.
 - **Freed at the last reference:** the regions, every page and table of the user half (`pageTableFreeUserHalf`), the root, the struct. Only 4 KiB pages are mapped yet, each one page from the pages' memory.
-- **Where memory comes from:** a `struct AddressSpaceMemory`: tables, the kernel's root, zeroed user pages (the kernel's `KernelMemory.userPages`, from the buddy, not counted as tables), the struct (`kzalloc`), and the refcount warning, logged once a boot as the scheduler's. `memorySpacesAlive` counts the structs alive, for the boot's test.
+- **Where memory comes from:** a `struct AddressSpaceMemory`: tables, the kernel's root, zeroed user pages (the kernel's `KernelMemory.userPages`, from the buddy, not counted as tables), the struct (`kzalloc`), region records (`kmalloc`), and the refcount warning, logged once a boot as the scheduler's. `memorySpacesAlive` counts the structs alive, for the boot's test.
 
 ## The switch
 
