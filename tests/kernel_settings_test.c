@@ -26,16 +26,19 @@ static void apply(const struct SettingsTable *table, const char *line) {
 }
 
 // Linux's stack_guard_gap= in pages (mm/mmap.c), and its vm.mmap_min_addr sysctl by the command line's sysctl. form
-// (5.8 on), any size; the defaults 1 MiB and 64 KiB.
-TEST(addressSpacesTakeLinuxsGapAndLowestAddress) {
+// (5.8 on), any size; vm.max_map_count the same way; the defaults 1 MiB, 64 KiB and 65530.
+TEST(addressSpacesTakeLinuxsGapLowestAddressAndMapCount) {
     CHECK_EQUAL(addressSpaceStackGuardGap(), 256u * 4096);
     CHECK_EQUAL(addressSpaceMmapMinAddress(), 0x10000u);
-    apply(&addressSpaceSettings, "stack_guard_gap=1 sysctl.vm.mmap_min_addr=4K");
+    CHECK_EQUAL(addressSpaceMaxMapCount(), 65530u);
+    apply(&addressSpaceSettings, "stack_guard_gap=1 sysctl.vm.mmap_min_addr=4K sysctl.vm.max_map_count=1048576");
     CHECK_EQUAL(addressSpaceStackGuardGap(), 4096u);
     CHECK_EQUAL(addressSpaceMmapMinAddress(), 4096u);
-    apply(&addressSpaceSettings, "stack_guard_gap=256 sysctl.vm.mmap_min_addr=65536");
+    CHECK_EQUAL(addressSpaceMaxMapCount(), 1048576u);
+    apply(&addressSpaceSettings, "stack_guard_gap=256 sysctl.vm.mmap_min_addr=65536 sysctl.vm.max_map_count=65530");
     CHECK_EQUAL(addressSpaceStackGuardGap(), 256u * 4096);
     CHECK_EQUAL(addressSpaceMmapMinAddress(), 0x10000u);
+    CHECK_EQUAL(addressSpaceMaxMapCount(), 65530u);
 }
 
 // Linux's loglevel= takes any number (get_option); quiet is 4 (CONSOLE_LOGLEVEL_QUIET), debug 10

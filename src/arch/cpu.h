@@ -198,10 +198,15 @@ static inline void cpuTlbsync(void) {
     __asm__ volatile(".byte 0x0f, 0x01, 0xff" : : : "memory");
 }
 
+// Every TLB entry but the global ones (the kernel's), by reloading CR3: Linux's flush_tlb_local without PCID.
+static inline void cpuFlushNonGlobalTlb(void) {
+    cpuWriteCr3(cpuReadCr3());
+}
+
 // Every TLB entry dropped, global ones too: clearing CR4's global-pages bit flushes them, reloading CR3 the rest.
 static inline void cpuFlushAllTlb(uint64_t cr4) {
     cpuWriteCr4(cr4 & ~CR4_GLOBAL_PAGES);
-    cpuWriteCr3(cpuReadCr3());
+    cpuFlushNonGlobalTlb();
     cpuWriteCr4(cr4);
 }
 

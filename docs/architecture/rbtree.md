@@ -21,7 +21,7 @@ Every node red or black, the root black, no red node under a red one, and every 
 
 ## Augmented
 
-A tree can keep a value in each node computed from its children's: the largest free range below, for the vmalloc area. The caller's `RbUpdate` recomputes one node; the tree calls it on every node from a change up to the root, and on the two nodes of each rotation, lower first, since a rotation keeps the pair's subtree the same nodes. `nullptr` for a tree with no value.
+A tree can keep a value in each node computed from its children's: the largest free range below, for the vmalloc area; the largest gap between regions, for an address space's search. The caller's `RbUpdate` recomputes one node; the tree calls it on every node from a change up to the root, and on the two nodes of each rotation, lower first, since a rotation keeps the pair's subtree the same nodes. `nullptr` for a tree with no value. `rbPropagate` runs the same walk up for a node whose own value changed in place (a range grown or shrunk).
 
 - **No early stop** yet: the walk up goes to the root even where a value came out unchanged; O(log n) either way, and stopping early waits for a measurement saying the walk matters.
 

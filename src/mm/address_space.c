@@ -3,12 +3,15 @@
 #include "arch/paging.h"
 #include "lib/errno.h"
 #include "lib/memory.h"
+#include "mm/tlb.h"
 
 // Linux's stack_guard_gap= takes pages, 256 by default (1 MiB). Linux's vm.mmap_min_addr is a sysctl, set on the
 // command line as sysctl.vm.mmap_min_addr= since 5.8; its own default is 4 KiB (CONFIG_DEFAULT_MMAP_MIN_ADDR), the
-// 64 KiB here what Debian, Fedora and Ubuntu set, as Linux's Kconfig help advises for x86.
+// 64 KiB here what Debian, Fedora and Ubuntu set, as Linux's Kconfig help advises for x86. vm.max_map_count's default
+// is Linux's DEFAULT_MAX_MAP_COUNT, USHRT_MAX less a margin of 5 for an ELF core dump's extra sections.
 static int stackGuardGapPages = 256;
 static uint64_t mmapMinAddress = 64 * 1024;
+static int maxMapCount = 65535 - 5;
 
 static const struct Setting ADDRESS_SPACE_SETTINGS[] = {
     {.name = "stack_guard_gap",
@@ -17,6 +20,11 @@ static const struct Setting ADDRESS_SPACE_SETTINGS[] = {
      .minimum = 0,
      .maximum = INT32_MAX},
     {.name = "sysctl.vm.mmap_min_addr", .type = SETTING_SIZE, .variable = &mmapMinAddress, .maximum = USER_SPACE_END},
+    {.name = "sysctl.vm.max_map_count",
+     .type = SETTING_INTEGER,
+     .variable = &maxMapCount,
+     .minimum = 0,
+     .maximum = INT32_MAX},
 };
 const struct SettingsTable addressSpaceSettings = SETTINGS_TABLE(ADDRESS_SPACE_SETTINGS);
 
@@ -26,6 +34,10 @@ uint64_t addressSpaceStackGuardGap(void) {
 
 uint64_t addressSpaceMmapMinAddress(void) {
     return mmapMinAddress;
+}
+
+uint64_t addressSpaceMaxMapCount(void) {
+    return (uint64_t)maxMapCount;
 }
 
 int addressSpaceCreate(const struct AddressSpaceMemory *memory, struct AddressSpace **space) {
@@ -127,9 +139,79 @@ static constexpr enum RegionFlags REGION_FLAGS = REGION_READ | REGION_WRITE | RE
 // Linux's VM_ACCESS_FLAGS: a region without any is PROT_NONE.
 static constexpr enum RegionFlags REGION_ACCESS = REGION_READ | REGION_WRITE | REGION_EXEC;
 
-// expand_downwards and acct_stack_growth: region, growing down, takes the page holding address. Only the start moves,
-// and no region lies between, so the tree's order holds. Linux's RLIMIT_AS, mlock and overcommit checks come with
-// those limits.
+static struct Region *nextRegion(struct Region *region) {
+    struct RbNode *next = rbNext(&region->node);
+    return next != nullptr ? regionOf(next) : nullptr;
+}
+
+static uint64_t largestGapOf(const struct RbNode *node) {
+    return node != nullptr ? RB_ENTRY(node, const struct Region, node)->largestGap : 0;
+}
+
+static void updateLargestGap(struct RbNode *node) {
+    struct Region *region = regionOf(node);
+    uint64_t largest = region->gap;
+    largest = largestGapOf(node->left) > largest ? largestGapOf(node->left) : largest;
+    region->largestGap = largestGapOf(node->right) > largest ? largestGapOf(node->right) : largest;
+}
+
+// Linux's vm_start_gap: where the free room below a region ends, a stack's guard gap below its start.
+static uint64_t startGap(const struct AddressSpace *space, const struct Region *region) {
+    uint64_t guard = (region->flags & REGION_GROWS_DOWN) != 0 ? space->memory->stackGuardGap : 0;
+    return region->start > guard ? region->start - guard : 0;
+}
+
+// The region's gap recomputed, from previousEnd, the end of the one below, then every value above it in the tree.
+static void setPreviousEnd(struct AddressSpace *space, struct Region *region, uint64_t previousEnd) {
+    region->previousEnd = previousEnd;
+    uint64_t end = startGap(space, region);
+    region->gap = end > previousEnd ? end - previousEnd : 0;
+    rbPropagate(&region->node, updateLargestGap);
+}
+
+// A region's edges moved in place: no region lies in between, so the tree's order holds; the gaps on either side
+// change.
+static void setStart(struct AddressSpace *space, struct Region *region, uint64_t start) {
+    region->start = start;
+    setPreviousEnd(space, region, region->previousEnd);
+}
+
+static void setEnd(struct AddressSpace *space, struct Region *region, uint64_t end) {
+    region->end = end;
+    struct Region *next = nextRegion(region);
+    if (next != nullptr) {
+        setPreviousEnd(space, next, end);
+    }
+}
+
+// No region overlaps, so comparing starts places it; then its gap and the one above it.
+static void insertRegion(struct AddressSpace *space, struct Region *region) {
+    struct RbNode *parent = nullptr;
+    struct RbNode **link = &space->regions.root;
+    while (*link != nullptr) {
+        parent = *link;
+        link = region->start < regionOf(parent)->start ? &parent->left : &parent->right;
+    }
+    region->gap = 0;
+    rbInsert(&space->regions, &region->node, parent, link, updateLargestGap);
+    struct RbNode *below = rbPrevious(&region->node);
+    setPreviousEnd(space, region, below != nullptr ? regionOf(below)->end : 0);
+    setEnd(space, region, region->end);
+    space->regionCount++;
+}
+
+static void eraseRegion(struct AddressSpace *space, struct Region *region) {
+    struct Region *next = nextRegion(region);
+    rbErase(&space->regions, &region->node, updateLargestGap);
+    if (next != nullptr) {
+        setPreviousEnd(space, next, region->previousEnd);
+    }
+    space->regionCount--;
+    space->memory->freeRegion(space->memory->context, region);
+}
+
+// expand_downwards and acct_stack_growth: region, growing down, takes the page holding address. Linux's RLIMIT_AS,
+// mlock and overcommit checks come with those limits.
 static bool growStack(struct AddressSpace *space, struct Region *region, uint64_t address) {
     const struct AddressSpaceMemory *memory = space->memory;
     uint64_t start = address & ~(PAGE_SIZE - 1);
@@ -147,7 +229,7 @@ static bool growStack(struct AddressSpace *space, struct Region *region, uint64_
     if (region->end - start > space->stackLimit) {
         return false;
     }
-    region->start = start;
+    setStart(space, region, start);
     return true;
 }
 
@@ -245,25 +327,254 @@ int addressSpaceAddRegion(struct AddressSpace *space, uint64_t start, uint64_t s
     if (!userRangeIsValid(start, size) || (flags & ~REGION_FLAGS) != 0) {
         return -EINVAL;
     }
+    const struct AddressSpaceMemory *memory = space->memory;
+    if (space->regionCount > memory->maxMapCount) {
+        return -ENOMEM;
+    }
     uint64_t end = start + size;
-    const struct Region *above = findRegion(&space->regions, start);
+    struct Region *above = findRegion(&space->regions, start);
     if (above != nullptr && above->start < end) {
         return -EEXIST;
     }
-    const struct AddressSpaceMemory *memory = space->memory;
+    struct RbNode *belowNode = above != nullptr ? rbPrevious(&above->node) : rbLast(&space->regions);
+    struct Region *below = belowNode != nullptr ? regionOf(belowNode) : nullptr;
+    bool joinsBelow = below != nullptr && below->end == start && below->flags == flags;
+    bool joinsAbove = above != nullptr && above->start == end && above->flags == flags;
+    if (joinsBelow && joinsAbove) {
+        uint64_t aboveEnd = above->end;
+        eraseRegion(space, above);
+        setEnd(space, below, aboveEnd);
+        return 0;
+    }
+    if (joinsBelow) {
+        setEnd(space, below, end);
+        return 0;
+    }
+    if (joinsAbove) {
+        setStart(space, above, start);
+        return 0;
+    }
     struct Region *region = memory->allocateRegion(memory->context);
     if (region == nullptr) {
         return -ENOMEM;
     }
     *region = (struct Region){.start = start, .end = end, .flags = flags};
-    // No region overlaps, so comparing starts places it.
-    struct RbNode *parent = nullptr;
-    struct RbNode **link = &space->regions.root;
-    while (*link != nullptr) {
-        parent = *link;
-        link = start < regionOf(parent)->start ? &parent->left : &parent->right;
+    insertRegion(space, region);
+    return 0;
+}
+
+// What a gap search wants: length bytes within [low, high), low + length <= high.
+struct GapSearch {
+    const struct AddressSpace *space;
+    uint64_t length;
+    uint64_t low;
+    uint64_t high;
+};
+
+// Where the gap below region, cut to the search's limits, gives room: its start, or UINT64_MAX for none.
+static uint64_t fitBelow(const struct GapSearch *search, const struct Region *region, bool topDown) {
+    uint64_t from = region->previousEnd > search->low ? region->previousEnd : search->low;
+    uint64_t end = startGap(search->space, region);
+    uint64_t to = end < search->high ? end : search->high;
+    if (to <= from || to - from < search->length) {
+        return UINT64_MAX;
     }
-    rbInsert(&space->regions, &region->node, parent, link, nullptr);
+    return topDown ? to - search->length : from;
+}
+
+// The highest or lowest fit in node's subtree, its own gap between its subtrees' in address order: a subtree whose
+// largest gap is too short is skipped, as is one lying wholly past a limit. Each node's left subtree's gaps end by
+// its previousEnd, its right's start from its end. Recursion as deep as the tree, at most 2 log2(n + 1).
+static uint64_t fitIn(const struct GapSearch *search, const struct RbNode *node, bool topDown) {
+    if (largestGapOf(node) < search->length) {
+        return UINT64_MAX;
+    }
+    const struct Region *region = RB_ENTRY(node, const struct Region, node);
+    bool leftMayFit = region->previousEnd >= search->low + search->length;
+    bool rightMayFit = region->end <= search->high - search->length;
+    const struct RbNode *first = topDown ? node->right : node->left;
+    const struct RbNode *second = topDown ? node->left : node->right;
+    uint64_t found = UINT64_MAX;
+    if (topDown ? rightMayFit : leftMayFit) {
+        found = fitIn(search, first, topDown);
+    }
+    if (found == UINT64_MAX) {
+        found = fitBelow(search, region, topDown);
+    }
+    if (found == UINT64_MAX && (topDown ? leftMayFit : rightMayFit)) {
+        found = fitIn(search, second, topDown);
+    }
+    return found;
+}
+
+int addressSpaceFindGap(const struct AddressSpace *space, uint64_t length, uint64_t low, uint64_t high, bool topDown,
+                        uint64_t *start) {
+    low = low > space->memory->mmapMinAddress ? low : space->memory->mmapMinAddress;
+    if (length == 0 || high < length || low > high - length) {
+        return -ENOMEM;
+    }
+    const struct GapSearch search = {.space = space, .length = length, .low = low, .high = high};
+    // The room above the last region, outside the tree's gaps: first when searching down, last when up.
+    const struct RbNode *last = rbLast(&space->regions);
+    uint64_t lastEnd = last != nullptr ? RB_ENTRY(last, const struct Region, node)->end : 0;
+    uint64_t aboveFrom = lastEnd > low ? lastEnd : low;
+    bool fitsAbove = aboveFrom <= high - length;
+    uint64_t found = UINT64_MAX;
+    if (topDown && fitsAbove) {
+        found = high - length;
+    }
+    if (found == UINT64_MAX) {
+        found = fitIn(&search, space->regions.root, topDown);
+    }
+    if (found == UINT64_MAX && fitsAbove) {
+        found = aboveFrom;
+    }
+    if (found == UINT64_MAX) {
+        return -ENOMEM;
+    }
+    *start = found;
+    return 0;
+}
+
+// Linux's mmu_gather: what an unmap took out of the tables, kept until no TLB can reach it, then freed. A batch of 16
+// on the stack, or for a longer range a page borrowed for it (512), as Linux's local batch and its batch pages; full,
+// it is flushed and freed, and goes on.
+static constexpr size_t GATHER_LOCAL = 16;
+// A table's address carries this bit in the batch; a page's, 4 KiB-aligned, never does.
+static constexpr uint64_t GATHERED_TABLE = 1;
+
+struct Gather {
+    struct AddressSpace *space;
+    uint64_t *entries;
+    size_t count;
+    size_t most;
+    uint64_t local[GATHER_LOCAL];
+    // The borrowed page, 0 for none.
+    uint64_t borrowed;
+    // The addresses whose entries were cleared since the last flush, while cleared.
+    uint64_t first;
+    uint64_t last;
+    bool cleared;
+};
+
+// Linux's tlb_flush then tlb_batch_pages_flush: this core's entries for the range, one page at a time up to Linux's
+// ceiling or all at once past it, the generation raised for cores that kept the space loaded; then the batch freed.
+static void flushGather(struct Gather *gather) {
+    struct AddressSpace *space = gather->space;
+    const struct AddressSpaceMemory *memory = space->memory;
+    if (gather->cleared) {
+        uint64_t pages = (gather->last - gather->first) / PAGE_SIZE + 1;
+        if (pages > TLB_SINGLE_PAGE_FLUSH_CEILING) {
+            memory->flushAll(memory->context);
+        } else {
+            for (uint64_t page = 0; page < pages; page++) {
+                memory->flushPage(memory->context, gather->first + page * PAGE_SIZE);
+            }
+        }
+        __atomic_add_fetch(&space->tlbGeneration, 1, __ATOMIC_RELEASE);
+        gather->cleared = false;
+    }
+    for (size_t index = 0; index < gather->count; index++) {
+        uint64_t entry = gather->entries[index];
+        if ((entry & GATHERED_TABLE) != 0) {
+            memory->tables->free(memory->tables->context, entry & ~GATHERED_TABLE);
+        } else {
+            memory->pages->free(memory->pages->context, entry);
+        }
+    }
+    gather->count = 0;
+}
+
+static void gatherAt(struct Gather *gather, uint64_t first, uint64_t last) {
+    gather->first = !gather->cleared || first < gather->first ? first : gather->first;
+    gather->last = !gather->cleared || last > gather->last ? last : gather->last;
+    gather->cleared = true;
+}
+
+static void gatherEntry(struct Gather *gather, uint64_t entry) {
+    if (gather->count == gather->most) {
+        flushGather(gather);
+    }
+    gather->entries[gather->count++] = entry;
+}
+
+// The zero page is every space's: its entries go, the page stays.
+static void gatherPage(void *context, uint64_t virtual, uint64_t physical, uint64_t size) {
+    struct Gather *gather = context;
+    gatherAt(gather, virtual, virtual + size - PAGE_SIZE);
+    if (physical != gather->space->memory->zeroPage) {
+        gatherEntry(gather, physical);
+    }
+}
+
+static void gatherTable(void *context, uint64_t virtual, uint64_t physical) {
+    struct Gather *gather = context;
+    gatherAt(gather, virtual, virtual);
+    gatherEntry(gather, physical | GATHERED_TABLE);
+}
+
+// The pages of [start, end) and the tables only the gap there reaches: from the end of the region below to the start
+// of the one above, Linux's floor and ceiling. A failed borrow leaves the batch on the stack.
+static void releaseRange(struct AddressSpace *space, uint64_t start, uint64_t end) {
+    const struct AddressSpaceMemory *memory = space->memory;
+    const struct Region *above = findRegion(&space->regions, start);
+    const struct RbNode *last = rbLast(&space->regions);
+    uint64_t floor = above != nullptr  ? above->previousEnd
+                     : last != nullptr ? RB_ENTRY(last, const struct Region, node)->end
+                                       : 0;
+    uint64_t ceiling = above != nullptr ? above->start : USER_HALF_END;
+    struct Gather gather = {.space = space, .most = GATHER_LOCAL};
+    gather.entries = gather.local;
+    if ((end - start) / PAGE_SIZE > GATHER_LOCAL &&
+        memory->pages->allocate(memory->pages->context, &gather.borrowed) == 0) {
+        gather.entries = memory->pages->reach(memory->pages->context, gather.borrowed);
+        gather.most = PAGE_SIZE / sizeof(uint64_t);
+    }
+    const struct PageRelease release = {.page = gatherPage, .table = gatherTable, .context = &gather};
+    // Cannot fail: the range is valid, and the floor and ceiling hold it as no region overlaps it.
+    pageTableRelease(memory->tables, space->root, start, end, floor, ceiling, &release);
+    flushGather(&gather);
+    if (gather.borrowed != 0) {
+        memory->pages->free(memory->pages->context, gather.borrowed);
+    }
+}
+
+int addressSpaceUnmap(struct AddressSpace *space, uint64_t start, uint64_t size) {
+    if (!userRangeIsValid(start, size)) {
+        return -EINVAL;
+    }
+    const struct AddressSpaceMemory *memory = space->memory;
+    uint64_t end = start + size;
+    struct Region *region = findRegion(&space->regions, start);
+    if (region == nullptr || region->start >= end) {
+        return 0;
+    }
+    if (region->start < start && end < region->end) {
+        // Cut in two: one region more, refused at the limit as Linux's do_vmi_align_munmap.
+        if (space->regionCount >= memory->maxMapCount) {
+            return -ENOMEM;
+        }
+        struct Region *upper = memory->allocateRegion(memory->context);
+        if (upper == nullptr) {
+            return -ENOMEM;
+        }
+        *upper = (struct Region){.start = end, .end = region->end, .flags = region->flags};
+        setEnd(space, region, start);
+        insertRegion(space, upper);
+    } else {
+        while (region != nullptr && region->start < end) {
+            struct Region *next = nextRegion(region);
+            if (region->start < start) {
+                setEnd(space, region, start);
+            } else if (region->end > end) {
+                setStart(space, region, end);
+            } else {
+                eraseRegion(space, region);
+            }
+            region = next;
+        }
+    }
+    releaseRange(space, start, end);
     return 0;
 }
 

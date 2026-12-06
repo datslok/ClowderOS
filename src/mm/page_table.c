@@ -355,30 +355,83 @@ void pageTableCopyKernelHalf(const struct PageTableMemory *memory, uint64_t from
     }
 }
 
-// The first count entries of a table at level: each leaf handed to freeLeaf, each table below freed after its own
-// entries, every entry cleared.
-static void freeEntries(const struct PageTableMemory *memory, uint64_t table, unsigned level, size_t count,
-                        PageLeafFree *freeLeaf, void *context) {
+// Where a release walks and where its tables may go: pageTableRelease's arguments.
+struct ReleaseBounds {
+    uint64_t floor;
+    uint64_t ceiling;
+    const struct PageRelease *release;
+};
+
+// The entries of table, at level and reaching from base, that [start, end) overlaps: each leaf it covers handed over;
+// each table below walked, and when its whole reach lies within the floor and ceiling, walked whole, cleared and
+// handed over after its entries. User tables never hold shared tables (pageTableMapRepeated is the kernel's).
+static void releaseEntries(const struct PageTableMemory *memory, uint64_t table, unsigned level, uint64_t base,
+                           uint64_t start, uint64_t end, const struct ReleaseBounds *bounds) {
+    const struct PageRelease *release = bounds->release;
+    uint64_t pageSize = pageSizeAt(level);
     uint64_t *entries = tableAt(memory, table);
-    for (size_t index = 0; index < count; index++) {
+    size_t last = (end - 1 - base) / pageSize;
+    for (size_t index = (start - base) / pageSize; index <= last; index++) {
         uint64_t entry = entries[index];
-        if ((entry & PAGE_PRESENT) == 0) {
+        if ((entry & PAGE_PRESENT) == 0 || (entry & PAGE_SHARED_TABLE) != 0) {
             continue;
         }
-        uint64_t pageSize = pageSizeAt(level);
+        uint64_t reachStart = base + index * pageSize;
+        uint64_t reachEnd = reachStart + pageSize;
         if (level == LEVEL_4K || (entry & PAGE_HUGE) != 0) {
-            freeLeaf(context, entry & PAGE_ADDRESS_MASK & ~(pageSize - 1), pageSize);
-        } else {
-            uint64_t below = entry & PAGE_ADDRESS_MASK;
-            freeEntries(memory, below, level + 1, PAGE_TABLE_ENTRIES, freeLeaf, context);
-            memory->free(memory->context, below);
+            if (reachStart >= start && reachEnd <= end) {
+                entries[index] = 0;
+                release->page(release->context, reachStart, entry & PAGE_ADDRESS_MASK & ~(pageSize - 1), pageSize);
+            }
+            continue;
         }
+        uint64_t below = entry & PAGE_ADDRESS_MASK;
+        uint64_t from = reachStart > start ? reachStart : start;
+        if (reachStart < bounds->floor || reachEnd > bounds->ceiling) {
+            releaseEntries(memory, below, level + 1, reachStart, from, reachEnd < end ? reachEnd : end, bounds);
+            continue;
+        }
+        releaseEntries(memory, below, level + 1, reachStart, reachStart, reachEnd, bounds);
         entries[index] = 0;
+        release->table(release->context, from, below);
     }
 }
 
+int pageTableRelease(const struct PageTableMemory *memory, uint64_t root, uint64_t start, uint64_t end, uint64_t floor,
+                     uint64_t ceiling, const struct PageRelease *release) {
+    bool ordered = floor <= start && start < end && end <= ceiling && ceiling <= USER_HALF_END;
+    if ((start | end | floor | ceiling) % PAGE_SIZE != 0 || !ordered) {
+        return -EINVAL;
+    }
+    const struct ReleaseBounds bounds = {.floor = floor, .ceiling = ceiling, .release = release};
+    releaseEntries(memory, root, 0, 0, start, end, &bounds);
+    return 0;
+}
+
+// pageTableFreeUserHalf's caller and the tables' memory, for its release.
+struct HalfFree {
+    const struct PageTableMemory *memory;
+    PageLeafFree *freeLeaf;
+    void *context;
+};
+
+static void freeReleasedPage(void *context, uint64_t virtual, uint64_t physical, uint64_t size) {
+    (void)virtual;
+    const struct HalfFree *half = context;
+    half->freeLeaf(half->context, physical, size);
+}
+
+// At once: no core has the root loaded.
+static void freeReleasedTable(void *context, uint64_t virtual, uint64_t physical) {
+    (void)virtual;
+    const struct HalfFree *half = context;
+    half->memory->free(half->memory->context, physical);
+}
+
 void pageTableFreeUserHalf(const struct PageTableMemory *memory, uint64_t root, PageLeafFree *freeLeaf, void *context) {
-    freeEntries(memory, root, 0, PAGE_TABLE_ENTRIES / 2, freeLeaf, context);
+    const struct HalfFree half = {.memory = memory, .freeLeaf = freeLeaf, .context = context};
+    const struct PageRelease release = {.page = freeReleasedPage, .table = freeReleasedTable, .context = (void *)&half};
+    pageTableRelease(memory, root, 0, USER_HALF_END, 0, USER_HALF_END, &release);
 }
 
 int pageTableTranslate(const struct PageTableMemory *memory, uint64_t root, uint64_t virtual,

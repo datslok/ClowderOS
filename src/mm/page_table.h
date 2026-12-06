@@ -76,6 +76,22 @@ typedef void PageLeafFree(void *context, uint64_t physical, uint64_t size);
 // caller's: no core may have root loaded.
 void pageTableFreeUserHalf(const struct PageTableMemory *memory, uint64_t root, PageLeafFree *freeLeaf, void *context);
 
+// What leaves the tables in pageTableRelease, each after its entry is cleared: a page with the address it was mapped
+// at; a table with an address in the range, for a flush to name (invlpg drops every paging-structure cache entry).
+struct PageRelease {
+    void (*page)(void *context, uint64_t virtual, uint64_t physical, uint64_t size);
+    void (*table)(void *context, uint64_t virtual, uint64_t physical);
+    void *context;
+};
+
+// Linux's unmap_page_range then free_pgtables, in the user half: each page of [start, end) cleared and handed over (a
+// huge page only when the range covers it whole); each table below the root whose whole reach lies in [floor,
+// ceiling), which no other region may use, emptied the same way and handed over after its entries. Nothing is freed
+// here: the caller flushes the TLB first. Costs the entries visited: the range's, and the whole of each table freed.
+// 0; -EINVAL, nothing changed, unless floor <= start < end <= ceiling <= USER_HALF_END, all page-aligned.
+int pageTableRelease(const struct PageTableMemory *memory, uint64_t root, uint64_t start, uint64_t end, uint64_t floor,
+                     uint64_t ceiling, const struct PageRelease *release);
+
 // What one virtual address is mapped to: the physical address it reaches, the size of the page holding it, and the
 // leaf entry's bits other than the address.
 struct PageTranslation {
