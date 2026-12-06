@@ -42,7 +42,7 @@ The copy ends by calling `bootCheck(info)` (`src/boot/check.h`), so no caller ge
 | Empty entries dropped first, as Linux and FreeBSD skip them | |
 | Sorted by base; entries may share one | `-EINVAL` |
 | No `base + length` past the top of the address space, as Linux | `-EINVAL` |
-| Usable and loader-reclaimable entries whole pages (`PAGE_SIZE`, 4096, `src/arch/page.h`) and overlapping no other entry; other types may overlap each other | `-EINVAL` |
+| Usable and loader-reclaimable entries whole pages (`PAGE_SIZE`, 4096, `src/arch/page.h`, with `pageUp` and `pageDown`, Linux's `PAGE_ALIGN` and `PAGE_ALIGN_DOWN`) and overlapping no other entry; other types may overlap each other | `-EINVAL` |
 | Some usable memory | `-ENOMEM` |
 
 One pass: in a sorted map an entry overlaps an earlier one exactly when it starts before the furthest end so far; usable entries never overlap each other, so the last one's end is theirs.
