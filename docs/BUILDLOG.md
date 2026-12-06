@@ -121,3 +121,12 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 - A first test compared averages and failed by up to 1.4%: averages are only worked out at a period's end, so a queue updated often runs a period ahead of a thread. The sums match within two average units a thread; the test compares those.
 - A `FairEntity` grows from 136 to 200 bytes.
 - Planted bugs: 46 of 46 caught, after 5 first missed (the sum floor, the attach's load per weight, util_est's flag, its delayed cases) and the tests were sharpened; 12 first failed to build on unused names, rerun once the script rebuilt them with those as warnings. The new cross-core check and the seqcount race passed 200 runs of 200.
+
+### `plant-tool`: the plant script kept in the repo (Dec 6, 2026)
+
+- Each feature had written its own plant script in the scratchpad. It was lost twice with its scratchpad, and each new copy lacked the earlier fixes: `docs/MISTAKES.md` had 37 plants failing to build on unused names, a restore failing on a locked file, a crash reading stderr only. Now one tool, `tools/plant.py`, with its tests.
+- Plants are plain text, not Python strings, so code is pasted verbatim: earlier `\n` escapes in plant lists matched nothing.
+- Old code matches whole lines only, exactly once. Python's `str.count` missed a match sharing its line break with the one before (two `b;` lines counted once); the unit test caught it at the first run.
+- Added beyond the design: the named tests are run once before any plant, as tests already failing would make every plant look caught; and each file is put back before the next plant, so a plant in a second file is tested alone.
+- Its tests (19) fake the build and the test run. Planted bugs in the tool: 17 of 17 caught, after the put-back between plants first missed and a test with two files was added.
+- A trial on `pelt-track`'s code: 4 plants, the unused-name rebuild caught a plant leaving `estimate` unused, a bad plant reported, `fair.c` back byte for byte and no backup left.

@@ -13,5 +13,5 @@ How the framework works: `docs/architecture/tests.md`.
 4. **Deterministic:** no real time, no randomness without a fixed seed, no order between tests (each sets up what it needs). Time comes through the fake clock (CLAUDE.md rule 8).
 5. **Shared helpers** go in one `tests/<thing>_helpers.h`, never copied between test files.
 6. **While iterating:** `make tests` and `build/tests.exe <part of the name>`. The whole suite (`powershell -File tools/visible_tests.ps1`) only before committing.
-7. **See it fail:** once it passes, plant a bug in the code it guards (flip a comparison, drop a term, skip a step), rebuild, watch the test fail with the expected values, then undo the bug by an edit (never `git checkout` a file holding other uncommitted work). A test no planted bug can fail is rewritten. Say in the reply which bug it caught.
-8. **A plant dropping a name's last use** adds `(void)name;`, or `-Werror` fails the build and the old program "passes".
+7. **See it fail:** once it passes, plant bugs in the code it guards (flip a comparison, drop a term, skip a step) with `tools/plant.py`: a plain-text list written to the scratchpad, each plant built, tested and undone, unused names handled (`docs/architecture/plant.md`). A test no planted bug can fail is rewritten. Say in the reply which bugs it caught.
+8. **Plants in tools' Python** (not built by make): a scratchpad script that writes the file back whatever happens; delete `__pycache__` and run Python with `-I -B`.
