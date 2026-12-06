@@ -29,6 +29,7 @@ Every doc, one line each.
 | `docs/OS_GUIDE.md` | Learning the OS: a chapter per phase, in prose, for a reader with a physics background |
 | `docs/architecture/external.md` | Others' code in `external/`: Limine, pinned and hash-checked; the fetch script; the boot folder |
 | `docs/architecture/format-check.md` | The check that every C file matches `.clang-format` |
+| `docs/architecture/plant.md` | The plant tool: bugs planted on purpose from a plain-text list, the unused-name rebuild, the backup, the restore and its check |
 | `docs/architecture/personal-check.md` | The git hooks refusing a commit with personal details: home folders, emails, the private list |
 | `docs/architecture/qemu-runner.md` | The QEMU runner: hidden boots, the kernel's exit codes, the time limit, QMP's screendump and quit |
 | `docs/architecture/hooks.md` | The Claude Code hooks: what each checks, how it is registered and tested |
