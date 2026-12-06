@@ -1,0 +1,118 @@
+// Assembler macros the entry and switch files share (interrupt_stubs.S, switch_stacks.S, syscall_entry.S); for the
+// assembler only. Each file is assembled into the Windows tests too, which are COFF: ELF's directives only under
+// __ELF__. clang-format reads this as C and would break the macros, so it is off.
+#pragma once
+
+#ifdef __ASSEMBLER__
+// clang-format off
+
+// A function's symbol: typed and sized in the kernel's ELF, so a call trace names it.
+.macro FUNCTION name
+    .globl \name
+#ifdef __ELF__
+    .type \name, @function
+#endif
+\name:
+.endm
+
+.macro END name
+#ifdef __ELF__
+    .size \name, . - \name
+#endif
+.endm
+
+// The registers in the reverse of struct InterruptFrame's order (arch/idt.h), Linux's pt_regs order, and back. rax
+// is pushed as given: a register, or a system call's -ENOSYS; rdx too, an NMI from user mode having saved it.
+.macro PUSH_REGISTERS rax=%rax rdx=%rdx
+    pushq %rdi
+    pushq %rsi
+    pushq \rdx
+    pushq %rcx
+    pushq \rax
+    pushq %r8
+    pushq %r9
+    pushq %r10
+    pushq %r11
+    pushq %rbx
+    pushq %rbp
+    pushq %r12
+    pushq %r13
+    pushq %r14
+    pushq %r15
+.endm
+
+.macro POP_REGISTERS
+    popq %r15
+    popq %r14
+    popq %r13
+    popq %r12
+    popq %rbp
+    popq %rbx
+    popq %r11
+    popq %r10
+    popq %r9
+    popq %r8
+    popq %rax
+    popq %rcx
+    popq %rdx
+    popq %rsi
+    popq %rdi
+.endm
+
+// Linux's CLEAR_REGS: the user's values out of every register the C code below could use speculatively, once pushed.
+// rdi and rax carry the call's arguments next, so they are set, not cleared.
+.macro CLEAR_REGISTERS
+    xorl %esi, %esi
+    xorl %edx, %edx
+    xorl %ecx, %ecx
+    xorl %r8d, %r8d
+    xorl %r9d, %r9d
+    xorl %r10d, %r10d
+    xorl %r11d, %r11d
+    xorl %ebx, %ebx
+    xorl %ebp, %ebp
+    xorl %r12d, %r12d
+    xorl %r13d, %r13d
+    xorl %r14d, %r14d
+    xorl %r15d, %r15d
+.endm
+
+// Linux's ASM_CLAC on an interrupt's entry, where SMAP is on (arch/syscall.h's entryClac): AC is the user's then.
+.macro CLAC_IF_SMAP
+    cmpb $0, entryClac(%rip)
+    je .Lno_clac\@
+    clac
+.Lno_clac\@:
+.endm
+
+// Linux's FENCE_SWAPGS_USER_ENTRY and FENCE_SWAPGS_KERNEL_ENTRY: an LFENCE on both paths after the CS test, so a
+// mispredicted branch never runs with the other GS (the swapgs speculation attack, CVE-2019-1125). On every CPU,
+// where Linux patches it in only on those affected; choosing per CPU comes with the speculation defences' roadmap line.
+.macro FENCE_SWAPGS
+    lfence
+.endm
+
+// GS's base saved in rbx and this core's set from the IST stack's top word, slot bytes above RSP (arch/syscall.h's
+// entryIstGs); and put back. rdmsr and wrmsr take ECX, EDX:EAX, clobbered.
+.macro SAVE_AND_SET_GS_BASE slot
+    movl $0xc0000101, %ecx
+    rdmsr
+    shlq $32, %rdx
+    orq %rdx, %rax
+    movq %rax, %rbx
+    movq \slot(%rsp), %rax
+    movq %rax, %rdx
+    shrq $32, %rdx
+    wrmsr
+.endm
+
+.macro RESTORE_GS_BASE
+    movl $0xc0000101, %ecx
+    movq %rbx, %rax
+    movq %rbx, %rdx
+    shrq $32, %rdx
+    wrmsr
+.endm
+
+// clang-format on
+#endif

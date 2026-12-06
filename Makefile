@@ -56,13 +56,14 @@ KERNEL_OBJECTS := $(KERNEL_SOURCES:%.c=$(BUILD)/kernel/%.o) $(KERNEL_ASSEMBLY:%.
 # assembly too: the tests read the stubs' bytes and run the switch between stacks. Not boot/limine.c: it holds the
 # requests a real Limine answers; nor arch/per_core.c: it reads the linker script's per-core section and writes GS,
 # which Windows keeps its thread data in (tests/fake); nor arch/idle.c: it reads the idle section's bounds. Not the
-# kernel glue of mce/, smp/ and sched/: it drives the real cores.
+# kernel glue of mce/, smp/, sched/ and syscall/: it drives the real cores.
 TEST_SOURCES := $(call findFiles,tests,*.c) $(call findFiles,src/lib,*.c)     $(filter-out src/arch/per_core.c src/arch/idle.c,$(call findFiles,src/arch,*.c)) \
     $(call findFiles,src/settings,*.c) $(call findFiles,src/log,*.c) $(call findFiles,src/mm,*.c) \
     $(call findFiles,src/irq,*.c) $(call findFiles,src/acpi,*.c) $(call findFiles,src/time,*.c) \
     $(filter-out src/mce/kernel_mce.c,$(call findFiles,src/mce,*.c)) $(filter-out src/smp/wake.c src/smp/kernel_trampoline.c src/smp/kernel_stop.c src/smp/kernel_backtrace.c src/smp/kernel_call.c,$(call findFiles,src/smp,*.c)) $(GENERATED_SOURCES) \
     $(filter-out src/boot/limine.c,$(call findFiles,src/boot,*.c)) \
-    $(filter-out src/sched/kernel_%,$(call findFiles,src/sched,*.c))
+    $(filter-out src/sched/kernel_%,$(call findFiles,src/sched,*.c)) \
+    $(filter-out src/syscall/kernel_%,$(call findFiles,src/syscall,*.c))
 TEST_ASSEMBLY := $(call findFiles,src/arch,*.S)
 TEST_OBJECTS := $(TEST_SOURCES:%.c=$(BUILD)/tests/%.o) $(TEST_ASSEMBLY:%.S=$(BUILD)/tests/%.o)
 
@@ -83,7 +84,7 @@ BOOT_TESTS := boot-test boot-panic-test boot-nested-panic-test boot-panic-screen
     boot-mce-poll-test boot-mce-panic-test boot-mce-twice-test boot-mce-intel-test boot-mce-broadcast-test \
     boot-mce-broadcast-panic-test boot-commands-test boot-noapictimer-test boot-noapictimer-smp-test \
     boot-noapictimer-pit-test boot-threads-test boot-thread-panic-test boot-thread-overflow-test boot-wake-test \
-    boot-balance-test boot-slice-test boot-wake-stress-test
+    boot-balance-test boot-slice-test boot-wake-stress-test boot-user-test boot-user-max-test
 boot-test_COMMAND_LINE := test-exit test-idle
 boot-test_RUN := --expect "[    0.000000] ClowderOS, kernel Whisker $(VERSION) (clang " --expect "] Hello!" \
     --expect "[    0.000000] boot: serial console on COM1 at 115200 baud" \
@@ -104,7 +105,7 @@ boot-test_RUN := --expect "[    0.000000] ClowderOS, kernel Whisker $(VERSION) (
     --expect "] boot: IST: \#DF, NMI, \#DB, \#MC each on its own 8 KiB stack, a guard page below it" \
     --expect "] boot: NMI: Linux's nested-NMI entry; an NMI let in by an IRET in the handler runs after it" \
     --expect "] mce: CPU 0: 10 banks, polled every 300 s" --reject "Machine Check" \
-    --expect "] boot: read-only after init: 12 KiB write-protected" \
+    --expect "] boot: read-only after init: 16 KiB write-protected" \
     --expect "] ACPI: RSDP 0x" --expect " (v02 BOCHS )" --expect "] ACPI: XSDT 0x" --expect "] ACPI: FACP 0x" \
     --expect "] ACPI: DSDT 0x" --expect "] ACPI: FACS 0x" --expect "] ACPI: APIC 0x" \
     --expect "] ACPI: PM-Timer IO Port: 0x608" --reject "ACPI BIOS Warning" --reject "] ACPI: no " \
@@ -398,11 +399,41 @@ boot-mce-broadcast-panic-test_RUN := $(MCE_BROADCAST_RUN) --want panicked \
 # Threads on the boot core (docs/architecture/sched.md): taking turns, exiting, their stacks cached; then two that
 # never yield, preempted by the slice's timer; on 2 cores, so the other adopts its idle thread too and the slice is
 # 1.4 ms.
-boot-threads-test_COMMAND_LINE := test-exit test-threads test-preempt
+boot-threads-test_COMMAND_LINE := test-exit test-threads test-preempt test-spaces
 boot-threads-test_RUN := --smp 2 --expect "] smp: Brought up 1 node, 2 CPUs" \
     --expect "] test-threads: 3 threads, 3 turns each, exited, freed; 2 of 3 stacks cached" \
     --expect "] test-preempt: 2 threads never yielding took " --expect " turns in 50 ms of 1400 us slices" \
-    --expect "] test-preempt: none while a spinlock was held; the slice's timer disarmed after"
+    --expect "] test-preempt: none while a spinlock was held; the slice's timer disarmed after" \
+    --expect "] test-spaces: CPU 1 ran in each space's tables, a kernel thread after each in the one loaded" \
+    --expect "] test-spaces: the first freed once CPU 1 loaded the second"
+# A user program on CPU 1 (init/user_tests.h): its unknown calls logged, as Linux does not, so a program's first
+# missing call shows.
+boot-user-test_COMMAND_LINE := test-exit test-user
+boot-user-test_RUN := --smp 2 --expect "] test-user: system call 9999 (no such call) not implemented" \
+    --expect "] test-user: system call -1 (no such call) not implemented" \
+    --expect "] test-user: unknown calls and -1 were -ENOSYS, sched_yield 0, every register kept; exit(0)" \
+    --expect "] x86/fpu: x87 FPU will use FXSAVE" \
+    --expect "] test-user: two threads kept their vector registers and MXCSR over 1000 turns each on one core" \
+    --expect "] test-user: a new thread starts with FCW 0x37f and MXCSR 0x1f80, before and after others ran" \
+    --expect "] NMI backtrace for cpu 1" --expect "] RIP: 0033:0x40000" \
+    --expect "] test-user: a spinner never entering the kernel was preempted on CPU 1, an NMI taken in user mode" \
+    --expect "] test-user trap invalid opcode ip:400000 sp:7ffffffff000 error:0" \
+    --expect "] test-user general protection fault ip:400000 sp:7ffffffff000 error:0" \
+    --expect "] test-user: segfault at ffff" \
+    --expect " ip 0000000000400000 sp 00007ffffffff000 error 5 likely on CPU 1" \
+    --expect "] test-user trap int3 ip:400001 sp:7ffffffff000 error:0" \
+    --expect "] test-user trap debug ip:400001 sp:7ffffffff000 error:0" \
+    --expect "] test-user trap divide error ip:400000 sp:7ffffffff000 error:0" \
+    --expect "] test-user: 6 faulting programs ended by Linux's signals, the kernel unharmed"
+# The same programs on QEMU's fullest CPU, with XSAVE and AVX: the vector registers saved by XSAVEOPT in the standard
+# format, the upper halves of the YMM registers kept too. QEMU's software CPU has neither XSAVEC nor XSAVES, so the
+# compacted format runs only on real machines.
+boot-user-max-test_COMMAND_LINE := test-exit test-user
+boot-user-max-test_RUN := --smp 2 --cpu max \
+    --expect "] x86/fpu: Enabled xstate features 0x7, context size is 832 bytes, using 'standard' format." \
+    --expect "] test-user: two threads kept their vector registers and MXCSR over 1000 turns each on one core" \
+    --expect "] test-user: a new thread starts with FCW 0x37f and MXCSR 0x1f80, before and after others ran" \
+    --expect "] test-user: 6 faulting programs ended by Linux's signals, the kernel unharmed"
 # The preemption test with the base slice set (sched_base_slice_ns=): 2 ms on 2 cores, not the scaled 1.4 ms; a
 # longer slice leaves too few turns in its 50 ms (5 ms gave 3 and 2, the first holding a lock for 3 slices).
 boot-slice-test_COMMAND_LINE := test-exit test-preempt sched_base_slice_ns=2000000

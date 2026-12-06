@@ -3,6 +3,7 @@
 #pragma once
 
 #include "boot/boot.h"
+#include "mm/address_space.h"
 #include "mm/buddy.h"
 #include "mm/page_table.h"
 #include "mm/slab.h"
@@ -36,7 +37,13 @@ struct KernelMemory {
     struct VmallocArea vmallocArea;
     // vmalloc over the area, the tables and the buddy.
     struct Vmalloc vmalloc;
+    // User memory's zeroed pages, and address spaces over them and the tables, each sharing the kernel half.
+    struct PageTableMemory userPages;
+    struct AddressSpaceMemory spaces;
 };
+
+// Address spaces made and not yet freed, for the boot's tests.
+unsigned memorySpacesAlive(void);
 
 // Builds them, panicking on any failure: the kernel cannot run on without its tables.
 void memoryStart(const struct BootInfo *info, struct KernelMemory *memory);

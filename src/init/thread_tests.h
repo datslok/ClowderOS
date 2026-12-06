@@ -2,6 +2,8 @@
 // as its idle thread.
 #pragma once
 
+#include "mm/address_space.h"
+
 // test-threads: three threads take three turns each, in order, exit and are freed; three more take two stacks from
 // the cache. A panic on anything else.
 void threadTestTurns(void);
@@ -15,6 +17,11 @@ void threadTestOverflow(void);
 // test-preempt: two threads that never yield take turns by the slice's timer alone, none while the other holds a
 // spinlock; the timer disarmed once they exit. A panic on anything else.
 void threadTestPreempt(void);
+
+// test-spaces, on 2 CPUs: threads in two address spaces run on CPU 1 in each one's tables (CR3), a kernel thread
+// after each in the one loaded; the first space freed once CPU 1 loaded the second, the second kept by CPU 1. A panic
+// on anything else.
+void threadTestSpaces(const struct AddressSpaceMemory *memory);
 
 // test-wake, on 4 CPUs: threads on CPUs 1 and 2 ping-pong 10000 times on wait queues, every wake across cores; a
 // thread with a short slice, woken from CPU 0, preempts CPU 3's long-sliced spinner within 50 ms, by the kick alone;

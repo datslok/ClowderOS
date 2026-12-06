@@ -5,6 +5,7 @@
 #include "arch/per_core.h"
 #include "arch/sections.h"
 #include "arch/spinlock.h"
+#include "arch/syscall.h"
 #include "lib/bitmap.h"
 #include "lib/errno.h"
 #include "lib/memory.h"
@@ -289,6 +290,11 @@ void memoryStart(const struct BootInfo *info, struct KernelMemory *memory) {
         .badUnmap = panicOnBadIoUnmap,
     };
     ioMapInit(&ioMapArea, &ioMapSetup);
+    // Linux's preallocate_vmalloc_pages: vmalloc's top-level entries made now, as the only kernel region that grows
+    // after boot, so the kernel half's top entries never change and every address space's copy of them holds.
+    if (pageTablePrepareTop(tables, memory->pageTable, kernelLayout.vmallocStart, VMALLOC_SIZE) != 0) {
+        panic("no pages for the vmalloc area's top-level tables");
+    }
     buildDirectMap(info, tables, memory->pageTable);
     mapKernelImage(info, tables, memory->pageTable);
     memory->framebuffer = mapScreen(info, tables, memory->pageTable);
@@ -324,6 +330,9 @@ void memorySwitch(struct BootInfo *info, struct KernelMemory *memory) {
     cpuWriteCr0(cpuReadCr0() | CR0_WRITE_PROTECT);
     // Setting the global-pages bit also empties the TLB of the loader's entries.
     cpuWriteCr4(cpuReadCr4() | protectionsFor(memory));
+    if (memory->smap) {
+        entryUseClac();
+    }
     earlyTables.directMapOffset = kernelLayout.directMapStart;
     info->directMapOffset = kernelLayout.directMapStart;
     if (info->hasFramebuffer) {
@@ -670,24 +679,59 @@ void memoryLogStats(struct KernelMemory *memory) {
     }
 }
 
+// Counted atomically: address spaces make and free tables on every core.
 static int allocateTablePage(void *context, uint64_t *physical) {
     int error = buddyAllocate(context, 0, BUDDY_ZERO, physical);
-    tablePagesHeld += error == 0;
+    __atomic_add_fetch(&tablePagesHeld, error == 0, __ATOMIC_RELAXED);
     return error;
 }
 
 // Below 4 GiB, for a table a 32-bit CR3 names (smp/trampoline.h).
 static int allocateLowTablePage(void *context, uint64_t *physical) {
     int error = buddyAllocate(context, 0, BUDDY_LOW | BUDDY_ZERO, physical);
-    tablePagesHeld += error == 0;
+    __atomic_add_fetch(&tablePagesHeld, error == 0, __ATOMIC_RELAXED);
     return error;
 }
 
 // An early table handed over as new RAM was never counted.
 static void freeTablePage(void *context, uint64_t physical) {
     if (!buddyFreeTablePage(context, physical)) {
-        tablePagesHeld--;
+        __atomic_sub_fetch(&tablePagesHeld, 1, __ATOMIC_RELAXED);
     }
+}
+
+// User memory: a zeroed page from the buddy, not a table.
+static int allocateUserPage(void *context, uint64_t *physical) {
+    return buddyAllocate(context, 0, BUDDY_ZERO, physical);
+}
+
+static void freeUserPage(void *context, uint64_t physical) {
+    buddyFree(context, physical, 0);
+}
+
+static unsigned spacesAlive;
+
+static struct AddressSpace *allocateSpace(void *) {
+    struct AddressSpace *space = kzalloc(sizeof(*space), GFP_KERNEL);
+    __atomic_add_fetch(&spacesAlive, space != nullptr, __ATOMIC_RELAXED);
+    return space;
+}
+
+static void freeSpace(void *, struct AddressSpace *space) {
+    __atomic_sub_fetch(&spacesAlive, 1, __ATOMIC_RELAXED);
+    kfree(space);
+}
+
+// Linux's refcount warning, once a boot, as the scheduler's.
+static void spaceReferenceBroken(void *, struct AddressSpace *space, const char *problem) {
+    static bool warned;
+    if (!__atomic_exchange_n(&warned, true, __ATOMIC_RELAXED)) {
+        logWarning("refcount_t: %s (address space %p)", problem, (void *)space);
+    }
+}
+
+unsigned memorySpacesAlive(void) {
+    return __atomic_load_n(&spacesAlive, __ATOMIC_RELAXED);
 }
 
 // What virtual is mapped to in the kernel's tables; the kernel panics when nothing is.
@@ -974,6 +1018,16 @@ void memoryStartPages(const struct BootInfo *info, struct KernelMemory *memory) 
     checkTlbFlush(memory);
     startVmalloc(memory);
     checkIoUnmap(memory);
+    memory->userPages = (struct PageTableMemory){
+        .allocate = allocateUserPage, .reach = reachPhysical, .free = freeUserPage, .context = &memory->buddy};
+    memory->spaces = (struct AddressSpaceMemory){
+        .tables = &memory->tables,
+        .kernelRoot = memory->pageTable,
+        .pages = &memory->userPages,
+        .allocate = allocateSpace,
+        .free = freeSpace,
+        .referenceBroken = spaceReferenceBroken,
+    };
 }
 
 void memoryProtectAfterInit(const struct BootInfo *info, struct KernelMemory *memory) {

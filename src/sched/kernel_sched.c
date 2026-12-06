@@ -1,8 +1,11 @@
 // The kernel's threads on each core's run queue (sched/kernel_sched.h).
 #include "sched/kernel_sched.h"
 
+#include "arch/cpu.h"
+#include "arch/fpu.h"
 #include "arch/per_core.h"
 #include "arch/preempt.h"
+#include "arch/syscall.h"
 #include "irq/apic.h"
 #include "irq/exceptions.h"
 #include "irq/vectors.h"
@@ -56,8 +59,20 @@ static struct Thread *allocateThread(void *) {
     return kzalloc(sizeof(struct Thread), GFP_KERNEL);
 }
 
+// Its vector registers' area with it, as Linux's fpu goes with its task_struct.
 static void freeThread(void *, struct Thread *thread) {
+    kfree(thread->fpu.area);
     kfree(thread);
+}
+
+static void saveFpu(void *, struct Thread *thread) {
+    fpuSave(&fpuKernel, thread->fpu.area);
+}
+
+// Linux's load_new_mm_cr3, without PCID yet: the write flushes every non-global TLB entry, so nothing of the space
+// before stays (ROADMAP: PCID per address space).
+static void loadSpace(void *, struct AddressSpace *space) {
+    cpuWriteCr3(space->root);
 }
 
 // Linux's words, from schedule_debug.
@@ -78,8 +93,12 @@ static void schedulingWhileAtomic(void *, struct Thread *thread, uint64_t count)
     panic("scheduling while atomic: %s/0x%08llx", thread->name, (unsigned long long)count);
 }
 
+// The stack's guard watched, and the stack entries from user mode land on (Linux's __switch_to writing
+// cpu_current_top_of_stack; RSP0 too, as FreeBSD, until KPTI's trampoline stack).
 static void running(void *, struct Thread *thread) {
-    exceptionsWatchTask((uintptr_t)thread->stack, (uintptr_t)thread->stack + KERNEL_STACK_SIZE);
+    uintptr_t top = (uintptr_t)thread->stack + KERNEL_STACK_SIZE;
+    exceptionsWatchTask((uintptr_t)thread->stack, top);
+    syscallSetStack(top);
 }
 
 static uint64_t now(void *) {
@@ -144,6 +163,8 @@ void schedStartCore(void) {
                      .referenceBroken = referenceBroken,
                      .schedulingWhileAtomic = schedulingWhileAtomic,
                      .running = running,
+                     .loadSpace = loadSpace,
+                     .saveFpu = saveFpu,
                      .now = now,
                      .armSlice = armSlice,
                      .disarmSlice = disarmSlice,

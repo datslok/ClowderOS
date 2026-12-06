@@ -4,9 +4,12 @@
 #include "arch/cpu.h"
 #include "arch/idle.h"
 #include "arch/interrupt_flag.h"
+#include "arch/paging.h"
 #include "arch/per_core.h"
 #include "arch/preempt.h"
 #include "arch/spinlock.h"
+#include "init/memory.h"
+#include "lib/errno.h"
 #include "log/log.h"
 #include "log/panic.h"
 #include "sched/kernel_sched.h"
@@ -603,4 +606,82 @@ void threadTestWakeStress(void) {
     logInfo("test-wake-stress: they passed %u messages on CPUs 0-%u in %llu ms, each once and in order",
             STRESS_GROUPS * STRESS_PAIRS * STRESS_PAIRS * STRESS_MESSAGES, STRESS_CORES - 1,
             (unsigned long long)(stressRanNs / 1'000'000));
+}
+
+// The address Linux's static programs start at, and how long a thread on CPU 1 may take.
+static constexpr uint64_t SPACES_USER_PAGE = 0x400000;
+static constexpr uint64_t SPACES_WAIT_NS = 1'000'000'000;
+
+static uint64_t rootSeen;
+static bool rootRead;
+
+static void readRoot(void *) {
+    __atomic_store_n(&rootSeen, cpuReadCr3() & PAGE_ADDRESS_MASK, __ATOMIC_RELAXED);
+    __atomic_store_n(&rootRead, true, __ATOMIC_RELEASE);
+}
+
+// The top-level table CR3 named for a thread on CPU 1 in space, or a kernel thread for nullptr; once it ran and its
+// exit is behind it, as the next thread there is either this test's next or the idle one.
+static uint64_t rootOnCore1(struct AddressSpace *space) {
+    __atomic_store_n(&rootRead, false, __ATOMIC_RELAXED);
+    struct Thread *thread = threadCreateOn(1, readRoot, nullptr, "test-spaces");
+    if (thread == nullptr) {
+        panic("test-spaces: no thread on CPU 1");
+    }
+    if (space != nullptr) {
+        threadSetSpace(thread, space);
+    }
+    threadWakeNew(thread);
+    uint64_t end = clockNow() + SPACES_WAIT_NS;
+    while (!__atomic_load_n(&rootRead, __ATOMIC_ACQUIRE)) {
+        if (clockNow() > end) {
+            panic("test-spaces: the thread on CPU 1 never ran");
+        }
+        cpuRelax();
+    }
+    return __atomic_load_n(&rootSeen, __ATOMIC_RELAXED);
+}
+
+// A space with one zeroed page for user code, reached through its tables only.
+static struct AddressSpace *spaceWithPage(const struct AddressSpaceMemory *memory) {
+    struct AddressSpace *space = nullptr;
+    if (addressSpaceCreate(memory, &space) != 0 ||
+        addressSpaceMapZeroed(space, SPACES_USER_PAGE, PAGE_SIZE, PAGE_WRITE | PAGE_NO_EXECUTE) != 0) {
+        panic("test-spaces: no memory for an address space");
+    }
+    struct PageTranslation translation = {};
+    if (pageTableTranslate(memory->tables, space->root, SPACES_USER_PAGE, &translation) != 0 ||
+        (translation.flags & PAGE_USER) == 0 ||
+        pageTableTranslate(memory->tables, memory->kernelRoot, SPACES_USER_PAGE, &translation) != -EFAULT) {
+        panic("test-spaces: the user page is not the space's alone");
+    }
+    return space;
+}
+
+// Each check's root against the one wanted.
+static void expectRoot(const char *who, uint64_t seen, uint64_t wanted) {
+    if (seen != wanted) {
+        panic("test-spaces: %s ran with CR3 %llx, not %llx", who, (unsigned long long)seen, (unsigned long long)wanted);
+    }
+}
+
+void threadTestSpaces(const struct AddressSpaceMemory *memory) {
+    unsigned aliveBefore = memorySpacesAlive();
+    struct AddressSpace *first = spaceWithPage(memory);
+    struct AddressSpace *second = spaceWithPage(memory);
+    uint64_t firstRoot = first->root;
+    uint64_t secondRoot = second->root;
+    expectRoot("the first space's thread", rootOnCore1(first), firstRoot);
+    // From here the first is held by CPU 1 alone, its thread gone.
+    addressSpacePut(first);
+    expectRoot("a kernel thread after it", rootOnCore1(nullptr), firstRoot);
+    expectRoot("the second space's thread", rootOnCore1(second), secondRoot);
+    addressSpacePut(second);
+    expectRoot("a kernel thread after it", rootOnCore1(nullptr), secondRoot);
+    unsigned alive = memorySpacesAlive() - aliveBefore;
+    if (alive != 1) {
+        panic("test-spaces: %u address spaces alive, 1 wanted (CPU 1's)", alive);
+    }
+    logInfo("test-spaces: CPU 1 ran in each space's tables, a kernel thread after each in the one loaded");
+    logInfo("test-spaces: the first freed once CPU 1 loaded the second");
 }

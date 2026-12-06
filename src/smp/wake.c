@@ -5,11 +5,13 @@
 
 #include "arch/apic.h"
 #include "arch/cpu.h"
+#include "arch/fpu.h"
 #include "arch/gdt.h"
 #include "arch/idle.h"
 #include "arch/interrupt_flag.h"
 #include "arch/page.h"
 #include "arch/per_core.h"
+#include "arch/syscall.h"
 #include "arch/trampoline.h"
 #include "irq/apic.h"
 #include "irq/exceptions.h"
@@ -109,6 +111,8 @@ static void waitForGo(struct SmpCoreStart *start) {
     cpuTablesLoad(start->tables);
     perCoreUse(start->perCoreOffset);
     exceptionsStartCore(start->tables);
+    syscallStartCore(&start->tables->tss, cpuIsIntel());
+    fpuStartCore(&fpuKernel);
     exceptionsWatchTask(start->stackBottom, start->stackTop);
     mtrrKernelSyncThisCore(start->number);
     if (hasTscAdjust) {
@@ -166,7 +170,7 @@ static int prepare(struct SmpCoreStart *start) {
     start->perCoreOffset = perCoreMake(copy, start->number);
     start->tables = perCoreIn(start->perCoreOffset, &coreTables);
     cpuTablesInit(start->tables);
-    if (exceptionsMakeStacks(start->tables) != 0) {
+    if (exceptionsMakeStacks(start->tables, start->perCoreOffset) != 0) {
         kfree(copy);
         vfree(stack);
         return -ENOMEM;

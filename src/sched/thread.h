@@ -11,9 +11,12 @@
 // the two orders them, so a wake is never lost between the test and the sleep.
 #pragma once
 
+#include "arch/fpu.h"
+#include "arch/idt.h"
 #include "arch/spinlock.h"
 #include "lib/lock_free_list.h"
 #include "lib/refcount.h"
+#include "mm/address_space.h"
 #include "mm/layout.h"
 #include "sched/fair.h"
 
@@ -90,6 +93,16 @@ struct Thread {
     uint64_t wakeeFlipDecay;
     ThreadFunction *function;
     void *argument;
+    // The address space it runs in, holding a reference until it exits (Linux's mm); nullptr for a kernel thread,
+    // which runs in whatever its core has loaded (active_mm).
+    struct AddressSpace *space;
+    // Its vector registers' area and state; no area for a kernel thread, which has none.
+    struct FpuState fpu;
+    // How it ended, Linux's exit_code: exit's status in bits 8-15, as wait4 reports it; a signal's number when one
+    // killed it.
+    int exitCode;
+    // A signal that kills it on its way back to user mode, from a fault in its code; 0 for none. Its own core's alone.
+    int fatalSignal;
     char name[THREAD_NAME_SIZE];
 };
 
@@ -110,6 +123,10 @@ struct RunQueueHooks {
     void (*schedulingWhileAtomic)(void *context, struct Thread *thread, uint64_t count);
     // The thread now running, once on its stack, so the kernel watches that stack's guard page.
     void (*running)(void *context, struct Thread *thread);
+    // Loads space's tables on this core (CR3), before the switch onto a thread running in it.
+    void (*loadSpace)(void *context, struct AddressSpace *space);
+    // Saves the leaving thread's vector registers into its area (arch/fpu.h), before the switch.
+    void (*saveFpu)(void *context, struct Thread *thread);
     // The clock, in nanoseconds.
     uint64_t (*now)(void *context);
     // The slice's timer on this core: armed for the clock's deadlineNs, replacing what it held, or disarmed. Its
@@ -170,6 +187,10 @@ struct RunQueue {
     struct Thread *idle;
     // An exited thread, freed by the next one once nothing runs on its stack, as Linux's finish_task_switch.
     struct Thread *dead;
+    // The address space loaded on this core, holding a reference (Linux's cpu_tlbstate.loaded_mm); nullptr until a
+    // thread with one runs. The one it replaced, let go by the next thread after the switch (Linux's rq->prev_mm).
+    struct AddressSpace *loadedSpace;
+    struct AddressSpace *droppedSpace;
     // The slice's timer as last armed: only while more than one thread is queued and one of them runs.
     uint64_t sliceDeadline;
     bool sliceArmed;
@@ -207,6 +228,15 @@ void runQueueInit(struct RunQueue *queue, struct Thread *idle, struct RunQueueHo
 // with nothing kept. name is truncated to THREAD_NAME_SIZE - 1 characters. Its stack and the thread come from the
 // calling core's cache and hooks, whichever queue it is for, as Linux's fork.
 struct Thread *threadMake(struct RunQueue *queue, ThreadFunction *function, void *argument, const char *name);
+
+// A thread made and not yet queued runs in space, holding its own reference until it exits.
+void threadSetSpace(struct Thread *thread, struct AddressSpace *space);
+
+// Where a thread's user registers are kept while it is in the kernel: the top of its stack, where an entry from user
+// mode builds its frame (Linux's task_pt_regs). Every thread's kernel stack starts below it.
+static inline struct InterruptFrame *threadUserFrame(const struct Thread *thread) {
+    return (struct InterruptFrame *)((uintptr_t)thread->stack + KERNEL_STACK_SIZE) - 1;
+}
 
 // A new thread queued, on this core or another, Linux's wake_up_new_task: at V with half a slice's deadline. The idle
 // thread running is preempted at once, when preemption allows; another only by a shorter slice. A running thread now

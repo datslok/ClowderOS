@@ -19,7 +19,9 @@ After an NMI the CPU holds back the next one until an IRET, but any IRET: a faul
 
 - **Nested** when the interrupted RIP lies in `nmiRepeat..nmiRepeatEnd` (just return: the running one is about to go round), or the flag is set, or the interrupted RSP is on this stack with the direction flag set (the exit sets it just before clearing the flag, and nothing else on this stack does).
 - **A nested NMI runs nothing:** it points the iret frame at `nmiRepeat` and returns. The running one's exit then goes round once more instead of returning, as the CPU keeps one NMI too.
-- **The C side, `nmiDispatch`,** runs counted as an NMI and a hard interrupt in the preemption count (Linux's `__nmi_enter`, `docs/architecture/sched.md`), so nothing in it switches threads. It is never entered nested on the kernel path; its own latch (`nmiEnter`, `nmiLeave`, Linux's `nmi_state`) is there for the user-mode path to come, which copies the frame to the thread's stack first, as Linux's.
+- **The C side, `nmiDispatch`,** runs counted as an NMI and a hard interrupt in the preemption count (Linux's `__nmi_enter`, `docs/architecture/sched.md`), so nothing in it switches threads. It is never entered nested on the kernel path; its own latch (`nmiEnter`, `nmiLeave`, Linux's `nmi_state`) guards the user-mode path, which this table never reaches.
+- **GS on the kernel path** is saved, set to the core's and put back around `nmiDispatch`, as for `interruptCommon`'s IST vectors and for the same reason (`interrupts.md`).
+- **From user mode** (`nmiFromUser`, Linux's user path): `swapgs`, the CPU's frame copied to the thread's stack top and the frame built there, `nmiDispatch`, out by the `syscall` entry's `iret`, which ends the NMI's blocking; no work before user mode, as Linux's (`syscalls.md`).
 - **CR2 is kept** across it, as the NMI may have come before a page fault's handler read it.
 - **The flag starts clear** as the IST stacks are zeroed; the gate moves to `nmiEntry` only once its stack exists (`docs/architecture/interrupts.md`). FRED's CPUs will need none of this: the roadmap's FRED step.
 

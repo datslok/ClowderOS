@@ -21,6 +21,7 @@ Every doc, one line each.
 | `docs/buildlog/phase-3-part-3.md` | The build log's eighth part: phase 3's cores to the page caches, the locks, per-core data, the cores started, the topology, the vectors, the TSC across cores |
 | `docs/buildlog/phase-3-part-4.md` | The build log's ninth part: phase 3 from the corrected errors' interrupts to NMIs across cores, the HPET clock, the kernel's own trampoline, the MTRRs, the boot tests at once |
 | `docs/buildlog/phase-3-part-5.md` | The build log's tenth part: phase 3 from the slab's own drain to its close, the TLB shootdowns, KASLR, the reseed, serial commands, the shared timer, the laptop on both timers, the review |
+| `docs/buildlog/phase-4-part-1.md` | The build log's eleventh part: phase 4 to user mode, the scheduler's six stages, the output and heredoc hooks, PELT's three stages, the plant tool, the pinned runner |
 | `docs/architecture/boot.md` | The boot hand-over behind `src/boot/`, Limine's requests and checks, the command line |
 | `docs/architecture/boot-tests.md` | The boot tests: QEMU's exit device and pass code, each test's command line and the lines it wants |
 | `docs/architecture/boot-tests-cores.md` | The boot tests of the clock, timers, cores, NMIs, stops and machine checks |
@@ -51,6 +52,9 @@ Every doc, one line each.
 | `docs/architecture/sched-cores.md` | Threads across cores: which cores share a core and a last-level cache, built once all are up; placement on wake; a thread's lifetime; the stress test |
 | `docs/architecture/sched-balance.md` | Balancing: the pull before idling and the kick to an idle core, weighing PELT's load, util and runnable within Linux's margins |
 | `docs/architecture/sched-pelt.md` | Load tracking: Linux's PELT averages of how busy each thread and core has been, kept at each event of the fair queue, read as of now without the lock |
+| `docs/architecture/address-spaces.md` | Address spaces in `src/mm/`: a root sharing the kernel half, zeroed user pages, freed at the last reference; a core loading one only when it changes, kernel threads borrowing it |
+| `docs/architecture/syscalls.md` | System calls and user mode in `src/arch/` and `src/syscall/`: each core's MSRs, the `syscall` entry and its frame, `sysret` or `iret`, Linux's numbers, the dispatch, unknown calls logged, user threads |
+| `docs/architecture/fpu.md` | The vector registers in `src/arch/`: the method and size from CPUID, each core's setup, a thread's area and first state, saved at a switch, loaded on return to user mode unless still held |
 | `docs/architecture/sched.md` | Threads in `src/sched/`: a thread's stack and struct, the switch between stacks and a new thread's first frame, each core's idle thread and run queue, exiting, the stack cache, the stack watch |
 | `docs/architecture/acpi.md` | ACPI's tables in `src/acpi/`: the RSDP checked, the XSDT or RSDT, each table's header, Linux's log lines, checksums on first use, `acpi=` |
 | `docs/architecture/random.md` | Random numbers: ChaCha20 in `src/lib/`, the generator with fast key erasure and `randomBelow`, seeding at boot from RDSEED and RDRAND in `src/random/`, the panic without them |
@@ -87,6 +91,7 @@ Every doc, one line each.
 | `docs/research/MTRR.md` | MTRRs on every core: why they can differ, Linux's copy (cache off, compare, write), its warnings and AMD's SYSCFG bit, from Linux, Limine, FreeBSD, OpenBSD and Haiku; the plan |
 | `docs/research/SCHEDULER.md` | Threads and the scheduler: stacks, the switch, FPU state, EEVDF (lag, deadlines, the tree), no tick, preemption, sleeping and waking, cores sharing work, games' schedulers, from Linux, ULE, Haiku, Managarm, Asterinas, scx_lavd and the paper; the plan |
 | `docs/research/PELT.md` | Load tracking: Linux's PELT (its sums, constants, updates, util_est, moves), Linux without a tick, ULE, Haiku and Managarm's average read as of now; the plan |
+| `docs/research/USER_MODE.md` | User mode: the `syscall` entry and its `sysret`/`iret` returns, interrupts from user mode and GS, address spaces sharing the kernel half, the vector registers, from Linux and FreeBSD; the plan |
 | `docs/research/APPS.md` | Apps in Caracal, the user's language: why it fits, Wayland spoken directly, calling C for the GPU |
 | `docs/research/STEAM.md` | What Steam, Proton and Overwatch's anti-cheat need from the kernel |
 | `.claude/rules/docs.md` | The docs rules: a home for each kind of fact, the writing style, size budgets |

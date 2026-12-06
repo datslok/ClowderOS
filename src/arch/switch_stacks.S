@@ -1,20 +1,6 @@
 // The switch between kernel stacks and a new thread's first code, as Linux's __switch_to_asm and ret_from_fork_asm
 // (arch/switch.h). Assembled into the Windows tests too, which run it: ELF's directives only under __ELF__.
-
-// A function's symbol: typed and sized in the kernel's ELF, so a call trace names it.
-.macro FUNCTION name
-    .globl \name
-#ifdef __ELF__
-    .type \name, @function
-#endif
-\name:
-.endm
-
-.macro END name
-#ifdef __ELF__
-    .size \name, . - \name
-#endif
-.endm
+#include "arch/asm.h"
 
     .text
 

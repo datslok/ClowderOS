@@ -226,9 +226,17 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
   - [x] 1. PELT's arithmetic, pure: the decay, the sums and averages over time, a queue's averages read as of now (`pelt-math`)
   - [x] 2. Each thread's and queue's averages kept: queued, dequeued, switched, moved, new; util_est; read through a seqcount (`pelt-track`)
   - [x] 3. Placement and the balance weigh PELT's load, util and runnable, as Linux's `cpu_load`, `cpu_util` (`pelt-balance`)
-- [ ] User mode, the `syscall` entry, Linux's numbers and error codes; unknown calls logged
+- [x] User mode, the `syscall` entry, Linux's numbers and error codes; unknown calls logged ([plan](docs/research/USER_MODE.md))
+  - [x] 1. Address spaces: the kernel half's top entries made at boot and copied; CR3 switched, kernel threads borrow (`user-mode`)
+  - [x] 2. In and out: the MSRs, the entry, `sysret` under Linux's checks else `iret`, RSP0, the table, `exit` (`user-mode`)
+  - [x] 3. From user mode: `swapgs` and LFENCE, the IST's GS saved and set, faults end the thread by signal (`user-mode`)
+  - [x] 4. The vector registers: an XSAVE area a user thread, saved at a switch, loaded on return unless held (`user-mode`)
 - [ ] ELF loading, the initial stack Linux builds (arguments, environment, auxiliary vector)
 - [ ] `write`, `exit_group`, `brk`, `mmap` (anonymous), `arch_prctl`
+- [ ] A space's pages freed at its last thread's exit, lazy cores flushed: Linux's `mm_users`, `mm_count`, `mm_cpumask`
+- [ ] Protection keys (PKRU in XCR0, `pkey_alloc`, `pkey_mprotect`); AMX's `arch_prctl` permission, XFD, where a CPU has it
+- [ ] KPTI on CPUs with Meltdown (the test laptop's): Linux's trampoline stack, a user page table a process
+- [ ] Speculation defences chosen per CPU, as Linux's defaults: Spectre v2, the RSB at a switch, MDS's VERW, SRSO on Zen 4
 - [ ] Interrupt time kept out of the threads' clock and PELT (Linux's `IRQ_TIME_ACCOUNTING`, `avg_irq`)
 - [ ] With PELT: a new thread on the idlest core (Linux's fork placement), the idle scan bounded by the cache's use (`SIS_UTIL`)
 - [ ] Busy cores' own periodic balance (Linux's `CPU_NOT_IDLE`), its interval times the busy factor, at the slice's expiry

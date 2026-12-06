@@ -8,6 +8,7 @@
 #include "acpi/acpi.h"
 #include "acpi/fadt.h"
 #include "arch/cpu.h"
+#include "arch/fpu.h"
 #include "arch/gdt.h"
 #include "arch/idle.h"
 #include "arch/idt.h"
@@ -16,10 +17,12 @@
 #include "arch/per_core.h"
 #include "arch/qemu.h"
 #include "arch/sections.h"
+#include "arch/syscall.h"
 #include "boot/boot.h"
 #include "init/commands.h"
 #include "init/memory.h"
 #include "init/thread_tests.h"
+#include "init/user_tests.h"
 #include "init/version.h"
 #include "irq/apic.h"
 #include "irq/exceptions.h"
@@ -49,6 +52,7 @@
 #include "smp/kernel_stop.h"
 #include "smp/kernel_trampoline.h"
 #include "smp/wake.h"
+#include "syscall/kernel_syscall.h"
 #include "time/kernel_clock.h"
 #include "time/kernel_hpet.h"
 #include "time/kernel_timer.h"
@@ -114,11 +118,15 @@ static constexpr uint64_t TEST_STOP_DEAF_NS = 20'000'000;
 // test-backtrace: once every core runs, the boot core asks every core for its NMI backtrace, as Linux's sysrq 'l'.
 static bool testBacktrace;
 
-// test-threads, test-thread-panic, test-thread-overflow, test-preempt, test-wake, test-balance: init/thread_tests.h.
+// test-threads, test-thread-panic, test-thread-overflow, test-preempt, test-spaces, test-wake, test-balance:
+// init/thread_tests.h.
 static bool testThreads;
 static bool testThreadPanic;
 static bool testThreadOverflow;
 static bool testPreempt;
+static bool testSpaces;
+// test-user: init/user_tests.h.
+static bool testUser;
 static bool testWake;
 static bool testBalance;
 static bool testWakeStress;
@@ -158,6 +166,8 @@ static const struct Setting TEST_SETTINGS[] = {
     {.name = "test-thread-panic", .type = SETTING_BOOL, .variable = &testThreadPanic},
     {.name = "test-thread-overflow", .type = SETTING_BOOL, .variable = &testThreadOverflow},
     {.name = "test-preempt", .type = SETTING_BOOL, .variable = &testPreempt},
+    {.name = "test-spaces", .type = SETTING_BOOL, .variable = &testSpaces},
+    {.name = "test-user", .type = SETTING_BOOL, .variable = &testUser},
     {.name = "test-wake", .type = SETTING_BOOL, .variable = &testWake},
     {.name = "test-balance", .type = SETTING_BOOL, .variable = &testBalance},
     {.name = "test-wake-stress", .type = SETTING_BOOL, .variable = &testWakeStress},
@@ -912,6 +922,12 @@ static void runThreadTests(void) {
     if (testPreempt) {
         threadTestPreempt();
     }
+    if (testSpaces) {
+        threadTestSpaces(&kernelMemory.spaces);
+    }
+    if (testUser) {
+        userTestPrograms(&kernelMemory.spaces);
+    }
     if (testWake) {
         threadTestWake();
     }
@@ -955,13 +971,24 @@ static void idleTestExpire(struct TimerEvent *, uint64_t) {
 // Once vmalloc is up: until then a #DF runs on the stack that broke, so a boot stack overflow resets the machine.
 static void startExceptionStacks(void) {
     nmiStart();
-    int error = exceptionsStartStacks(&bootCpuTables);
+    int error = exceptionsStartStacks(&bootCpuTables, THIS_CORE(perCoreOffset));
     if (error != 0) {
         panic("no IST stacks (error %d)", error);
     }
     logInfo("IST: #DF, NMI, #DB, #MC each on its own %zu KiB stack, a guard page below it",
             (size_t)EXCEPTION_STACK_SIZE / 1024);
     logInfo("NMI: Linux's nested-NMI entry; an NMI let in by an IRET in the handler runs after it");
+}
+
+// Linux's lines for the vector registers' saving (fpu/xstate.c, fpu/init.c), without the boot prefix, as Linux's.
+static void logFpu(void) {
+    if (fpuKernel.method == FPU_FXSAVE) {
+        logWriteTo(&kernelLog, LOG_INFO, "x86/fpu: x87 FPU will use FXSAVE");
+        return;
+    }
+    logWriteTo(&kernelLog, LOG_INFO,
+               "x86/fpu: Enabled xstate features 0x%llx, context size is %u bytes, using '%s' format.",
+               (unsigned long long)fpuKernel.features, fpuKernel.size, fpuFormatName(&fpuKernel));
 }
 
 // Whether each console started.
@@ -988,6 +1015,9 @@ static bool screenStarted;
     // Here, as memory's stats are its last lines to show: whatever starts later would push the banner off the screen.
     runScreenTest();
     startExceptionStacks();
+    // Before the data read-only after init is sealed: the hook is there.
+    exceptionsSetUserFault(syscallUserFault);
+    logFpu();
     schedStartCore();
     logInfo("sched: %s the boot core's idle thread; threads on %llu KiB stacks, %zu freed ones kept a core",
             currentThread()->name, (unsigned long long)KERNEL_STACK_SIZE / 1024, STACK_CACHE_SIZE);
@@ -1052,6 +1082,8 @@ static bool screenStarted;
     cpuTablesLoad(&bootCpuTables);
     perCoreStartBoot();
     exceptionsStart();
+    syscallStartCore(&bootCpuTables.tss, cpuIsIntel());
+    fpuStartBoot();
     // The walk's top is this frame: its two words are the loader's frame pointer and return address, never read.
     panicSettings = (struct PanicSetup){
         .codeStart = (uintptr_t)kernelCodeStart,
