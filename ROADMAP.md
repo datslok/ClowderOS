@@ -245,7 +245,7 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
 - [ ] `brk`, `mmap` (anonymous), `arch_prctl`, each lazy; regions' largest gap for mmap's search, `max_map_count`
   - [x] 1. Regions: each node's largest gap and its search, neighbours merged, a range unmapped, tables freed, `max_map_count` (`unmap`)
   - [x] 2. `mmap` and `munmap`: Linux's flags, the top-down search and its fallback, `MAP_FIXED`, the overcommit guess; a boot test (`mmap`)
-  - [ ] 3. `brk`: grown and shrunk as Linux's, the guard gap kept; a boot test (`brk`)
+  - [x] 3. `brk`: grown and shrunk as Linux's, the guard gap kept; a boot test (`brk`)
   - [ ] 4. `arch_prctl`: FS and GS bases a thread, kept over switches; FSGSBASE and `AT_HWCAP2`'s bit; a boot test (`arch-prctl`)
 - [ ] Regions in a maple tree, faults under per-region locks and RCU (Linux 6.4), once threads share a space ([plan](docs/research/FAULTS.md))
 - [ ] Program files' pages mapped from the page cache, copied on write, as FreeBSD and Asterinas, once files exist

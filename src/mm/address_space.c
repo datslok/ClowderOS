@@ -323,15 +323,15 @@ bool addressSpaceGrowStack(struct AddressSpace *space, uint64_t address) {
     return region != nullptr && (region->start <= address || growStack(space, region, address));
 }
 
-// [start, end) as a region, nothing there: merged with a like neighbour, else in spare's record (given back when a
-// merge needs none), else a new one.
+// [start, end) as a region, nothing there: merged with a like neighbour (one below only if it starts at joinFloor or
+// above), else in spare's record (given back when a merge needs none), else a new one.
 static int addRegion(struct AddressSpace *space, uint64_t start, uint64_t end, enum RegionFlags flags,
-                     struct Region *spare) {
+                     uint64_t joinFloor, struct Region *spare) {
     const struct AddressSpaceMemory *memory = space->memory;
     struct Region *above = findRegion(&space->regions, start);
     struct RbNode *belowNode = above != nullptr ? rbPrevious(&above->node) : rbLast(&space->regions);
     struct Region *below = belowNode != nullptr ? regionOf(belowNode) : nullptr;
-    bool joinsBelow = below != nullptr && below->end == start && below->flags == flags;
+    bool joinsBelow = below != nullptr && below->end == start && below->flags == flags && below->start >= joinFloor;
     bool joinsAbove = above != nullptr && above->start == end && above->flags == flags;
     if ((joinsBelow || joinsAbove) && spare != nullptr) {
         memory->freeRegion(memory->context, spare);
@@ -360,6 +360,11 @@ static int addRegion(struct AddressSpace *space, uint64_t start, uint64_t end, e
 }
 
 int addressSpaceAddRegion(struct AddressSpace *space, uint64_t start, uint64_t size, enum RegionFlags flags) {
+    return addressSpaceAddRegionAbove(space, start, size, flags, 0);
+}
+
+int addressSpaceAddRegionAbove(struct AddressSpace *space, uint64_t start, uint64_t size, enum RegionFlags flags,
+                               uint64_t joinFloor) {
     if (!userRangeIsValid(start, size) || (flags & ~REGION_FLAGS) != 0) {
         return -EINVAL;
     }
@@ -370,7 +375,7 @@ int addressSpaceAddRegion(struct AddressSpace *space, uint64_t start, uint64_t s
     if (above != nullptr && above->start < start + size) {
         return -EEXIST;
     }
-    return addRegion(space, start, start + size, flags, nullptr);
+    return addRegion(space, start, start + size, flags, joinFloor, nullptr);
 }
 
 bool addressSpaceRangeIsFree(const struct AddressSpace *space, uint64_t start, uint64_t length) {
@@ -611,7 +616,7 @@ int addressSpaceMapRegion(struct AddressSpace *space, uint64_t start, uint64_t s
         return error;
     }
     // Cannot fail: the range is free and the record had.
-    return addRegion(space, start, start + size, flags, spare);
+    return addRegion(space, start, start + size, flags, 0, spare);
 }
 
 // Every record given back children first, as Linux's rbtree_postorder_for_each_entry_safe, so no walk reads a freed

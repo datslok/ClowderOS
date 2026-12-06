@@ -2,7 +2,11 @@
 #include "syscall/handlers.h"
 
 SyscallHandler *const syscallHandlers[SYSCALL_COUNT] = {
-    [SYS_write] = sysWrite,   [SYS_mmap] = sysMmap,
-    [SYS_munmap] = sysMunmap, [SYS_sched_yield] = sysSchedYield,
-    [SYS_exit] = sysExit,     [SYS_exit_group] = sysExitGroup,
+    [SYS_write] = sysWrite,
+    [SYS_mmap] = sysMmap,
+    [SYS_munmap] = sysMunmap,
+    [SYS_brk] = sysBrk,
+    [SYS_sched_yield] = sysSchedYield,
+    [SYS_exit] = sysExit,
+    [SYS_exit_group] = sysExitGroup,
 };

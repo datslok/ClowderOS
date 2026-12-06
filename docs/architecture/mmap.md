@@ -1,8 +1,8 @@
-# mmap and munmap
+# mmap, munmap and brk
 
-Covers: `src/mm/mmap.c`, `src/mm/mmap.h`, `src/syscall/mmap.c`
+Covers: `src/mm/mmap.c`, `src/mm/mmap.h`, `src/syscall/mmap.c`, `src/mm/brk.c`, `src/mm/brk.h`, `src/syscall/brk.c`
 
-How a program asks for memory and gives it back: `mmap(2)` (9) and `munmap(2)` (11) for anonymous memory, as Linux v6.12's `ksys_mmap_pgoff`, `do_mmap`, `mmap_region` and `do_vmi_munmap`, with x86-64's address search (`arch_get_unmapped_area_topdown`). The regions underneath are `address-spaces.md`'s. No page is mapped here but `MAP_POPULATE`'s: the fault maps the rest on first touch.
+How a program asks for memory and gives it back: `brk(2)` (12, below) for its heap, and `mmap(2)` (9) and `munmap(2)` (11) for anonymous memory, as Linux v6.12's `ksys_mmap_pgoff`, `do_mmap`, `mmap_region` and `do_vmi_munmap`, with x86-64's address search (`arch_get_unmapped_area_topdown`). The regions underneath are `address-spaces.md`'s. No page is mapped here but `MAP_POPULATE`'s: the fault maps the rest on first touch.
 
 ## The layers
 
@@ -30,10 +30,21 @@ How a program asks for memory and gives it back: `mmap(2)` (9) and `munmap(2)` (
 - **`MAP_POPULATE`** without `MAP_NONBLOCK`, and `MAP_LOCKED`, fault every page in after the mapping: a write fault in a writable region, a read one (the zero page) in another; a `PROT_NONE` region's first fault is refused, which skips it, and running out of memory skips the rest of a region, as Linux ignores populate's errors. O(pages log n). `MAP_LOCKED`'s `VM_LOCKED` and its `RLIMIT_MEMLOCK` come with `mlock` and `setrlimit`; nothing is ever swapped out meanwhile.
 - **`munmap`** page-aligns the length and calls `addressSpaceUnmap`, whose `-EINVAL` is Linux's: an address off a page, a range past `TASK_SIZE`, a length of 0 or wrapping.
 
+## brk
+
+The heap: one region from the loader's `startBrk` (`exec.md`) up to the break, as Linux v6.12's `sys_brk`, `check_brk_limits` and `do_brk_flags`. `mm/brk.c`'s `brkChange` holds the call without a lock; `syscall/brk.c` takes `mmapLock` for writing around it.
+
+- **The answer:** the new break, or the old one when refused; never an error code, as Linux. `brk(0)` reads the break. The value is kept as given; its region ends at the page above.
+- **The floor is `startBrk`,** as Linux without `CONFIG_COMPAT_BRK`. Linux's own default turns it on, where the floor of a program whose break was not randomized is the end of its data; its help calls off safe for any distribution since 2000, and our loader randomizes the break as off does.
+- **Within one page** only the value changes. **Shrinking** unmaps the pages above the new end (`addressSpaceUnmap`); refused when no region lies there.
+- **Growing** is refused past `TASK_SIZE`, below `mmap_min_addr` (`mmapCheckAddress`, shared with `mmap`), closer than a page to the next region or into a stack's guard gap (Linux's `vm_start_gap`: the heap never runs into the stack), for more pages than RAM (the overcommit guess, `mmapEnoughMemory`, on the pages added), past `max_map_count`, or for no record.
+- **Its own region:** readable and writable, never executable (x86-64's `VM_DATA_DEFAULT_FLAGS`; `READ_IMPLIES_EXEC` never applies to 64-bit programs). It joins only a region from `startBrk` up (`addressSpaceAddRegionAbove`, Linux's `vma_prev_limit`), never the bss below, so the regions and their count match Linux's, and `/proc/self/maps` can show `[heap]` as Linux does.
+- **Cost:** O(log n) for n regions, plus the pages freed by a shrink. Pages come on first touch, by the fault.
+
 ## Not yet
 
-On `ROADMAP.md`: transparent huge pages (Linux aligns anonymous mappings of 2 MiB multiples to 2 MiB), the huge page pool, `vm.overcommit_memory`'s other modes, `RLIMIT_AS`, `RLIMIT_DATA` and `RLIMIT_MEMLOCK`, the legacy layout an unlimited stack picks, and files.
+On `ROADMAP.md`: transparent huge pages (Linux aligns anonymous mappings of 2 MiB multiples to 2 MiB), the huge page pool, `vm.overcommit_memory`'s other modes, `RLIMIT_AS`, `RLIMIT_DATA` (`brk`'s `check_data_rlimit` too) and `RLIMIT_MEMLOCK`, the legacy layout an unlimited stack picks, and files. `brk`'s wait for the lock becomes killable with signals, and a locked heap (`mlockall`'s `VM_LOCKED`) populated with `mlock`.
 
 ## Tests
 
-`tests/mmap_test.c`: every refusal and its code, the hint taken or not, the guard gap, the bottom-up fallback, `MAP_ABOVE4G`, `MAP_32BIT` with and without randomization, `MAP_FIXED` replacing and merging, a `MAP_FIXED` that cannot be done changing nothing, `MAP_FIXED_NOREPLACE`, the types, the rights, the overcommit guess, populate. In QEMU, `boot-elf-test` and `boot-elf-norandmaps-test` run `tests/programs/mmap_check.c` (`exec.md`).
+`tests/mmap_test.c`: every refusal and its code, the hint taken or not, the guard gap, the bottom-up fallback, `MAP_ABOVE4G`, `MAP_32BIT` with and without randomization, `MAP_FIXED` replacing and merging, a `MAP_FIXED` that cannot be done changing nothing, `MAP_FIXED_NOREPLACE`, the types, the rights, the overcommit guess, populate. `tests/brk_test.c`: the floor, growing apart from the bss, a move within a page, shrinking freeing pages, each refusal changing nothing. In QEMU, `boot-elf-test` and `boot-elf-norandmaps-test` run `tests/programs/mmap_check.c` and `brk_check.c` (`exec.md`).

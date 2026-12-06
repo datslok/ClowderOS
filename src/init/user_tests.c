@@ -446,6 +446,10 @@ void userTestElf(const struct BootInfo *info) {
     struct ExecImage mapping = loadModule(info, "mmap_check");
     runImageTo(&mapping, "mmap_check", SIGNAL_SEGV);
     logInfo("test-elf: mmap_check: SIGSEGV on a page it unmapped");
+    // tests/programs/brk_check.c: its line before this one; then a read of its heap's first page, given back, SIGSEGV.
+    struct ExecImage heap = loadModule(info, "brk_check");
+    runImageTo(&heap, "brk_check", SIGNAL_SEGV);
+    logInfo("test-elf: brk_check: SIGSEGV on a heap page it gave back");
 }
 
 void userTestPrograms(const struct AddressSpaceMemory *memory) {

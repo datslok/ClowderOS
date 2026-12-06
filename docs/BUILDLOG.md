@@ -166,3 +166,12 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 - Left for later, each a roadmap line: transparent huge pages' 2 MiB alignment, the huge page pool, the other overcommit modes, `mlock`, the rlimits, capabilities.
 - The test programs' `syscall` wrappers moved to one header (`tests/programs/syscalls.h`), used by `hello`, `lazy_memory` and `mmap_check`.
 - Planted bugs: 41 of 50 caught at first, then all 10 of a second round. Six misses were tests too weak, now strengthened: `MAP_FIXED` with a wrapping length, one too long (read-write, so the overcommit check refused it first), one off a page, `MAP_FIXED_NOREPLACE` over a region starting inside the range, the record reserved before unmapping, a record leaked on a merge. Three were checks no input tells apart (populate skipping `PROT_NONE`, `munmap`'s own range checks), removed as the fault and `addressSpaceUnmap` already refuse the same.
+
+### `brk`: brk, mmap and arch_prctl stage 3, `brk` (Dec 6, 2026)
+
+- Followed Linux v6.12's `sys_brk`, `check_brk_limits` and `do_brk_flags`. Every refusal answers the same (the old break), so their order cannot show; each is still Linux's check.
+- Without `CONFIG_COMPAT_BRK` (read in v6.12's `mm/Kconfig`: on by Linux's own default, but "N is usually a safe choice" since 2000): the floor is `startBrk`, never the end of data, as our loader randomizes the break.
+- The heap keeps its own region, as 6.12's `vma_prev_limit` lets it expand only itself: a join floor on `addressSpaceAddRegionAbove`. Without it, under `norandmaps` the heap would merge with the bss, and the region count and `/proc/self/maps` would differ from Linux's.
+- `mmap`'s address check and overcommit guess became `mmapCheckAddress` and `mmapEnoughMemory`, shared with `brk`; the check gained `__get_unmapped_area`'s `len > TASK_SIZE`, for a break whose page rounding wraps to 0.
+- Page rounding was copied in `mm/mmap.c`, `proc/exec.c` and `init/memory.c`: now one `pageUp` and `pageDown` in `arch/page.h`.
+- Planted bugs: 12 of 15 caught at first. Two were weak plants or tests, now caught: a shrink with a region above the old break but none in the range, and the address check dropped whole. One wasn't caught: `mmapCheckAddress`'s new length guard, as the region layer refuses the same ranges. It stays, being Linux's. The boot test fails at its first check without `brk` in the call table.
