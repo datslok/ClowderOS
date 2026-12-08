@@ -35,6 +35,9 @@ extern const char userProgramSpinEnd[];
 extern const char userProgramCalls[];
 extern const char userProgramCallsFlag[];
 extern const char userProgramCallsEnd[];
+extern const char userProgramWishes[];
+extern const char userProgramWishesFlag[];
+extern const char userProgramWishesEnd[];
 extern const char userProgramFpuDefaults[];
 extern const char userProgramFpuDefaultsEnd[];
 extern const char userProgramFpuKeep[];
@@ -700,6 +703,72 @@ void userTestElf(const struct BootInfo *info) {
     struct ExecImage cost = loadModule(info, "call_cost");
     runImage(&cost, "call_cost");
     logInfo("test-elf: call_cost: a system call timed");
+}
+
+// The two programs' flags, the same one twice for two threads of one.
+static uint64_t *wishesFlags[2];
+
+// On the programs' core, queued behind both, so neither takes its turns alone.
+static void releaseWishes(void *) {
+    __atomic_store_n(wishesFlags[0], 1, __ATOMIC_RELEASE);
+    __atomic_store_n(wishesFlags[1], 1, __ATOMIC_RELEASE);
+}
+
+static struct AddressSpace *wishesSpace(const struct AddressSpaceMemory *memory, uint64_t **flag) {
+    unsigned char *page = nullptr;
+    struct AddressSpace *space = spaceFor(memory, userProgramWishes, userProgramWishesEnd, &page);
+    *flag = (uint64_t *)(page + (userProgramWishesFlag - userProgramWishes));
+    return space;
+}
+
+// Two threads of the wishes program together on USER_CORE, each wishing or not, in one space or two; the guesses
+// dropped there meanwhile.
+static uint64_t dropsWhile(const struct AddressSpaceMemory *memory, bool firstWishes, bool secondWishes, bool shared) {
+    uint64_t before = schedGuessDrops(USER_CORE);
+    struct AddressSpace *space = wishesSpace(memory, &wishesFlags[0]);
+    struct AddressSpace *other = space;
+    wishesFlags[1] = wishesFlags[0];
+    if (shared) {
+        addressSpaceGet(other);
+    } else {
+        other = wishesSpace(memory, &wishesFlags[1]);
+    }
+    uint64_t value = speculationStandInValue();
+    struct Program first = {.thread = startThread(space, USER_STACK + PAGE_SIZE,
+                                                  (struct ProgramArguments){.rdi = firstWishes, .rsi = value})};
+    struct Program second = {.thread = startThread(other, USER_STACK_SECOND + PAGE_SIZE,
+                                                   (struct ProgramArguments){.rdi = secondWishes, .rsi = value})};
+    addressSpacePut(space);
+    addressSpacePut(other);
+    struct Thread *releaser = threadCreateOn(USER_CORE, releaseWishes, nullptr, "test-wishes");
+    if (releaser == nullptr) {
+        panic("test-wishes: no thread on CPU %u", USER_CORE);
+    }
+    threadWakeNew(releaser);
+    int firstCode = waitForExit(first);
+    int secondCode = waitForExit(second);
+    if (firstCode != 0 || secondCode != 0) {
+        panic("test-wishes: a thread's register was not as it wished (exit codes 0x%x, 0x%x)", (unsigned)firstCode,
+              (unsigned)secondCode);
+    }
+    return schedGuessDrops(USER_CORE) - before;
+}
+
+void userTestWishes(const struct AddressSpaceMemory *memory) {
+    if (speculationStandInValue() == 0) {
+        panic("test-wishes: no stand-in register on this CPU");
+    }
+    uint64_t neither = dropsWhile(memory, false, false, false);
+    uint64_t one = dropsWhile(memory, true, false, false);
+    uint64_t siblings = dropsWhile(memory, true, true, true);
+    // The last pair's: each one's prctl, and the first's coming after the pair before.
+    if (neither != 0 || one < 100 || siblings > 3) {
+        panic("test-wishes: guesses dropped %llu times where none asked, %llu where one did, %llu in one program",
+              (unsigned long long)neither, (unsigned long long)one, (unsigned long long)siblings);
+    }
+    logInfo("test-wishes: registers as each thread wished; guesses dropped between programs only where one asked");
+    logInfo("test-wishes: dropped %llu times over the turns, %llu in one program's", (unsigned long long)one,
+            (unsigned long long)siblings);
 }
 
 void userTestPrograms(const struct AddressSpaceMemory *memory) {

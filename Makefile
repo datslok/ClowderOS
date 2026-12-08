@@ -258,7 +258,7 @@ boot-cpu-max-test_RUN := --cpu max --expect ", pages up to 1 GiB" --expect " pla
 # any, so safe RET is chosen whole, while its microcode revision is too old for TSA (docs/architecture/speculation.md).
 boot-speculation-test_COMMAND_LINE := test-exit spec_store_bypass_disable=off
 boot-speculation-test_RUN := --cpu max,family=25,model=97,stepping=2,-hypervisor \
-    --expect "] speculation: defences chosen for this CPU; not on yet: store bypass" \
+    --expect "] speculation: defences chosen for this CPU" \
     --reject "VERW before" \
     --expect " places in the code: CLAC and STAC, LFENCE where swapgs is skipped" --reject "LFENCE after swapgs" \
     --expect "] Speculative Return Stack Overflow: Mitigation: Safe RET" \
@@ -277,9 +277,12 @@ boot-no-avx-test_RUN := --smp 2 --cpu $(KABY_LAKE),-hypervisor \
     --expect "x86/fpu: Enabled xstate features 0x3, context size is 576 bytes" \
     --expect "] GDS: Mitigation: AVX disabled, no microcode"
 # A Kaby Lake without page-table isolation, the one case wanting both LFENCEs: every place patched, user code run. The
-# count is whole, so a way to user mode losing its VERW shows.
-boot-patch-all-test_COMMAND_LINE := test-exit test-user pti=off spectre_v2=retpoline,lfence
-boot-patch-all-test_RUN := --smp 2 --cpu $(KABY_LAKE) --expect "] speculation: VERW before a core idles" \
+# count is whole, so a way to user mode losing its VERW shows. And the defences between programs, on a register QEMU
+# stores and programs can read (docs/architecture/between-programs.md), written at each thread switch; in boot-ibrs-test
+# on the way to user mode.
+WISHES_RUN := --expect "] test-wishes: registers as each thread wished; guesses dropped between programs only where one asked"
+boot-patch-all-test_COMMAND_LINE := test-exit test-user test-wishes pti=off spectre_v2=retpoline,lfence
+boot-patch-all-test_RUN := --smp 2 --cpu $(KABY_LAKE) --expect "] speculation: VERW before a core idles" $(WISHES_RUN) \
     --expect " calls and jumps by pointer: behind an LFENCE" \
     --expect "] patch: 25 places in the code: CLAC and STAC, LFENCE after swapgs, LFENCE where swapgs is skipped, VERW before user mode, branch history cleared"
 # IBRS at entry and exit, both sets of entries, on a register QEMU stores and programs can read: on in the kernel
@@ -287,8 +290,8 @@ boot-patch-all-test_RUN := --smp 2 --cpu $(KABY_LAKE) --expect "] speculation: V
 # losing its place shows.
 IBRS_RUN = --smp 2 --cpu $(KABY_LAKE) --expect ", IBRS at entry and exit" --reject " kept SPEC_CTRL at " \
     --expect "] test-user: IBRS on in system calls, interrupts and NMIs, off in user mode, on a stand-in register"
-boot-ibrs-test_COMMAND_LINE := test-exit test-user test-ibrs pti=off spectre_v2=retpoline,lfence
-boot-ibrs-test_RUN = $(IBRS_RUN) --expect "] patch: 43 places in the code: "
+boot-ibrs-test_COMMAND_LINE := test-exit test-user test-ibrs test-wishes pti=off spectre_v2=retpoline,lfence
+boot-ibrs-test_RUN = $(IBRS_RUN) $(WISHES_RUN) --expect "] patch: 43 places in the code: "
 # And ITS's defence, which no CPU of QEMU's has: calls by pointer, plain as IBRS is there, and returns moved.
 boot-ibrs-pti-test_COMMAND_LINE := test-exit test-user test-ibrs pti=on indirect_target_selection=force
 boot-ibrs-pti-test_RUN = $(IBRS_RUN) --expect "] ITS: Mitigation: Aligned branch/return thunks" \

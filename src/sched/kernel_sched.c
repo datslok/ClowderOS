@@ -16,6 +16,7 @@
 #include "log/panic.h"
 #include "mm/slab.h"
 #include "mm/vmalloc.h"
+#include "sched/kernel_wishes.h"
 #include "sched/nohz.h"
 #include "sched/place.h"
 #include "sched/thread_id.h"
@@ -88,6 +89,14 @@ static void saveSegments(void *, struct Thread *thread) {
 
 static void loadSegments(void *, struct Thread *thread) {
     segmentsLoad(&thread->segments);
+}
+
+static void dropGuesses(void *) {
+    wishesDropGuesses();
+}
+
+static void applyWishes(void *, const struct SpeculationWishes *wishes) {
+    wishesApply(wishes);
 }
 
 static void loadSpace(void *, struct AddressSpace *space, uint64_t generation) {
@@ -193,6 +202,8 @@ void schedStartCore(void) {
                      .saveFpu = saveFpu,
                      .saveSegments = saveSegments,
                      .loadSegments = loadSegments,
+                     .dropGuesses = dropGuesses,
+                     .applyWishes = applyWishes,
                      .now = now,
                      .armSlice = armSlice,
                      .disarmSlice = disarmSlice,
@@ -201,6 +212,7 @@ void schedStartCore(void) {
                  },
                  fairBaseSlice(smpCores.started, (uint64_t)baseSliceSet));
     queue->number = core;
+    queue->guesses.mode = guessesMode(speculationDefences.ibpb);
     __atomic_store_n(&runQueues[core], queue, __ATOMIC_RELEASE);
 }
 
@@ -232,6 +244,7 @@ void schedStartCores(void) {
     if (!built) {
         panic("sched: no memory for %u cores' topology", possible);
     }
+    wishesStartCores(&cores.topology, possible);
     cores.queues = runQueues;
     cores.balanceMasks = kzalloc(possible * bitmapWords(possible) * sizeof(uint64_t), GFP_KERNEL);
     cores.idleCores = kzalloc(bitmapWords(possible) * sizeof(uint64_t), GFP_KERNEL);
@@ -320,6 +333,11 @@ bool schedOnlyIdle(void) {
 
 bool schedSliceArmed(void) {
     return THIS_CORE_POINTER(runQueue)->sliceArmed;
+}
+
+uint64_t schedGuessDrops(unsigned core) {
+    struct RunQueue *queue = core < smpCores.possible ? __atomic_load_n(&runQueues[core], __ATOMIC_ACQUIRE) : nullptr;
+    return queue != nullptr ? __atomic_load_n(&queue->guesses.drops, __ATOMIC_RELAXED) : 0;
 }
 
 struct RunQueueWakes schedWakes(unsigned core) {

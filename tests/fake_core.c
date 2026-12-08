@@ -94,6 +94,16 @@ static void loadSegments(void *context, struct Thread *thread) {
     core->segmentLoads++;
 }
 
+static void dropGuesses(void *context) {
+    ((struct FakeCore *)context)->guessDrops++;
+}
+
+static void applyWishes(void *context, const struct SpeculationWishes *wishes) {
+    struct FakeCore *core = context;
+    core->wishesLast = *wishes;
+    core->wishesApplied++;
+}
+
 static uint64_t now(void *context) {
     return __atomic_load_n(&((struct FakeCore *)context)->nowNs, __ATOMIC_RELAXED);
 }
@@ -156,6 +166,8 @@ void fakeCoreStart(struct FakeCore *core, uint64_t baseSlice, uint64_t nowNs) {
                      .saveFpu = saveFpu,
                      .saveSegments = saveSegments,
                      .loadSegments = loadSegments,
+                     .dropGuesses = dropGuesses,
+                     .applyWishes = applyWishes,
                      .now = now,
                      .armSlice = armSlice,
                      .disarmSlice = disarmSlice,

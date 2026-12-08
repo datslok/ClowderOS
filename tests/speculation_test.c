@@ -1,3 +1,4 @@
+#include "arch/safe_return.h"
 #include "log/log.h"
 #include "log_helpers.h"
 #include "speculation/speculation.h"
@@ -288,6 +289,35 @@ TEST(storeBypassFollowsItsSetting) {
     CHECK_EQUAL((int)with(saying(old, CPU_SAYS_HYPERVISOR), "").storeBypass, (int)STORE_BYPASS_NONE);
 }
 
+static void checkWay(struct SpeculationDefences defences, enum StoreBypassWay way, unsigned bit, bool shared) {
+    CHECK_EQUAL((int)defences.storeBypassWay, (int)way);
+    CHECK_EQUAL((unsigned)defences.lsCfgBit, bit);
+    CHECK_EQUAL(defences.lsCfgShared, shared);
+}
+
+// Linux's bsp_init_amd for LS_CFG's bits.
+TEST(storeBypassIsTurnedOffByTheCpusOwnRegister) {
+    checkWay(with(KABY_LAKE, ""), STORE_BYPASS_BY_SPEC_CTRL, 0, false);
+    checkWay(with(ZEN_4, ""), STORE_BYPASS_BY_SPEC_CTRL, 0, false);
+    checkWay(with(ZEN_4, "spec_store_bypass_disable=off"), STORE_BYPASS_NO_WAY, 0, false);
+    struct CpuIdentity old = without(ZEN_2, CPU_SAYS_AMD_SSBD);
+    checkWay(with(old, ""), STORE_BYPASS_BY_LS_CFG, 10, true);
+    checkWay(with(saying(old, CPU_SAYS_VIRT_SSBD), ""), STORE_BYPASS_BY_VIRT_SPEC_CTRL, 0, false);
+    checkWay(with(saying(ZEN_2, CPU_SAYS_VIRT_SSBD), ""), STORE_BYPASS_BY_SPEC_CTRL, 0, false);
+    old.family = 0x15;
+    checkWay(with(old, ""), STORE_BYPASS_BY_LS_CFG, 54, false);
+    old.family = 0x16;
+    checkWay(with(old, ""), STORE_BYPASS_BY_LS_CFG, 33, false);
+}
+
+// Linux's srso_apply_mitigation: where returns need no guard, a command that leaves them be.
+TEST(programsGuessesAreDroppedByTheCheaperCommandWithoutSrso) {
+    CHECK_EQUAL((int)with(ZEN_4, "").predictorCommand, PRED_CMD_IBPB);
+    CHECK_EQUAL((int)with(saying(ZEN_4, CPU_SAYS_SBPB), "").predictorCommand, PRED_CMD_IBPB);
+    CHECK_EQUAL((int)with(saying(ZEN_4, CPU_SAYS_SBPB | CPU_SAYS_SRSO_NO), "").predictorCommand, PRED_CMD_SBPB);
+    CHECK_EQUAL((int)with(KABY_LAKE, "").predictorCommand, PRED_CMD_IBPB);
+}
+
 // One VERW clears for every flaw, so each must be off for none.
 TEST(oneBufferDefenceTurnsOnTheRest) {
     struct SpeculationDefences defences = with(KABY_LAKE, "mds=off");
@@ -390,6 +420,7 @@ TEST(branchSwitchesFollowTheChoice) {
     checkBranchSwitches(with(without(ZEN_4, CPU_SAYS_STIBP_ALWAYS_ON), ""), true, 0);
     checkBranchSwitches(with(ZEN_2, ""), false, SPEC_CTRL_STIBP);
     checkBranchSwitches(with(ZEN_2, "mitigations=off"), false, 0);
+    checkBranchSwitches(with(ZEN_4, "spec_store_bypass_disable=on"), true, SPEC_CTRL_STIBP | SPEC_CTRL_SSBD);
     checkBranchSwitches(with(KABY_LAKE, "spectre_v2_user=on"), false, SPEC_CTRL_IBRS | SPEC_CTRL_STIBP);
     checkBranchSwitches(with(ALDER_LAKE, ""), false, SPEC_CTRL_IBRS | SPEC_CTRL_HISTORY_OFF);
     checkBranchSwitches(with(ALDER_LAKE, "spectre_bhi=off"), false, SPEC_CTRL_IBRS);

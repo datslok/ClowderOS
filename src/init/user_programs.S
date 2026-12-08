@@ -176,6 +176,78 @@ userProgramCallsFlag:
     .quad 0
 userProgramCallsEnd:
 
+// Beside another thread on its core: with RDI 1 it asks by prctl for guarded branches and no store bypass, waits by
+// yields until its flag is set, as the spinner's, then yields 1000 times, TSC_AUX after each what it wished: ESI, with
+// STIBP's and SSBD's bits (6) if it asked. Last it takes the wishes back, and reads ESI alone. exit(0), or the number of
+// the check that failed.
+#define SYS_PRCTL 157
+.macro SPECULATION_CONTROL option, which, control
+    movl $SYS_PRCTL, %eax
+    movl $\option, %edi
+    movl $\which, %esi
+    movl $\control, %edx
+    xorl %r10d, %r10d
+    xorl %r8d, %r8d
+    syscall
+.endm
+    .globl userProgramWishes
+    .globl userProgramWishesFlag
+    .globl userProgramWishesEnd
+userProgramWishes:
+    movl %esi, %ebp
+    movl %esi, %r12d
+    movl %edi, %r13d
+    testl %r13d, %r13d
+    jz 1f
+    // Set: PR_SPEC_STORE_BYPASS (0) and PR_SPEC_INDIRECT_BRANCH (1) to PR_SPEC_DISABLE; get: that and PR_SPEC_PRCTL.
+    SPECULATION_CONTROL 53, 0, 4
+    movl $1, %ebx
+    testq %rax, %rax
+    jnz 9f
+    SPECULATION_CONTROL 53, 1, 4
+    movl $2, %ebx
+    testq %rax, %rax
+    jnz 9f
+    SPECULATION_CONTROL 52, 1, 0
+    movl $3, %ebx
+    cmpq $5, %rax
+    jne 9f
+    orl $6, %r12d
+1:
+    movl $SYS_SCHED_YIELD, %eax
+    syscall
+    cmpq $0, userProgramWishesFlag(%rip)
+    je 1b
+    movl $1000, %r14d
+2:
+    movl $4, %ebx
+    rdtscp
+    cmpl %r12d, %ecx
+    jne 9f
+    movl $SYS_SCHED_YIELD, %eax
+    syscall
+    decl %r14d
+    jnz 2b
+    testl %r13d, %r13d
+    jz 3f
+    SPECULATION_CONTROL 53, 0, 2
+    SPECULATION_CONTROL 53, 1, 2
+3:
+    movl $5, %ebx
+    rdtscp
+    cmpl %ebp, %ecx
+    jne 9f
+    xorl %ebx, %ebx
+9:
+    movl %ebx, %edi
+    movl $SYS_EXIT, %eax
+    syscall
+    ud2
+    .balign 8
+userProgramWishesFlag:
+    .quad 0
+userProgramWishesEnd:
+
 // A new thread's vector state is Linux's init state: FCW 0x37f, MXCSR 0x1f80. exit(1) or exit(2) on a wrong one.
     .globl userProgramFpuDefaults
     .globl userProgramFpuDefaultsEnd

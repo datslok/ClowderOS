@@ -20,6 +20,7 @@
 #include "mm/address_space.h"
 #include "mm/layout.h"
 #include "sched/fair.h"
+#include "speculation/wishes.h"
 
 #include <stddef.h>
 #include <stdint.h>
@@ -126,6 +127,9 @@ struct Thread {
     // The user address of its list of robust futexes, Linux's robust_list: set by set_robust_list(2), 0 for none.
     uint64_t robustList;
     struct RseqState rseq;
+    // What it asked of the defences between programs; its core's registers follow while it runs. A kernel thread's:
+    // none.
+    struct SpeculationWishes wishes;
     // How it ended, Linux's exit_code: exit's status in bits 8-15, as wait4 reports it; a signal's number when one
     // killed it.
     int exitCode;
@@ -162,6 +166,10 @@ struct RunQueueHooks {
     // switch.
     void (*saveSegments)(void *context, struct Thread *thread);
     void (*loadSegments)(void *context, struct Thread *thread);
+    // Drops the core's branch guesses, and sets its registers to the next thread's wishes, where they differ from the
+    // leaving one's.
+    void (*dropGuesses)(void *context);
+    void (*applyWishes)(void *context, const struct SpeculationWishes *wishes);
     // The clock, in nanoseconds.
     uint64_t (*now)(void *context);
     // The slice's timer on this core: armed for the clock's deadlineNs, replacing what it held, or disarmed. Its
@@ -222,6 +230,7 @@ struct RunQueue {
     struct Thread *idle;
     // An exited thread, freed by the next one once nothing runs on its stack, as Linux's finish_task_switch.
     struct Thread *dead;
+    struct CoreGuesses guesses;
     // The address space loaded on this core, holding a reference (Linux's cpu_tlbstate.loaded_mm); nullptr until a
     // thread with one runs. The one it replaced, let go by the next thread after the switch (Linux's rq->prev_mm).
     struct AddressSpace *loadedSpace;
@@ -254,6 +263,10 @@ struct RunQueue {
 // running on it, Linux's this_rq and current. The thread is read in one instruction, so a preemption cannot split it.
 struct RunQueue *runQueueThisCore(void);
 struct Thread *currentThread(void);
+
+// The running thread's wishes changed, its core's registers with them; dropGuesses: and the guesses made until now
+// dropped, where the core drops any. Linux's task_update_spec_tif.
+void threadSetWishes(struct SpeculationWishes wishes, bool dropGuesses);
 
 // Defined above, in proc/process.c: a freed thread's reference to its process let go, the last freeing it. No sleeping:
 // called by the next thread after a switch, or by whoever held the thread last.

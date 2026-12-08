@@ -22,6 +22,7 @@ int64_t sysMunmap(struct InterruptFrame *frame);
 int64_t sysMremap(struct InterruptFrame *frame);
 int64_t sysMadvise(struct InterruptFrame *frame);
 int64_t sysBrk(struct InterruptFrame *frame);
+int64_t sysPrctl(struct InterruptFrame *frame);
 int64_t sysArchPrctl(struct InterruptFrame *frame);
 [[noreturn]] int64_t sysExit(struct InterruptFrame *frame);
 [[noreturn]] int64_t sysExitGroup(struct InterruptFrame *frame);

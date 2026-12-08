@@ -197,3 +197,15 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 - IBPB at entry is tested without a setting of its own: QEMU takes any command, so a Zen 4 not saying it is QEMU's is found to have SRSO's microcode.
 - Not seen working: the defences themselves and their cost, as QEMU does not guess.
 - Planted bugs: 18 of 18 by the unit tests, 10 of 10 by the boots, the one above once the log was changed.
+
+### `between-programs`: speculation defences, stage 6, between programs (Dec 8, 2026)
+
+- Followed Linux's master of Dec 7, 2026 (`36727e33dc6a`): `ssb_prctl_set`, `ib_prctl_set`, `cond_mitigation`, `__speculation_ctrl_update`, `amd_set_core_ssb_state`.
+- Found while reading: Linux looks for an IBPB only when the address space changes, so a thread that asked, run after a sibling that did not, keeps the guesses of the program before both. Ours looks at every switch to a user thread.
+- The same gap after `prctl` itself: Linux's note of who ran last is not updated by it. Ours marks the core at once.
+- The check is in the scheduler, not behind a hook: a call by pointer at every switch would cost more than the few compares it saves.
+- `test-ibrs`'s stand-in register now carries bits no defence uses beside IBRS's, not STIBP's, which follows the thread.
+- The first boot test proved nothing: one program finished before the other began. Both now wait for a kernel thread on their core.
+- The suite caught a write to `RO_AFTER_INIT` data once sealed, on the `LS_CFG` path alone: `boot-untrain-test` is the one boot that takes it.
+- Not seen working: the defences themselves and their cost, as QEMU does not guess; `LS_CFG`, which needs a Zen 1 or older.
+- Planted bugs: 19 of 19 by the unit tests, 6 of 6 by the boots.

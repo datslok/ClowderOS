@@ -18,6 +18,11 @@
 
 #ifndef __ASSEMBLER__
 
+#include <stdint.h>
+
+// Linux's write_ibpb: one of the commands above, then the return predictor filled (arch/branch_history.S).
+[[gnu::sysv_abi]] void archDropGuesses(uint32_t command);
+
 // The page in the kernel's image, read-only data there: the untraining first, then the safe return, then the thunk
 // every return jumps to. Never called from C.
 extern const char safeReturnPage[];

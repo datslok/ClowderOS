@@ -82,6 +82,11 @@ static constexpr uint64_t SPEC_CTRL_HISTORY_OFF = 1ull << 10;
 static constexpr uint64_t SPEC_CTRL_DEFENCES =
     SPEC_CTRL_IBRS | SPEC_CTRL_STIBP | SPEC_CTRL_SSBD | SPEC_CTRL_RETURNS_FROM_STACK | SPEC_CTRL_HISTORY_OFF;
 
+// AMD's store bypass switch before it was in IA32_SPEC_CTRL: a hypervisor's register, with SPEC_CTRL_SSBD, and a bit of
+// LS_CFG that differs by family.
+static constexpr uint32_t MSR_VIRT_SPEC_CTRL = 0xc001011f;
+static constexpr uint32_t MSR_LS_CFG = 0xc0011020;
+
 // Zen 2's switch for guessing no branches where the code has none, Linux's MSR_ZEN2_SPECTRAL_CHICKEN.
 static constexpr uint32_t MSR_ZEN2_BRANCHES = 0xc00110e3;
 static constexpr uint64_t ZEN2_BRANCHES_ONLY_REAL = 1ull << 1;

@@ -40,6 +40,10 @@ struct FakeCore {
     unsigned segmentSaves;
     struct Thread *segmentsLoadedLast;
     unsigned segmentLoads;
+    // Branch guesses dropped; a thread's wishes applied, and the last.
+    unsigned guessDrops;
+    unsigned wishesApplied;
+    struct SpeculationWishes wishesLast;
     uint64_t nowNs;
     unsigned arms;
     unsigned disarms;
