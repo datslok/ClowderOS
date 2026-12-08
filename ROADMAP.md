@@ -2,7 +2,7 @@
 
 ClowderOS: an operating system written from scratch, its kernel in C, for games, productivity and media. It speaks Linux's language at both edges, so Steam, Proton and NVIDIA's own driver run on it unchanged.
 
-Each phase ends with a **milestone**: something you can run and see. A phase is done when its milestone works, has tests, and the user has checked it. Each phase closes with the `docs-review` skill and a chapter in `docs/OS_GUIDE.md`, the guide to the OS for a reader with a physics background.
+Each phase ends with a **milestone**: something you can run and see. A phase is done when every step is ticked, its milestone works, has tests, and the user has checked it. Each phase closes with the `docs-review` skill and a chapter in `docs/OS_GUIDE.md`, the guide to the OS for a reader with a physics background.
 
 Each step is one short line: what it builds, its branch names (for `git log`) and the doc holding its plan; a finished phase keeps every ticked step. Research and the reasons for this order: [docs/research/OS_PLAN.md](docs/research/OS_PLAN.md).
 
@@ -223,7 +223,7 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
 - [x] The plant script in `tools/`: unused names as warnings, restores retried and checked (`docs/MISTAKES.md`, at 37) (`plant-tool`)
 - [x] Mistakes split in two, as Caracal's: those that can still happen, and those something automatic stops (`mremap`)
 - [x] The visible runner pinned to all cores but 2, so the user's own programs (a call) always have cores free (`suite-pinned`)
-- [ ] Linux's PELT load averages: the balance weighs them (stages below); still open, the frequency's choice (`docs/research/PELT.md`)
+- [x] Linux's PELT load averages: the balance weighs them (stages below) (`docs/research/PELT.md`)
   - [x] 1. PELT's arithmetic, pure: the decay, the sums and averages over time, a queue's averages read as of now (`pelt-math`)
   - [x] 2. Each thread's and queue's averages kept: queued, dequeued, switched, moved, new; util_est; read through a seqcount (`pelt-track`)
   - [x] 3. Placement and the balance weigh PELT's load, util and runnable, as Linux's `cpu_load`, `cpu_util` (`pelt-balance`)
@@ -248,18 +248,16 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
   - [x] 2. `mmap` and `munmap`: Linux's flags, the top-down search and its fallback, `MAP_FIXED`, the overcommit guess; a boot test (`mmap`)
   - [x] 3. `brk`: grown and shrunk as Linux's, the guard gap kept; a boot test (`brk`)
   - [x] 4. `arch_prctl`: FS and GS bases a thread, kept over switches; FSGSBASE and `AT_HWCAP2`'s bit; a boot test (`arch-prctl`)
-- [ ] Regions in a maple tree, faults under per-region locks and RCU (Linux 6.4), once threads share a space ([plan](docs/research/FAULTS.md))
-- [ ] Program files' pages mapped from the page cache, copied on write, as FreeBSD and Asterinas, once files exist
-- [ ] Dynamic programs: `PT_INTERP`'s loader loaded at Linux's base, `AT_BASE`; the vDSO and `AT_SYSINFO_EHDR`
+- [ ] KPTI on CPUs with Meltdown (the test laptop's): Linux's trampoline stack, a user page table a process
+- [ ] Speculation defences chosen per CPU, as Linux's defaults: Spectre v2, the RSB at a switch, MDS's VERW, SRSO on Zen 4
+- [ ] The vDSO and `AT_SYSINFO_EHDR`: the clock read without a system call
 - [ ] A space's pages freed at its last thread's exit, lazy cores flushed: Linux's `mm_users`, `mm_count`, `mm_cpumask`
 - [ ] With `mm_cpumask`: lazy cores flushed before an unmap frees tables, as Linux's `freed_tables`, not only by generation
-- [ ] With `fork`: shared anonymous memory as Linux's shmem; until then `MAP_SHARED` anonymous behaves as private
-- [ ] With `mlock`: `RLIMIT_MEMLOCK`; the other limits, stored since `limits`, each enforced with what it limits
+- [ ] With `mlock`: `RLIMIT_MEMLOCK` enforced; with the real-time classes: `RLIMIT_NICE`, `RLIMIT_RTPRIO`, `RLIMIT_RTTIME`
 - [ ] `mlock`, `munlock`: `VM_LOCKED` regions and `locked_vm`, `MAP_LOCKED` marking its region ([mmap](docs/architecture/mmap.md))
 - [ ] Transparent huge pages: anonymous mappings of 2 MiB multiples aligned to 2 MiB and given 2 MiB pages, as Linux 6.12
-- [ ] The huge page pool (`vm.nr_hugepages`, hugetlbfs) for `MAP_HUGETLB`; 1 GiB pages where the CPU has them
+- [ ] The huge page pool (`vm.nr_hugepages`) for `MAP_HUGETLB`; 1 GiB pages where the CPU has them
 - [ ] `vm.overcommit_memory`'s modes 1 and 2, the committed pages counted (Linux's `vm_committed_as`, `Committed_AS`)
-- [ ] With credentials: capabilities, `CAP_SYS_RAWIO` mapping below `mmap_min_addr`, `CAP_IPC_LOCK` past `RLIMIT_MEMLOCK`
 - [x] `mprotect`, `madvise` (`MADV_DONTNEED`, `MADV_FREE`), `mremap`: what memory allocators call ([plan](docs/research/MPROTECT.md))
   - [x] 1. `mprotect`: regions cut and merged, `PROT_NONE` pages kept as Linux's inverted entries; a boot test (`mprotect`)
   - [x] 2. `madvise`: pages dropped, populated, the advice kept as region flags; a boot test (`madvise`)
@@ -270,18 +268,9 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
   - [x] 2. Processes and IDs: `struct Process`, the ID tree; `getpid`, `gettid`, `set_tid_address` ([plan](docs/research/PROCESSES.md), `processes`)
   - [x] 3. Limits: `prlimit64`, `getrlimit`, `setrlimit`; `RLIMIT_AS`, `RLIMIT_DATA` and `RLIMIT_STACK` enforced (`limits`)
   - [x] 4. `rseq`: the CPU's number in user memory, a critical section restarted when preempted ([plan](docs/research/RSEQ.md), `rseq`)
-- [ ] With reclaim: `MADV_FREE` lazy as Linux's, its pages dropped only when memory runs short; freed at once until then
 - [ ] `arch_prctl`'s other options: `ARCH_GET_CPUID`, `ARCH_SET_CPUID` by CPUID faulting, `ARCH_GET_XCOMP_SUPP`
-- [ ] With `clone`: a fault's changed entry flushed on the other cores running the space (`flush_tlb_mm_range`)
-- [ ] With `clone`: two faults on one page under the read lock, the entry checked again under Linux's page-table lock
-- [ ] With `clone`: that page-table lock around `madvise`'s drop too, which clears entries under the read lock
-- [ ] With `fork`: shared memory held by an object, so `MADV_DONTNEED` unmaps its pages and loses nothing
-- [ ] With it: `mremap` duplicating a shared mapping, `MREMAP_DONTUNMAP` of one, `SIGBUS` past its object's end
-- [ ] With `clone`, measured first: a writer spins on `mmap_lock` while its owner runs (Linux's `rwsem_optimistic_spin`)
 - [ ] Linux's OOM killer, its victim chosen by `oom_score`; a fault out of memory kills its own thread until then
 - [ ] Protection keys (PKRU in XCR0, `pkey_alloc`, `pkey_mprotect`); AMX's `arch_prctl` permission, XFD, where a CPU has it
-- [ ] KPTI on CPUs with Meltdown (the test laptop's): Linux's trampoline stack, a user page table a process
-- [ ] Speculation defences chosen per CPU, as Linux's defaults: Spectre v2, the RSB at a switch, MDS's VERW, SRSO on Zen 4
 - [ ] Interrupt time kept out of the threads' clock and PELT (Linux's `IRQ_TIME_ACCOUNTING`, `avg_irq`)
 - [ ] With PELT: a new thread on the idlest core (Linux's fork placement), the idle scan bounded by the cache's use (`SIS_UTIL`)
 - [ ] Busy cores' own periodic balance (Linux's `CPU_NOT_IDLE`), its interval times the busy factor, at the slice's expiry
@@ -296,17 +285,23 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
 - [ ] Machine checks in user code and in copies from it: Linux's SIGBUS, the page taken off (`kill_me_maybe`, `copy_mc`)
 - [ ] MSR reads that may fault, by the exception table (`rdmsr_safe`): AMD's pre-Zen threshold blocks past MISC0, SYSCFG
 - [ ] CR4's SMEP, SMAP and UMIP pinned, as Linux's `cr4_pinned_bits`, once user code could reach a write to CR4
-- [ ] The `add-syscall` skill: Linux's number, its man page's behaviour, an LTP test, the expected-failures list
 
 **Milestone:** a static Linux "hello world" runs unchanged, and one in Caracal ([apps](docs/research/APPS.md)).
 
 ## Phase 5: Files
 
 - [ ] Linux's watermarks and background reclaim (kswapd); each core's page cache tuned between its low and an eighth
+- [ ] With reclaim: `MADV_FREE` lazy as Linux's, its pages dropped only when memory runs short; freed at once until then
 - [ ] The VFS: paths, mounts, open files; an initramfs (cpio), tmpfs
+- [ ] Program files' pages mapped from the page cache, copied on write, as FreeBSD and Asterinas, once files exist
+- [ ] hugetlbfs, the huge page pool's file system
 - [ ] `/dev` (console, null, zero), `/proc` basics
 - [ ] Cores offline and back online (`/sys`'s `online`): Linux's play_dead, our trampoline again, CMCI's banks re-claimed
 - [ ] Pipes, `fork`, `execve`, `wait4`, signals at their simplest
+- [ ] With `fork`: shared anonymous memory as Linux's shmem; until then `MAP_SHARED` anonymous behaves as private
+- [ ] With `fork`: shared memory held by an object, so `MADV_DONTNEED` unmaps its pages and loses nothing
+- [ ] With it: `mremap` duplicating a shared mapping, `MREMAP_DONTUNMAP` of one, `SIGBUS` past its object's end
+- [ ] With files and `fork`: `RLIMIT_NOFILE`, `RLIMIT_FSIZE` and `RLIMIT_NPROC` enforced
 - [ ] With signals: `mmap_lock`'s waits killable, as Linux's `mmap_read_lock_killable`
 
 **Milestone:** a static busybox shell.
@@ -314,6 +309,7 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
 ## Phase 6: Input
 
 - [ ] uACPI in full, pinned in `external/`, boxed in `src/acpi/`: AML, `_PIC`, the SCI; moved here from phase 3 ([plan](docs/research/ACPI.md))
+- [ ] With uACPI: each core's frequency chosen from PELT's averages ([plan](docs/research/PELT.md))
 - [ ] Idle in MWAIT and deeper C-states (`_CST`, Intel's tables); wakes without an IPI ([plan](docs/research/SCHEDULER.md))
 - [ ] PCI enumeration (ECAM), MSI-X
 - [ ] PS/2 keyboard in QEMU
@@ -340,8 +336,18 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
 - [ ] With `clone` and `futex`: `set_tid_address`'s word zeroed at exit, a waiter woken, if others use the space
 - [ ] With `futex`: the robust list walked at a thread's exit, its locks marked `FUTEX_OWNER_DIED`
 - [ ] `mmap` of files, `futex`, threads by `clone`, full signals; `AT_MINSIGSTKSZ` from the signal frame's size
+- [ ] With `clone`: a fault's changed entry flushed on the other cores running the space (`flush_tlb_mm_range`)
+- [ ] With `clone`: two faults on one page under the read lock, the entry checked again under Linux's page-table lock
+- [ ] With `clone`: that page-table lock around `madvise`'s drop too, which clears entries under the read lock
+- [ ] With `clone`, measured first: a writer spins on `mmap_lock` while its owner runs (Linux's `rwsem_optimistic_spin`)
+- [ ] Regions in a maple tree, faults under per-region locks and RCU (Linux 6.4), once threads share a space ([plan](docs/research/FAULTS.md))
+- [ ] Credentials: users, groups and capabilities, `setuid` and its kin; every program is root until then
+- [ ] With credentials: capabilities, `CAP_SYS_RAWIO` mapping below `mmap_min_addr`, `CAP_IPC_LOCK` past `RLIMIT_MEMLOCK`
+- [ ] The limits left (CPU time, core dumps, pending signals, message queues), each enforced with what it limits
 - [ ] glibc's dynamic loader and a distribution's packages
+- [ ] With it: `PT_INTERP`'s loader loaded at Linux's base, `AT_BASE`
 - [ ] LTP and gVisor's suites booted in QEMU, with a checked-in list of expected failures
+- [ ] The `add-syscall` skill: Linux's number, its man page's behaviour, an LTP test, the expected-failures list
 
 **Milestone:** bash and python from a distribution; LTP and gVisor pass rates tracked.
 
