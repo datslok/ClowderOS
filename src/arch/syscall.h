@@ -11,8 +11,10 @@
 #define SYSCALL_USER_DATA 0x2b
 #define SYSCALL_FRAME_VECTOR 0xffffffffffffffff
 #define SYSCALL_ENOSYS 38
-// The TSS's RSP0 and RSP2 in a core's tables (arch/gdt.h).
+// The TSS's RSP0, RSP1 and RSP2 in a core's tables (arch/gdt.h). No code runs in ring 1 or 2, so RSP1 and RSP2 are
+// the isolated entries' words in the doorway: CR3_KEEP_TLB where the CPU has PCID, and the user's stack pointer.
 #define CORE_TABLES_RSP0 132
+#define CORE_TABLES_RSP1 140
 #define CORE_TABLES_RSP2 148
 
 #ifndef __ASSEMBLER__
@@ -31,6 +33,7 @@
 static_assert(SYSCALL_USER_CODE == SELECTOR_USER_CODE && SYSCALL_USER_DATA == SELECTOR_USER_DATA);
 static_assert(SYSCALL_ENOSYS == ENOSYS);
 static_assert(CORE_TABLES_RSP0 == offsetof(struct CpuTables, tss) + offsetof(struct Tss, rsp));
+static_assert(CORE_TABLES_RSP1 == CORE_TABLES_RSP0 + sizeof(uint64_t));
 static_assert(CORE_TABLES_RSP2 == CORE_TABLES_RSP0 + 2 * sizeof(uint64_t));
 
 // Linux's syscall mask (idt_syscall_init): every flag that could steer the kernel cleared on entry, "as much as

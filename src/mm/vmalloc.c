@@ -50,15 +50,16 @@ static struct VmallocPages *takeBlocks(const struct Vmalloc *vmalloc, uint64_t h
 }
 
 // A huge page's 2 MiB entry cleared of the empty table an earlier buffer left (tables stay after an unmap), as Linux's
-// vmap_try_huge_pmd: unhooked, flushed, then freed. One invlpg drops every paging-structure cache entry (Intel's SDM,
-// 4.10.4.1), so no walk reaches the table once the buddy hands it out again. 0, or -EEXIST for anything mapped there.
+// vmap_try_huge_pmd: unhooked, flushed, then freed, so no walk reaches the table once the buddy hands it out again. The
+// whole 2 MiB, so the whole TLB: Linux's one invlpg drops the paging-structure caches of the loaded PCID only (Intel's
+// SDM, 4.10.4.1), and another number may hold the table too. 0, or -EEXIST for anything mapped there.
 static int makeRoomForHuge(const struct Vmalloc *vmalloc, uint64_t virtual) {
     uint64_t table = 0;
     int error = pageTableUnhookEmptyTable(vmalloc->tables, vmalloc->root, virtual, &table);
     if (error != 0 || table == 0) {
         return error;
     }
-    tlbFlushKernelRange(vmalloc->area->setup.tlb, virtual, PAGE_SIZE);
+    tlbFlushKernelRange(vmalloc->area->setup.tlb, virtual, PAGE_SIZE_2M);
     vmalloc->tables->free(vmalloc->tables->context, table);
     return 0;
 }

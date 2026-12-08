@@ -1,6 +1,19 @@
 #include "mm/tlb.h"
 
 #include "arch/paging.h"
+#include "arch/preempt.h"
+#include "log/log.h"
+
+#include <stddef.h>
+
+static bool pcidOff;
+static bool invpcidOff;
+
+static const struct Setting TLB_SETTINGS[] = {
+    {.name = "nopcid", .type = SETTING_BOOL, .variable = &pcidOff},
+    {.name = "noinvpcid", .type = SETTING_BOOL, .variable = &invpcidOff},
+};
+const struct SettingsTable tlbSettings = SETTINGS_TABLE(TLB_SETTINGS);
 
 // A flush as each core runs it.
 struct TlbFlush {
@@ -35,11 +48,7 @@ static void broadcast(const struct TlbOps *ops, uint64_t start, uint64_t pages) 
     ops->broadcastWait(ops->context);
 }
 
-bool tlbTryFlushKernelRange(const struct TlbOps *ops, uint64_t start, uint64_t size) {
-    uint64_t pages = size / PAGE_SIZE + (size % PAGE_SIZE != 0);
-    if (pages == 0) {
-        return true;
-    }
+static bool flushEverywhere(const struct TlbOps *ops, uint64_t start, uint64_t pages) {
     if (ops->broadcastMost != 0) {
         broadcast(ops, start, pages);
         return true;
@@ -47,6 +56,19 @@ bool tlbTryFlushKernelRange(const struct TlbOps *ops, uint64_t start, uint64_t s
     struct TlbFlush flush = {.ops = ops, .start = start, .pages = pages};
     flushHere(&flush);
     return ops->runOnOthers == nullptr || ops->runOnOthers(ops->context, flushHere, &flush);
+}
+
+// Preemption off, as Linux's on_each_cpu and its INVLPGBs: a thread moved between its own flush and the others' would
+// leave its new core out, and a TLBSYNC waits only for its own core's broadcasts.
+bool tlbTryFlushKernelRange(const struct TlbOps *ops, uint64_t start, uint64_t size) {
+    uint64_t pages = size / PAGE_SIZE + (size % PAGE_SIZE != 0);
+    if (pages == 0) {
+        return true;
+    }
+    preemptDisable();
+    bool reached = flushEverywhere(ops, start, pages);
+    preemptEnable();
+    return reached;
 }
 
 void tlbFlushKernelRange(const struct TlbOps *ops, uint64_t start, uint64_t size) {
@@ -67,6 +89,44 @@ static bool isZen5(struct TlbCpu cpu) {
     unsigned model = cpu.model;
     return cpu.family == 0x1a && (model <= 0x2f || (model >= 0x40 && model <= 0x4f) ||
                                   (model >= 0x60 && model <= 0x7f) || (model >= 0xd0 && model <= 0xd7));
+}
+
+// Linux's invlpg_miss_ids: family 6's models, and the microcode from which each is fixed.
+static const struct {
+    unsigned model;
+    uint32_t fixedMicrocode;
+} INVLPG_MISSES[] = {
+    // Alder Lake, its laptops', its small cores alone; Raptor Lake, P, S.
+    {.model = 0x97, .fixedMicrocode = 0x2e},   {.model = 0x9a, .fixedMicrocode = 0x42c},
+    {.model = 0xbe, .fixedMicrocode = 0x11},   {.model = 0xb7, .fixedMicrocode = 0x118},
+    {.model = 0xba, .fixedMicrocode = 0x4117}, {.model = 0xbf, .fixedMicrocode = 0x2e},
+};
+
+static bool invlpgMissesGlobals(struct TlbCpu cpu) {
+    if (!cpu.intel || cpu.family != 6) {
+        return false;
+    }
+    for (size_t index = 0; index < sizeof(INVLPG_MISSES) / sizeof(INVLPG_MISSES[0]); index++) {
+        if (INVLPG_MISSES[index].model == cpu.model) {
+            return cpu.microcode < INVLPG_MISSES[index].fixedMicrocode;
+        }
+    }
+    return false;
+}
+
+struct TlbPcid tlbPcidFor(struct Log *log, struct TlbCpu cpu) {
+    if (cpu.pcid && pcidOff) {
+        logWriteTo(log, LOG_INFO, "nopcid: PCID feature disabled");
+    }
+    if (cpu.invpcid && invpcidOff) {
+        logWriteTo(log, LOG_INFO, "noinvpcid: INVPCID feature disabled");
+    }
+    bool pcid = cpu.pcid && !pcidOff;
+    if (pcid && invlpgMissesGlobals(cpu)) {
+        logWriteTo(log, LOG_INFO, "Incomplete global flushes, disabling PCID");
+        pcid = false;
+    }
+    return (struct TlbPcid){.pcid = pcid && cpu.globalPages, .invpcid = cpu.invpcid && !invpcidOff};
 }
 
 struct TlbBroadcast tlbBroadcastFor(struct TlbCpu cpu) {

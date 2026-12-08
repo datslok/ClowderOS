@@ -4,7 +4,7 @@ Covers: `src/mm/pti.c`, `src/mm/pti.h`, `src/mm/entry_area.c`, `src/mm/entry_are
 
 On a CPU with Meltdown a program can read whatever its page tables map, the kernel included. So each program gets a second top-level table without the kernel, but for the doorway the CPU needs to get in. Why, what Linux does and the stages: `docs/research/KPTI.md`.
 
-**A program runs on its second table,** the kernel on the first; every way in and out switches. Still to come is PCID, so for now each switch also empties the TLB of all but global pages.
+**A program runs on its second table,** the kernel on the first; every way in and out switches. With PCID a switch keeps the TLB (`pcid.md`); without, it empties it of all but global pages.
 
 ## When
 
@@ -22,12 +22,12 @@ On a CPU with Meltdown a program can read whatever its page tables map, the kern
 
 ## The switch
 
-Bit 12 of CR3 picks the pair's second page, so a switch is one bit changed, with nothing to look up.
+Bit 12 of CR3 picks the pair's second page. On the way in the bit is cleared, with bit 11, the program's PCID; on the way out the value comes ready from the core's `pcidCore` (`pcid.md`).
 
 - **The entries are assembled twice** (`src/arch/entry_isolated.S`): the same files with the switches' macros filled in (`src/arch/asm.h`). The boot points the interrupt table and the `syscall` MSR at one set. Linux has one set and patches it at boot.
 - **`syscall`:** the user's stack pointer goes to the TSS's unused RSP2, as Linux's, then the switch, then the thread's stack.
 - **An interrupt or fault from a program** lands on the core's entry stack (RSP0, the same for every thread); after the switch its frame is copied to the thread's stack.
-- **#DB, #DF, #MC and an NMI from the kernel** may come halfway through an entry, with either table loaded: CR3 is kept in R14, the kernel's loaded if the program's was, and put back after.
+- **#DB, #DF, #MC and an NMI from the kernel** may come halfway through an entry, with either table loaded: CR3 is kept in R14, the kernel's loaded if the program's was, and put back after. These two writes always flush: rare, and right whatever is owed.
 - **On the way out** what is still to be loaded goes to the entry stack, then the switch, `swapgs`, and `sysret` or `iret`.
 - **The kernel's own top-level table** lies at a multiple of 8 KiB, as Linux's: with bit 12 set it would be taken for a program's.
 - **No kernel page is global,** as its TLB entry would outlive the switch: `PageTableMemory`'s `dropped` leaves the bit out wherever it is asked for.

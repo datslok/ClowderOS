@@ -249,7 +249,7 @@ static void reportSettingNotice(void *context, const char *format, va_list argum
 static const struct SettingsReport settingsReport = {.error = reportSettingError, .notice = reportSettingNotice};
 
 // Every system's settings, filled by applySettings, kept for the serial command `settings`.
-static struct SettingsTable allSettings[20];
+static struct SettingsTable allSettings[21];
 static size_t allSettingsCount;
 
 // Every system's settings, each table named once (docs/architecture/settings.md). Before the screen console starts,
@@ -259,10 +259,13 @@ static int applySettings(const struct BootInfo *info) {
         logWarning("command line cut at %zu bytes, Linux's limit", COMMAND_LINE_SIZE - 1);
     }
     const struct SettingsTable tables[] = {
-        logSettings,    panicInfoSettings, fontSettings,    buddySettings, addressSpaceSettings,
-        layoutSettings, ptiSettings,       acpiSettings,    apicSettings,  clockSettings,
-        hpetSettings,   nmiSettings,       mceSettings,     smpSettings,   smpBacktraceSettings,
-        mtrrSettings,   schedSettings,     commandSettings, execSettings,  SETTINGS_TABLE(TEST_SETTINGS),
+        logSettings,   panicInfoSettings,    fontSettings,
+        buddySettings, addressSpaceSettings, layoutSettings,
+        ptiSettings,   acpiSettings,         apicSettings,
+        clockSettings, hpetSettings,         nmiSettings,
+        mceSettings,   smpSettings,          smpBacktraceSettings,
+        mtrrSettings,  schedSettings,        commandSettings,
+        execSettings,  tlbSettings,          SETTINGS_TABLE(TEST_SETTINGS),
     };
     static_assert(sizeof(tables) == sizeof(allSettings));
     allSettingsCount = sizeof(tables) / sizeof(tables[0]);

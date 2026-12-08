@@ -70,7 +70,7 @@ static void running(void *context, struct Thread *thread) {
     core->runningCount++;
 }
 
-static void loadSpace(void *context, struct AddressSpace *space) {
+static void loadSpace(void *context, struct AddressSpace *space, uint64_t) {
     struct FakeCore *core = context;
     core->spaceLoadedLast = space;
     core->spaceLoads++;

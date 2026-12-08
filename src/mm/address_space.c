@@ -47,6 +47,8 @@ bool addressSpaceIgnoreDataLimit(void) {
     return ignoreDataLimit;
 }
 
+static uint64_t lastSpaceId;
+
 int addressSpaceCreate(const struct AddressSpaceMemory *memory, struct AddressSpace **space) {
     struct AddressSpace *made = memory->allocate(memory->context);
     if (made == nullptr) {
@@ -61,6 +63,7 @@ int addressSpaceCreate(const struct AddressSpaceMemory *memory, struct AddressSp
     if (memory->userRoot != 0) {
         pageTableCopyKernelHalf(memory->tables, memory->userRoot, made->root + PAGE_SIZE);
     }
+    made->id = __atomic_add_fetch(&lastSpaceId, 1, __ATOMIC_RELAXED);
     made->memory = memory;
     made->regions = (struct RbTree){};
     rwsemInit(&made->mmapLock);
@@ -356,9 +359,15 @@ static enum AddressSpaceFault mapNewPage(struct AddressSpace *space, uint64_t pa
     return FAULT_HANDLED;
 }
 
+// Once present entries changed: the generation raised (release, so a core seeing it sees them), then this core.
+static void flushChanged(struct AddressSpace *space, uint64_t start, uint64_t pages) {
+    const struct AddressSpaceMemory *memory = space->memory;
+    uint64_t generation = __atomic_add_fetch(&space->tlbGeneration, 1, __ATOMIC_RELEASE);
+    memory->flush(memory->context, space, generation, start, pages);
+}
+
 // wp_page_copy from the zero page: a zeroed page, so nothing to copy. The page is had first, so running out leaves
-// the zero page mapped; the old entry is flushed here, and the generation raised after the entry changed (release),
-// for the cores that kept the space loaded.
+// the zero page mapped.
 static enum AddressSpaceFault replaceZeroPage(struct AddressSpace *space, uint64_t page, uint64_t rights) {
     const struct AddressSpaceMemory *memory = space->memory;
     uint64_t physical = 0;
@@ -368,8 +377,7 @@ static enum AddressSpaceFault replaceZeroPage(struct AddressSpace *space, uint64
     // Neither can fail: the page is mapped, 4 KiB, its tables there.
     pageTableUnmap(memory->tables, space->root, page, PAGE_SIZE);
     pageTableMap(memory->tables, space->root, page, physical, PAGE_SIZE, rights, PAGE_SIZE);
-    memory->flushPage(memory->context, page);
-    __atomic_add_fetch(&space->tlbGeneration, 1, __ATOMIC_RELEASE);
+    flushChanged(space, page, 1);
     return FAULT_HANDLED;
 }
 
@@ -578,14 +586,7 @@ static void flushGather(struct Gather *gather) {
     const struct AddressSpaceMemory *memory = space->memory;
     if (gather->cleared) {
         uint64_t pages = (gather->last - gather->first) / PAGE_SIZE + 1;
-        if (pages > TLB_SINGLE_PAGE_FLUSH_CEILING) {
-            memory->flushAll(memory->context);
-        } else {
-            for (uint64_t page = 0; page < pages; page++) {
-                memory->flushPage(memory->context, gather->first + page * PAGE_SIZE);
-            }
-        }
-        __atomic_add_fetch(&space->tlbGeneration, 1, __ATOMIC_RELEASE);
+        flushChanged(space, gather->first, pages > TLB_SINGLE_PAGE_FLUSH_CEILING ? 0 : pages);
         gather->cleared = false;
     }
     for (size_t index = 0; index < gather->count; index++) {

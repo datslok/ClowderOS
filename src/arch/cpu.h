@@ -28,6 +28,10 @@ struct CpuFeature {
 };
 
 static constexpr struct CpuFeature CPU_GLOBAL_PAGES = {.leaf = 1, .reg = CPUID_EDX, .bit = 13};
+// TLB entries kept by a number in CR3, and the instruction flushing by it (arch/pcid.h): Intel since 2010 and 2013,
+// AMD since Zen 3; not QEMU's software CPU.
+static constexpr struct CpuFeature CPU_PCID = {.leaf = 1, .reg = CPUID_ECX, .bit = 17};
+static constexpr struct CpuFeature CPU_INVPCID = {.leaf = 7, .reg = CPUID_EBX, .bit = 10};
 static constexpr struct CpuFeature CPU_PAT = {.leaf = 1, .reg = CPUID_EDX, .bit = 16};
 // Memory types by range (mm/mtrr.h); the caches snoop the core's own writes, so changing types needs no wbinvd.
 static constexpr struct CpuFeature CPU_MTRR = {.leaf = 1, .reg = CPUID_EDX, .bit = 12};
@@ -99,6 +103,8 @@ static constexpr uint64_t CR4_MCE = 1ull << 6;
 static constexpr uint64_t CR4_UMIP = 1ull << 11;
 // CR4: FS's and GS's bases read and written by their own instructions, user code's too.
 static constexpr uint64_t CR4_FSGSBASE = 1ull << 16;
+// CR4: CR3's low 12 bits are a PCID; set in 64-bit mode while they are 0.
+static constexpr uint64_t CR4_PCID = 1ull << 17;
 static constexpr uint64_t CR4_SMEP = 1ull << 20;
 static constexpr uint64_t CR4_SMAP = 1ull << 21;
 
@@ -202,15 +208,20 @@ static inline void cpuTlbsync(void) {
     __asm__ volatile(".byte 0x0f, 0x01, 0xff" : : : "memory");
 }
 
-// Every TLB entry but the global ones (the kernel's), by reloading CR3: Linux's flush_tlb_local without PCID.
-static inline void cpuFlushNonGlobalTlb(void) {
-    cpuWriteCr3(cpuReadCr3());
+// INVPCID's kinds: one address of one PCID; everything, every PCID and global entries too.
+static constexpr uint64_t INVPCID_ADDRESS = 0;
+static constexpr uint64_t INVPCID_ALL = 2;
+
+static inline void cpuInvpcid(uint64_t kind, uint64_t pcid, uint64_t virtual) {
+    const uint64_t descriptor[2] = {pcid, virtual};
+    __asm__ volatile("invpcid %0, %1" : : "m"(descriptor), "r"(kind) : "memory");
 }
 
-// Every TLB entry dropped, global ones too: clearing CR4's global-pages bit flushes them, reloading CR3 the rest.
+// Every TLB entry dropped, global ones and every PCID's too, by changing CR4's global-pages bit; a CPU without that
+// bit has no PCID either (mm/tlb.h), and reloading CR3 drops all.
 static inline void cpuFlushAllTlb(uint64_t cr4) {
     cpuWriteCr4(cr4 & ~CR4_GLOBAL_PAGES);
-    cpuFlushNonGlobalTlb();
+    cpuWriteCr3(cpuReadCr3());
     cpuWriteCr4(cr4);
 }
 

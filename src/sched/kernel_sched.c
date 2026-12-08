@@ -3,6 +3,7 @@
 
 #include "arch/cpu.h"
 #include "arch/fpu.h"
+#include "arch/pcid.h"
 #include "arch/per_core.h"
 #include "arch/preempt.h"
 #include "arch/syscall.h"
@@ -89,10 +90,8 @@ static void loadSegments(void *, struct Thread *thread) {
     segmentsLoad(&thread->segments);
 }
 
-// Linux's load_new_mm_cr3, without PCID yet: the write flushes every non-global TLB entry, so nothing of the space
-// before stays (ROADMAP: PCID per address space).
-static void loadSpace(void *, struct AddressSpace *space) {
-    cpuWriteCr3(space->root);
+static void loadSpace(void *, struct AddressSpace *space, uint64_t generation) {
+    pcidLoad(&pcidCpu, THIS_CORE_POINTER(pcidCore), space->root, space->id, generation);
 }
 
 // Linux's release_task, at once, as no parent waits for a thread yet.

@@ -349,13 +349,13 @@ static void switchSpace(struct RunQueue *queue, struct Thread *next) {
     uint64_t generation = __atomic_load_n(&space->tlbGeneration, __ATOMIC_ACQUIRE);
     if (space == queue->loadedSpace) {
         if (generation != queue->loadedGeneration) {
-            queue->hooks.loadSpace(queue->hooks.context, space);
+            queue->hooks.loadSpace(queue->hooks.context, space, generation);
             queue->loadedGeneration = generation;
         }
         return;
     }
     addressSpaceGet(space);
-    queue->hooks.loadSpace(queue->hooks.context, space);
+    queue->hooks.loadSpace(queue->hooks.context, space, generation);
     queue->droppedSpace = queue->loadedSpace;
     queue->loadedSpace = space;
     queue->loadedGeneration = generation;

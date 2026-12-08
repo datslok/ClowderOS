@@ -1,5 +1,6 @@
 #include "arch/syscall.h"
 
+#include "arch/pcid.h"
 #include "arch/per_core.h"
 #include "arch/sections.h"
 
@@ -27,13 +28,21 @@ static void setSyscallEntry(void) {
     cpuWriteMsr(MSR_LSTAR, (uintptr_t)(entryIsolated ? syscallEntryIsolated : syscallEntry));
 }
 
+// The isolated entries' word saying whether a switch to the kernel's table keeps the TLB (CORE_TABLES_RSP1).
+static void setKeepTlb(void) {
+    THIS_CORE(coreTss)->rsp[1] = pcidCpu.pcid ? CR3_KEEP_TLB : 0;
+}
+
+// The boot core's syscallStartCore came before PCID was decided.
 void entryIsolate(void) {
     entryIsolated = true;
+    setKeepTlb();
     setSyscallEntry();
 }
 
 void syscallStartCore(struct Tss *tss, bool intel) {
     THIS_CORE(coreTss) = tss;
+    setKeepTlb();
     cpuWriteMsr(MSR_EFER, cpuReadMsr(MSR_EFER) | EFER_SYSCALL);
     cpuWriteMsr(MSR_STAR, SYSCALL_STAR);
     setSyscallEntry();
