@@ -25,6 +25,7 @@ static constexpr long SYS_clock_gettime = 228;
 static constexpr long SYS_clock_getres = 229;
 static constexpr long SYS_set_robust_list = 273;
 static constexpr long SYS_prlimit64 = 302;
+static constexpr long SYS_getcpu = 309;
 static constexpr long SYS_getrandom = 318;
 static constexpr long SYS_rseq = 334;
 

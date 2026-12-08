@@ -9,6 +9,6 @@
 // get no vDSO.
 extern const struct SettingsTable execSettings;
 
-// The context every load uses, on spaces' memory; set once, before the first load.
-void execStart(const struct AddressSpaceMemory *spaces);
+// The context every load uses, on spaces' memory; set once, before the first load. rdpid: vdsoStart's.
+void execStart(const struct AddressSpaceMemory *spaces, bool rdpid);
 const struct ExecContext *execKernelContext(void);

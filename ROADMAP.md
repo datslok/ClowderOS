@@ -270,10 +270,11 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
     - [x] Zen 1 and 2: their safe RET, Retbleed's untraining, IBPB at entry, STIBP always on (`zen2-returns`)
   - [x] 6. Between programs: IBPB, STIBP and store bypass, by `prctl` ([how](docs/architecture/between-programs.md), `between-programs`)
 - [ ] CPU microcode loaded at boot, as Linux's early loader; the files are Intel's and AMD's, so the user's go first
-- [ ] The vDSO and `AT_SYSINFO_EHDR`: the clock read without a system call ([plan](docs/research/VDSO.md))
+- [x] The vDSO and `AT_SYSINFO_EHDR`: the clock read without a system call ([plan](docs/research/VDSO.md))
   - [x] 1. The clocks by system call, the date from the battery clock ([how](docs/architecture/clock-calls.md), `clock-calls`)
   - [x] 2. The vDSO: the library, its pages in every program, the clock's functions ([how](docs/architecture/vdso.md), `vdso`)
-  - [ ] 3. `getcpu` and `getrandom` in it; `getcpu` by system call
+  - [x] 3. `getcpu` and `getrandom` in it; `getcpu` by system call (`vdso-random`)
+- [ ] With memory nodes (ACPI's SRAT), if ever: `getcpu`'s node, by system call and in the vDSO; 0 until then
 - [ ] User and system time counted apart, as Linux's `utime` and `stime`: `times`, `getrusage`, the other two CPU clocks
 - [ ] With credentials: the clock set (`clock_settime`, `settimeofday`, `adjtimex`), time zone and TAI offset with it
 - [ ] A space's pages freed at its last thread's exit, lazy cores flushed: Linux's `mm_users`, `mm_count`, `mm_cpumask`

@@ -9,6 +9,7 @@ PER_CORE struct CpuTables coreTables;
 enum : uint16_t {
     DESCRIPTOR_ACCESSED = 0x0001,
     DESCRIPTOR_READ_WRITE = 0x0002,
+    DESCRIPTOR_EXPAND_DOWN = 0x0004,
     DESCRIPTOR_CODE = 0x0008,
     DESCRIPTOR_SEGMENT = 0x0010,
     DESCRIPTOR_USER = 3 << 5,
@@ -25,6 +26,10 @@ static constexpr uint16_t CODE32 = CODE | DESCRIPTOR_4K_GRANULARITY | DESCRIPTOR
 static constexpr uint16_t CODE64 = CODE | DESCRIPTOR_4K_GRANULARITY | DESCRIPTOR_LONG_CODE;
 static constexpr uint16_t DATA64 = DATA | DESCRIPTOR_4K_GRANULARITY | DESCRIPTOR_32_BIT;
 
+// Linux's setup_getcpu: read-only data, which a program may name but a 64-bit one has no use for.
+static constexpr uint16_t CORE_NUMBER = DESCRIPTOR_SEGMENT | DESCRIPTOR_PRESENT | DESCRIPTOR_ACCESSED |
+                                        DESCRIPTOR_EXPAND_DOWN | DESCRIPTOR_32_BIT | DESCRIPTOR_USER;
+
 // Long mode ignores a segment's base and limit; Linux gives each the whole 4 GiB all the same.
 static constexpr uint32_t WHOLE_LIMIT = 0xfffff;
 
@@ -40,7 +45,7 @@ void gdtTssEntry(uint64_t entries[2], uint64_t base, uint32_t limit) {
     entries[1] = base >> 32;
 }
 
-void cpuTablesInit(struct CpuTables *tables) {
+void cpuTablesInit(struct CpuTables *tables, unsigned core) {
     *tables = (struct CpuTables){};
     tables->gdt[GDT_KERNEL32_CODE] = gdtEntry(CODE32, 0, WHOLE_LIMIT);
     tables->gdt[GDT_KERNEL_CODE] = gdtEntry(CODE64, 0, WHOLE_LIMIT);
@@ -48,6 +53,7 @@ void cpuTablesInit(struct CpuTables *tables) {
     tables->gdt[GDT_USER32_CODE] = gdtEntry(CODE32 | DESCRIPTOR_USER, 0, WHOLE_LIMIT);
     tables->gdt[GDT_USER_DATA] = gdtEntry(DATA64 | DESCRIPTOR_USER, 0, WHOLE_LIMIT);
     tables->gdt[GDT_USER_CODE] = gdtEntry(CODE64 | DESCRIPTOR_USER, 0, WHOLE_LIMIT);
+    tables->gdt[GDT_CORE_NUMBER] = gdtEntry(CORE_NUMBER, 0, core);
     tables->tss.ioMapBase = sizeof(tables->tss);
     gdtTssEntry(&tables->gdt[GDT_TSS], (uintptr_t)&tables->tss, sizeof(tables->tss) - 1);
 }

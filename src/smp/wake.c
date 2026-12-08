@@ -166,7 +166,7 @@ static int prepare(struct SmpCoreStart *start) {
     }
     start->perCoreOffset = perCoreMake(copy, start->number);
     start->tables = perCoreIn(start->perCoreOffset, &coreTables);
-    cpuTablesInit(start->tables);
+    cpuTablesInit(start->tables, start->number);
     if (exceptionsMakeStacks(start->tables, start->perCoreOffset, start->number) != 0) {
         kfree(copy);
         vfree(stack);

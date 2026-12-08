@@ -21,3 +21,7 @@ void kernelRandomReseed(void);
 
 // The base's generation: a core's generator holding it took its key since the last reseed.
 uint64_t kernelRandomGeneration(void);
+
+// The generation written to shown now and after each reseed, once the new key is in place: a program that sees it there
+// gets bytes from that key or a later one. While the kernel starts, once.
+void kernelRandomShowGeneration(uint64_t *shown);

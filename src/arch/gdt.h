@@ -8,8 +8,9 @@
 
 #include <stdint.h>
 
-// Linux's GDT_ENTRY_* (arch/x86/include/asm/segment.h); the TSS takes two entries. 10-15 (LDT, TLS, the CPU and node
-// number) are Linux's too, left empty until their system calls come.
+// Linux's GDT_ENTRY_* (arch/x86/include/asm/segment.h); the TSS takes two entries. 10-14 (LDT, TLS) are Linux's too,
+// left empty until their system calls come. 15 is no segment to use: its limit is the core's number, which a program
+// reads by LSL (vdso/getcpu.S). Linux's has the memory node above bit 12; ours is 0, so every number fits.
 enum : uint8_t {
     GDT_KERNEL32_CODE = 1,
     GDT_KERNEL_CODE = 2,
@@ -18,6 +19,7 @@ enum : uint8_t {
     GDT_USER_DATA = 5,
     GDT_USER_CODE = 6,
     GDT_TSS = 8,
+    GDT_CORE_NUMBER = 15,
     GDT_ENTRIES = 16,
 };
 
@@ -28,6 +30,7 @@ static constexpr uint16_t SELECTOR_USER32_CODE = GDT_USER32_CODE * 8 + 3;
 static constexpr uint16_t SELECTOR_USER_DATA = GDT_USER_DATA * 8 + 3;
 static constexpr uint16_t SELECTOR_USER_CODE = GDT_USER_CODE * 8 + 3;
 static constexpr uint16_t SELECTOR_TSS = GDT_TSS * 8;
+static constexpr uint16_t SELECTOR_CORE_NUMBER = GDT_CORE_NUMBER * 8 + 3;
 
 // The IST's seven stacks; a gate names one by its index plus 1 (0 means no switch).
 static constexpr unsigned TSS_IST_COUNT = 7;
@@ -66,8 +69,16 @@ struct [[gnu::packed]] TableRegister {
 // The two entries of a 64-bit TSS descriptor, type 9 (available), present.
 void gdtTssEntry(uint64_t entries[2], uint64_t base, uint32_t limit);
 
-// Linux's segments, a TSS with no stacks yet and its I/O map past its limit, so user port I/O faults.
-void cpuTablesInit(struct CpuTables *tables);
+// Linux's segments, core's number in the last, a TSS with no stacks yet and its I/O map past its limit, so user port
+// I/O faults.
+void cpuTablesInit(struct CpuTables *tables, unsigned core);
+
+// The running core's number as a program reads it from the GDT.
+static inline uint32_t gdtCoreNumber(void) {
+    uint32_t limit;
+    __asm__ volatile("lsl %1, %0" : "=r"(limit) : "r"((uint32_t)SELECTOR_CORE_NUMBER) : "cc");
+    return limit;
+}
 
 // Loads the GDT, reloads CS by a far return, SS with the kernel's data and DS, ES, FS, GS with null (as Linux's
 // "DS: 0000 ES: 0000"), then the TSS. Once per tables: the TSS's load marks it busy, and a second load faults.

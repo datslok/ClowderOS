@@ -38,6 +38,11 @@ static constexpr struct CpuFeature CPU_MTRR = {.leaf = 1, .reg = CPUID_EDX, .bit
 static constexpr struct CpuFeature CPU_SELF_SNOOP = {.leaf = 1, .reg = CPUID_EDX, .bit = 27};
 // rdfsbase, wrfsbase and GS's pair (arch/segments.h): Intel since 2012, every Zen; not QEMU's default CPU.
 static constexpr struct CpuFeature CPU_FSGSBASE = {.leaf = 7, .reg = CPUID_EBX, .bit = 0};
+// TSC_AUX, a register for the kernel to tell programs the core's number in: RDTSCP reads it with the TSC, RDPID alone
+// (Intel since 2017 to 2019, AMD since Zen 2).
+static constexpr struct CpuFeature CPU_RDTSCP = {.leaf = 0x80000001, .reg = CPUID_EDX, .bit = 27};
+static constexpr struct CpuFeature CPU_RDPID = {.leaf = 7, .reg = CPUID_ECX, .bit = 22};
+static constexpr uint32_t MSR_TSC_AUX = 0xc0000103;
 static constexpr struct CpuFeature CPU_SMEP = {.leaf = 7, .reg = CPUID_EBX, .bit = 7};
 static constexpr struct CpuFeature CPU_SMAP = {.leaf = 7, .reg = CPUID_EBX, .bit = 20};
 static constexpr struct CpuFeature CPU_UMIP = {.leaf = 7, .reg = CPUID_ECX, .bit = 2};
