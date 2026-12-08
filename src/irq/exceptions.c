@@ -8,6 +8,7 @@
 #include "arch/preempt.h"
 #include "arch/sections.h"
 #include "arch/syscall.h"
+#include "arch/user_access.h"
 #include "irq/vectors.h"
 #include "lib/errno.h"
 #include "lib/format.h"
@@ -451,7 +452,7 @@ static bool pageFaultFixable(const struct InterruptFrame *frame, uint64_t cr2) {
     if ((frame->errorCode & PAGE_FAULT_RESERVED) != 0) {
         return false;
     }
-    bool smapRefused = entryClac && pageIsUserHalf(cr2) && (frame->errorCode & PAGE_FAULT_USER) == 0 &&
+    bool smapRefused = userAccessSmap && pageIsUserHalf(cr2) && (frame->errorCode & PAGE_FAULT_USER) == 0 &&
                        (frame->rflags & CPU_FLAGS_ALIGNMENT_CHECK) == 0;
     return !smapRefused;
 }

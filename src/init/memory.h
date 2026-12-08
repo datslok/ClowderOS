@@ -62,7 +62,8 @@ void memoryStart(const struct BootInfo *info, struct KernelMemory *memory);
 void memorySwitch(struct BootInfo *info, struct KernelMemory *memory);
 
 // Once nothing more is written there: the data read-only after init (RO_AFTER_INIT, arch/sections.h) loses its write
-// right, the TLB flushed, read back and logged, as Linux's mark_rodata_ro. Panics on failure.
+// right, and the direct map's view of it, the code and the read-only data theirs, the TLB flushed, read back and
+// logged, as Linux's mark_rodata_ro. Panics on failure. After the code is patched (init/patch.h).
 void memoryProtectAfterInit(const struct BootInfo *info, struct KernelMemory *memory);
 
 // The kernel's pages in [start, start + size) lose their write right, the TLB flushed; a panic naming what on failure.

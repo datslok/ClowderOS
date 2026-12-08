@@ -4,7 +4,7 @@ Covers: `src/speculation/`, `src/arch/cpu_flaws.c`, `src/arch/cpu_flaws.h`, `src
 
 A CPU running ahead on guesses can leak the kernel's data to a program. Which flaws a CPU has differs from model to model, so at boot the kernel works out this CPU's and chooses a defence for each, as Linux does. What the flaws are, and the stages: `docs/research/SPECULATION.md`.
 
-**Only the choice exists so far.** Page-table isolation (`pti.md`) and the LFENCEs at `swapgs` and before user copies run already, the LFENCEs on every CPU; the rest is chosen, logged and not turned on.
+**Mostly only the choice exists so far.** Turned on: page-table isolation (`pti.md`), the LFENCEs at `swapgs`, patched into the code where chosen (`code-patching.md`), and the LFENCE before user copies, on every CPU. The rest is chosen, logged and not turned on.
 
 ## From CPU to defence
 

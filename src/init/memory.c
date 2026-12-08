@@ -8,7 +8,7 @@
 #include "arch/preempt.h"
 #include "arch/sections.h"
 #include "arch/spinlock.h"
-#include "arch/syscall.h"
+#include "arch/user_access.h"
 #include "lib/bitmap.h"
 #include "lib/errno.h"
 #include "lib/memory.h"
@@ -178,11 +178,19 @@ static void expectMapped(const struct PageTableMemory *memory, uint64_t root, ui
     }
 }
 
+// The kernel's code, read-only data and data read-only after init, in physical memory: one stretch.
+static struct DirectMapApart imageReadOnly(const struct BootInfo *info) {
+    return (struct DirectMapApart){
+        .base = imagePhysical(info, (uintptr_t)kernelCodeStart),
+        .end = imagePhysical(info, (uintptr_t)kernelRoAfterInitEnd),
+    };
+}
+
 static void buildDirectMap(const struct BootInfo *info, const struct PageTableMemory *memory, uint64_t root) {
     uint64_t largestPage = cpuHas(CPU_1G_PAGES) ? PAGE_SIZE_1G : PAGE_SIZE_2M;
     uint64_t mappedBytes = 0;
     int error = directMapBuild(memory, root, kernelLayout.directMapStart, info->memoryRegions, info->memoryRegionCount,
-                               largestPage, &mappedBytes);
+                               largestPage, imageReadOnly(info), &mappedBytes);
     if (error != 0) {
         panic("direct map not built (error %d)", error);
     }
@@ -369,9 +377,7 @@ void memorySwitch(struct BootInfo *info, struct KernelMemory *memory) {
     cpuWriteCr0(cpuReadCr0() | CR0_WRITE_PROTECT);
     // Setting the global-pages bit also empties the TLB of the loader's entries.
     cpuWriteCr4(cpuReadCr4() | protectionsFor(memory));
-    if (memory->smap) {
-        entryUseClac();
-    }
+    userAccessSmap = memory->smap;
     earlyTables.directMapOffset = kernelLayout.directMapStart;
     info->directMapOffset = kernelLayout.directMapStart;
     if (info->hasFramebuffer) {
@@ -1146,13 +1152,20 @@ void memoryStartPages(const struct BootInfo *info, struct KernelMemory *memory) 
 void memoryProtectAfterInit(const struct BootInfo *info, struct KernelMemory *memory) {
     uintptr_t start = (uintptr_t)kernelDataStart;
     uint64_t size = (uintptr_t)kernelRoAfterInitEnd - start;
-    if (size == 0) {
-        return;
-    }
     memoryWriteProtect(memory, start, size, "data read-only after init");
     expectMapped(&memory->tables, memory->pageTable, start, imagePhysical(info, start), PAGE_WRITE | PAGE_NO_EXECUTE,
                  PAGE_NO_EXECUTE, "the data read-only after init");
-    logInfo("read-only after init: %llu KiB write-protected", (unsigned long long)(size / BYTES_PER_KIB));
+    // The direct map shows the same memory, as Linux's set_memory_ro follows its alias: writable there, the code
+    // could still be rewritten.
+    struct DirectMapApart image = imageReadOnly(info);
+    memoryWriteProtect(memory, (uintptr_t)directMapAddress(image.base), image.end - image.base,
+                       "the direct map's view of the kernel");
+    for (uint64_t physical = image.base; physical < image.end; physical += PAGE_SIZE) {
+        expectMapped(&memory->tables, memory->pageTable, (uintptr_t)directMapAddress(physical), physical,
+                     PAGE_WRITE | PAGE_NO_EXECUTE, PAGE_NO_EXECUTE, "the direct map's view of the kernel");
+    }
+    logInfo("read-only after init: %llu KiB write-protected, and %llu KiB of the kernel in the direct map",
+            (unsigned long long)(size / BYTES_PER_KIB), (unsigned long long)((image.end - image.base) / BYTES_PER_KIB));
 }
 
 void memoryWriteProtect(struct KernelMemory *memory, uintptr_t start, uint64_t size, const char *what) {

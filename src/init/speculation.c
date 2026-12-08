@@ -2,6 +2,7 @@
 
 #include "arch/apic.h"
 #include "arch/cpu.h"
+#include "arch/patch.h"
 #include "log/log.h"
 #include "speculation/speculation.h"
 
@@ -125,7 +126,12 @@ void speculationDecide(const struct CpuIdentity *cpu, bool isolated) {
     defences = speculationChoose(cpu, &speculationAsked, isolated);
 }
 
+uint32_t speculationPatches(void) {
+    return (defences.fenceSwapgsUser ? 1u << PATCH_FENCE_SWAPGS_USER : 0) |
+           (defences.fenceSwapgsKernel ? 1u << PATCH_FENCE_SWAPGS_KERNEL : 0);
+}
+
 void speculationReport(void) {
-    logInfo("speculation: the defences chosen for this CPU, none of them turned on yet:");
+    logInfo("speculation: the defences chosen for this CPU, only Meltdown's and Spectre V1's turned on yet:");
     speculationLog(&kernelLog, &defences);
 }

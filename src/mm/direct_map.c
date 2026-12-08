@@ -29,6 +29,10 @@ static int mapRam(const struct PageTableMemory *memory, uint64_t root, uint64_t 
     return error;
 }
 
+static uint64_t clamp(uint64_t value, uint64_t low, uint64_t high) {
+    return value < low ? low : value > high ? high : value;
+}
+
 bool directMapNextRun(const struct BootMemoryRegion *regions, size_t regionCount, size_t *index, uint64_t *base,
                       uint64_t *end) {
     while (*index < regionCount && !directMapHolds(regions[*index].type)) {
@@ -59,15 +63,19 @@ uint64_t directMapRamTop(const struct BootMemoryRegion *regions, size_t regionCo
 
 int directMapBuild(const struct PageTableMemory *memory, uint64_t root, uint64_t start,
                    const struct BootMemoryRegion *regions, size_t regionCount, uint64_t largestPage,
-                   uint64_t *mappedBytes) {
+                   struct DirectMapApart apart, uint64_t *mappedBytes) {
     *mappedBytes = 0;
     size_t index = 0;
     uint64_t base = 0;
     uint64_t end = 0;
     while (directMapNextRun(regions, regionCount, &index, &base, &end)) {
-        int error = mapRam(memory, root, start, base, end, largestPage, mappedBytes);
-        if (error != 0) {
-            return error;
+        // Before apart, apart, after it; a run it does not touch is one piece, the others empty.
+        const uint64_t cuts[] = {base, clamp(apart.base, base, end), clamp(apart.end, base, end), end};
+        for (size_t piece = 0; piece < 3; piece++) {
+            int error = mapRam(memory, root, start, cuts[piece], cuts[piece + 1], largestPage, mappedBytes);
+            if (error != 0) {
+                return error;
+            }
         }
     }
     return 0;

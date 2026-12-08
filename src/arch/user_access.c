@@ -1,6 +1,9 @@
 #include "arch/user_access.h"
 
+#include "arch/sections.h"
 #include "lib/memory.h"
+
+RO_AFTER_INIT bool userAccessSmap;
 
 // Linux's barrier_nospec: no load after it runs, even speculatively, before the range check has resolved, so a
 // mispredicted check cannot read kernel memory into the cache (Spectre v1). LFENCE waits so on Intel, and on AMD once

@@ -92,15 +92,9 @@ bool syscallDispatch(struct InterruptFrame *frame, int64_t number);
 // on entry and return. Defined by syscall/ too.
 void syscallExitToUser(struct InterruptFrame *frame);
 
-// Read by the entries' assembly. CLAC on every entry from an interrupt, where SMAP is on (CLAC faults without it): user
-// code may set AC, which would lift SMAP in the kernel (Linux's ASM_CLAC). Set once the CR4 bit is. User copies'
-// STAC and CLAC read it too (arch/user_copy.S).
-extern bool entryClac;
-void entryUseClac(void);
-
-// Every core's IST stacks hold its GS base (IST_GS_BASE_SLOT), so an NMI, #DB, #MC or #DF from the kernel saves GS's
-// base, sets the core's and puts it back after, as Linux's paranoid_entry: it may come while the user's is loaded.
-// Before, no user GS exists. Set by the boot core's IST setup.
+// Read by the entries' assembly: every core's IST stacks hold its GS base (IST_GS_BASE_SLOT), so an NMI, #DB, #MC or
+// #DF from the kernel saves GS's base, sets the core's and puts it back after, as Linux's paranoid_entry: it may come
+// while the user's is loaded. Before, no user GS exists. Set by the boot core's IST setup.
 extern bool entryIstGs;
 void entryIstHoldsGs(void);
 

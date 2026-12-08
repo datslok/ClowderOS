@@ -42,6 +42,12 @@ SECTIONS {
         kernelRodataStart = .;
         *(.rodata .rodata.*)
         *(.data.rel.ro .data.rel.ro.*)
+        /* The places the boot may patch and the instructions for them (arch/patch.h). */
+        . = ALIGN(4);
+        patchSitesStart = .;
+        KEEP(*(.patch_sites))
+        patchSitesEnd = .;
+        KEEP(*(.patch_code))
     } :rodata
 
     /* What the loader reads to slide the kernel (docs/architecture/build.md): the fixes for stored addresses, packed

@@ -1,6 +1,6 @@
 # Defences against speculation attacks
 
-What a CPU's guesses can leak besides Meltdown (`docs/research/KPTI.md`), what Linux does on each CPU, and our plan. Built so far, the choice: `docs/architecture/speculation.md`.
+What a CPU's guesses can leak besides Meltdown (`docs/research/KPTI.md`), what Linux does on each CPU, and our plan. Built so far: the choice (`docs/architecture/speculation.md`) and the patching (`docs/architecture/code-patching.md`).
 
 Read: Linux master of Dec 7, 2026 (`36727e33dc6a`): `arch/x86/kernel/cpu/bugs.c`, `common.c`, `amd.c`, `arch/x86/include/asm/nospec-branch.h`, `arch/x86/lib/retpoline.S`, `arch/x86/entry/entry_64.S`, `calling.h`, `entry.S`, `arch/x86/mm/tlb.c`, `Documentation/admin-guide/hw-vuln/srso.rst`; QEMU master's `target/i386/cpu.c` and `misc_helper.c`. Marks: [read] read there, [search] from a web search's summary, [inf] our own reasoning, [ran] tried here.
 
@@ -41,7 +41,7 @@ A CPU runs ahead on guesses: where a jump goes, where a function returns to. A w
 ## The stages
 
 - **The choice:** which flaws the CPU has, Linux's lists and settings, what is chosen for each; pure, unit tests, a log line; nothing turned on.
-- **Patching at boot,** its first users the swapgs LFENCE, CLAC and STAC, now on every CPU or behind a test.
+- **Patching at boot,** its first users the swapgs LFENCE, CLAC and STAC, before it on every CPU or behind a test.
 - **VERW** on the ways to user mode and before idling where Linux does.
 - **Spectre v2 in the kernel:** Automatic and enhanced IBRS, IBRS at entry, retpolines, the return predictor filled at a switch, branch history (BHI), ITS.
 - **Returns:** safe RET for Zen 1 to 4, Retbleed's on Zen 1 and 2, the interrupt fix-up.
