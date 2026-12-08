@@ -3,6 +3,7 @@
 
 #include "arch/cpu.h"
 #include "arch/paging.h"
+#include "arch/segments.h"
 #include "arch/user_access.h"
 #include "irq/user_fault.h"
 #include "lib/errno.h"
@@ -29,6 +30,8 @@ extern const char userProgramFpuDefaults[];
 extern const char userProgramFpuDefaultsEnd[];
 extern const char userProgramFpuKeep[];
 extern const char userProgramFpuKeepEnd[];
+extern const char userProgramSegmentsKeep[];
+extern const char userProgramSegmentsKeepEnd[];
 extern const char userProgramInvalid[];
 extern const char userProgramInvalidEnd[];
 extern const char userProgramPrivileged[];
@@ -152,9 +155,11 @@ static void releaseSpinner(void *) {
 }
 
 // The spinner never enters the kernel: the slice's timer, an interrupt from user mode, hands its core to the
-// releaser; NMIs reach it in user mode meanwhile.
+// releaser; NMIs reach it in user mode meanwhile. With FSGSBASE its GS base is a kernel address, which no entry may
+// take for the kernel's own.
 static void preemptedInUserMode(const struct AddressSpaceMemory *memory) {
-    struct Program spinner = startProgram(memory, userProgramSpin, userProgramSpinEnd, (struct ProgramArguments){});
+    struct ProgramArguments arguments = {.rdi = segmentsFsGsBase ? (uintptr_t)&kernelWord : 0};
+    struct Program spinner = startProgram(memory, userProgramSpin, userProgramSpinEnd, arguments);
     spinFlag = spinner.code + (userProgramSpinFlag - userProgramSpin);
     // Long enough to be in its loop, so the backtrace's NMI finds it in user mode.
     uint64_t settle = clockNow() + 10'000'000;
@@ -175,6 +180,9 @@ static void preemptedInUserMode(const struct AddressSpaceMemory *memory) {
     }
     logInfo("test-user: a spinner never entering the kernel was preempted on CPU %u, an NMI taken in user mode",
             USER_CORE);
+    if (segmentsFsGsBase) {
+        logInfo("test-user: the spinner's GS base, a kernel address, kept through it");
+    }
 }
 
 // Each copy the kernel thread in a program's space makes, from where, and the bytes it must leave uncopied.
@@ -326,27 +334,42 @@ static void fpuDefaults(const struct AddressSpaceMemory *memory) {
 static constexpr uint64_t MXCSR_ROUND_DOWN = 0x3f80;
 static constexpr uint64_t MXCSR_DEFAULT = 0x1f80;
 
-// Two threads of one space on one core take 1000 turns each, passed by a shared word, each keeping its own vector
-// registers and MXCSR: every turn comes after a switch away and back, each switch saving the one leaving, each return
-// to user mode loading the one arriving. Turns, not plain yields: a yield may pick the yielding thread again.
-static void fpuKept(const struct AddressSpaceMemory *memory) {
+// Two threads of one space on one core take 1000 turns each, passed by a shared word, each keeping its own registers,
+// what: every turn comes after a switch away and back, the one leaving saved, the one arriving loaded. Turns, not plain
+// yields: a yield may pick the yielding thread again.
+static void keptOverTurns(const struct AddressSpaceMemory *memory, const char *code, const char *end,
+                          const struct ProgramArguments arguments[2], const char *what) {
     unsigned char *page = nullptr;
-    struct AddressSpace *space = spaceFor(memory, userProgramFpuKeep, userProgramFpuKeepEnd, &page);
-    struct Program first = {
-        .thread = startThread(space, USER_STACK + PAGE_SIZE,
-                              (struct ProgramArguments){.rdi = 0x1111000000000000, .rsi = MXCSR_ROUND_DOWN, .rdx = 0}),
-    };
-    struct Program second = {
-        .thread = startThread(space, USER_STACK_SECOND + PAGE_SIZE,
-                              (struct ProgramArguments){.rdi = 0x2222000000000000, .rsi = MXCSR_DEFAULT, .rdx = 1}),
-    };
+    struct AddressSpace *space = spaceFor(memory, code, end, &page);
+    struct Program first = {.thread = startThread(space, USER_STACK + PAGE_SIZE, arguments[0])};
+    struct Program second = {.thread = startThread(space, USER_STACK_SECOND + PAGE_SIZE, arguments[1])};
     addressSpacePut(space);
     int firstCode = waitForExit(first);
     int secondCode = waitForExit(second);
     if (firstCode != 0 || secondCode != 0) {
-        panic("test-user: vector registers changed over the turns (exit codes 0x%x, 0x%x)", (unsigned)firstCode,
+        panic("test-user: %s registers changed over the turns (exit codes 0x%x, 0x%x)", what, (unsigned)firstCode,
               (unsigned)secondCode);
     }
+}
+
+// The bases are only compared, never read through; the second thread's GS base is a kernel address where the program
+// can write one itself.
+static void segmentsKept(const struct AddressSpaceMemory *memory) {
+    const struct ProgramArguments arguments[2] = {
+        {.rdi = 0x111000, .rsi = 0x7fffffffefff, .rdx = 0},
+        {.rdi = segmentsFsGsBase ? 0x222000 : 0, .rsi = segmentsFsGsBase ? (uintptr_t)&kernelWord : 0, .rdx = 1},
+    };
+    keptOverTurns(memory, userProgramSegmentsKeep, userProgramSegmentsKeepEnd, arguments, "segment");
+    logInfo("test-user: two threads kept their selectors and FS and GS bases over 1000 turns each, FSGSBASE %s",
+            segmentsFsGsBase ? "on" : "off");
+}
+
+static void fpuKept(const struct AddressSpaceMemory *memory) {
+    const struct ProgramArguments arguments[2] = {
+        {.rdi = 0x1111000000000000, .rsi = MXCSR_ROUND_DOWN, .rdx = 0},
+        {.rdi = 0x2222000000000000, .rsi = MXCSR_DEFAULT, .rdx = 1},
+    };
+    keptOverTurns(memory, userProgramFpuKeep, userProgramFpuKeepEnd, arguments, "vector");
     logInfo("test-user: two threads kept their vector registers and MXCSR over 1000 turns each on one core");
 }
 
@@ -450,6 +473,10 @@ void userTestElf(const struct BootInfo *info) {
     struct ExecImage heap = loadModule(info, "brk_check");
     runImageTo(&heap, "brk_check", SIGNAL_SEGV);
     logInfo("test-elf: brk_check: SIGSEGV on a heap page it gave back");
+    // tests/programs/arch_prctl_check.c: its line, with what AT_HWCAP2 told it, before this one.
+    struct ExecImage segments = loadModule(info, "arch_prctl_check");
+    runImage(&segments, "arch_prctl_check");
+    logInfo("test-elf: arch_prctl_check: thread-local data reached through FS and GS");
 }
 
 void userTestPrograms(const struct AddressSpaceMemory *memory) {
@@ -458,6 +485,7 @@ void userTestPrograms(const struct AddressSpaceMemory *memory) {
     fpuKept(memory);
     fpuDefaults(memory);
     logInfo("test-user: a new thread starts with FCW 0x37f and MXCSR 0x1f80, before and after others ran");
+    segmentsKept(memory);
     preemptedInUserMode(memory);
     faultsEndTheThread(memory);
     copiesFromUser(memory);

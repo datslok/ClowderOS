@@ -1,7 +1,7 @@
 // The vector registers at a switch (sched/thread.h), Linux's switch_fpu: a user thread leaving a core has its
 // registers saved and is marked to load them on its way back to user mode; not again while still marked (it never got
 // back to user mode, so its area holds them), never for a kernel thread, which has none, nor for a dying one (Linux's
-// fpu__drop).
+// fpu__drop). The segment registers too: saved as a user thread leaves, loaded as one arrives.
 #include "arch/preempt.h"
 #include "fake_core.h"
 #include "sched/thread.h"
@@ -66,6 +66,25 @@ TEST(aKernelThreadSavesNothing) {
     struct Thread *thread = start(yieldOnce, (struct FpuState){});
     runUntilAllExit();
     CHECK_EQUAL(core.fpuSaves, 0u);
+    threadPut(thread);
+}
+
+// It runs twice, around its one yield to a kernel thread, so two loads and one save; its exit saves nothing.
+TEST(aUserThreadsSegmentsAreSavedAsItLeavesAndLoadedAsItArrives) {
+    struct Thread *thread = start(yieldOnce, (struct FpuState){.area = area, .lastCore = 7, .needLoad = true});
+    runUntilAllExit();
+    CHECK_EQUAL(core.segmentSaves, 1u);
+    CHECK_EQUAL(core.segmentsSavedLast, thread);
+    CHECK_EQUAL(core.segmentLoads, 2u);
+    CHECK_EQUAL(core.segmentsLoadedLast, thread);
+    threadPut(thread);
+}
+
+TEST(kernelThreadsLeaveTheSegmentsAlone) {
+    struct Thread *thread = start(yieldOnce, (struct FpuState){});
+    runUntilAllExit();
+    CHECK_EQUAL(core.segmentSaves, 0u);
+    CHECK_EQUAL(core.segmentLoads, 0u);
     threadPut(thread);
 }
 

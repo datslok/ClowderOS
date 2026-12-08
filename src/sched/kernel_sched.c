@@ -69,6 +69,14 @@ static void saveFpu(void *, struct Thread *thread) {
     fpuSave(&fpuKernel, thread->fpu.area);
 }
 
+static void saveSegments(void *, struct Thread *thread) {
+    segmentsSave(&thread->segments);
+}
+
+static void loadSegments(void *, struct Thread *thread) {
+    segmentsLoad(&thread->segments);
+}
+
 // Linux's load_new_mm_cr3, without PCID yet: the write flushes every non-global TLB entry, so nothing of the space
 // before stays (ROADMAP: PCID per address space).
 static void loadSpace(void *, struct AddressSpace *space) {
@@ -165,6 +173,8 @@ void schedStartCore(void) {
                      .running = running,
                      .loadSpace = loadSpace,
                      .saveFpu = saveFpu,
+                     .saveSegments = saveSegments,
+                     .loadSegments = loadSegments,
                      .now = now,
                      .armSlice = armSlice,
                      .disarmSlice = disarmSlice,

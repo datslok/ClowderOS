@@ -7,6 +7,12 @@
 
 #define SYS_SCHED_YIELD 24
 #define SYS_EXIT 60
+#define SYS_ARCH_PRCTL 158
+#define ARCH_SET_GS 0x1001
+#define ARCH_SET_FS 0x1002
+#define ARCH_GET_FS 0x1003
+#define ARCH_GET_GS 0x1004
+#define USER_DS 0x2b
 #define ENOSYS 38
 
     .section .rodata
@@ -94,14 +100,27 @@ userProgramSyscallsEnd:
     .globl userProgramSpinFlag
     .globl userProgramSpinEnd
 // Spins, never calling the kernel, until its flag (written by the kernel through the direct map) is set: only a
-// preemption from user mode lets anything else run on its core. Then exit(0).
+// preemption from user mode lets anything else run on its core. With an address in RDI (a kernel one, where the CPU
+// has FSGSBASE), GS's base is that address meanwhile, through the interrupts and NMIs. Then exit(0), or exit(1) when
+// the base changed.
 userProgramSpin:
+    testq %rdi, %rdi
+    jz 1f
+    wrgsbase %rdi
 1:
     movq userProgramSpinFlag(%rip), %rax
     testq %rax, %rax
     jz 1b
-    movl $SYS_EXIT, %eax
+    testq %rdi, %rdi
+    jz 2f
+    rdgsbase %rax
+    cmpq %rax, %rdi
+    movl $1, %edi
+    jne 3f
+2:
     xorl %edi, %edi
+3:
+    movl $SYS_EXIT, %eax
     syscall
     ud2
     .balign 8
@@ -130,14 +149,50 @@ userProgramFpuDefaults:
     syscall
 userProgramFpuDefaultsEnd:
 
-// Keeps its own values in every vector register over 1000 turns with another thread of its space on its core, the
-// turn passed by a word in the shared data page (USER_TURN): XMMn's halves both RDI + n, YMMn's upper half the same
-// where the CPU has AVX (R15 1), MXCSR RSI; RDX its turn's number, 0 or 1. Between turns it waits by sched_yield, so
-// every turn follows a switch to the other and back. Exit 0, else the turn number (low 8 bits, made odd so never 0)
-// of the first value found changed.
+// Two threads of one space on one core taking ROUNDS turns each, the turn passed by a word in the shared data page
+// (USER_TURN): RBP is this thread's turn, 0 or 1, R14 its round from 1. Between turns a thread waits by sched_yield, so
+// every turn follows a switch to the other and back. A program is WAIT_TURN, its checks (jumping to 8f on a changed
+// value), then END_TURNS: exit 0, else the round (low 8 bits, made odd so never 0) of the first value found changed.
 #define ROUNDS 1000
 #define USER_TURN 0x600000
 #define TURN_STOP 2
+
+// The other's failure ends the wait, with 0xff.
+.macro WAIT_TURN
+.Lwait\@:
+    cmpq %rbp, USER_TURN
+    je .Lmine\@
+    movl $0xff, %edi
+    cmpq $TURN_STOP, USER_TURN
+    je 9f
+    movl $SYS_SCHED_YIELD, %eax
+    syscall
+    jmp .Lwait\@
+.Lmine\@:
+.endm
+
+.macro END_TURNS again
+    // The other's turn: 1 - RBP.
+    movl $1, %eax
+    subq %rbp, %rax
+    movq %rax, USER_TURN
+    incl %r14d
+    cmpl $ROUNDS, %r14d
+    jbe \again
+    xorl %edi, %edi
+    jmp 9f
+8:
+    // A changed value: the turn set to STOP, so the other thread ends too and both exit codes tell.
+    movl %r14d, %edi
+    orl $1, %edi
+    movq $TURN_STOP, USER_TURN
+9:
+    movl $SYS_EXIT, %eax
+    syscall
+.endm
+
+// Keeps its own values in every vector register over the turns: XMMn's halves both RDI + n, YMMn's upper half the same
+// where the CPU has AVX (R15 1), MXCSR RSI; RDX its turn.
     .globl userProgramFpuKeep
     .globl userProgramFpuKeepEnd
 userProgramFpuKeep:
@@ -167,16 +222,7 @@ userProgramFpuKeep:
     .endr
     movl $1, %r14d
 4:
-    // Wait for this thread's turn, yielding; the other's failure ends the wait.
-    cmpq %rbp, USER_TURN
-    je 7f
-    movl $0xff, %edi
-    cmpq $TURN_STOP, USER_TURN
-    je 9f
-    movl $SYS_SCHED_YIELD, %eax
-    syscall
-    jmp 4b
-7:
+    WAIT_TURN
     stmxcsr (%rsp)
     cmpl %r13d, (%rsp)
     jne 8f
@@ -198,24 +244,76 @@ userProgramFpuKeep:
     cmpq %rax, 8(%rsp)
     jne 8f
     .endr
-    // The other's turn: 1 - RDX.
-    movl $1, %eax
-    subq %rbp, %rax
-    movq %rax, USER_TURN
-    incl %r14d
-    cmpl $ROUNDS, %r14d
-    jbe 4b
-    xorl %edi, %edi
-    jmp 9f
-8:
-    // A changed value: the turn set to STOP, so the other thread ends too (with 0xff) and both exit codes tell.
-    movl %r14d, %edi
-    orl $1, %edi
-    movq $TURN_STOP, USER_TURN
-9:
-    movl $SYS_EXIT, %eax
-    syscall
+    END_TURNS 4b
 userProgramFpuKeepEnd:
+
+// Keeps its own segment registers over the turns: FS's base RDI, GS's RSI, RDX its turn. Turn 0 sets the bases by
+// arch_prctl, which leaves FS and GS 0, and has the user's data selector in DS and ES; turn 1 has it in FS and GS, which
+// zeroes their bases, then writes them itself where they are not to be 0 (only with FSGSBASE), and leaves DS and ES 0.
+// EBX holds what DS and ES must be, R15D FS and GS. The bases are read back by arch_prctl, which every CPU can.
+    .globl userProgramSegmentsKeep
+    .globl userProgramSegmentsKeepEnd
+userProgramSegmentsKeep:
+    movq %rdi, %r12
+    movq %rsi, %r13
+    movq %rdx, %rbp
+    movl $1, %r14d
+    subq $16, %rsp
+    testq %rbp, %rbp
+    jnz 1f
+    movl $SYS_ARCH_PRCTL, %eax
+    movl $ARCH_SET_FS, %edi
+    movq %r12, %rsi
+    syscall
+    testq %rax, %rax
+    jnz 8f
+    movl $SYS_ARCH_PRCTL, %eax
+    movl $ARCH_SET_GS, %edi
+    movq %r13, %rsi
+    syscall
+    testq %rax, %rax
+    jnz 8f
+    movl $USER_DS, %ebx
+    xorl %r15d, %r15d
+    movl %ebx, %ds
+    movl %ebx, %es
+    jmp 2f
+1:
+    xorl %ebx, %ebx
+    movl $USER_DS, %r15d
+    movl %r15d, %fs
+    movl %r15d, %gs
+    movq %r12, %rax
+    orq %r13, %rax
+    jz 2f
+    wrfsbase %r12
+    wrgsbase %r13
+2:
+    WAIT_TURN
+    .irp segment, ds, es
+    movl %\segment, %eax
+    cmpl %ebx, %eax
+    jne 8f
+    .endr
+    .irp segment, fs, gs
+    movl %\segment, %eax
+    cmpl %r15d, %eax
+    jne 8f
+    .endr
+    movl $SYS_ARCH_PRCTL, %eax
+    movl $ARCH_GET_FS, %edi
+    movq %rsp, %rsi
+    syscall
+    cmpq %r12, (%rsp)
+    jne 8f
+    movl $SYS_ARCH_PRCTL, %eax
+    movl $ARCH_GET_GS, %edi
+    movq %rsp, %rsi
+    syscall
+    cmpq %r13, (%rsp)
+    jne 8f
+    END_TURNS 2b
+userProgramSegmentsKeepEnd:
 
 // Faulting programs, each at the page's start with every register zero; reaching exit(0) means no fault came.
 .macro FAULT_PROGRAM name

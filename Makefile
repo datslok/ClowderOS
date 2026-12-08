@@ -416,7 +416,8 @@ boot-user-test_RUN := --smp 2 --expect "] test-user: system call 9999 (no such c
     --expect "] x86/fpu: x87 FPU will use FXSAVE" \
     --expect "] test-user: two threads kept their vector registers and MXCSR over 1000 turns each on one core" \
     --expect "] test-user: a new thread starts with FCW 0x37f and MXCSR 0x1f80, before and after others ran" \
-    --expect "] NMI backtrace for cpu 1" --expect "] RIP: 0033:0x40000" \
+    --expect "] NMI backtrace for cpu 1" --expect "] RIP: 0033:0x4000" \
+    --expect "] test-user: two threads kept their selectors and FS and GS bases over 1000 turns each, FSGSBASE off" \
     --expect "] test-user: a spinner never entering the kernel was preempted on CPU 1, an NMI taken in user mode" \
     --expect "] test-user trap invalid opcode ip:400000 sp:7ffffffff000 error:0" \
     --expect "] test-user general protection fault ip:400000 sp:7ffffffff000 error:0" \
@@ -436,6 +437,8 @@ boot-user-max-test_COMMAND_LINE := test-exit test-user
 boot-user-max-test_RUN := --smp 2 --cpu max \
     --expect "] x86/fpu: Enabled xstate features 0x7, context size is 832 bytes, using 'standard' format." \
     --expect ", SMEP, SMAP, UMIP on" \
+    --expect "] test-user: two threads kept their selectors and FS and GS bases over 1000 turns each, FSGSBASE on" \
+    --expect "] test-user: the spinner's GS base, a kernel address, kept through it" \
     --expect "] test-user: two threads kept their vector registers and MXCSR over 1000 turns each on one core" \
     --expect "] test-user: a new thread starts with FCW 0x37f and MXCSR 0x1f80, before and after others ran" \
     --expect "] test-user: 6 faulting programs ended by Linux's signals, the kernel unharmed" \
@@ -447,10 +450,13 @@ boot-user-max-test_RUN := --smp 2 --cpu max \
 # then tests/programs/hello.c, whose greeting through write(2) must reach the serial log before its line; then
 # tests/programs/lazy_memory.c, its bss and stack mapped on first touch, its line before the kernel's, then SIGSEGV;
 # then tests/programs/mmap_check.c, its mappings as Linux's, its line before the kernel's, then SIGSEGV on a page it
-# unmapped; then tests/programs/brk_check.c, its heap as Linux's, its line first, then SIGSEGV on a page it gave back.
+# unmapped; then tests/programs/brk_check.c, its heap as Linux's, its line first, then SIGSEGV on a page it gave back;
+# then tests/programs/arch_prctl_check.c, FS and GS set by call and, as AT_HWCAP2 allows, by itself.
+# The CPU is tools/qemu_run.py's default with FSGSBASE, which qemu64 lacks.
+FSGSBASE_CPU := qemu64,+rdrand,+rdseed,+x2apic,+fsgsbase
 boot-elf-test_COMMAND_LINE := test-exit test-elf
-boot-elf-test_MODULES := stack_check stack_check_pie hello lazy_memory mmap_check brk_check
-boot-elf-test_RUN := --smp 2 \
+boot-elf-test_MODULES := stack_check stack_check_pie hello lazy_memory mmap_check brk_check arch_prctl_check
+boot-elf-test_RUN := --smp 2 --cpu $(FSGSBASE_CPU) \
     --expect "] test-elf: stack_check, a static program, found its registers, stack and memory as Linux starts them" \
     --expect "] test-elf: stack_check_pie, a static-pie at 0x" --expect ", the same" \
     --expect "] test-elf: two loads of stack_check_pie: different bases, stacks and mmap bases, each below its stack" \
@@ -460,12 +466,14 @@ boot-elf-test_RUN := --smp 2 \
     --expect-before "mmap_check: mappings placed, replaced, refused and unmapped as Linux's" \
     "] test-elf: mmap_check: SIGSEGV on a page it unmapped" \
     --expect-before "brk_check: the heap grown, shrunk and refused as Linux's" \
-    "] test-elf: brk_check: SIGSEGV on a heap page it gave back"
+    "] test-elf: brk_check: SIGSEGV on a heap page it gave back" \
+    --expect-before "arch_prctl_check: FS and GS as Linux's, FSGSBASE on" \
+    "] test-elf: arch_prctl_check: thread-local data reached through FS and GS"
 # The same with Linux's norandmaps: the stack at user space's top, mmap's base 128 MiB below it, the static-pie under
-# that, at the same places each time; the heap right above the bss.
-boot-elf-norandmaps-test_COMMAND_LINE := test-exit test-elf norandmaps
-boot-elf-norandmaps-test_MODULES := stack_check stack_check_pie hello lazy_memory mmap_check brk_check
-boot-elf-norandmaps-test_RUN := --smp 2 \
+# that, at the same places each time; the heap right above the bss. And with Linux's nofsgsbase on a CPU with it.
+boot-elf-norandmaps-test_COMMAND_LINE := test-exit test-elf norandmaps nofsgsbase
+boot-elf-norandmaps-test_MODULES := stack_check stack_check_pie hello lazy_memory mmap_check brk_check arch_prctl_check
+boot-elf-norandmaps-test_RUN := --smp 2 --cpu $(FSGSBASE_CPU) \
     --expect "] test-elf: stack_check, a static program, found its registers, stack and memory as Linux starts them" \
     --expect "] test-elf: stack_check_pie, a static-pie at 0x7ffff7ff" \
     --expect "] test-elf: norandmaps: two loads of stack_check_pie at the same places, the stack's top at 0x7ffffffff000" \
@@ -475,7 +483,10 @@ boot-elf-norandmaps-test_RUN := --smp 2 \
     --expect-before "mmap_check: mappings placed, replaced, refused and unmapped as Linux's" \
     "] test-elf: mmap_check: SIGSEGV on a page it unmapped" \
     --expect-before "brk_check: the heap grown, shrunk and refused as Linux's" \
-    "] test-elf: brk_check: SIGSEGV on a heap page it gave back"
+    "] test-elf: brk_check: SIGSEGV on a heap page it gave back" \
+    --expect-before "arch_prctl_check: FS and GS as Linux's, FSGSBASE off" \
+    "] test-elf: arch_prctl_check: thread-local data reached through FS and GS" \
+    --expect "] FSGSBASE disabled via kernel command line"
 # The preemption test with the base slice set (sched_base_slice_ns=): 2 ms on 2 cores, not the scaled 1.4 ms; a
 # longer slice leaves too few turns in its 50 ms (5 ms gave 3 and 2, the first holding a lock for 3 slices).
 boot-slice-test_COMMAND_LINE := test-exit test-preempt sched_base_slice_ns=2000000

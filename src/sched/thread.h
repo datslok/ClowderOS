@@ -13,6 +13,7 @@
 
 #include "arch/fpu.h"
 #include "arch/idt.h"
+#include "arch/segments.h"
 #include "arch/spinlock.h"
 #include "lib/lock_free_list.h"
 #include "lib/refcount.h"
@@ -98,6 +99,8 @@ struct Thread {
     struct AddressSpace *space;
     // Its vector registers' area and state; no area for a kernel thread, which has none.
     struct FpuState fpu;
+    // A user thread's segment registers while it is off its core.
+    struct UserSegments segments;
     // How it ended, Linux's exit_code: exit's status in bits 8-15, as wait4 reports it; a signal's number when one
     // killed it.
     int exitCode;
@@ -128,6 +131,10 @@ struct RunQueueHooks {
     void (*loadSpace)(void *context, struct AddressSpace *space);
     // Saves the leaving thread's vector registers into its area (arch/fpu.h), before the switch.
     void (*saveFpu)(void *context, struct Thread *thread);
+    // Saves the leaving user thread's segment registers, and loads the next one's (arch/segments.h), before the
+    // switch.
+    void (*saveSegments)(void *context, struct Thread *thread);
+    void (*loadSegments)(void *context, struct Thread *thread);
     // The clock, in nanoseconds.
     uint64_t (*now)(void *context);
     // The slice's timer on this core: armed for the clock's deadlineNs, replacing what it held, or disarmed. Its
