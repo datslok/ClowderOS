@@ -117,7 +117,7 @@ static void checkRegion(uint64_t address, uint64_t start, uint64_t end, enum Reg
     REQUIRE(region != nullptr);
     CHECK_EQUAL(region->start, start);
     CHECK_EQUAL(region->end, end);
-    CHECK_EQUAL((unsigned)region->flags, (unsigned)flags);
+    CHECK_EQUAL((uint64_t)region->flags, (uint64_t)flags);
 }
 
 // The pages holding each segment's file bytes, with its rights; a page holds the file's bytes around the segment's,

@@ -1,0 +1,95 @@
+# Build log: phase 4, part 2
+
+Part of [the build log](../BUILDLOG.md): phase 4 from user mode to hello world: address spaces, the `syscall` entry, the vector registers, ELF loading, copies from user memory, `write`. Numbers are as measured then.
+
+## Phase 4: Processes and system calls
+
+### `user-mode` stage 1: address spaces (Dec 6, 2026)
+
+- Research first (`docs/research/USER_MODE.md`), from Linux's master of Dec 2026 and FreeBSD: the `syscall` entry, its two returns, interrupts from user mode, address spaces, the vector registers. Four stages on the roadmap; KPTI (the test laptop has Meltdown) and per-CPU speculation defences got lines of their own.
+- Address spaces sit in `mm/`, below the scheduler that switches them; `proc/` will build processes on them. A space is Linux's `mm_struct`'s page-table part: a root copying the kernel half, user pages, one reference count.
+- The kernel half's top-level entries never change after boot, as Linux's: the vmalloc area's 64 are made at boot (256 KiB), the only region that grows.
+- Tables in the user half now carry the user bit at every level, as the CPU wants it at each; a leaf without it stays the kernel's whatever the tables above say.
+- Kernel threads borrow the loaded space; a core holds a reference to it, let go after the switch, never under the queue's lock.
+- One count, not Linux's two: a dead process's space lives until its core loads another (one a core at most); the split, with the cores to flush, waits for `exit_group` and `munmap` (its own roadmap line).
+- The table-page count became atomic: spaces make and free tables on every core.
+- A trace mistake: the first space test expected 2 references while the thread ran, but `runQueueAdd` preempts the idle thread at once, before the test let go of its own; the tests now add with preemption held.
+- Planted bugs: 28 of 28 caught; the boot's `test-spaces` passed on its first run.
+
+### `user-mode` stage 2: the `syscall` entry and the way back (Dec 6, 2026)
+
+- The entry builds the interrupt stubs' frame, the number in the error code's slot, so everything returning to user mode reads one layout; the registers' macros moved to `arch/asm.h`, shared by the three assembly files.
+- The kernel is position-independent, so an absolute `%gs:name` cannot link; Linux's own `PER_CPU_VAR` is `%gs:name(%rip)`, which fits our GS base (the copy's distance from the template) exactly.
+- Every thread's stack now keeps 176 bytes at its top for the user frame, Linux's `task_pt_regs`, else a new user thread's first frames would lie under the frame it writes.
+- Numbers and names generated from Linux's table at v7.4-rc5; the generator was a scratchpad script, the files carry their source. Holes go 337 to 423.
+- `syscall/` is the top layer: the dispatch's glue, the work before returning, and user threads live there; the pure dispatch is unit-tested, the glue left out of the tests as `sched/`'s is, and the tests define the dispatch the entry's assembly calls.
+- Interrupts in user mode wait for stage 3: one arriving there would run the kernel on the user's GS. The boot's program runs with interrupts off until then.
+- A `.c` and a `.S` of one name make one object, so the boot's user programs are `user_programs.S`.
+- Planted bugs: 24 of 25 first; dropping the table's last slot was missed, so a test puts a handler there. Two planted in the entry's assembly by hand (no user stack on `sysret`, a register lost) failed `boot-user-test` as they should.
+- `boot-user-test` passed on its first boot.
+
+### `user-mode` stage 3: interrupts and faults from user mode (Dec 6, 2026)
+
+- The common path tests the saved CS: from user mode `swapgs`, LFENCE, CLAC, registers cleared, an IST frame copied to the thread's stack, then out by the `syscall` entry's `iret`; from the kernel #DB, #DF and #MC save, set and restore GS's base, as does the NMI's kernel path.
+- Each core's GS base sits in its IST stacks' top word, FreeBSD's way, not Linux's RDPID (missing on the laptop's Kaby Lake) or GDT limit; the base is set by MSR, as FSGSBASE waits for `arch_prctl`. The LFENCE is on every CPU; choosing per CPU waits for the speculation defences' line.
+- A fault in user code notes Linux's signal on the thread and logs Linux's line; the thread dies on its way out, Linux's `get_signal` order, so it never exits from inside an exception.
+- An NMI backtrace of user code would have walked user memory from its `rbp` under SMAP; it now prints the registers only, as Linux's `show_regs`.
+- The test's first kernel read hard-coded `0xffffffff80000000`: KASLR had moved the kernel, so error 4 (not present) came instead of 5; the kernel now hands the program a data word's address.
+- A skipped IST frame copy went unnoticed by a dying thread, so every return to user mode checks the frame's place, Linux's DEBUG_ENTRY check, always on (one compare).
+- Planted bugs: 13 of 13 unit ones (signals and lines), after 4 first matched nothing (the formatter had re-laid the table); by hand in the assembly, the frame copy skipped, either `swapgs` dropped and the NMI's GS word misread each failed a boot test.
+
+### `user-mode` stage 4: the vector registers (Dec 6, 2026)
+
+- Linux's lazy scheme: a user thread's registers saved as a switch takes it off a core, loaded on its way back to user mode unless the core still holds them (its last area and core match), so threads switching only with kernel threads load nothing.
+- Five methods in Linux's order of preference, as QEMU's default CPU has only FXSAVE, its `max` XSAVEOPT, and both target machines XSAVES; the compacted format thus runs only on real hardware so far.
+- XCR0 takes x87, SSE, AVX and AVX-512 where present; protection keys and AMX got their own roadmap line.
+- A trace mistake again: the switch test first expected a save at a lone thread's yield, which keeps the core (`docs/MISTAKES.md`, now at 6).
+- The two-thread boot check first used plain yields and missed an emptied save hook: a yield may pick the yielder again, so the threads rarely alternated. Two threads of one space now pass a turn through a shared page, so every turn follows a switch; a failing thread sets the turn to stop, so both exit codes show.
+- Planted bugs: 21 of 21 unit ones; by hand, the save hook emptied and the load skipped each failed `boot-user-test`, the first only after the turns.
+
+### `elf-check`: ELF loading stage 1, the headers checked (Dec 6, 2026)
+
+- Research first (`docs/research/ELF.md`): Linux v6.12's `binfmt_elf.c` and `exec.c`, FreeBSD, Managarm, Asterinas, Haiku, read by two agents. Three stages on the roadmap, and two lines for later: pages mapped from the page cache, and dynamic programs with the vDSO.
+- Asterinas's split: a pure check of the header and the program headers into a plan, apart from mapping, so 17 Windows tests feed it made-up files.
+- Linux's errors where Linux refuses; stricter where the file is untrusted and no real program differs: file parts inside the file (copied, not mapped), segments sorted and on no shared page, alignment at most 1 GiB (FreeBSD's), `PT_INTERP` refused until dynamic programs.
+- `lib/bytes.h` gained stores; the symbol reader dropped its own byte-at-a-time loads for the shared ones.
+- Planted bugs: 27 of 27, after one missed (two segments sharing a page but no bytes, which no test tried; one added) and three matched nothing (the formatter had re-laid the header check).
+
+### `elf-stack`: ELF loading stage 2, the initial stack (Dec 6, 2026)
+
+- Built in a kernel buffer by a pure function, Managarm's way, rather than written into user pages: the caller gives the random bytes and shift, so 9 Windows tests check Linux's layout byte for byte, traced by hand from v6.12's `exec.c` and `binfmt_elf.c`.
+- The first run caught a real bug: the bytes skipped by the random shift were left stale, which would have handed the program old kernel bytes. One function now moves the stack down, aligns it and zeroes everything it passes.
+- The count check against `MAX_ARG_STRINGS` turned out to matter for another reason: a count of 2^61 makes the pointers' bytes wrap to 0. A test now tries it.
+- The symbol reader's unbounded `nameLength` became a bounded `textLength`, shared by both readers.
+- Planted bugs: 23 of 23; the count check's removal was caught by a crash, the wrapped count walking off the array.
+
+### `elf-load`: ELF loading stage 3, a program loaded and run (Dec 6, 2026)
+
+- A Linux program built by Clang, handed over by Limine as a module, loaded by `src/proc/exec.c` and run on CPU 1: as a static program and as a static-pie, each checking 17 things about how it was started, then `exit`. Passed on its second boot; the first failed check 2, the flags, because the program read them after its own `or`s had set ZF and PF.
+- Linux's layout read in v6.12's source: two random moves for the stack top (16 GiB of pages, then `arch_align_stack` under a page), mmap's base below a gap that counts the stack's randomization, a static-pie under it by Linux's top-down search, `ELF_ET_DYN_BASE`'s break for a static-pie. Expected values computed by a script running Linux's formulas; it still took my wrong inputs twice (a span not page-rounded, a bss end not rounded up), caught by tracing and by the first run.
+- Built before mapped: the headers, the layout and the stack (`elfStackMeasure`, new, sizes the buffer) are settled before any page is taken, so `-E2BIG` and bad files cost nothing.
+- Linux maps whole file pages, so a page around a segment shows the file's neighbouring bytes; ours copies the same, zeroing only after a file part with a bss (`padzero`).
+- `addressSpaceCopyIn` writes through the kernel's view, so code pages are never writable to the program; it refuses the kernel's half, which every space's tables share.
+- The static-pie first had one relocation: a GOT entry for `_start`, declared extern. Hidden symbols removed it; no loader applies relocations, as on Linux, where libc does.
+- Not yet: the stack grown on fault (a new roadmap line), `AT_MINSIGSTKSZ` from the signal frame (with signals), `AT_HWCAP2`'s FSGSBASE bit (with `arch_prctl`).
+- Test helpers for fake spaces and the made-up program moved into shared files, as the loader's tests needed both.
+- Planted bugs: 32 of 32 in the unit tests, after 4 missed: the static-pie's 64 KiB floor checked twice (one check dropped), copy-in's user-page and range checks reached by no test, padzero's clearing where the file ended with the segment anyway (tests added). By hand, a wrong `AT_HWCAP` failed the program's check 12 and an ignored `norandmaps` failed `boot-elf-norandmaps-test`.
+
+### `user-copy`: hello world stage 1, copies from user memory (Dec 6, 2026)
+
+- `copyFromUser` as Linux v6.12's `copy_from_user`: the range check (`__access_ok`, the end at most `USER_PTR_MAX`, 2^47 - 4096 - 1), an LFENCE, one `rep movsb` between STAC and CLAC, the bytes left zeroed. Linux's x86-64 masks the pointer instead of fencing; kept the fence, which leans on nothing about the address space's top, until measured.
+- The exception table as Linux's: 32-bit offsets from each field, so the sliding loader fixes nothing; gathered into the data read-only after init and sorted at boot by `lib/sort` after making offsets relative to each entry's place.
+- `exceptionsFixup` refuses Linux's two cases before searching: a reserved-bit fault, and SMAP refusing an access with AC clear.
+- Boot test: a kernel thread in a program's space copies from a mapped page, across into an unmapped one (8 of 16 bytes, a real fault fixed up), from an unmapped page and from the kernel. With the table emptied by hand it oopsed at `copyUserGeneric+0xf`; `boot-user-max-test` runs it with SMAP on.
+- The first unit tests failed on Windows only: tables on the stack lay over 2 GiB from the code their 32-bit offsets point at; made static, as the kernel image's are.
+- Planted bugs: 17 of 17 caught, after 1 missed: the fixup field's own place added before the sort and taken off after cancelled, so it was dropped from the code.
+- `boot-threads-test`'s `test-preempt` (turns in 50 ms of host time) failed once in the suite with 2 and 1 turns of 3; it passed 4 of 4 alone and in the next suite: QEMU starved, not this branch.
+
+### `hello`: hello world stage 2, `write` and `exit_group` (Dec 6, 2026)
+
+- The first Linux program to print: `tests/programs/hello.c`, built by Clang without a libc, writes `Hello, world!` through `write` to fd 1 and ends by `exit_group`; `boot-elf-test` finds it on the serial log.
+- `write` follows Linux v6.12's `ksys_write`, `vfs_write` and the tty's `iterate_tty_write`: -EBADF before -EFAULT, `MAX_RW_COUNT`, 2048-byte chunks, a fault after a whole chunk returning that chunk's bytes. Fds 0-2 all write, as Linux's init has `/dev/console` read-write on each.
+- The bytes go to the log's consoles by a new `logWriteText`, which takes the consoles as a line does, so a program's text and the kernel's lines never split each other; not kept in the ring, as a tty's output is not in dmesg.
+- `exit_group` is `exit` until `clone` exists: a program cannot make a second thread yet. `start.S` now ends programs by `exit_group`, as glibc's `_exit`.
+- The tty's partial write can only be seen with a real fault, so the boot test drives `ttyWriteFromUser` with a sink of its own over a mapped page's end; a planted `return -EFAULT` panicked it.
+- Planted bugs: 19 of 19 caught, after one missed: 2047-byte chunks also give three pieces for 5000 bytes, so the test now checks each piece's length.

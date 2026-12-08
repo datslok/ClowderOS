@@ -148,7 +148,9 @@ const struct Region *addressSpaceFindRegion(const struct AddressSpace *space, ui
     return findRegion(&space->regions, address);
 }
 
-static constexpr enum RegionFlags REGION_FLAGS = REGION_ACCESS | REGION_GROWS_DOWN | REGION_ACCOUNT | REGION_NO_RESERVE;
+static constexpr enum RegionFlags REGION_FLAGS =
+    REGION_ACCESS | REGION_SHARED | REGION_GROWS_DOWN | REGION_SEQUENTIAL_READ | REGION_RANDOM_READ | REGION_DONT_COPY |
+    REGION_ACCOUNT | REGION_NO_RESERVE | REGION_WIPE_ON_FORK | REGION_DONT_DUMP | REGION_DROPPABLE;
 
 // vm_get_page_prot: the leaf bits of a page in a region with flags, one with any access.
 static uint64_t rightsFor(enum RegionFlags flags) {
@@ -557,16 +559,11 @@ static void gatherTable(void *context, uint64_t virtual, uint64_t physical) {
     gatherEntry(gather, physical | GATHERED_TABLE);
 }
 
-// The pages of [start, end) and the tables only the gap there reaches: from the end of the region below to the start
-// of the one above, Linux's floor and ceiling. A failed borrow leaves the batch on the stack.
-static void releaseRange(struct AddressSpace *space, uint64_t start, uint64_t end) {
+// The pages of [start, end) freed, and with freeTable (gatherTable, or nullptr to keep them) the tables lying within
+// [floor, ceiling). A failed borrow leaves the batch on the stack.
+static void releasePages(struct AddressSpace *space, uint64_t start, uint64_t end, uint64_t floor, uint64_t ceiling,
+                         void (*freeTable)(void *context, uint64_t virtual, uint64_t physical)) {
     const struct AddressSpaceMemory *memory = space->memory;
-    const struct Region *above = findRegion(&space->regions, start);
-    const struct RbNode *last = rbLast(&space->regions);
-    uint64_t floor = above != nullptr  ? above->previousEnd
-                     : last != nullptr ? RB_ENTRY(last, const struct Region, node)->end
-                                       : 0;
-    uint64_t ceiling = above != nullptr ? above->start : USER_HALF_END;
     struct Gather gather = {.space = space, .most = GATHER_LOCAL};
     gather.entries = gather.local;
     if ((end - start) / PAGE_SIZE > GATHER_LOCAL &&
@@ -574,13 +571,33 @@ static void releaseRange(struct AddressSpace *space, uint64_t start, uint64_t en
         gather.entries = memory->pages->reach(memory->pages->context, gather.borrowed);
         gather.most = PAGE_SIZE / sizeof(uint64_t);
     }
-    const struct PageRelease release = {.page = gatherPage, .table = gatherTable, .context = &gather};
-    // Cannot fail: the range is valid, and the floor and ceiling hold it as no region overlaps it.
+    const struct PageRelease release = {.page = gatherPage, .table = freeTable, .context = &gather};
+    // Cannot fail: the range is valid, and the floor and ceiling hold it.
     pageTableRelease(memory->tables, space->root, start, end, floor, ceiling, &release);
     flushGather(&gather);
     if (gather.borrowed != 0) {
         memory->pages->free(memory->pages->context, gather.borrowed);
     }
+}
+
+// The pages of [start, end), which no region overlaps any more, and the tables only the gap there reaches: from the end
+// of the region below to the start of the one above, Linux's floor and ceiling.
+static void releaseRange(struct AddressSpace *space, uint64_t start, uint64_t end) {
+    const struct Region *above = findRegion(&space->regions, start);
+    const struct RbNode *last = rbLast(&space->regions);
+    uint64_t floor = above != nullptr  ? above->previousEnd
+                     : last != nullptr ? RB_ENTRY(last, const struct Region, node)->end
+                                       : 0;
+    uint64_t ceiling = above != nullptr ? above->start : USER_HALF_END;
+    releasePages(space, start, end, floor, ceiling, gatherTable);
+}
+
+int addressSpaceDropPages(struct AddressSpace *space, uint64_t start, uint64_t size) {
+    if (!userRangeIsValid(start, size)) {
+        return -EINVAL;
+    }
+    releasePages(space, start, start + size, start, start + size, nullptr);
+    return 0;
 }
 
 int addressSpaceUnmap(struct AddressSpace *space, uint64_t start, uint64_t size) {
@@ -706,8 +723,10 @@ int addressSpaceProtect(struct AddressSpace *space, uint64_t start, uint64_t siz
     if (region == nullptr || region->start > start || region->end < end) {
         return -EINVAL;
     }
+    // Read first: the change may free the region's record.
+    bool sameAccess = ((region->flags ^ flags) & REGION_ACCESS) == 0;
     int error = changeFlags(space, region, start, end, flags);
-    if (error != 0) {
+    if (error != 0 || sameAccess) {
         return error;
     }
     const struct AddressSpaceMemory *memory = space->memory;

@@ -79,6 +79,7 @@ void pageTableFreeUserHalf(const struct PageTableMemory *memory, uint64_t root, 
 
 // What leaves the tables in pageTableRelease, each after its entry is cleared: a page with the address it was mapped
 // at; a table with an address in the range, for a flush to name (invlpg drops every paging-structure cache entry).
+// table nullptr keeps every table.
 struct PageRelease {
     void (*page)(void *context, uint64_t virtual, uint64_t physical, uint64_t size);
     void (*table)(void *context, uint64_t virtual, uint64_t physical);

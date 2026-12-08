@@ -146,7 +146,7 @@ static void checkRegion(const struct Region *region, uint64_t start, uint64_t en
     REQUIRE(region != nullptr);
     CHECK_EQUAL(region->start, start);
     CHECK_EQUAL(region->end, end);
-    CHECK_EQUAL((unsigned)region->flags, (unsigned)flags);
+    CHECK_EQUAL((uint64_t)region->flags, (uint64_t)flags);
 }
 
 // The records in the space's tree, walked in address order, each above the last.
@@ -240,8 +240,8 @@ TEST(aRegionOutsideUserSpaceOrWithOtherFlagsIsEinval) {
     CHECK_EQUAL(addressSpaceAddRegion(space, USER_SPACE_END - PAGE_SIZE, 2 * PAGE_SIZE, READ_WRITE), -EINVAL);
     CHECK_EQUAL(addressSpaceAddRegion(space, USER_SPACE_END, PAGE_SIZE, READ_WRITE), -EINVAL);
     CHECK_EQUAL(addressSpaceAddRegion(space, USER_VIRTUAL, UINT64_MAX - PAGE_SIZE + 1, READ_WRITE), -EINVAL);
-    // Linux's VM_SHARED: not a flag a region takes yet.
-    CHECK_EQUAL(addressSpaceAddRegion(space, USER_VIRTUAL, PAGE_SIZE, (enum RegionFlags)0x8), -EINVAL);
+    // Linux's VM_MAYREAD: not a flag a region takes.
+    CHECK_EQUAL(addressSpaceAddRegion(space, USER_VIRTUAL, PAGE_SIZE, (enum RegionFlags)0x10), -EINVAL);
     CHECK_EQUAL(fakeSpaces.regionsMade, 0u);
     CHECK_EQUAL(addressSpaceAddRegion(space, USER_SPACE_END - PAGE_SIZE, PAGE_SIZE, REGION_READ | REGION_EXEC), 0);
     CHECK_EQUAL(addressSpaceAddRegion(space, USER_VIRTUAL, PAGE_SIZE, (enum RegionFlags)0), 0);

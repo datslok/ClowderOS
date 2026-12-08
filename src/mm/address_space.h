@@ -17,15 +17,28 @@
 struct AddressSpace;
 
 // A region's flags, Linux's vm_flags with Linux's values (include/linux/mm.h), so /proc's maps can show them as
-// Linux's: what user code may do there, and whether a fault just below grows it down, as a stack.
-enum RegionFlags : uint32_t {
+// Linux's: what user code may do there, whether a fault just below grows it down, as a stack, and what madvise and
+// mmap asked for.
+enum RegionFlags : uint64_t {
     REGION_READ = 0x1,
     REGION_WRITE = 0x2,
     REGION_EXEC = 0x4,
+    // A MAP_SHARED mapping (VM_SHARED): private memory until fork, but its pages are never dropped by MADV_DONTNEED.
+    REGION_SHARED = 0x8,
     REGION_GROWS_DOWN = 0x100,
+    // madvise's, for files to read ahead by: VM_SEQ_READ, VM_RAND_READ.
+    REGION_SEQUENTIAL_READ = 0x8000,
+    REGION_RANDOM_READ = 0x10000,
+    // Not in a fork's child (VM_DONTCOPY).
+    REGION_DONT_COPY = 0x20000,
     // Charged by the overcommit guess when it was mapped or made writable (VM_ACCOUNT); never to be (VM_NORESERVE).
     REGION_ACCOUNT = 0x100000,
     REGION_NO_RESERVE = 0x200000,
+    // Zeroed in a fork's child; left out of a core dump.
+    REGION_WIPE_ON_FORK = 0x2000000,
+    REGION_DONT_DUMP = 0x4000000,
+    // MAP_DROPPABLE: its pages may go when memory runs short (VM_DROPPABLE).
+    REGION_DROPPABLE = 0x10000000000,
 };
 
 // Linux's VM_ACCESS_FLAGS: a region without any is PROT_NONE.
@@ -184,12 +197,17 @@ int addressSpaceFindGap(const struct AddressSpace *space, uint64_t length, uint6
 // maxMapCount or no record. O(k log n) for k regions touched, and the pages and tables freed.
 int addressSpaceUnmap(struct AddressSpace *space, uint64_t start, uint64_t size);
 
+// Linux's zap_page_range_single, mmapLock held at least for reading, so faults elsewhere go on: the pages of [start,
+// start + size) freed as addressSpaceUnmap's, after the flush, but the regions and the tables stay for the next touch.
+// 0; -EINVAL for a range as addressSpaceAddRegion refuses. Costs the range's entries, a missing table one step.
+int addressSpaceDropPages(struct AddressSpace *space, uint64_t start, uint64_t size);
+
 // Linux's vma_modify_flags and change_protection, mmapLock held for writing: [start, start + size), inside one region,
 // given flags. It is cut out of its region, or joins a neighbour it touches that has the same flags; its pages get the
 // new rights (kept out of reach with no access, PAGE_NONE; writable at once, all but the zero page), the entries
 // changed flushed from this core and tlbGeneration raised. 0; -EINVAL for a range as addressSpaceAddRegion refuses or
 // not inside one region, or other flags; -ENOMEM, nothing changed, when the regions needed pass maxMapCount or no
-// record. O(log n), and the range's entries.
+// record. O(log n), and the range's entries when the access changes.
 int addressSpaceProtect(struct AddressSpace *space, uint64_t start, uint64_t size, enum RegionFlags flags);
 
 // Linux's do_user_addr_fault after its oops checks, mmapLock held for reading, for a fault at address with the page

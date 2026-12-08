@@ -20,11 +20,14 @@ struct FakePhysical {
     size_t most;
     // Pages given back through free and not yet handed out again; reaching one fails the test.
     bool freed[FAKE_PHYSICAL_PAGES];
+    // Every free so far, of pages handed out again too.
     size_t freedCount;
 };
 
 // Empty, handing out at most most pages, none freed (at most FAKE_PHYSICAL_PAGES), from FAKE_PHYSICAL_BASE.
 void fakePhysicalInit(struct FakePhysical *fake, size_t most);
 struct PageTableMemory fakePhysicalMemory(struct FakePhysical *fake);
+// The pages handed out and not given back.
+size_t fakePhysicalHeld(const struct FakePhysical *fake);
 // The raw entry at index of the table at physical.
 uint64_t fakeEntry(struct FakePhysical *fake, uint64_t table, size_t index);

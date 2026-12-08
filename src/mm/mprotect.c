@@ -13,7 +13,7 @@ static int protectPiece(struct AddressSpace *space, const struct Region *region,
         return 0;
     }
     if ((flags & REGION_WRITE) != 0) {
-        if ((region->flags & (REGION_ACCOUNT | REGION_WRITE | REGION_NO_RESERVE)) == 0) {
+        if ((region->flags & (REGION_ACCOUNT | REGION_WRITE | REGION_SHARED | REGION_NO_RESERVE)) == 0) {
             if (!mmapEnoughMemory(space, end - start)) {
                 return -ENOMEM;
             }

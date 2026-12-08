@@ -102,12 +102,17 @@ enum RegionFlags mmapAccess(uint64_t prot) {
     return access;
 }
 
-// calc_vm_flag_bits, and do_mmap's VM_NORESERVE, a droppable mapping's too. MAP_LOCKED's VM_LOCKED joins with mlock;
+// A droppable mapping's flags: its pages may go at any time, so it is not charged, nor kept by a fork or a core dump.
+static constexpr enum RegionFlags DROPPABLE_FLAGS =
+    REGION_DROPPABLE | REGION_NO_RESERVE | REGION_WIPE_ON_FORK | REGION_DONT_DUMP;
+
+// calc_vm_flag_bits, and do_mmap's for the type and VM_NORESERVE. MAP_LOCKED's VM_LOCKED joins with mlock;
 // until then it only populates, as nothing is ever swapped out.
 static enum RegionFlags regionFlags(uint64_t prot, uint64_t flags) {
-    bool noReserve = (flags & MAP_NORESERVE) != 0 || (flags & MAP_TYPE) == MAP_DROPPABLE;
+    uint64_t type = flags & MAP_TYPE;
     return mmapAccess(prot) | ((flags & MAP_GROWSDOWN) != 0 ? REGION_GROWS_DOWN : 0) |
-           (noReserve ? REGION_NO_RESERVE : 0);
+           ((flags & MAP_NORESERVE) != 0 ? REGION_NO_RESERVE : 0) | (type == MAP_SHARED ? REGION_SHARED : 0) |
+           (type == MAP_DROPPABLE ? DROPPABLE_FLAGS : 0);
 }
 
 // do_mmap's switch on the type for anonymous memory, and whether the mapping is charged against RAM: a private
@@ -185,8 +190,8 @@ int64_t mmapMap(struct AddressSpace *space, const struct MmapRequest *request, u
     if (charged && !mmapEnoughMemory(space, length)) {
         return -ENOMEM;
     }
-    // A shared mapping's charge is its file's in Linux; marked here the same until shared memory is real.
-    region |= charged ? REGION_ACCOUNT : 0;
+    // A shared mapping's charge is its file's in Linux, not the region's.
+    region |= charged && (region & REGION_SHARED) == 0 ? REGION_ACCOUNT : 0;
     error = addressSpaceMapRegion(space, address, length, region);
     if (error != 0) {
         return error;

@@ -397,7 +397,7 @@ static void releaseEntries(const struct PageTableMemory *memory, uint64_t table,
         }
         uint64_t below = entry & PAGE_ADDRESS_MASK;
         uint64_t from = reachStart > start ? reachStart : start;
-        if (reachStart < bounds->floor || reachEnd > bounds->ceiling) {
+        if (release->table == nullptr || reachStart < bounds->floor || reachEnd > bounds->ceiling) {
             releaseEntries(memory, below, level + 1, reachStart, from, reachEnd < end ? reachEnd : end, bounds);
             continue;
         }

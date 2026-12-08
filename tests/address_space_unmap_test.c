@@ -23,7 +23,7 @@ static void checkRegion(const struct Region *region, uint64_t start, uint64_t en
     REQUIRE(region != nullptr);
     CHECK_EQUAL(region->start, start);
     CHECK_EQUAL(region->end, end);
-    CHECK_EQUAL((unsigned)region->flags, (unsigned)flags);
+    CHECK_EQUAL((uint64_t)region->flags, (uint64_t)flags);
 }
 
 static const struct Region *regionOf(const struct RbNode *node) {
