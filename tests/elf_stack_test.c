@@ -120,12 +120,12 @@ TEST(aStacksLayoutIsLinuxs) {
 }
 
 // The most it can take: 8 + 25 bytes of strings + the shift 0x123 + 15 to align + 7 + 16 + 15 to align + 6 words
-// + 352 bytes of vector = 777, of which 0x300 (768) are used; a buffer of the measure is enough.
+// + 368 bytes of vector = 793, of which 0x300 (768) are used, as there is no vDSO; a buffer of the measure is enough.
 TEST(theMeasureBoundsTheStack) {
     makeInfo();
     uint64_t size = 0;
     REQUIRE_EQUAL(elfStackMeasure(&info, &size), 0);
-    CHECK_EQUAL(size, 777u);
+    CHECK_EQUAL(size, 793u);
     CHECK_EQUAL(build(size), 0);
     CHECK_EQUAL(stackPointer, TOP - 0x300);
 }

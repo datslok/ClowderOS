@@ -301,6 +301,35 @@ TEST(aRandomizedLoadUsesItsWords) {
     CHECK_EQUAL(userWord(shifted - 7 - 16), words[EXEC_RANDOM_BYTES]);
 }
 
+// Linux's map_vdso: where mmap would put it, its data right below its code, both mapped from the kernel's pages;
+// AT_SYSINFO_EHDR first in the vector, the code's address. A limit already reached does not refuse it.
+TEST(theVdsoIsMappedAndTold) {
+    prepare(FAKE_PHYSICAL_PAGES);
+    uint64_t pages[2];
+    REQUIRE_EQUAL(fakeSpaces.tables.allocate(fakeSpaces.tables.context, &pages[0]), 0);
+    REQUIRE_EQUAL(fakeSpaces.tables.allocate(fakeSpaces.tables.context, &pages[1]), 0);
+    fakeSpaces.memory.kernelImage = (struct PhysicalRange){.base = pages[0], .size = 2 * PAGE_SIZE};
+    const struct ExecVdso vdso = {
+        .data = {.physical = pages[0], .size = PAGE_SIZE, .flags = REGION_READ, .mayHave = REGION_READ},
+        .code = {.physical = pages[1], .size = PAGE_SIZE, .flags = REGION_READ | REGION_EXEC, .mayHave = REGION_ACCESS},
+    };
+    context.vdso = &vdso;
+    fakeSpaces.limits[RLIMIT_AS].soft = 39 * PAGE_SIZE;
+    REQUIRE_EQUAL(load(), 0);
+    const uint64_t codeAt = 0x7ffff7fff000 - PAGE_SIZE;
+    CHECK_EQUAL(fakeSpaceTranslate(image.space, codeAt).physical, pages[1]);
+    CHECK_EQUAL(fakeSpaceTranslate(image.space, codeAt - PAGE_SIZE).physical, pages[0]);
+    checkRegion(codeAt, codeAt, codeAt + PAGE_SIZE, REGION_READ | REGION_EXEC | REGION_DONT_EXPAND);
+    checkRegion(codeAt - 1, codeAt - PAGE_SIZE, codeAt, REGION_READ | REGION_DONT_EXPAND);
+    const uint64_t vector = image.stackPointer + 6 * sizeof(uint64_t);
+    CHECK_EQUAL(userWord(vector), AT_SYSINFO_EHDR);
+    CHECK_EQUAL(userWord(vector + 8), codeAt);
+    CHECK_EQUAL(userWord(vector + 16), AT_MINSIGSTKSZ);
+    CHECK_EQUAL(userWord(vector + 22 * 16), AT_NULL);
+    addressSpacePut(image.space);
+    CHECK_EQUAL(fakePhysicalHeld(&fakeSpaces.physical), FAKE_SPACE_KERNEL_PAGES + 2);
+}
+
 // Each refusal leaves nothing: no space, no page, no buffer.
 static void checkNothingLeft(void) {
     CHECK_EQUAL(fakeSpaces.freed, fakeSpaces.made);

@@ -36,13 +36,16 @@ static int protectPiece(struct AddressSpace *space, const struct Region *region,
     return addressSpaceProtect(space, start, end - start, flags);
 }
 
-// Looked up again each time, as a piece may have merged with the region before or after it. Linux's -EACCES, for rights
-// a file was not opened with, comes with files.
+// Looked up again each time, as a piece may have merged with the region before or after it. Linux's -EACCES also for
+// rights a file was not opened with comes with files.
 static int protectRange(struct AddressSpace *space, uint64_t start, uint64_t end, enum RegionFlags access) {
     while (start < end) {
         const struct Region *region = addressSpaceFindRegion(space, start);
         if (region == nullptr || region->start > start) {
             return -ENOMEM;
+        }
+        if (region->special != nullptr && (access & ~region->special->mayHave) != 0) {
+            return -EACCES;
         }
         uint64_t stop = region->end < end ? region->end : end;
         int error = protectPiece(space, region, start, stop, access);

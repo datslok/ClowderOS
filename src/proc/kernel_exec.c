@@ -6,14 +6,17 @@
 #include "log/log.h"
 #include "mm/slab.h"
 #include "mm/vmalloc.h"
+#include "proc/kernel_vdso.h"
 #include "random/kernel_random.h"
 
 static bool randomizeOff;
 static bool fsGsBaseOff;
+static bool vdsoOn = true;
 
 static const struct Setting EXEC_SETTINGS[] = {
     {.name = "norandmaps", .type = SETTING_BOOL, .variable = &randomizeOff},
     {.name = "nofsgsbase", .type = SETTING_BOOL, .variable = &fsGsBaseOff},
+    {.name = "vdso", .type = SETTING_BOOL, .variable = &vdsoOn},
 };
 const struct SettingsTable execSettings = SETTINGS_TABLE(EXEC_SETTINGS);
 
@@ -71,6 +74,7 @@ void execStart(const struct AddressSpaceMemory *spaces) {
         .hardwareCaps = cpuid(1, 0).edx,
         .hardwareCaps2 = segmentsFsGsBase ? HWCAP2_FSGSBASE : 0,
         .signalStackMin = SIGNAL_STACK_MIN,
+        .vdso = vdsoOn ? vdsoStart(spaces) : nullptr,
         .uid = 0,
         .gid = 0,
     };

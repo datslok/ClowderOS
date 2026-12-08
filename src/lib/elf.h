@@ -92,6 +92,7 @@ static constexpr uint64_t AT_HWCAP2 = 26;
 static constexpr uint64_t AT_RSEQ_FEATURE_SIZE = 27;
 static constexpr uint64_t AT_RSEQ_ALIGN = 28;
 static constexpr uint64_t AT_EXECFN = 31;
+static constexpr uint64_t AT_SYSINFO_EHDR = 33;
 static constexpr uint64_t AT_MINSIGSTKSZ = 51;
 
 // Linux's MAX_ARG_STRLEN (include/uapi/linux/binfmts.h): an argument or environment string, its '\0' counted.
@@ -114,6 +115,8 @@ struct ElfStackInfo {
     uint64_t programHeaders;
     uint16_t programHeaderCount;
     uint64_t interpreterBase;
+    // The vDSO's first byte (AT_SYSINFO_EHDR); 0 for none, then the vector has no such pair, as Linux's.
+    uint64_t vdso;
     uint64_t hardwareCaps;
     uint64_t hardwareCaps2;
     uint64_t signalStackMin;

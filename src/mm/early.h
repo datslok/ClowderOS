@@ -6,6 +6,7 @@
 #include "boot/boot.h"
 #include "mm/layout.h"
 #include "mm/page_table.h"
+#include "mm/physical_range.h"
 
 #include <stddef.h>
 #include <stdint.h>
@@ -13,11 +14,6 @@
 // The most separate ranges taken: neighbours merge, so top-down allocations mostly grow one range; Linux's memblock
 // starts with 128 [unverified].
 static constexpr size_t EARLY_MAX_TAKEN = 128;
-
-struct PhysicalRange {
-    uint64_t base;
-    uint64_t size;
-};
 
 struct EarlyMemory {
     size_t memoryCount;

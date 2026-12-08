@@ -5,6 +5,7 @@
 #include "lib/time_units.h"
 #define LOG_PREFIX "rtc: "
 #include "log/log.h"
+#include "time/clock_page.h"
 #include "time/kernel_clock.h"
 #include "time/rtc.h"
 
@@ -13,15 +14,12 @@ static constexpr uint16_t CMOS_DATA = 0x71;
 // The index port's top bit turns NMIs off: always written as 0.
 static constexpr uint8_t CMOS_INDEX_MASK = 0x7f;
 
-// The date when the clock read 0. One word, so a reader never sees half of a change.
-static uint64_t realTimeAtZero;
-
 uint64_t realTimeNow(void) {
-    return __atomic_load_n(&realTimeAtZero, __ATOMIC_RELAXED) + clockNow();
+    return clockPageDate(&kernelClockPage, clockNow());
 }
 
 void realTimeSet(uint64_t ns) {
-    __atomic_store_n(&realTimeAtZero, ns - clockNow(), __ATOMIC_RELAXED);
+    __atomic_store_n(&kernelClockPage.realTimeAtZero, ns - clockNow(), __ATOMIC_RELAXED);
 }
 
 static uint8_t readCmos(void *, uint8_t index) {

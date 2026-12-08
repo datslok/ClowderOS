@@ -2,36 +2,8 @@
 
 #include "lib/wide.h"
 
-// The fields are read and written as relaxed atomics, the sequence orders them: Boehm's seqlock ("Can seqlocks get
-// along with programming language memory models?", 2012), plain moves on x86.
-static uint64_t load(const uint64_t *field) {
-    return __atomic_load_n(field, __ATOMIC_RELAXED);
-}
-
 static void store(uint64_t *field, uint64_t value) {
     __atomic_store_n(field, value, __ATOMIC_RELAXED);
-}
-
-static uint64_t scale(uint64_t cycles, uint64_t baseCycles, uint64_t baseNs, uint64_t mult) {
-    if (cycles < baseCycles) {
-        return baseNs;
-    }
-    return baseNs + (uint64_t)((unsigned __int128)(cycles - baseCycles) * mult >> CLOCK_SHIFT);
-}
-
-// The copy the sequence names, retried only when the sequence moved while it was read: a writer on another core
-// finished a step meanwhile. One on this core cannot, as it waits for the reader to return.
-static struct ClockBase readBase(const struct Clock *clock) {
-    for (;;) {
-        uint32_t before = __atomic_load_n(&clock->sequence, __ATOMIC_ACQUIRE);
-        const struct ClockBase *copy = &clock->copies[before & 1];
-        struct ClockBase base = {.cycles = load(&copy->cycles), .ns = load(&copy->ns), .mult = load(&copy->mult)};
-        __atomic_thread_fence(__ATOMIC_ACQUIRE);
-        if (__atomic_load_n(&clock->sequence, __ATOMIC_RELAXED) == before) {
-            return base;
-        }
-        __builtin_ia32_pause();
-    }
 }
 
 static void writeCopy(struct ClockBase *copy, const struct ClockBase *base) {
@@ -47,14 +19,9 @@ static void writeStep(struct Clock *clock, struct ClockBase *copy, const struct 
     writeCopy(copy, base);
 }
 
-uint64_t clockRead(const struct Clock *clock, uint64_t cycles) {
-    struct ClockBase base = readBase(clock);
-    return scale(cycles, base.cycles, base.ns, base.mult);
-}
-
 // The smallest offset whose product reaches (ns - base) << 32: a division rounded up, so clockRead gives ns or later.
 uint64_t clockCycles(const struct Clock *clock, uint64_t ns) {
-    struct ClockBase base = readBase(clock);
+    struct ClockBase base = clockReadBase(clock);
     if (base.mult == 0) {
         return UINT64_MAX;
     }

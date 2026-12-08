@@ -2,7 +2,6 @@
 
 #include "arch/user_access.h"
 #include "lib/errno.h"
-#include "lib/time_units.h"
 #include "proc/process.h"
 #include "sched/kernel_sched.h"
 #include "syscall/handlers.h"
@@ -52,40 +51,26 @@ static int readCpuClock(int32_t clock, bool reading, uint64_t *ns) {
     return error;
 }
 
-// Coarse clocks are exact: Linux's are the last tick's time, and there is no tick. Nothing slews the clock and nothing
-// suspends the machine yet, so the raw clock and the one counting suspends are the monotonic one; atomic time (TAI) is
-// UTC until someone sets its offset, as Linux starts. The alarm clocks (8, 9) are -EINVAL, as Linux's without an RTC
-// that can wake the machine; 10 is a clock Linux removed; the auxiliary ones from 16 are off in Linux by default.
+// The alarm clocks (8, 9) are -EINVAL, as Linux's without an RTC that can wake the machine; 10 is a clock Linux
+// removed; the auxiliary ones from 16 are off in Linux by default.
 static int readClock(int32_t clock, bool reading, uint64_t *ns) {
     if (clock < 0) {
         return readCpuClock(clock, reading, ns);
     }
-    switch (clock) {
-    case CLOCK_REALTIME:
-    case CLOCK_REALTIME_COARSE:
-    case CLOCK_TAI:
+    if (clockIsIn(clock, DATE_CLOCKS)) {
         *ns = realTimeNow();
-        return 0;
-    case CLOCK_MONOTONIC:
-    case CLOCK_MONOTONIC_RAW:
-    case CLOCK_MONOTONIC_COARSE:
-    case CLOCK_BOOTTIME:
+    } else if (clockIsIn(clock, BOOT_CLOCKS)) {
         *ns = clockNow();
-        return 0;
-    case CLOCK_PROCESS_CPUTIME_ID:
-    case CLOCK_THREAD_CPUTIME_ID:
+    } else if (clock == CLOCK_PROCESS_CPUTIME_ID || clock == CLOCK_THREAD_CPUTIME_ID) {
         *ns = threadRuntime(currentThread());
-        return 0;
-    default:
+    } else {
         return -EINVAL;
     }
+    return 0;
 }
 
 static int64_t copyTimespec(uint64_t to, uint64_t ns) {
-    const struct Timespec time = {
-        .seconds = (int64_t)(ns / NS_PER_SECOND),
-        .nanoseconds = (int64_t)(ns % NS_PER_SECOND),
-    };
+    const struct Timespec time = timespecFrom(ns);
     return copyToUser(to, &time, sizeof(time)) != 0 ? -EFAULT : 0;
 }
 
@@ -95,8 +80,6 @@ int64_t sysClockGettime(struct InterruptFrame *frame) {
     return error != 0 ? error : copyTimespec(syscallArgument(frame, 1), ns);
 }
 
-// 1 ns for every clock, as Linux's with high-resolution timers. Linux's coarse ones say a tick (1 to 10 ms); ours are
-// as fine as the rest, and Wine takes them only when they are 1 ms or finer.
 int64_t sysClockGetres(struct InterruptFrame *frame) {
     uint64_t ns;
     int error = readClock((int32_t)syscallArgument(frame, 0), false, &ns);
@@ -104,19 +87,14 @@ int64_t sysClockGetres(struct InterruptFrame *frame) {
     if (error != 0 || to == 0) {
         return error;
     }
-    return copyTimespec(to, 1);
+    return copyTimespec(to, CLOCK_RESOLUTION_NS);
 }
 
-// The kernel's time zone is 0, as Linux's until settimeofday(2).
 int64_t sysGettimeofday(struct InterruptFrame *frame) {
     uint64_t timeAddress = syscallArgument(frame, 0);
     uint64_t zoneAddress = syscallArgument(frame, 1);
     if (timeAddress != 0) {
-        uint64_t ns = realTimeNow();
-        const struct Timeval time = {
-            .seconds = (int64_t)(ns / NS_PER_SECOND),
-            .microseconds = (int64_t)(ns % NS_PER_SECOND / NS_PER_US),
-        };
+        const struct Timeval time = timevalFrom(realTimeNow());
         if (copyToUser(timeAddress, &time, sizeof(time)) != 0) {
             return -EFAULT;
         }
@@ -126,7 +104,7 @@ int64_t sysGettimeofday(struct InterruptFrame *frame) {
 }
 
 int64_t sysTime(struct InterruptFrame *frame) {
-    int64_t seconds = (int64_t)(realTimeNow() / NS_PER_SECOND);
+    int64_t seconds = timespecFrom(realTimeNow()).seconds;
     uint64_t to = syscallArgument(frame, 0);
     return to != 0 && copyToUser(to, &seconds, sizeof(seconds)) != 0 ? -EFAULT : seconds;
 }

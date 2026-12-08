@@ -2,7 +2,7 @@
 
 Covers: `src/time/rtc.c`, `src/time/rtc.h`, `src/time/kernel_real_time.c`, `src/time/kernel_real_time.h`, `src/syscall/clock.c`, `src/syscall/clock.h`
 
-How the kernel knows the date, and how a program asks for the time. The clock underneath: `time.md`; why, with Linux's source: `docs/research/VDSO.md`. Tests: `tests/rtc_test.c`, `tests/clock_calls_test.c`, `tests/programs/clock_check.c` in `boot-elf-test`, whose QEMU is powered on at 2028-02-29T23:30:00 (`--date`).
+How the kernel knows the date, and how a program asks for the time by system call; mostly it does not need to (`vdso.md`). The clock underneath: `time.md`; why, with Linux's source: `docs/research/VDSO.md`. Tests: `tests/rtc_test.c`, `tests/clock_calls_test.c`, `tests/programs/clock_check.c` in `boot-elf-test`, whose QEMU is powered on at 2028-02-29T23:30:00 (`--date`).
 
 ## The date
 

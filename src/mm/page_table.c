@@ -485,7 +485,8 @@ static uint64_t protectLeaf(uint64_t entry, const struct PageProtection *protect
     if (protection->rights == PAGE_NONE) {
         return (~page & PAGE_ADDRESS_MASK) | kept | PAGE_NONE;
     }
-    uint64_t rights = page == protection->readOnlyPage ? protection->rights & ~PAGE_WRITE : protection->rights;
+    bool readOnly = page == protection->readOnlyPage || physicalRangeHolds(&protection->readOnlyRange, page);
+    uint64_t rights = readOnly ? protection->rights & ~PAGE_WRITE : protection->rights;
     return page | kept | rights | PAGE_USER | PAGE_PRESENT;
 }
 

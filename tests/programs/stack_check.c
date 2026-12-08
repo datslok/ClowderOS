@@ -10,9 +10,9 @@
 static constexpr int ARGUMENT_COUNT = 3;
 static constexpr int ENVIRONMENT_COUNT = 2;
 
-// The auxiliary vector's keys in the order Linux v6.12 writes them on x86-64 without a vDSO
-// (fs/binfmt_elf.c's create_elf_tables, ARCH_DLINFO): AT_MINSIGSTKSZ to AT_RSEQ_ALIGN.
-static const uint64_t KEYS[] = {51, 16, 6, 17, 3, 4, 5, 7, 8, 9, 11, 12, 13, 14, 23, 25, 26, 31, 15, 27, 28};
+// The auxiliary vector's keys in the order Linux v6.12 writes them on x86-64 (fs/binfmt_elf.c's create_elf_tables,
+// ARCH_DLINFO): AT_SYSINFO_EHDR (tests/programs/vdso_check.c's), AT_MINSIGSTKSZ to AT_RSEQ_ALIGN.
+static const uint64_t KEYS[] = {33, 51, 16, 6, 17, 3, 4, 5, 7, 8, 9, 11, 12, 13, 14, 23, 25, 26, 31, 15, 27, 28};
 static constexpr size_t KEY_COUNT = sizeof KEYS / sizeof KEYS[0];
 
 enum Key : uint64_t {

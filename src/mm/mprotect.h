@@ -12,7 +12,8 @@
 //   wrapping; -EINVAL for other bits in prot;
 // - -ENOMEM when no region holds start; with PROT_GROWSDOWN the range reaches down to the start of its first region,
 //   -EINVAL when that does not grow down; PROT_GROWSUP always -EINVAL, as nothing grows up on x86;
-// - then a region at a time, what came before staying changed: -ENOMEM at a hole, for a region made writable that is
+// - then a region at a time, what came before staying changed: -EACCES for rights a special mapping may never have
+//   (the vDSO's data written or run), -EINVAL for a part of one; -ENOMEM at a hole, for a region made writable that is
 //   larger than RAM (mmapEnoughMemory, unless charged before or MAP_NORESERVE), or as addressSpaceProtect.
 // O(k log n) for k regions touched of n, and the tables' entries in the range, empty tables skipped.
 int mprotectChange(struct AddressSpace *space, uint64_t start, uint64_t length, uint64_t prot);

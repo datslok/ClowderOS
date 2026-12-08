@@ -52,7 +52,9 @@ PICTURES := $(call findFiles,src,*.picture)
 PICTURE_SOURCES := $(PICTURES:src/%.picture=$(BUILD)/generated/%.c)
 GENERATED_SOURCES := $(FONT_SOURCES) $(PICTURE_SOURCES)
 
-KERNEL_SOURCES := $(call findFiles,src,*.c) $(GENERATED_SOURCES)
+# src/vdso/ runs in programs, so it is built apart.
+VDSO_SOURCES := $(call findFiles,src/vdso,*.c)
+KERNEL_SOURCES := $(filter-out $(VDSO_SOURCES),$(call findFiles,src,*.c)) $(GENERATED_SOURCES)
 # Assembly, preprocessed by Clang (.S), for what C cannot say: the interrupt entry stubs.
 KERNEL_ASSEMBLY := $(call findFiles,src,*.S)
 KERNEL_OBJECTS := $(KERNEL_SOURCES:%.c=$(BUILD)/kernel/%.o) $(KERNEL_ASSEMBLY:%.S=$(BUILD)/kernel/%.o)
@@ -573,6 +575,7 @@ boot-entry-debug-pti-test_RUN := $(ENTRY_DEBUG_RUN) --expect "] RIP: 0010:syscal
 # then tests/programs/rseq_check.c, preempted in its critical sections, then SIGSEGV with its area unmapped;
 # then tests/programs/arch_prctl_check.c, FS and GS set by call and, as AT_HWCAP2 allows, by itself;
 # then tests/programs/clock_check.c, the date and the clocks by system call;
+# then tests/programs/vdso_check.c, the clocks read by the vDSO, then SIGSEGV on the clock's page;
 # then tests/programs/call_cost.c, timing a system call (its numbers are for real machines).
 # The CPU is tools/qemu_run.py's default with FSGSBASE, which qemu64 lacks.
 # Then tests/programs/startup_check.c, the calls a libc starts with; and tests/programs/hello_libc.c linked with musl
@@ -599,8 +602,10 @@ LIBC_RUN := $(DATE_RUN) --expect "call_cost: " --expect "] test-elf: call_cost: 
 FSGSBASE_CPU := qemu64,+rdrand,+rdseed,+x2apic,+fsgsbase
 boot-elf-test_COMMAND_LINE := test-exit test-elf
 boot-elf-test_MODULES := stack_check stack_check_pie hello lazy_memory mmap_check brk_check mprotect_check \
-    madvise_check mremap_check limits_check rseq_check arch_prctl_check clock_check call_cost startup_check hello_musl $(HELLO_GLIBC)
+    madvise_check mremap_check limits_check rseq_check arch_prctl_check clock_check vdso_check call_cost startup_check hello_musl $(HELLO_GLIBC)
+VDSO_CHECKED := "] test-elf: vdso_check: SIGSEGV on the clock's page$(COMMA) twice; the library never changed"
 boot-elf-test_RUN := --smp 2 --cpu $(FSGSBASE_CPU) $(LIBC_RUN) \
+    --expect-before "vdso_check: the vDSO as Linux's, the time read without a system call" $(VDSO_CHECKED) \
     --expect "] test-elf: stack_check, a static program, found its registers, stack and memory as Linux starts them" \
     --expect "] test-elf: stack_check_pie, a static-pie at 0x" --expect ", the same" \
     --expect "] test-elf: two loads of stack_check_pie: different bases, stacks and mmap bases, each below its stack" \
@@ -623,11 +628,13 @@ boot-elf-test_RUN := --smp 2 --cpu $(FSGSBASE_CPU) $(LIBC_RUN) \
     --expect-before "arch_prctl_check: FS and GS as Linux's, FSGSBASE on" \
     "] test-elf: arch_prctl_check: thread-local data reached through FS and GS"
 # The same with Linux's norandmaps: the stack at user space's top, mmap's base 128 MiB below it, the static-pie under
-# that, at the same places each time; the heap right above the bss. And with Linux's nofsgsbase on a CPU with it.
-boot-elf-norandmaps-test_COMMAND_LINE := test-exit test-elf norandmaps nofsgsbase pti=on
+# that, at the same places each time; the heap right above the bss. And with Linux's nofsgsbase on a CPU with it, and on
+# the HPET, which a program cannot read, so the vDSO makes the system call.
+boot-elf-norandmaps-test_COMMAND_LINE := test-exit test-elf norandmaps nofsgsbase pti=on clocksource=hpet
 boot-elf-norandmaps-test_MODULES := stack_check stack_check_pie hello lazy_memory mmap_check brk_check mprotect_check \
-    madvise_check mremap_check limits_check rseq_check arch_prctl_check clock_check call_cost startup_check hello_musl $(HELLO_GLIBC)
+    madvise_check mremap_check limits_check rseq_check arch_prctl_check clock_check vdso_check call_cost startup_check hello_musl $(HELLO_GLIBC)
 boot-elf-norandmaps-test_RUN := --smp 2 --cpu $(FSGSBASE_CPU) $(LIBC_RUN) \
+    --expect-before "vdso_check: the vDSO as Linux's, the time by its system call" $(VDSO_CHECKED) \
     --expect "] Kernel/User page tables isolation: force enabled on command line." \
     --expect "] page-table isolation: programs run on a table of their own, " \
     --expect " pages of the kernel in it for 2 cores" \
@@ -902,6 +909,26 @@ FORCE:
 $(BUILD)/kernel/src/init/version.o: KERNEL_CFLAGS += -I$(BUILD)/generated
 $(BUILD)/kernel/src/init/version.o: $(VERSION_VALUES)
 
+# The vDSO (docs/architecture/vdso.md): src/vdso/ built as a Linux shared library, then put whole into the kernel. Both
+# hash tables, as Linux's: older libcs read only the first kind. No jump tables: a jump by pointer would need a defence.
+VDSO := $(BUILD)/generated/proc/vdso.so
+VDSO_OBJECTS := $(VDSO_SOURCES:%.c=$(BUILD)/vdso/%.o)
+VDSO_CFLAGS := -target x86_64-unknown-linux-gnu -std=c23 $(WARNINGS) -O2 -ffreestanding -nostdlibinc \
+    -fno-stack-protector -fPIC -fno-jump-tables -fasynchronous-unwind-tables -Isrc -MMD -MP
+VDSO_LDFLAGS := -m elf_x86_64 -shared -soname linux-vdso.so.1 --hash-style=both --build-id=sha1 --eh-frame-hdr \
+    --no-undefined -Bsymbolic -z text -z noexecstack --strip-all
+
+$(BUILD)/vdso/%.o: %.c
+	@mkdir -p $(dir $@)
+	$(CC) $(VDSO_CFLAGS) -c $< -o $@
+
+$(VDSO): $(VDSO_OBJECTS) src/vdso/vdso.ld
+	@mkdir -p $(dir $@)
+	$(LD) $(VDSO_LDFLAGS) -T src/vdso/vdso.ld -o $@ $(VDSO_OBJECTS)
+
+$(BUILD)/kernel/src/proc/vdso_image.o: KERNEL_CFLAGS += -I$(dir $(VDSO))
+$(BUILD)/kernel/src/proc/vdso_image.o: $(VDSO)
+
 $(BUILD)/kernel/%.o: %.c
 	@mkdir -p $(dir $@)
 	$(CC) $(KERNEL_CFLAGS) -MJ $@.json -c $< -o $@
@@ -968,4 +995,4 @@ $(BUILD)/tests/%.o: %.S
 $(COMPILE_COMMANDS): $(KERNEL_OBJECTS) $(TEST_OBJECTS)
 	sed -e '1i [' -e '$$s/,$$/\n]/' $(addsuffix .json,$^) > $@
 
--include $(KERNEL_OBJECTS:.o=.d) $(TEST_OBJECTS:.o=.d) $(wildcard $(BUILD)/programs/*/*.d)
+-include $(VDSO_OBJECTS:.o=.d) $(KERNEL_OBJECTS:.o=.d) $(TEST_OBJECTS:.o=.d) $(wildcard $(BUILD)/programs/*/*.d)

@@ -1162,6 +1162,8 @@ void memoryStartPages(const struct BootInfo *info, struct KernelMemory *memory) 
         .freeRegion = freeRegion,
         .referenceBroken = spaceReferenceBroken,
         .zeroPage = zeroPage,
+        .kernelImage = {.base = imagePhysical(info, (uintptr_t)kernelCodeStart),
+                        .size = (uint64_t)(kernelDataEnd - kernelCodeStart)},
         .flush = flushSpace,
         .stackGuardGap = addressSpaceStackGuardGap(),
         .mmapMinAddress = addressSpaceMmapMinAddress(),

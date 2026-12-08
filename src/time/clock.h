@@ -26,8 +26,36 @@ struct Clock {
 
 static constexpr unsigned CLOCK_SHIFT = 32;
 
-// The time at cycles; 0 before a rate is set, and the base for cycles before it.
-uint64_t clockRead(const struct Clock *clock, uint64_t cycles);
+// The copy the sequence names, retried only when the sequence moved while it was read: a writer on another core
+// finished a step meanwhile. One on this core cannot, as it waits for the reader to return. The fields are relaxed
+// atomics, the sequence orders them: Boehm's seqlock ("Can seqlocks get along with programming language memory
+// models?", 2012), plain moves on x86.
+static inline struct ClockBase clockReadBase(const struct Clock *clock) {
+    for (;;) {
+        uint32_t before = __atomic_load_n(&clock->sequence, __ATOMIC_ACQUIRE);
+        const struct ClockBase *copy = &clock->copies[before & 1];
+        struct ClockBase base = {
+            .cycles = __atomic_load_n(&copy->cycles, __ATOMIC_RELAXED),
+            .ns = __atomic_load_n(&copy->ns, __ATOMIC_RELAXED),
+            .mult = __atomic_load_n(&copy->mult, __ATOMIC_RELAXED),
+        };
+        __atomic_thread_fence(__ATOMIC_ACQUIRE);
+        if (__atomic_load_n(&clock->sequence, __ATOMIC_RELAXED) == before) {
+            return base;
+        }
+        __builtin_ia32_pause();
+    }
+}
+
+// The time at cycles; 0 before a rate is set, and the base for cycles before it. Inline, as programs read the clock by
+// it too (vdso/clock.c).
+static inline uint64_t clockRead(const struct Clock *clock, uint64_t cycles) {
+    struct ClockBase base = clockReadBase(clock);
+    if (cycles < base.cycles) {
+        return base.ns;
+    }
+    return base.ns + (uint64_t)((unsigned __int128)(cycles - base.cycles) * base.mult >> CLOCK_SHIFT);
+}
 
 // The first cycle count at which the clock reads ns or later: clockRead's inverse rounded up, so a timer set for it
 // never fires before ns. One 128-bit division. The base for ns before it; UINT64_MAX before a rate or past 2^64.
