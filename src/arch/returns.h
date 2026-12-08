@@ -6,12 +6,15 @@
 
 #include "arch/thunk_places.h"
 
+// Plain; Zen 1 and 2's against Retbleed, one return for all, and against SRSO too (arch/zen2_return.h); Zen 3 and 4's
+// safe return (arch/safe_return.h).
+enum ReturnForm : uint8_t { RETURN_PLAIN, RETURN_UNTRAINED, RETURN_SAFE_ZEN2, RETURN_SAFE_ZEN4 };
+
 struct ReturnCode {
     struct ThunkPlaces places;
     // Against ITS: a return that would be in a cache line's first half keeps its jump.
     bool avoidFirstHalf;
-    // Against SRSO: where every return jumps instead, the safe return's thunk as mapped (arch/safe_return.h); 0 where
-    // not needed.
+    // Against SRSO and Retbleed: where every return jumps instead, in every form but the plain one; 0 for that.
     uintptr_t safeReturn;
 };
 

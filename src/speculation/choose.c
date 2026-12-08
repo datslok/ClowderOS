@@ -76,6 +76,15 @@ static enum IndirectForm indirectFormFor(enum SpectreV2Defence defence) {
     return defence == SPECTRE_V2_LFENCE || defence == SPECTRE_V2_EIBRS_LFENCE ? INDIRECT_LFENCE : INDIRECT_PLAIN;
 }
 
+// Linux's retbleed_apply_mitigation, then srso_apply_mitigation, whose form wins. Without SRSO's microcode it may come
+// with IBPB at entry.
+static enum ReturnForm returnFormFor(const struct SpeculationDefences *defences, unsigned family) {
+    if (defences->srso == SRSO_SAFE_RET || defences->srso == SRSO_SAFE_RET_UCODE_NEEDED) {
+        return family == 0x19 ? RETURN_SAFE_ZEN4 : RETURN_SAFE_ZEN2;
+    }
+    return defences->retbleed == RETBLEED_UNRET ? RETURN_UNTRAINED : RETURN_PLAIN;
+}
+
 static uint32_t forcedFlaws(const struct SpeculationSettings *asked) {
     bool spectreV2 = asked->spectreV2 == SPECTRE_V2_ASK_ON && asked->noSpectreV2 == 0;
     return (spectreV2 ? CPU_FLAW_SPECTRE_V2 : 0u) | (asked->retbleedForced ? CPU_FLAW_RETBLEED : 0u) |
@@ -399,19 +408,21 @@ static bool wantsSmtOff(const struct Choice *choice) {
     return mds || taa || mmio || retbleed || l1tf;
 }
 
-// What Linux's spectre_v2_apply_mitigation and bhi_apply_mitigation leave on for good. The rest of its bits are
-// cleared: the firmware or a kernel before may have left them. With IBRS at entry its bit is the kernel's too, off only
-// in user mode.
+// What Linux's spectre_v2_apply_mitigation, bhi_apply_mitigation and update_stibp_strict leave on for good. The rest of
+// its bits are cleared: the firmware or a kernel before may have left them. With IBRS at entry its bit is the kernel's
+// too, off only in user mode.
 static void chooseBranchSwitches(struct Choice *choice) {
     struct SpeculationDefences *defences = &choice->defences;
     bool ibrs = defences->spectreV2 == SPECTRE_V2_EIBRS || defences->spectreV2 == SPECTRE_V2_EIBRS_LFENCE ||
                 defences->spectreV2 == SPECTRE_V2_EIBRS_RETPOLINE;
     defences->automaticIbrs = ibrs && says(choice, CPU_SAYS_AUTO_IBRS);
     defences->ibrsAtEntry = defences->spectreV2 == SPECTRE_V2_IBRS;
+    bool stibp = defences->stibp == USER_BRANCHES_STRICT || defences->stibp == USER_BRANCHES_STRICT_PREFERRED;
     if (!says(choice, CPU_SAYS_SPEC_CTRL | CPU_SAYS_AMD_IBRS | CPU_SAYS_AMD_STIBP | CPU_SAYS_AMD_SSBD)) {
         return;
     }
     defences->branchesSet = ((ibrs && !defences->automaticIbrs) || defences->ibrsAtEntry ? SPEC_CTRL_IBRS : 0) |
+                            (stibp ? SPEC_CTRL_STIBP : 0) |
                             (defences->returnsOnlyFromStack ? SPEC_CTRL_RETURNS_FROM_STACK : 0) |
                             (defences->bhi == BHI_HARDWARE ? SPEC_CTRL_HISTORY_OFF : 0);
     defences->branchesClear = SPEC_CTRL_DEFENCES & ~defences->branchesSet;
@@ -436,8 +447,10 @@ struct SpeculationDefences speculationChoose(const struct CpuIdentity *cpu, cons
     defences->returnsOnlyFromStack = (hasRetpolines(spectreV2) || spectreV2 == SPECTRE_V2_EIBRS_LFENCE) &&
                                      capable(&choice, ARCH_CAPABILITIES_RRSBA) && says(&choice, CPU_SAYS_RRSBA_CTRL);
     defences->indirectForm = indirectFormFor(spectreV2);
-    defences->safeReturn =
-        (defences->srso == SRSO_SAFE_RET || defences->srso == SRSO_SAFE_RET_UCODE_NEEDED) && cpu->family == 0x19;
+    defences->returnForm = returnFormFor(defences, cpu->family);
+    defences->ibpbAtEntry = defences->retbleed == RETBLEED_IBPB || defences->srso == SRSO_IBPB;
+    // Linux's init_spectral_chicken, whatever the settings say.
+    defences->zen2BranchesOnlyReal = cpuIsZen2(cpu) && !says(&choice, CPU_SAYS_HYPERVISOR);
     chooseBranchSwitches(&choice);
     defences->smtOff = wantsSmtOff(&choice);
     return choice.defences;

@@ -172,31 +172,41 @@
 // which byte its displacement starts, and what it must reach; and whether that is the safe return's page, which runs
 // elsewhere. The Windows tests keep the NOPs.
 .macro PATCH_IN feature, instruction, displacement=0, target, inSafeReturn=0
+    PATCH_ROW .Lpatch_place\@, .Lpatch_code\@, \feature, "\instruction", \displacement, "\target", \inSafeReturn
+.Lpatch_place\@:
+    .nops .Lpatch_code\@_end - .Lpatch_code\@
+.endm
+
+// Linux's ALTERNATIVE_2: another instruction as long, for the PATCH_IN at place, so other CPUs run one NOP, not two. At
+// most one of a place's features may be wanted.
+.macro PATCH_OR place, feature, instruction, displacement=0, target, inSafeReturn=0
+    PATCH_ROW \place, .Lpatch_code\@, \feature, "\instruction", \displacement, "\target", \inSafeReturn
+.endm
+
+.macro PATCH_ROW place, code, feature, instruction, displacement, target, inSafeReturn
 #ifdef __ELF__
     .pushsection .patch_code, "a", @progbits
 #else
     .pushsection .patch_code, "dr"
 #endif
-.Lpatch_code\@:
+\code:
     \instruction
-.Lpatch_code_end\@:
+\code\()_end:
     .popsection
-.Lpatch_place\@:
-    .nops .Lpatch_code_end\@ - .Lpatch_code\@
 #ifdef __ELF__
     .pushsection .patch_sites, "a", @progbits
 #else
     .pushsection .patch_sites, "dr"
 #endif
     .balign 4
-    .long .Lpatch_place\@ - .
-    .long .Lpatch_code\@ - .
+    .long \place - .
+    .long \code - .
 .ifb \target
     .long 0
 .else
     .long \target - .
 .endif
-    .byte .Lpatch_code_end\@ - .Lpatch_code\@
+    .byte \code\()_end - \code
     .byte \feature
     .byte \displacement
     .byte \inSafeReturn
@@ -229,10 +239,15 @@
 // IBRS at entry and exit (docs/architecture/speculation.md), on Intel CPUs before enhanced IBRS: a jump patched in to a
 // piece of code away from the entries, which jumps back, so other CPUs run a NOP. Jumps, not a call: after the exit's
 // write a return could be guessed from what a program trained (Retbleed). Linux has the code inline, jumped over. All
-// need the kernel's GS and table, and clobber rax, rcx and rdx.
-.macro IBRS_PIECE body
+// need the kernel's GS and table, and clobber rax, rcx and rdx. At an entry the same place takes the jump to IBPB's
+// piece instead, where that is asked for: IBRS at entry is only ever Intel's, IBPB at entry AMD's.
+.macro IBRS_PIECE body, entry=0
+.Librs_place\@:
     PATCH_IN PATCH_IBRS, "{disp32} jmp .Librs\@", 1, .Librs\@
 .Librs_back\@:
+.if \entry
+    PATCH_OR .Librs_place\@, PATCH_IBPB, "{disp32} jmp .Libpb\@", 1, .Libpb\@
+.endif
 #ifdef __ELF__
     .pushsection .text.ibrs, "ax", @progbits
 #else
@@ -242,7 +257,40 @@
     movl ibrsRegister(%rip), %ecx
     \body
     jmp .Librs_back\@
+.if \entry
+.Libpb\@:
+    IBPB_BODY
+    jmp .Librs_back\@
+.endif
     .popsection
+.endm
+
+// Linux's write_ibpb: every branch guess made so far dropped (PRED_CMD's IBPB). On some CPUs (Linux's IBPB_NO_RET) the
+// return predictor keeps its own, so it is filled; here on every CPU, as the IBPB itself costs far more.
+.macro IBPB_BODY
+    movl $MSR_PRED_CMD, %ecx
+    movl $PRED_CMD_IBPB, %eax
+    xorl %edx, %edx
+    wrmsr
+    FILL_RETURNS %ecx
+.endm
+
+// Linux's FILL_RETURN_BUFFER: the return predictor's entries overwritten by 32 calls, each with a trap where a return
+// guessed from it would run. Two a turn, as Google measured fastest; the LFENCE stops the loop's end being guessed
+// early.
+.macro FILL_RETURNS counter
+    movl $16, \counter
+.Lfill\@:
+    call .Lfill_first\@
+    int3
+.Lfill_first\@:
+    call .Lfill_second\@
+    int3
+.Lfill_second\@:
+    addq $16, %rsp
+    decl \counter
+    jnz .Lfill\@
+    lfence
 .endm
 
 // The register written with rdx, whole.
@@ -254,7 +302,7 @@
 
 // Linux's IBRS_ENTER, on an entry from user mode, before the first indirect branch or return.
 .macro IBRS_ENTER
-    IBRS_PIECE IBRS_ENTER_BODY
+    IBRS_PIECE IBRS_ENTER_BODY, 1
 .endm
 
 // Linux's IBRS_EXIT, after the last return before user mode.
@@ -265,7 +313,7 @@
 // Linux's IBRS_ENTER save_reg and IBRS_EXIT save_reg, for an entry from the kernel that may come where IBRS is off
 // (an NMI, #DB, #DF or #MC in an entry or exit): the register kept in r15, which C keeps, and put back after.
 .macro IBRS_SAVE_AND_ENTER
-    IBRS_PIECE IBRS_SAVE_BODY
+    IBRS_PIECE IBRS_SAVE_BODY, 1
 .endm
 
 .macro IBRS_RESTORE
@@ -303,20 +351,26 @@
     IBRS_WRITE
 .endm
 
-// Linux's CALL_UNTRAIN_RET, against SRSO (arch/safe_return.h): on an entry that may come from user mode, the kernel's
-// table and a stack loaded, before the first return. Must itself be the call. Changes no register.
+// Linux's CALL_UNTRAIN_RET, against SRSO and Retbleed (arch/safe_return.h, arch/zen2_return.h): on an entry that may
+// come from user mode, the kernel's table and a stack loaded, before the first return. Zen 3 and 4's must itself be the
+// call. Clobbers rax.
 .macro UNTRAIN_RETURNS
+.Luntrain\@:
     PATCH_IN PATCH_SAFE_RETURN, "call safeReturnPage", 1, safeReturnPage, 1
+    PATCH_OR .Luntrain\@, PATCH_SAFE_RETURN_ZEN2, "call zen2Untrain", 1, zen2Untrain
+    PATCH_OR .Luntrain\@, PATCH_UNTRAIN, "call retbleedUntrain", 1, retbleedUntrain
 .endm
 
 // Linux's FIXUP_INTR_SAFERET, on an entry from the kernel, rip and rsp the interrupted ones in the CPU's frame: between
 // the safe return's two instructions the CPU's guess is safe only if nothing runs in between, so a return interrupted
 // there is finished here, in the frame. Clobbers rdx; no stack. Found there, the kernel's table is loaded, as only it
-// maps the page, so the interrupted stack can be read. The piece lies with the entries, which a program's table maps.
+// maps either form, so the interrupted stack can be read. The piece lies with the entries, which a program's table maps.
 // The C preprocessor leaves quoted text alone, so the instruction below gets the number by a name of the assembler.
 .set .Lsafe_return_second_page, SAFE_RETURN_SECOND_PAGE
 .macro FIX_SAFE_RETURN rip, rsp
+.Lsafe_return_place\@:
     PATCH_IN PATCH_SAFE_RETURN, "{disp32} jmp .Lsafe_return\@", 1, .Lsafe_return\@
+    PATCH_OR .Lsafe_return_place\@, PATCH_SAFE_RETURN_ZEN2, "{disp32} jmp .Lsafe_return\@", 1, .Lsafe_return\@
 .Lsafe_return_back\@:
 #ifdef __ELF__
     .pushsection .entry.text.safe_return, "ax", @progbits
@@ -326,6 +380,7 @@
 .Lsafe_return\@:
     PATCH_IN PATCH_SAFE_RETURN, "leaq safeReturnSequence + .Lsafe_return_second_page(%rip), %rdx", 3, \
         "safeReturnSequence + .Lsafe_return_second_page", 1
+    PATCH_OR .Lsafe_return\@, PATCH_SAFE_RETURN_ZEN2, "leaq zen2SafeReturn(%rip), %rdx", 3, zen2SafeReturn
     cmpq %rdx, \rip
     je .Lsafe_return_whole\@
     addq $SAFE_RETURN_RET, %rdx

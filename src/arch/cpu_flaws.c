@@ -230,9 +230,14 @@ static bool within(unsigned value, unsigned first, unsigned last) {
     return value >= first && value <= last;
 }
 
-// Linux's X86_FEATURE_ZEN3, ZEN4 and ZEN5 by model (bsp_init_amd); 0 for any other.
+// Linux's X86_FEATURE_ZEN2 to ZEN5 by model (bsp_init_amd); 0 for any other.
 static unsigned zenGeneration(const struct CpuIdentity *cpu) {
     unsigned model = cpu->model;
+    if (cpu->family == 0x17) {
+        bool zen2 = within(model, 0x30, 0x4f) || within(model, 0x60, 0x7f) || within(model, 0x90, 0x91) ||
+                    within(model, 0xa0, 0xaf);
+        return zen2 ? 2 : 0;
+    }
     if (cpu->family == 0x19) {
         if (model <= 0x0f || within(model, 0x20, 0x5f)) {
             return 3;
@@ -241,6 +246,10 @@ static unsigned zenGeneration(const struct CpuIdentity *cpu) {
     }
     bool zen5 = model <= 0x2f || within(model, 0x40, 0x4f) || within(model, 0x60, 0x7f) || within(model, 0xd0, 0xd7);
     return cpu->family == 0x1a && zen5 ? 5 : 0;
+}
+
+bool cpuIsZen2(const struct CpuIdentity *cpu) {
+    return cpu->vendor == CPU_VENDOR_AMD && zenGeneration(cpu) == 2;
 }
 
 static uint64_t correctedIntel(const struct CpuIdentity *cpu) {

@@ -4,7 +4,10 @@
 #include "arch/returns.h"
 #include "arch/safe_return.h"
 #include "arch/sections.h"
+#include "arch/zen2_return.h"
 #include "lib/format.h"
+#include "lib/memory.h"
+#include "lib/symbols.h"
 #define LOG_PREFIX "patch: "
 #include "log/log.h"
 #include "log/panic.h"
@@ -18,7 +21,10 @@ static const char *const FEATURE_NAMES[PATCH_FEATURES] = {
     [PATCH_BRANCH_HISTORY] = "branch history cleared",
     [PATCH_SKIP_RETURN_FILL] = "return fill skipped",
     [PATCH_IBRS] = "IBRS at entry and exit",
+    [PATCH_IBPB] = "IBPB at entry",
     [PATCH_SAFE_RETURN] = "returns untrained",
+    [PATCH_SAFE_RETURN_ZEN2] = "returns untrained",
+    [PATCH_UNTRAIN] = "returns untrained",
 };
 
 static const char *const FORM_NAMES[] = {
@@ -27,8 +33,18 @@ static const char *const FORM_NAMES[] = {
     [INDIRECT_PLAIN] = "plain",
 };
 
+static const struct {
+    const char *name;
+    uint32_t features;
+} RETURN_FORMS[] = {
+    [RETURN_PLAIN] = {.name = "plain"},
+    [RETURN_UNTRAINED] = {.name = "untrained return thunk", .features = 1u << PATCH_UNTRAIN},
+    [RETURN_SAFE_ZEN2] = {.name = "safe RET, Zen 1 and 2's", .features = 1u << PATCH_SAFE_RETURN_ZEN2},
+    [RETURN_SAFE_ZEN4] = {.name = "safe RET, Zen 3 and 4's", .features = 1u << PATCH_SAFE_RETURN},
+};
+
 static enum IndirectForm indirectForm;
-static bool returnsAreSafe;
+static enum ReturnForm returnForm;
 static uint32_t patchedFeatures;
 static int patchedPlaces;
 static int movedBranches;
@@ -46,8 +62,23 @@ static struct ThunkPlaces thunkPlaces(const struct PatchCode *code, const int32_
     };
 }
 
+// Where every return jumps, 0 for plain ones; moved: from the safe return's page in the image to its stretch.
+static uintptr_t returnTarget(enum ReturnForm form, ptrdiff_t moved) {
+    switch (form) {
+    case RETURN_PLAIN:
+        break;
+    case RETURN_UNTRAINED:
+        return (uintptr_t)retbleedReturn;
+    case RETURN_SAFE_ZEN2:
+        return (uintptr_t)zen2ReturnThunk;
+    case RETURN_SAFE_ZEN4:
+        return (uintptr_t)safeReturnThunk + SAFE_RETURN_SECOND_PAGE + (uintptr_t)moved;
+    }
+    return 0;
+}
+
 void patchKernelCode(const struct BootInfo *info, const struct KernelPatches *patches) {
-    returnsAreSafe = patches->safeReturn != 0;
+    returnForm = patches->returnForm;
     const ptrdiff_t safeReturnMoved = (ptrdiff_t)(patches->safeReturn - (uintptr_t)safeReturnPage);
     const struct PatchCode code = {
         .sites = patchSitesStart,
@@ -56,7 +87,7 @@ void patchKernelCode(const struct BootInfo *info, const struct KernelPatches *pa
         .end = (uintptr_t)kernelCodeEnd,
         .toWritable = (ptrdiff_t)((uintptr_t)directMapAddress(info->kernelPhysicalBase) - info->kernelVirtualBase),
         .safeReturnMoved = safeReturnMoved,
-        .features = patches->features | (returnsAreSafe ? 1u << PATCH_SAFE_RETURN : 0),
+        .features = patches->features | RETURN_FORMS[returnForm].features,
     };
     const struct RetpolineCode retpolines = {
         .places = thunkPlaces(&code, retpolinePlacesStart, retpolinePlacesEnd, __x86_indirect_thunk_r11),
@@ -68,8 +99,7 @@ void patchKernelCode(const struct BootInfo *info, const struct KernelPatches *pa
     const struct ReturnCode returns = {
         .places = thunkPlaces(&code, returnPlacesStart, returnPlacesEnd, __x86_return_thunk),
         .avoidFirstHalf = patches->avoidFirstHalf,
-        .safeReturn =
-            returnsAreSafe ? (uintptr_t)safeReturnThunk + SAFE_RETURN_SECOND_PAGE + (uintptr_t)safeReturnMoved : 0,
+        .safeReturn = returnTarget(returnForm, safeReturnMoved),
     };
     indirectForm = patches->form;
     patchedFeatures = code.features;
@@ -97,7 +127,21 @@ static void reportPlaces(const int32_t *start, const int32_t *end, const char *w
     logInfo("%zu %s: %s%s", (size_t)(end - start), what, form, movedText);
 }
 
-void patchReport(void) {
+// The form's name, and what the first return jumps to, read from the code, so the log shows more than the choice.
+static void describeReturns(char *text, size_t size, const struct SymbolTable *symbols) {
+    size_t length = formatText(text, size, "%s", RETURN_FORMS[returnForm].name);
+    if (returnForm == RETURN_PLAIN) {
+        return;
+    }
+    uintptr_t place = (uintptr_t)returnPlacesStart + (uintptr_t)(intptr_t)*returnPlacesStart;
+    int32_t distance;
+    memcpy(&distance, (const char *)place + THUNK_BRANCH_LENGTH - sizeof(distance), sizeof(distance));
+    uintptr_t target = place + THUNK_BRANCH_LENGTH + (uintptr_t)(intptr_t)distance;
+    length += formatText(text + length, size - length, ", by ");
+    symbolsDescribe(text + length, size - length, symbols, target);
+}
+
+void patchReport(const struct SymbolTable *symbols) {
     char names[192] = "";
     size_t length = 0;
     for (unsigned feature = 0; feature < PATCH_FEATURES; feature++) {
@@ -106,8 +150,10 @@ void patchReport(void) {
                                  FEATURE_NAMES[feature]);
         }
     }
-    logInfo("%d of %zu places in the code%s", patchedPlaces, (size_t)(patchSitesEnd - patchSitesStart), names);
+    logInfo("%d places in the code%s", patchedPlaces, names);
     reportPlaces(retpolinePlacesStart, retpolinePlacesEnd, "calls and jumps by pointer", FORM_NAMES[indirectForm],
                  movedBranches);
-    reportPlaces(returnPlacesStart, returnPlacesEnd, "returns", returnsAreSafe ? "safe RET" : "plain", movedReturns);
+    char returns[SYMBOL_TEXT_MAX + 48];
+    describeReturns(returns, sizeof(returns), symbols);
+    reportPlaces(returnPlacesStart, returnPlacesEnd, "returns", returns, movedReturns);
 }

@@ -3,6 +3,7 @@
 
 #include "arch/cpu_flaws.h"
 #include "arch/retpoline.h"
+#include "arch/returns.h"
 
 #include <stdint.h>
 
@@ -26,8 +27,8 @@ enum IndirectForm speculationIndirectForm(void);
 // Whether calls by pointer and returns are kept out of cache lines' first halves (ITS).
 bool speculationAvoidsFirstHalf(void);
 
-// Whether returns go by the safe return (arch/safe_return.h).
-bool speculationSafeReturn(void);
+// What the kernel's returns become.
+enum ReturnForm speculationReturnForm(void);
 
 // Whether this core's IBRS register holds the kernel's value; true where IBRS is not set at entry. Preemption or
 // interrupts off.

@@ -186,3 +186,14 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 - An interrupt at an exact instruction without debug registers: leave one waiting, then IRET to the instruction. An NMI the same way from inside an NMI's handler.
 - Not seen working: the defence itself and its cost, as QEMU does not guess; both wait for a boot of the dev PC.
 - Planted bugs: 21 of 21 by the unit tests, 11 of 11 by the build and boots.
+
+### `zen2-returns`: speculation defences, stage 5, returns on Zen 1 and 2 (Dec 8, 2026)
+
+- Linux's `retbleed_untrain_ret` and `srso_untrain_ret` byte for byte, IBPB at entry, STIBP always on. Neither real machine needs the returns' part; STIBP reaches any AMD CPU that says it prefers it always on.
+- Found while reading Linux: Zen 2's own switch (`init_spectral_chicken`), which was not in the plan. `mitigations=off` leaves it on, as in Linux.
+- `PATCH_OR`, so one place can take one of several instructions: a place for each defence would have put two more NOPs in every entry on every CPU. IBPB shares IBRS's place, as one is AMD's and the other Intel's.
+- The log's `32 of 62 places` became `32 places`: rows and places are no longer the same count, and the total changed every boot test's line when one was added.
+- A planted bug got through: Zen 2's returns left plain, the log still saying safe RET, as it printed the choice. It now names what the first return jumps to, read from the code.
+- IBPB at entry is tested without a setting of its own: QEMU takes any command, so a Zen 4 not saying it is QEMU's is found to have SRSO's microcode.
+- Not seen working: the defences themselves and their cost, as QEMU does not guess.
+- Planted bugs: 18 of 18 by the unit tests, 10 of 10 by the boots, the one above once the log was changed.

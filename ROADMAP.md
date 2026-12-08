@@ -264,9 +264,9 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
     - [x] IBRS at every entry and exit, NMIs and the IST's too: Intel before enhanced IBRS (`ibrs-entry`)
     - [x] Retpolines: 717 places, listed by the linker, patched at boot ([how](docs/architecture/retpolines.md), `retpolines`)
     - [x] ITS: indirect jumps and returns kept out of a cache line's first half; the returns' places listed (`its`)
-  - [ ] 5. Returns on AMD, in two parts, a branch each
+  - [x] 5. Returns on AMD, in two parts, a branch each
     - [x] Safe RET on Zen 3 and 4, the interrupt fix-up ([how](docs/architecture/safe-return.md), `safe-ret`)
-    - [ ] Zen 1 and 2: their safe RET, Retbleed's untraining, IBPB at entry, STIBP always on
+    - [x] Zen 1 and 2: their safe RET, Retbleed's untraining, IBPB at entry, STIBP always on (`zen2-returns`)
   - [ ] 6. Between programs: IBPB, STIBP and store bypass, by `prctl(PR_SET_SPECULATION_CTRL)`
 - [ ] CPU microcode loaded at boot, as Linux's early loader; the files are Intel's and AMD's, so the user's go first
 - [ ] The vDSO and `AT_SYSINFO_EHDR`: the clock read without a system call

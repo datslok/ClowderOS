@@ -1039,6 +1039,7 @@ static bool screenStarted;
                                    .features = (kernelMemory.smap ? 1u << PATCH_SMAP : 0) | speculationPatches(),
                                    .form = speculationIndirectForm(),
                                    .avoidFirstHalf = speculationAvoidsFirstHalf(),
+                                   .returnForm = speculationReturnForm(),
                                    .safeReturn = kernelMemory.safeReturn,
                                });
     startAcpi();
@@ -1066,7 +1067,7 @@ static bool screenStarted;
     }
     wakeCores();
     isolationCheck(&kernelMemory);
-    patchReport();
+    patchReport(&bootInfo.symbols);
     speculationReport();
     startTimers();
     mceStartPolling();
@@ -1091,7 +1092,7 @@ static bool screenStarted;
     runMceTwiceTest();
     runNestedNmiTest();
     if (testSafeReturn) {
-        safeReturnTest(kernelMemory.safeReturn);
+        safeReturnTest(speculationReturnForm(), kernelMemory.safeReturn);
     }
     waitStopDeaf();
     runBacktraceTest();
@@ -1182,7 +1183,7 @@ static void nameSafeReturn(void) {
     const struct CpuIdentity cpu = speculationReadCpu();
     isolationDecide(&kernelMemory, &cpu);
     speculationDecide(&cpu, kernelMemory.isolated, testIbrs);
-    kernelMemory.wantsSafeReturn = speculationSafeReturn();
+    kernelMemory.wantsSafeReturn = speculationReturnForm() == RETURN_SAFE_ZEN4;
     memoryStart(&bootInfo, &kernelMemory);
     nameSafeReturn();
     cpuSwitchStack(kernelMemory.bootStackTop, kernelMainOnOwnStack);

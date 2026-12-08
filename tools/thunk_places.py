@@ -37,8 +37,9 @@ PLAIN_ALLOWED = {
 # The branches the boot can rewrite.
 BRANCHES = {POINTER_THUNK: {"call", "jmp"}, RETURN_THUNK: {"jmp"}}
 
-# The shared return's own (Linux's ANNOTATE_UNRET_SAFE). The safe return's lies in read-only data, not disassembled.
-RETURNS_ALLOWED = {RETURN_THUNK}
+# The returns all others jump to (Linux's ANNOTATE_UNRET_SAFE): the shared one, Zen 1 and 2's (arch/zen2_return.S). Zen
+# 3 and 4's lies in read-only data, not disassembled.
+RETURNS_ALLOWED = {RETURN_THUNK, "retbleedReturn", "zen2SafeReturn"}
 
 RELOCATION = re.compile(r"^([0-9a-f]+)\s+[0-9a-f]+\s+(\S+)\s+[0-9a-f]+\s+(\S+)(?:\s+([-+])\s+([0-9a-f]+))?\s*$", re.M)
 FUNCTION = re.compile(r"^[0-9a-f]+ <(.+)>:$")

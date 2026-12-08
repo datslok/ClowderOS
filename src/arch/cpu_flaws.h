@@ -82,6 +82,10 @@ static constexpr uint64_t SPEC_CTRL_HISTORY_OFF = 1ull << 10;
 static constexpr uint64_t SPEC_CTRL_DEFENCES =
     SPEC_CTRL_IBRS | SPEC_CTRL_STIBP | SPEC_CTRL_SSBD | SPEC_CTRL_RETURNS_FROM_STACK | SPEC_CTRL_HISTORY_OFF;
 
+// Zen 2's switch for guessing no branches where the code has none, Linux's MSR_ZEN2_SPECTRAL_CHICKEN.
+static constexpr uint32_t MSR_ZEN2_BRANCHES = 0xc00110e3;
+static constexpr uint64_t ZEN2_BRANCHES_ONLY_REAL = 1ull << 1;
+
 // IA32_MCU_OPT_CTRL: the off switches of the defences microcode makes itself, Linux's RNGDS_MITG_DIS (SRBDS) and
 // GDS_MITG_DIS, and GDS_MITG_LOCKED: the firmware has locked GDS's on.
 static constexpr uint32_t MSR_MCU_OPT_CTRL = 0x123;
@@ -129,6 +133,9 @@ uint64_t cpuFeaturesCorrected(const struct CpuIdentity *cpu);
 
 // The flaws as a set of CpuFlaw; cpu's features already corrected.
 uint32_t cpuFlaws(const struct CpuIdentity *cpu);
+
+// By Linux's model ranges.
+bool cpuIsZen2(const struct CpuIdentity *cpu);
 
 // Enhanced IBRS, or AMD's Automatic IBRS: set once, not at each entry.
 bool cpuHasEnhancedIbrs(const struct CpuIdentity *cpu);

@@ -86,14 +86,33 @@ static bool reachesTarget(const struct PatchCode *code, const struct PatchSite *
            (uintptr_t)&site->target + (uintptr_t)(intptr_t)site->target + targetMoved(code, site);
 }
 
+// The rows wanting a place. Every row read: there are under 200, once a boot.
+static size_t wantedAt(const struct PatchCode *code, uintptr_t place) {
+    size_t count = 0;
+    for (size_t index = 0; index < code->count; index++) {
+        count += placeOf(&code->sites[index]) == place && wanted(code, &code->sites[index]) ? 1 : 0;
+    }
+    return count;
+}
+
+static bool siteHolds(const struct PatchCode *code, const struct PatchSite *site) {
+    const void *place = (const void *)placeOf(site);
+    size_t wantedRows = wantedAt(code, placeOf(site));
+    if (wantedRows == 0) {
+        return memcmp(place, NOPS[site->length], site->length) == 0;
+    }
+    if (!wanted(code, site)) {
+        return true;
+    }
+    uint8_t instruction[PATCH_LENGTH_MAX];
+    instructionFor(code, site, instruction);
+    return wantedRows == 1 && memcmp(place, instruction, site->length) == 0 &&
+           (site->target == 0 || reachesTarget(code, site));
+}
+
 bool patchHolds(const struct PatchCode *code) {
     for (size_t index = 0; index < code->count; index++) {
-        const struct PatchSite *site = &code->sites[index];
-        uint8_t instruction[PATCH_LENGTH_MAX];
-        instructionFor(code, site, instruction);
-        const uint8_t *expected = wanted(code, site) ? instruction : NOPS[site->length];
-        if (memcmp((const void *)placeOf(site), expected, site->length) != 0 ||
-            (wanted(code, site) && site->target != 0 && !reachesTarget(code, site))) {
+        if (!siteHolds(code, &code->sites[index])) {
             return false;
         }
     }

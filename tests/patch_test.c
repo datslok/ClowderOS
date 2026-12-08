@@ -133,6 +133,36 @@ TEST(anInstructionReachingTheSafeReturnReachesItWhereItIsMapped) {
     sites[1].inSafeReturn = 0;
 }
 
+// Two rows for the place at 5: whichever is wanted is written, the place a NOP only if neither is; both wanted is seen.
+TEST(aPlaceWithTwoInstructionsHoldsTheWantedOne) {
+    const struct {
+        uint32_t features;
+        const uint8_t *expected;
+    } cases[] = {
+        {0, NOP3},
+        {1u << PATCH_SAFE_RETURN, CLAC},
+        {1u << PATCH_UNTRAIN, LFENCE},
+    };
+    for (size_t index = 0; index < sizeof(cases) / sizeof(cases[0]); index++) {
+        struct PatchCode patch = setUp(cases[index].features);
+        point(&sites[0], 5, CLAC, sizeof(CLAC), PATCH_SAFE_RETURN);
+        point(&sites[1], 5, LFENCE, sizeof(LFENCE), PATCH_UNTRAIN);
+        CHECK_EQUAL(patchApply(&patch), index == 0 ? 0 : 1);
+        CHECK_EQUAL(memcmp(&view[5], cases[index].expected, 3), 0);
+        memcpy(code, view, sizeof(code));
+        CHECK(patchHolds(&patch));
+        // The other instruction there instead.
+        memcpy(&code[5], index == 1 ? LFENCE : CLAC, 3);
+        CHECK(!patchHolds(&patch));
+    }
+    // The same instruction in both, so the bytes alone would not show it.
+    struct PatchCode patch = setUp(1u << PATCH_SAFE_RETURN | 1u << PATCH_UNTRAIN);
+    point(&sites[0], 5, CLAC, sizeof(CLAC), PATCH_SAFE_RETURN);
+    point(&sites[1], 5, CLAC, sizeof(CLAC), PATCH_UNTRAIN);
+    memcpy(&code[5], CLAC, sizeof(CLAC));
+    CHECK(!patchHolds(&patch));
+}
+
 static void checkRefused(const struct PatchCode *patch) {
     uint8_t before[sizeof(view)];
     memcpy(before, view, sizeof(view));
