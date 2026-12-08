@@ -101,6 +101,8 @@ struct Thread {
     struct FpuState fpu;
     // A user thread's segment registers while it is off its core.
     struct UserSegments segments;
+    // The user address of its list of robust futexes, Linux's robust_list: set by set_robust_list(2), 0 for none.
+    uint64_t robustList;
     // How it ended, Linux's exit_code: exit's status in bits 8-15, as wait4 reports it; a signal's number when one
     // killed it.
     int exitCode;

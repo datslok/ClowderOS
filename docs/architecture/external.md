@@ -16,6 +16,7 @@ Code from outside lives in `external/`, unmodified: fetched by a script, pinned 
 |---|---|---|
 | `external/limine/` | `BOOTX64.EFI` (Limine for x86-64 UEFI), `LICENSE`, `external/limine/3RDPARTY.md`, from the release's `limine-binary.tar.xz` | BSD-2-Clause; the third-party file holds the notices of code Limine bundles, which must ship with it |
 | `external/limine-protocol/` | `external/limine-protocol/include/limine.h` (the hand-over the kernel reads), `external/limine-protocol/PROTOCOL.md` (its specification), `LICENSE`, from the release's source archive | 0BSD |
+| `external/musl-hello/` | `hello_musl`: `tests/programs/hello_libc.c` linked with musl 1.2.6; `COPYRIGHT`, musl's | MIT |
 
 Version: Limine 12.11.1, from github.com/Limine-Bootloader/Limine. The header comes from the same release's source archive, not the protocol repo, so it matches the loader; the protocol repo has no version tags.
 
@@ -28,6 +29,20 @@ Version: Limine 12.11.1, from github.com/Limine-Bootloader/Limine. The header co
 Limine signs its release archives with GPG key `05D29860D0A0668AAEFB9D691F3C021BECA23821`. The signature is checked by hand when the version changes, with `gpgv` (it needs no agent): export the key from a keyserver into a file, then `gpgv --keyring <key file> <archive>.sig <archive>`. The pinned hashes then guard every later fetch.
 
 **Bumping a version:** change `LIMINE_VERSION`, check the new archives' signatures, put their hashes and the files' in `ARCHIVES`, run `fetch`, delete files no pin names (`check` lists them), and boot.
+
+## The libc hello worlds
+
+`tests/programs/hello_libc.c` linked with others' libcs, for the boot test (`exec.md`). Finished programs, so no build or test needs a download (why: `docs/research/LIBC_START.md`). `COMMITTED` in `tools/fetch_external.py` pins musl's: `check` covers it, `fetch` never touches it, git restores it.
+
+| Program | Libraries | Kept |
+|---|---|---|
+| `hello_musl`, 22 KB | Alpine's `musl-dev` 1.2.6-r7 (SHA-256 `4919412b97031273abfb67a863b51a93b3cdbd7e76e8740d73a9409660c4843d`) | `external/musl-hello/` |
+| `hello_glibc`, 695 KB | Debian's `libc6-dev` 2.44-3 (`93fed5274dc89e10a9c77dc008e53052ac80517cbe543a03d8760114dbe7509f`), `libgcc-15-dev` 15.3.0-8 (`d5acaf06f17a469287916cc9570d427fe0e2df31da1d2b31980ee71ca47fbf4a`) | Only on a PC, git-ignored, in `tests/programs/` as `hello_glibc.local.elf`; without it the boot test says `hello_glibc skipped` and passes |
+
+Both compiled with `clang -target x86_64-unknown-linux-gnu -O2 -c`, then linked from the unpacked packages' files:
+
+- **musl:** `ld.lld -static -s -m elf_x86_64 -z noexecstack -o hello_musl crt1.o crti.o hello_libc.o libc.a crtn.o`
+- **glibc:** the same options, then `crt1.o crti.o crtbeginT.o hello_libc.o --start-group libgcc.a libgcc_eh.a libc.a --end-group crtend.o crtn.o`
 
 ## The boot folder
 

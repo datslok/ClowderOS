@@ -219,13 +219,19 @@ static void captureWrite(void *, const char *text, size_t length) {
     ttyWrittenLength += length;
 }
 
+static int64_t ttyWrite(uint64_t from, size_t size) {
+    const struct IoVector buffer = {.base = from, .length = size};
+    struct UserIterator iterator = {.vector = &buffer, .left = size};
+    return ttyWriteFromUser(&iterator, captureWrite, nullptr);
+}
+
 static void copyEach(void *) {
     for (size_t index = 0; index < COPY_COUNT; index++) {
         memset(copied[index], 0xcc, COPY_SIZE);
         copiesLeft[index] = copyFromUser(copied[index], COPIES[index].from, COPY_SIZE);
     }
-    ttyWholeFirst = ttyWriteFromUser(TTY_WHOLE_FIRST, TTY_WRITE_CHUNK + 16, captureWrite, nullptr);
-    ttyFaultFirst = ttyWriteFromUser(TTY_FAULT_FIRST, 16, captureWrite, nullptr);
+    ttyWholeFirst = ttyWrite(TTY_WHOLE_FIRST, TTY_WRITE_CHUNK + 16);
+    ttyFaultFirst = ttyWrite(TTY_FAULT_FIRST, 16);
     __atomic_store_n(&copiesDone, true, __ATOMIC_RELEASE);
 }
 
@@ -461,6 +467,22 @@ void userTestElf(const struct BootInfo *info) {
     struct ExecImage hello = loadModule(info, "hello");
     runImage(&hello, "hello");
     logInfo("test-elf: hello: write's refusals as Linux's, its greeting, exit_group(0)");
+    // tests/programs/startup_check.c: what a libc calls as it starts; its line, through writev, before this one.
+    struct ExecImage startup = loadModule(info, "startup_check");
+    runImage(&startup, "startup_check");
+    logInfo("test-elf: startup_check: writev, getrandom and set_robust_list answered as Linux's");
+    // tests/programs/hello_libc.c linked with others' libcs, unchanged: musl's in external/, glibc's only on a PC that
+    // keeps it (docs/architecture/external.md). Each one's printf before its line.
+    struct ExecImage musl = loadModule(info, "hello_musl");
+    runImage(&musl, "hello_musl");
+    logInfo("test-elf: hello_musl: musl's printf, unchanged");
+    if (bootModuleFind(info, "hello_glibc") == nullptr) {
+        logInfo("test-elf: hello_glibc skipped: not on this PC");
+    } else {
+        struct ExecImage glibc = loadModule(info, "hello_glibc");
+        runImage(&glibc, "hello_glibc");
+        logInfo("test-elf: hello_glibc: glibc's printf, unchanged");
+    }
     // tests/programs/lazy_memory.c: its line before this one; past the stack's limit, SIGSEGV.
     struct ExecImage lazy = loadModule(info, "lazy_memory");
     runImageTo(&lazy, "lazy_memory", SIGNAL_SEGV);

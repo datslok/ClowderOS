@@ -125,3 +125,13 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 - The old range leaves the regions before the new one joins: side by side they would merge, and the cut would need one record more.
 - The plan had missed `MREMAP_DONTUNMAP` of shared memory: the old region must still show the pages, which waits for `fork` as duplicating does.
 - Planted bugs: 46 of 47 caught by the unit tests, five after tests were sharpened; the last drops a guard whose work `pageTableRelease` also does. 5 of 5 by `boot-elf-test`.
+
+### `libc-hello`: what a libc calls, stage 1, musl's and glibc's hello worlds (Dec 8, 2026)
+
+- Measured before planned (`docs/research/LIBC_START.md`): a `printf` linked with Debian's glibc printed on the kernel as it was, after 10 calls answered `-ENOSYS`; musl's lacked only `writev`.
+- The user would not have a test depend on a download that might disappear, nor the repo carry glibc's LGPL duties: our own program tests the calls, musl's finished hello world (22 KB, MIT) is committed, glibc's stays on the PC and is skipped where missing.
+- `write` and `writev` share one copy loop over Linux's iterator, so the tty's 2048-byte chunks span segments: a fault in the second segment of a short `writev` writes nothing of the first.
+- Linux reads and checks segments one at a time; here they are copied at once and those read whole checked before the fault is answered, which gives the same code with one copy.
+- `getrandom` draws one key with interrupts off, however much is asked for, and runs its own stream with them on.
+- glibc's two `clock_gettime` calls went away with `getrandom`: they were `malloc`'s fallback.
+- Planted bugs: 25 of 25 caught by the unit tests, one after a check was added; 4 of 4 needing a missing page by `boot-elf-test`.

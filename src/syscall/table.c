@@ -8,11 +8,14 @@ SyscallHandler *const syscallHandlers[SYSCALL_COUNT] = {
     [SYS_mprotect] = sysMprotect,
     [SYS_munmap] = sysMunmap,
     [SYS_brk] = sysBrk,
+    [SYS_writev] = sysWritev,
     [SYS_sched_yield] = sysSchedYield,
     [SYS_mremap] = sysMremap,
     [SYS_madvise] = sysMadvise,
     [SYS_exit] = sysExit,
     [SYS_arch_prctl] = sysArchPrctl,
     [SYS_exit_group] = sysExitGroup,
+    [SYS_set_robust_list] = sysSetRobustList,
+    [SYS_getrandom] = sysGetrandom,
 };
 // clang-format on

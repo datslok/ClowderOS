@@ -264,6 +264,10 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
   - [x] 1. `mprotect`: regions cut and merged, `PROT_NONE` pages kept as Linux's inverted entries; a boot test (`mprotect`)
   - [x] 2. `madvise`: pages dropped, populated, the advice kept as region flags; a boot test (`madvise`)
   - [x] 3. `mremap`: shrunk, grown in place or moved by page-table entries, whole tables where aligned; a boot test (`mremap`)
+- [ ] What musl and glibc call as they start, so ordinary static programs run unchanged ([plan](docs/research/LIBC_START.md))
+  - [x] 1. `writev`, `getrandom`, `set_robust_list`; a musl and a glibc hello world run unchanged; a boot test (`libc-hello`)
+  - [ ] 2. Processes: `struct Process`, its ID and limits, enforced; `set_tid_address`, `getpid`, `gettid`, `prlimit64`
+  - [ ] 3. `rseq`: the CPU's number kept in user memory, a critical section restarted when preempted or moved
 - [ ] With reclaim: `MADV_FREE` lazy as Linux's, its pages dropped only when memory runs short; freed at once until then
 - [ ] `arch_prctl`'s other options: `ARCH_GET_CPUID`, `ARCH_SET_CPUID` by CPUID faulting, `ARCH_GET_XCOMP_SUPP`
 - [ ] With `clone`: a fault's changed entry flushed on the other cores running the space (`flush_tlb_mm_range`)
@@ -328,6 +332,7 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
 
 ## Phase 8: Linux programs
 
+- [ ] With `futex`: the robust list walked at a thread's exit, its locks marked `FUTEX_OWNER_DIED`
 - [ ] `mmap` of files, `futex`, threads by `clone`, full signals; `AT_MINSIGSTKSZ` from the signal frame's size
 - [ ] glibc's dynamic loader and a distribution's packages
 - [ ] LTP and gVisor's suites booted in QEMU, with a checked-in list of expected failures

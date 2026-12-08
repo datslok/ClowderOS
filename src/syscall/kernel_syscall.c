@@ -12,8 +12,10 @@
 #include "log/log.h"
 #include "log/panic.h"
 #include "mm/slab.h"
+#include "random/kernel_random.h"
 #include "sched/kernel_sched.h"
 #include "syscall/fault.h"
+#include "syscall/getrandom.h"
 #include "syscall/syscall.h"
 #include "time/kernel_clock.h"
 
@@ -32,6 +34,13 @@ static void reportUnknown(int64_t number) {
                       "%s: system call %lld (%s) not implemented", currentThread()->name, (long long)number,
                       name != nullptr ? name : "no such call");
     spinUnlock(&unknownLock);
+}
+
+// The running core's generator is used with interrupts off (random/kernel_random.h).
+void getrandomKey(uint8_t key[CHACHA20_KEY_SIZE]) {
+    uint64_t flags = cpuInterruptsSave();
+    randomBytes(kernelRandom(), key, CHACHA20_KEY_SIZE);
+    cpuInterruptsRestore(flags);
 }
 
 // Linux's do_syscall_64: interrupts on for the call, as its syscall_enter_from_user_mode turns them on; off again for
