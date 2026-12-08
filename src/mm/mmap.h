@@ -102,8 +102,9 @@ bool mmapEnoughMemory(const struct AddressSpace *space, uint64_t length);
 
 // Linux's mm_populate, mmapLock held for reading: each page of [start, start + length) in a region faulted in, written
 // in a writable region, read (the zero page) in another; PROT_NONE regions and gaps skipped, and the rest of a region
-// where memory runs out, as Linux ignores populate's errors. O(pages log n).
-void mmapPopulate(struct AddressSpace *space, uint64_t start, uint64_t length);
+// where memory runs out, as Linux ignores populate's errors. Returns the page faults that took (addressSpaceFaultIn).
+// O(pages log n).
+uint64_t mmapPopulate(struct AddressSpace *space, uint64_t start, uint64_t length);
 
 // munmap(2), mmapLock held for writing: addressSpaceUnmap of the page-aligned length, whose -EINVAL is Linux's for an
 // address off a page, a range past MMAP_TASK_SIZE, and a length of 0 or wrapping when page-aligned.

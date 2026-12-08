@@ -2,6 +2,7 @@
 #include "syscall/fault.h"
 
 #include "sched/rwsem.h"
+#include "sched/thread.h"
 
 // Linux's upgrade_mmap_lock_carefully: the read lock let go, the write lock taken unless the fault may not wait.
 static bool writeLockCarefully(struct RwSemaphore *lock, bool mayWait) {
@@ -34,5 +35,6 @@ enum AddressSpaceFault faultUserMemory(struct AddressSpace *space, uint64_t addr
         result = addressSpaceFault(space, address, errorCode);
     }
     rwsemReadUnlock(lock);
+    currentThread()->minorFaults += result == FAULT_HANDLED;
     return result;
 }

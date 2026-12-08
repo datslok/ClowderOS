@@ -4,6 +4,7 @@
 
 #include "address_space_helpers.h"
 #include "arch/paging.h"
+#include "mm/madvise.h"
 #include "test.h"
 
 #include <stdint.h>
@@ -29,6 +30,12 @@ static inline struct AddressSpace *spaceWith(uint64_t count, enum RegionFlags fl
 static inline void writePage(struct AddressSpace *space, uint64_t index, unsigned char value) {
     REQUIRE_EQUAL(addressSpaceFault(space, page(index), WRITE_FAULT), FAULT_HANDLED);
     *fakeSpaceByte(space, page(index)) = value;
+}
+
+// madvise(2), its page faults not looked at.
+static inline int adviseRange(struct AddressSpace *space, uint64_t start, uint64_t length, int advice) {
+    uint64_t faults = 0;
+    return madviseRange(space, start, length, advice, &faults);
 }
 
 static inline void checkPages(const struct AddressSpace *space, uint64_t first, uint64_t end, enum RegionFlags flags) {

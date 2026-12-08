@@ -11,7 +11,7 @@ static constexpr enum RegionFlags DROPPABLE =
     REGION_READ | REGION_WRITE | REGION_NO_RESERVE | REGION_WIPE_ON_FORK | REGION_DONT_DUMP | REGION_DROPPABLE;
 
 static int advise(struct AddressSpace *space, uint64_t first, uint64_t count, int advice) {
-    return madviseRange(space, page(first), count * PAGE_SIZE, advice);
+    return adviseRange(space, page(first), count * PAGE_SIZE, advice);
 }
 
 static size_t pagesHeld(void) {
@@ -25,15 +25,15 @@ TEST(madviseRefusesInLinuxsOrder) {
     // hwpoison test calls too, and 102 (6.13's MADV_GUARD_INSTALL).
     static const int UNKNOWN[] = {-1, 5, 7, 12, 13, 14, 15, 25, 100, 101, 102};
     for (size_t index = 0; index < sizeof UNKNOWN / sizeof UNKNOWN[0]; index++) {
-        CHECK_EQUAL(madviseRange(space, HERE, 0, UNKNOWN[index]), -EINVAL);
+        CHECK_EQUAL(adviseRange(space, HERE, 0, UNKNOWN[index]), -EINVAL);
     }
-    CHECK_EQUAL(madviseRange(space, HERE + 1, 0, MADV_DONTNEED), -EINVAL);
+    CHECK_EQUAL(adviseRange(space, HERE + 1, 0, MADV_DONTNEED), -EINVAL);
     // A length that page-aligns to 0, and a range past 2^64: -EINVAL, where mprotect says -ENOMEM.
-    CHECK_EQUAL(madviseRange(space, HERE, UINT64_MAX, MADV_DONTNEED), -EINVAL);
-    CHECK_EQUAL(madviseRange(space, HERE, 0 - HERE + PAGE_SIZE, MADV_DONTNEED), -EINVAL);
-    CHECK_EQUAL(madviseRange(space, 0, 0, MADV_DONTNEED), 0);
+    CHECK_EQUAL(adviseRange(space, HERE, UINT64_MAX, MADV_DONTNEED), -EINVAL);
+    CHECK_EQUAL(adviseRange(space, HERE, 0 - HERE + PAGE_SIZE, MADV_DONTNEED), -EINVAL);
+    CHECK_EQUAL(adviseRange(space, 0, 0, MADV_DONTNEED), 0);
     CHECK_EQUAL(advise(space, 2, 1, MADV_DONTNEED), -ENOMEM);
-    CHECK_EQUAL(madviseRange(space, HERE - PAGE_SIZE, PAGE_SIZE, MADV_DONTNEED), -ENOMEM);
+    CHECK_EQUAL(adviseRange(space, HERE - PAGE_SIZE, PAGE_SIZE, MADV_DONTNEED), -ENOMEM);
     CHECK(isMapped(space, 0));
     finish(space);
 }
@@ -64,7 +64,7 @@ TEST(madviseDropsPagesKeepingRegionAndTables) {
         size_t held = pagesHeld();
         uint64_t generation = space->tlbGeneration;
         fakeSpaces.flushCount = 0;
-        CHECK_EQUAL(madviseRange(space, page(1), PAGE_SIZE + 1, DROPS[index]), 0);
+        CHECK_EQUAL(adviseRange(space, page(1), PAGE_SIZE + 1, DROPS[index]), 0);
         CHECK_EQUAL(pagesHeld(), held - 2);
         CHECK(isMapped(space, 0) && !isMapped(space, 1) && !isMapped(space, 2) && isMapped(space, 3));
         CHECK_EQUAL(fakeSpaces.flushCount, 2u);
@@ -127,7 +127,7 @@ TEST(madviseSkipsHolesAndAnswersEnomem) {
     checkPages(space, 0, 2, RW | REGION_DONT_DUMP);
     checkPages(space, 3, 5, RW | REGION_DONT_DUMP);
     // From a hole, and over two regions touching each other without one.
-    CHECK_EQUAL(madviseRange(space, HERE - PAGE_SIZE, 2 * PAGE_SIZE, MADV_DODUMP), -ENOMEM);
+    CHECK_EQUAL(adviseRange(space, HERE - PAGE_SIZE, 2 * PAGE_SIZE, MADV_DODUMP), -ENOMEM);
     checkPages(space, 0, 1, RW);
     checkPages(space, 1, 2, RW | REGION_DONT_DUMP);
     CHECK_EQUAL(advise(space, 0, 2, MADV_DODUMP), 0);

@@ -12,6 +12,7 @@ int64_t sysSetRobustList(struct InterruptFrame *frame);
 int64_t sysRseq(struct InterruptFrame *frame);
 int64_t sysGettimeofday(struct InterruptFrame *frame);
 int64_t sysTime(struct InterruptFrame *frame);
+int64_t sysGetrusage(struct InterruptFrame *frame);
 int64_t sysTimes(struct InterruptFrame *frame);
 int64_t sysClockGettime(struct InterruptFrame *frame);
 int64_t sysClockGetres(struct InterruptFrame *frame);

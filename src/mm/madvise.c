@@ -139,7 +139,7 @@ static int adviseRegions(struct AddressSpace *space, uint64_t start, uint64_t en
 
 // madvise_populate and check_vma_flags: unlike mmapPopulate the rights asked for are needed, and errors are told. A
 // stack is not grown.
-static int populate(struct AddressSpace *space, uint64_t start, uint64_t end, bool write) {
+static int populate(struct AddressSpace *space, uint64_t start, uint64_t end, bool write, uint64_t *faults) {
     enum RegionFlags needed = write ? REGION_WRITE : REGION_READ;
     uint64_t code = PAGE_FAULT_USER | (write ? PAGE_FAULT_WRITE : 0);
     while (start < end) {
@@ -153,7 +153,7 @@ static int populate(struct AddressSpace *space, uint64_t start, uint64_t end, bo
         uint64_t stop = region->end < end ? region->end : end;
         for (; start < stop; start += PAGE_SIZE) {
             // The region allows the access, so only memory can be missing.
-            if (addressSpaceFault(space, start, code) != FAULT_HANDLED) {
+            if (addressSpaceFaultIn(space, start, code, faults) != FAULT_HANDLED) {
                 return -ENOMEM;
             }
         }
@@ -161,7 +161,7 @@ static int populate(struct AddressSpace *space, uint64_t start, uint64_t end, bo
     return 0;
 }
 
-int madviseRange(struct AddressSpace *space, uint64_t start, uint64_t length, int advice) {
+int madviseRange(struct AddressSpace *space, uint64_t start, uint64_t length, int advice, uint64_t *faults) {
     if (!adviceIsKnown(advice) || start % PAGE_SIZE != 0) {
         return -EINVAL;
     }
@@ -174,7 +174,7 @@ int madviseRange(struct AddressSpace *space, uint64_t start, uint64_t length, in
         return -EINVAL;
     }
     if (advice == MADV_POPULATE_READ || advice == MADV_POPULATE_WRITE) {
-        return populate(space, start, end, advice == MADV_POPULATE_WRITE);
+        return populate(space, start, end, advice == MADV_POPULATE_WRITE, faults);
     }
     return adviseRegions(space, start, end, advice);
 }

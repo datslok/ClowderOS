@@ -56,6 +56,21 @@ static void touch(struct AddressSpace *space) {
     mmapPopulate(space, DATA, IMAGE_PAGES * PAGE_SIZE);
 }
 
+// Linux counts the vDSO's pages as file pages; the program's copy of one takes its place.
+TEST(specialPagesCountAsHeld) {
+    struct AddressSpace *space = spaceWithSpecials();
+    touch(space);
+    CHECK_EQUAL(space->heldPages, 3u);
+    REQUIRE_EQUAL(mprotectChange(space, HERE, 2 * PAGE_SIZE, PROT_READ | PROT_WRITE), 0);
+    REQUIRE_EQUAL(addressSpaceFault(space, HERE, WRITE_FAULT), FAULT_HANDLED);
+    CHECK_EQUAL(space->heldPages, 3u);
+    REQUIRE_EQUAL(adviseRange(space, HERE, PAGE_SIZE, MADV_DONTNEED), 0);
+    CHECK_EQUAL(space->heldPages, 2u);
+    REQUIRE_EQUAL(addressSpaceUnmap(space, HERE, 2 * PAGE_SIZE), 0);
+    CHECK_EQUAL(space->heldPages, 1u);
+    finishSpecials(space);
+}
+
 TEST(specialPagesAreTheKernelsOwn) {
     struct AddressSpace *space = spaceWithSpecials();
     REQUIRE_EQUAL(addressSpaceFault(space, DATA + 8, READ_FAULT), FAULT_HANDLED);
@@ -89,7 +104,7 @@ TEST(aWrittenSpecialPageIsAProgramsCopy) {
         *fakeSpaceByte(space, page(index)) = 0xcc;
     }
     // The copy dropped, the kernel's page is back.
-    REQUIRE_EQUAL(madviseRange(space, HERE, PAGE_SIZE, MADV_DONTNEED), 0);
+    REQUIRE_EQUAL(adviseRange(space, HERE, PAGE_SIZE, MADV_DONTNEED), 0);
     REQUIRE_EQUAL(addressSpaceFault(space, page(0), READ_FAULT), FAULT_HANDLED);
     CHECK_EQUAL(fakeSpaceTranslate(space, page(0)).physical, code.physical);
     finishSpecials(space);
@@ -117,7 +132,7 @@ TEST(aSpecialMappingIsNeverCut) {
     CHECK_EQUAL(addressSpaceMapRegion(space, page(1), 2 * PAGE_SIZE, RW), -EINVAL);
     CHECK_EQUAL(mprotectChange(space, page(1), PAGE_SIZE, PROT_READ), -EINVAL);
     CHECK_EQUAL(mprotectChange(space, page(0), PAGE_SIZE, PROT_READ), -EINVAL);
-    CHECK_EQUAL(madviseRange(space, page(1), PAGE_SIZE, MADV_DONTFORK), -EINVAL);
+    CHECK_EQUAL(adviseRange(space, page(1), PAGE_SIZE, MADV_DONTFORK), -EINVAL);
     const struct MremapRequest requests[] = {
         // A part moved, from either end; shrunk; something else moved over a part.
         {page(0), PAGE_SIZE, PAGE_SIZE, MREMAP_MAYMOVE | MREMAP_FIXED, AWAY + PAGE_SIZE},
@@ -151,10 +166,10 @@ TEST(aSpecialMappingKeepsItsSize) {
     CHECK_EQUAL(mremapChange(space, &grown), -EFAULT);
     const struct MremapRequest doubled = {page(0), 2 * PAGE_SIZE, 2 * PAGE_SIZE, MREMAP_MAYMOVE | MREMAP_DONTUNMAP, 0};
     CHECK_EQUAL(mremapChange(space, &doubled), -EINVAL);
-    CHECK_EQUAL(madviseRange(space, HERE, 2 * PAGE_SIZE, MADV_FREE), -EINVAL);
-    CHECK_EQUAL(madviseRange(space, DATA, PAGE_SIZE, MADV_DODUMP), -EINVAL);
+    CHECK_EQUAL(adviseRange(space, HERE, 2 * PAGE_SIZE, MADV_FREE), -EINVAL);
+    CHECK_EQUAL(adviseRange(space, DATA, PAGE_SIZE, MADV_DODUMP), -EINVAL);
     // Advice changing the flags keeps it apart too: the same on both, no join.
-    CHECK_EQUAL(madviseRange(space, DATA, 3 * PAGE_SIZE, MADV_DONTFORK), 0);
+    CHECK_EQUAL(adviseRange(space, DATA, 3 * PAGE_SIZE, MADV_DONTFORK), 0);
     CHECK_EQUAL(fakeSpaceCheckRegions(space), 2u);
     finishSpecials(space);
 }

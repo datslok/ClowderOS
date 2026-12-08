@@ -86,6 +86,33 @@ static bool userRangeIsValid(uint64_t virtual, uint64_t size) {
            size <= USER_SPACE_END - virtual;
 }
 
+static void holdPage(struct AddressSpace *space) {
+    __atomic_fetch_add(&space->heldPages, 1, __ATOMIC_RELAXED);
+}
+
+uint64_t addressSpacePeakPages(const struct AddressSpace *space) {
+    // The count first: pages let go of after it are in the peak read next.
+    uint64_t held = __atomic_load_n(&space->heldPages, __ATOMIC_ACQUIRE);
+    uint64_t peak = __atomic_load_n(&space->peakPages, __ATOMIC_RELAXED);
+    return held > peak ? held : peak;
+}
+
+// Only ever up, as threads dropping pages under the read lock race here.
+static void raisePeak(struct AddressSpace *space, uint64_t held) {
+    uint64_t peak = __atomic_load_n(&space->peakPages, __ATOMIC_RELAXED);
+    while (held > peak &&
+           !__atomic_compare_exchange_n(&space->peakPages, &peak, held, true, __ATOMIC_RELAXED, __ATOMIC_RELAXED)) {
+    }
+}
+
+// The count can pass its peak only by growing, so the peak is noted just before it shrinks (update_hiwater_rss) and
+// growing costs nothing more. Released by the subtraction, so whoever reads the lower count sees the peak; noted again
+// for pages another thread got in between.
+static void letGoOfPages(struct AddressSpace *space, uint64_t count) {
+    raisePeak(space, __atomic_load_n(&space->heldPages, __ATOMIC_RELAXED));
+    raisePeak(space, __atomic_fetch_sub(&space->heldPages, count, __ATOMIC_RELEASE));
+}
+
 int addressSpaceMapZeroed(struct AddressSpace *space, uint64_t virtual, uint64_t size, uint64_t rights) {
     if (!userRangeIsValid(virtual, size) || (rights & ~(PAGE_WRITE | PAGE_NO_EXECUTE)) != 0) {
         return -EINVAL;
@@ -103,6 +130,7 @@ int addressSpaceMapZeroed(struct AddressSpace *space, uint64_t virtual, uint64_t
             memory->pages->free(memory->pages->context, physical);
             return error;
         }
+        holdPage(space);
     }
     struct Region *region = findRegion(&space->regions, virtual);
     if (region != nullptr && region->start <= virtual) {
@@ -390,6 +418,7 @@ static enum AddressSpaceFault mapNewPage(struct AddressSpace *space, const struc
         memory->pages->free(memory->pages->context, physical);
         return FAULT_OUT_OF_MEMORY;
     }
+    holdPage(space);
     return FAULT_HANDLED;
 }
 
@@ -411,38 +440,54 @@ static enum AddressSpaceFault replaceSharedPage(struct AddressSpace *space, cons
     // Neither can fail: the page is mapped, 4 KiB, its tables there.
     pageTableUnmap(memory->tables, space->root, page, PAGE_SIZE);
     pageTableMap(memory->tables, space->root, page, physical, PAGE_SIZE, rights, PAGE_SIZE);
+    // A special mapping's page was counted already.
+    if (region->special == nullptr) {
+        holdPage(space);
+    }
     flushChanged(space, page, 1);
     return FAULT_HANDLED;
 }
 
-// handle_mm_fault for anonymous memory and special mappings: do_anonymous_page, do_read_fault or do_cow_fault where
-// nothing is mapped, do_wp_page on the shared page; a page already as the access needs was a stale TLB entry. Rights
-// from the region's flags.
-static enum AddressSpaceFault mapPage(struct AddressSpace *space, struct Region *region, uint64_t address,
-                                      uint64_t errorCode) {
-    const struct AddressSpaceMemory *memory = space->memory;
-    uint64_t page = address & ~(PAGE_SIZE - 1);
-    bool write = (errorCode & PAGE_FAULT_WRITE) != 0;
-    uint64_t rights = PAGE_USER | rightsFor(region->flags);
-    uint64_t shared = sharedPageAt(space, region, page);
-    struct PageTranslation translation = {};
-    if (pageTableTranslate(memory->tables, space->root, page, &translation) != 0) {
-        if (!write) {
-            int error =
-                pageTableMap(memory->tables, space->root, page, shared, PAGE_SIZE, rights & ~PAGE_WRITE, PAGE_SIZE);
-            return error == 0 ? FAULT_HANDLED : FAULT_OUT_OF_MEMORY;
-        }
-        markWritten(region);
-        return mapNewPage(space, region, page, rights);
+// do_anonymous_page for a read, do_read_fault: the shared page, read-only.
+static enum AddressSpaceFault mapSharedPage(struct AddressSpace *space, const struct Region *region, uint64_t page,
+                                            uint64_t rights) {
+    if (pageTableMap(space->memory->tables, space->root, page, sharedPageAt(space, region, page), PAGE_SIZE,
+                     rights & ~PAGE_WRITE, PAGE_SIZE) != 0) {
+        return FAULT_OUT_OF_MEMORY;
     }
-    if (write && (translation.flags & PAGE_WRITE) == 0 && translation.physical == shared) {
-        markWritten(region);
-        return replaceSharedPage(space, region, page, rights);
+    if (region->special != nullptr) {
+        holdPage(space);
     }
     return FAULT_HANDLED;
 }
 
-enum AddressSpaceFault addressSpaceFault(struct AddressSpace *space, uint64_t address, uint64_t errorCode) {
+// handle_mm_fault for anonymous memory and special mappings: do_anonymous_page, do_read_fault or do_cow_fault where
+// nothing is mapped, do_wp_page on the shared page; a page already as the access needs (*alreadyThere) was a stale TLB
+// entry. Rights from the region's flags.
+static enum AddressSpaceFault mapPage(struct AddressSpace *space, struct Region *region, uint64_t address,
+                                      uint64_t errorCode, bool *alreadyThere) {
+    const struct AddressSpaceMemory *memory = space->memory;
+    uint64_t page = address & ~(PAGE_SIZE - 1);
+    bool write = (errorCode & PAGE_FAULT_WRITE) != 0;
+    uint64_t rights = PAGE_USER | rightsFor(region->flags);
+    struct PageTranslation translation = {};
+    if (pageTableTranslate(memory->tables, space->root, page, &translation) != 0) {
+        if (!write) {
+            return mapSharedPage(space, region, page, rights);
+        }
+        markWritten(region);
+        return mapNewPage(space, region, page, rights);
+    }
+    if (write && (translation.flags & PAGE_WRITE) == 0 && translation.physical == sharedPageAt(space, region, page)) {
+        markWritten(region);
+        return replaceSharedPage(space, region, page, rights);
+    }
+    *alreadyThere = true;
+    return FAULT_HANDLED;
+}
+
+static enum AddressSpaceFault faultAt(struct AddressSpace *space, uint64_t address, uint64_t errorCode,
+                                      bool *alreadyThere) {
     // No region reaches USER_SPACE_END, so nothing is found at or past it.
     struct Region *region = findRegion(&space->regions, address);
     if (region == nullptr) {
@@ -454,7 +499,20 @@ enum AddressSpaceFault addressSpaceFault(struct AddressSpace *space, uint64_t ad
     if (accessError(errorCode, region)) {
         return FAULT_ACCESS_ERROR;
     }
-    return mapPage(space, region, address, errorCode);
+    return mapPage(space, region, address, errorCode, alreadyThere);
+}
+
+enum AddressSpaceFault addressSpaceFault(struct AddressSpace *space, uint64_t address, uint64_t errorCode) {
+    bool alreadyThere = false;
+    return faultAt(space, address, errorCode, &alreadyThere);
+}
+
+enum AddressSpaceFault addressSpaceFaultIn(struct AddressSpace *space, uint64_t address, uint64_t errorCode,
+                                           uint64_t *faults) {
+    bool alreadyThere = false;
+    enum AddressSpaceFault result = faultAt(space, address, errorCode, &alreadyThere);
+    *faults += result == FAULT_HANDLED && !alreadyThere;
+    return result;
 }
 
 // The regions looked up again, as they may have changed while the lock was let go for the write lock.
@@ -621,6 +679,8 @@ struct Gather {
     uint64_t first;
     uint64_t last;
     bool cleared;
+    // The pages taken out since then that heldPages counts.
+    uint64_t held;
 };
 
 // Linux's tlb_flush then tlb_batch_pages_flush: this core's entries for the range, one page at a time up to Linux's
@@ -632,6 +692,11 @@ static void flushGather(struct Gather *gather) {
         uint64_t pages = (gather->last - gather->first) / PAGE_SIZE + 1;
         flushChanged(space, gather->first, pages > TLB_SINGLE_PAGE_FLUSH_CEILING ? 0 : pages);
         gather->cleared = false;
+    }
+    // Before they are freed, so the count and its peak never hold more than there was.
+    if (gather->held != 0) {
+        letGoOfPages(space, gather->held);
+        gather->held = 0;
     }
     for (size_t index = 0; index < gather->count; index++) {
         uint64_t entry = gather->entries[index];
@@ -664,6 +729,7 @@ static void gatherPage(void *context, uint64_t virtual, uint64_t physical, uint6
     if (!isKernelsPage(gather->space->memory, physical)) {
         gatherEntry(gather, physical);
     }
+    gather->held += physical != gather->space->memory->zeroPage;
 }
 
 static void gatherTable(void *context, uint64_t virtual, uint64_t physical) {

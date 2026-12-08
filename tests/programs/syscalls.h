@@ -15,6 +15,7 @@ static constexpr long SYS_madvise = 28;
 static constexpr long SYS_getpid = 39;
 static constexpr long SYS_gettimeofday = 96;
 static constexpr long SYS_getrlimit = 97;
+static constexpr long SYS_getrusage = 98;
 static constexpr long SYS_times = 100;
 static constexpr long SYS_getppid = 110;
 static constexpr long SYS_arch_prctl = 158;
@@ -51,6 +52,21 @@ static inline long linuxCall6(long number, uint64_t first, uint64_t second, uint
                      : "rcx", "r11", "memory");
     return result;
 }
+
+// Linux's struct rusage, the words it never fills left unnamed.
+struct Rusage {
+    int64_t userSeconds;
+    int64_t userMicroseconds;
+    int64_t systemSeconds;
+    int64_t systemMicroseconds;
+    int64_t peakKib;
+    int64_t unused[3];
+    int64_t minorFaults;
+    int64_t majorFaults;
+    int64_t more[6];
+    int64_t voluntarySwitches;
+    int64_t involuntarySwitches;
+};
 
 static inline long linuxWrite(uint64_t fd, uint64_t buffer, uint64_t count) {
     return linuxCall3(SYS_write, fd, buffer, count);

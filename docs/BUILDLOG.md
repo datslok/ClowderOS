@@ -257,3 +257,13 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 - A sum and a stamp apart would need a sequence count for readers on other cores; one signed word needs none.
 - `getrusage` is a stage of its own: the faults, switches and peak memory it tells are not counted yet, and zeros would be wrong.
 - Planted bugs: 13 of 13 by the unit tests, 7 of 7 by the boots. Exceptions not counted passed until `clock_check` looked at user mode again after its page faults.
+
+### `getrusage`: user and system time, stage 2 (Dec 8, 2026)
+
+- One exact atomic counter of pages a space, where Linux has one a core: faults here already write the space's lock, and the counter shares its cache line. With per-region locks that no longer holds, so the roadmap's line on them names it.
+- The peak is noted as pages go, never as they come, so growing costs one addition.
+- `mm/` sits below the scheduler, so a populate returns its page faults and `syscall/` adds them to the thread.
+- Programs cannot sleep yet, so a boot sees only involuntary switches (`rseq_check`); the voluntary ones are the unit tests'.
+- The tests of regions now also hold the counter against the page tables each time they check a space.
+- Stage 1's check that page faults are mostly kernel time failed once in the suite, why not proven; the user's answer: a busy PC must not fail a test. It now asks for at least so much time of each kind, which load only adds to.
+- Planted bugs: 22 of 22 by the unit tests, 5 of 5 by the boot. Three passed at first: the vDSO's pages, the loader's, and a populate running out of memory had no test.
