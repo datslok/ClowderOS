@@ -7,7 +7,7 @@
 
 // Five nested calls, each with five jumps taken: the calls keep the CPU from replaying the small loop from its loop
 // buffer, which would leave the history as it was. Leaves rax and rcx 0 and every other register as it was. The .skips
-// put both returns in a cache line's second half, where the ITS flaw does not reach.
+// put both inner returns in a cache line's second half, where the ITS flaw does not reach, so they stay plain there.
 FUNCTION clearBranchHistory
     pushq %rbp
     movq %rsp, %rbp
@@ -18,7 +18,7 @@ FUNCTION clearBranchHistory
     .skip 32, 0xcc
 1:
     call 2f
-    ret
+    RETURN
     .balign 64, 0xcc
     .skip 32, 0xcc
 2:
@@ -31,10 +31,10 @@ FUNCTION clearBranchHistory
     jnz 3b
     subl $1, %ecx
     jnz 1b
-    ret
+    RETURN
 5:
     // Nothing after runs, even as a guess, until the loop is done.
     lfence
     popq %rbp
-    ret
+    RETURN
 END clearBranchHistory

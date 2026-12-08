@@ -12,6 +12,6 @@ FUNCTION copyUserGeneric
 1:  rep movsb
 2:  CLAC_IF_SMAP
     movq %rcx, %rax
-    ret
+    RETURN
 END copyUserGeneric
     EXCEPTION_TABLE 1b, 2b

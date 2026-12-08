@@ -60,7 +60,9 @@ static constexpr uint64_t USER_CODE = 0x400000;
 static constexpr uint64_t USER_DATA = 0x600000;
 static constexpr uint64_t USER_STACK = USER_SPACE_END - PAGE_SIZE;
 static constexpr uint64_t USER_STACK_SECOND = USER_STACK - 2 * PAGE_SIZE;
-static constexpr uint64_t USER_WAIT_NS = 1'000'000'000;
+// Only a hang should reach it: real time, and QEMU may be starved (lazy_memory takes 0.34 s on a free PC). Under the
+// runner's 10 s, so the panic is seen.
+static constexpr uint64_t USER_WAIT_NS = 5'000'000'000;
 static constexpr uint64_t ENTRY_NMIS_WAIT_NS = 10'000'000'000;
 static constexpr uint64_t ENTRY_NMIS_GAP_NS = 20'000;
 // The core the programs run on: not the boot core, which waits for them.
