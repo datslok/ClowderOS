@@ -221,6 +221,7 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
 - [x] A hook blocks any heredoc writing or feeding Python, not only one holding a backslash (`docs/MISTAKES.md`, at 3) (`heredoc-hook`)
 - [x] The heredoc hook's pattern sees a heredoc with an empty body, or none closed (`docs/MISTAKES.md`) (`heredoc-empty`)
 - [x] A hook blocks Python left waiting at its prompt, and `sed -i` by line number (`hooks-python-sed`)
+- [x] A hook blocks `cat` without a file, which waits for typing (`docs/MISTAKES_FIXED.md`, at 3) (`cat-hook`)
 - [x] The plant script in `tools/`: unused names as warnings, restores retried and checked (`docs/MISTAKES.md`, at 37) (`plant-tool`)
 - [x] Mistakes split in two, as Caracal's: those that can still happen, and those something automatic stops (`mremap`)
 - [x] The visible runner pinned to all cores but 2, so the user's own programs (a call) always have cores free (`suite-pinned`)

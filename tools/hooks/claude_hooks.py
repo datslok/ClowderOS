@@ -238,6 +238,32 @@ def waits_at_prompt(words):
     return True
 
 
+# Why a command line must not run, or None: cat with no file (or -), and no pipe, < or heredoc to read, waits for typing
+# until stopped, as one did for two minutes (docs/MISTAKES_FIXED.md, at 3). A pipe may end its line.
+def cat_waits(command_line):
+    joined = re.sub(r"\|[ \t]*\n\s*", "| ", HEREDOC.sub(" < heredoc\n", command_line))
+    for command in commands_run(joined):
+        if command.program == "cat" and not command.after_pipe and reads_nothing(command.words[1:]):
+            return f"'{command.text}' gives cat no file, so it waits for typing until stopped: name a file or drop it."
+    return None
+
+
+# Whether cat, given these words, has no file and no redirected input. --help and --version read nothing either, but
+# end at once.
+def reads_nothing(words):
+    words = iter(words)
+    for word in words:
+        redirect = REDIRECT.fullmatch(word)
+        if redirect is None:
+            if word.startswith("--") or not word.startswith("-"):
+                return False
+        elif redirect.group(1) == "<":
+            return False
+        elif not redirect.group(2):
+            next(words, None)
+    return True
+
+
 # A command's words with quoted text kept whole, and sed's options: in place, alone or in a group (-Ei, -i.bak); its
 # script or script file given by an option.
 WHOLE_WORD = re.compile(r"(?:\"[^\"]*\"|'[^']*'|[^\s\"'])+")
@@ -637,14 +663,14 @@ def check_qemu(event):
 
 
 # The commands check (PreToolUse, Bash and PowerShell): blocks forbidden flags, disk writes, QEMU shown or unnamed, a
-# heredoc with a backslash, feeding an interpreter or writing a file, Python left at its prompt, sed by line number,
-# make's output cut short, breaks of the branch flow and code committed without the roadmap; asks before slow runs;
-# reminds of the docs before a commit.
+# heredoc with a backslash, feeding an interpreter or writing a file, Python left at its prompt, cat without a file, sed
+# by line number, make's output cut short, breaks of the branch flow and code committed without the roadmap; asks before
+# slow runs; reminds of the docs before a commit.
 def check_commands(event):
     command_line = event.get("tool_input", {}).get("command", "")
     problem = (forbidden_flags(command_line) or disk_write(command_line) or qemu_problem(command_line)
-               or heredoc_problem(command_line) or python_prompt(command_line) or sed_by_line(command_line)
-               or make_output_problem(command_line))
+               or heredoc_problem(command_line) or python_prompt(command_line) or cat_waits(command_line)
+               or sed_by_line(command_line) or make_output_problem(command_line))
     subcommands = [name for name, _ in git_subcommands(command_line)]
     if problem is None and ("commit" in subcommands or "merge" in subcommands):
         branch = git("rev-parse", "--abbrev-ref", "HEAD")
