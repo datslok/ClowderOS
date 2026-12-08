@@ -4,7 +4,7 @@ The kernel's folders under `src/`, lowest layer first. A folder includes only fr
 
 | Layer | Folder | Holds |
 |---|---|---|
-| 0 | `lib/` | Freestanding basics: memory and string functions, little-endian loads from unaligned bytes, formatting, UTF-8 decoding, the command line's words and values, ELF symbol tables, lists, red-black trees, bitmaps, checked arithmetic, crc32c, ChaCha20 and the random generator on it, time units, typed command lines and their table, the stress tests' pattern, Linux's rate limit, Linux's heapsort, Linux's saturating reference count, the exception table's sort and search. No hardware, so the Windows unit tests build it too |
+| 0 | `lib/` | Freestanding basics: memory and string functions, little-endian loads from unaligned bytes, formatting, UTF-8 decoding, the command line's words and values, ELF symbol tables, lists, red-black trees, the ID tree, bitmaps, checked arithmetic, crc32c, ChaCha20 and the random generator on it, time units, typed command lines and their table, the stress tests' pattern, Linux's rate limit, Linux's heapsort, Linux's saturating reference count, the exception table's sort and search. No hardware, so the Windows unit tests build it too |
 | 1 | `arch/` | x86-64: instructions, registers and MSRs, port I/O, descriptor tables, the interrupt and `syscall` entry stubs, the switch between kernel stacks, per-core data, spinlocks, the sleeping reader-writer lock's state, sequence counts, copies from user memory |
 | 2 | `boot/` | Limine's hand-over read into our own boot information; the only folder including Limine's header, so the loader can be swapped |
 | 2 | `settings/` | Kernel settings, each in one named place, set from the kernel's command line; below every system that declares settings |
@@ -16,7 +16,7 @@ The kernel's folders under `src/`, lowest layer first. A folder includes only fr
 | 7 | `time/` | The TSC, the HPET, PM timer and PIT, the clock interface (real and fake), the timers a core, the shared timer when no APIC timer works |
 | 7 | `smp/` | Starting the other cores (the trampoline), the topology, the TSC checked across cores, calls across cores, stopping them, their backtraces |
 | 8 | `mce/` | The machine-check banks: set up a core, corrected errors by interrupt or polled on the kernel's timer, the #MC's grades |
-| 8 | `sched/` | Threads, the scheduler, wait queues, sleeping reader-writer locks |
+| 8 | `sched/` | Threads and their IDs, the scheduler, wait queues, sleeping reader-writer locks |
 | 9 | `bus/` | PCI (ECAM, MSI-X), the USB core |
 | 10 | `block/` | Block devices as plug-ins; the disk allow list, enforced here |
 | 10 | `input/` | Input events, as Linux's evdev |

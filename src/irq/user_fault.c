@@ -17,15 +17,16 @@ int userFaultSignal(unsigned vector) {
     return SIGNAL_SEGV;
 }
 
-void userFaultLine(char *buffer, size_t size, const char *name, const struct InterruptFrame *frame, uint64_t cr2,
-                   unsigned core) {
+void userFaultLine(char *buffer, size_t size, const char *name, uint32_t id, const struct InterruptFrame *frame,
+                   uint64_t cr2, unsigned core) {
     unsigned long long code = frame->errorCode;
     if (frame->vector == VECTOR_PAGE_FAULT) {
-        formatText(buffer, size, "%s: segfault at %llx ip %016llx sp %016llx error %llx likely on CPU %u", name,
+        formatText(buffer, size, "%s[%u]: segfault at %llx ip %016llx sp %016llx error %llx likely on CPU %u", name, id,
                    (unsigned long long)cr2, (unsigned long long)frame->rip, (unsigned long long)frame->rsp, code, core);
         return;
     }
     const char *type = frame->vector == VECTOR_GENERAL_PROTECTION ? "" : "trap ";
-    formatText(buffer, size, "%s %s%s ip:%llx sp:%llx error:%llx", name, type, exceptionName((unsigned)frame->vector),
-               (unsigned long long)frame->rip, (unsigned long long)frame->rsp, code);
+    formatText(buffer, size, "%s[%u] %s%s ip:%llx sp:%llx error:%llx", name, id, type,
+               exceptionName((unsigned)frame->vector), (unsigned long long)frame->rip, (unsigned long long)frame->rsp,
+               code);
 }

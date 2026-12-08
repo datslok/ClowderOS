@@ -406,16 +406,27 @@ static struct ExecImage loadModule(const struct BootInfo *info, const char *name
     return image;
 }
 
+// The last program's ID: each next one's is higher, as IDs are not used again before they wrap.
+static uint32_t lastProgramId;
+
 // Its thread on USER_CORE, started at the entry with the stack pointer the load gave; the exit status expected.
 static void runImageTo(const struct ExecImage *image, const char *name, int expected) {
     struct Thread *thread = userThreadCreateOn(USER_CORE, image->space, image->entry, image->stackPointer, name);
     if (thread == nullptr) {
         panic("test-elf: no thread on CPU %u", USER_CORE);
     }
+    uint32_t id = thread->id;
+    if (id <= lastProgramId || threadFind(id) != nullptr) {
+        panic("test-elf: %s given the ID %u after %u, or found by it before it runs", name, id, lastProgramId);
+    }
+    lastProgramId = id;
     threadGet(thread);
     threadWakeNew(thread);
     addressSpacePut(image->space);
     int exitCode = waitForExit((struct Program){.thread = thread});
+    if (threadFind(id) != nullptr) {
+        panic("test-elf: %s still found by its ID %u after its exit", name, id);
+    }
     if (exitCode != expected) {
         panic("test-elf: %s failed its check %d (exit status 0x%x)", name, exitCode >> 8, (unsigned)exitCode);
     }
@@ -470,7 +481,7 @@ void userTestElf(const struct BootInfo *info) {
     // tests/programs/startup_check.c: what a libc calls as it starts; its line, through writev, before this one.
     struct ExecImage startup = loadModule(info, "startup_check");
     runImage(&startup, "startup_check");
-    logInfo("test-elf: startup_check: writev, getrandom and set_robust_list answered as Linux's");
+    logInfo("test-elf: startup_check: writev, getrandom, set_robust_list and IDs answered as Linux's");
     // tests/programs/hello_libc.c linked with others' libcs, unchanged: musl's in external/, glibc's only on a PC that
     // keeps it (docs/architecture/external.md). Each one's printf before its line.
     struct ExecImage musl = loadModule(info, "hello_musl");

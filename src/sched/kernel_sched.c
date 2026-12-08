@@ -17,6 +17,7 @@
 #include "mm/vmalloc.h"
 #include "sched/nohz.h"
 #include "sched/place.h"
+#include "sched/thread_id.h"
 #include "smp/cores.h"
 #include "smp/kernel_stop.h"
 #include "smp/wake.h"
@@ -26,6 +27,17 @@
 PER_CORE static struct RunQueue runQueue;
 PER_CORE static struct Thread idleThread;
 PER_CORE static struct TimerEvent sliceTimer;
+
+static void *allocateIdNode(void) {
+    return kzalloc(sizeof(struct IdNode), GFP_KERNEL);
+}
+
+static void freeIdNode(struct IdNode *node) {
+    kfree(node);
+}
+
+// Every thread's ID, Linux's init_pid_ns; its end set with the cores' count.
+static struct ThreadIds threadIds = {.allocateNode = allocateIdNode, .freeNode = freeIdNode};
 
 // Each core's queue by number, Linux's cpu_rq: possible entries, from the boot core's start.
 static struct RunQueue **runQueues;
@@ -83,6 +95,11 @@ static void loadSpace(void *, struct AddressSpace *space) {
     cpuWriteCr3(space->root);
 }
 
+// Linux's release_task, at once, as no parent waits for a thread yet.
+static void exiting(void *, struct Thread *thread) {
+    threadIdRelease(&threadIds, thread->id);
+}
+
 // Linux's words, from schedule_debug.
 static void stackCorrupted(void *, struct Thread *thread) {
     panic("corrupted stack end detected inside scheduler (%s)", thread->name);
@@ -96,9 +113,9 @@ static void referenceBroken(void *, struct Thread *thread, const char *problem) 
     }
 }
 
-// Linux's __schedule_bug, its "BUG: scheduling while atomic: comm/pid/count" without the pid, until processes.
+// Linux's __schedule_bug, its "BUG: scheduling while atomic: comm/pid/count".
 static void schedulingWhileAtomic(void *, struct Thread *thread, uint64_t count) {
-    panic("scheduling while atomic: %s/0x%08llx", thread->name, (unsigned long long)count);
+    panic("scheduling while atomic: %s/%u/0x%08llx", thread->name, thread->id, (unsigned long long)count);
 }
 
 // The stack's guard watched, and the stack entries from user mode land on (Linux's __switch_to writing
@@ -136,8 +153,9 @@ static void kickInterrupt(struct InterruptFrame *) {
     runQueueKicked(THIS_CORE_POINTER(runQueue));
 }
 
-// The boot core's first: the table of queues and the kick's vector, shared by every core.
+// The boot core's first: the table of queues, the kick's vector and the threads' IDs, shared by every core.
 static void startTable(void) {
+    threadIds.end = threadIdsEnd(smpCores.possible);
     runQueues = kzalloc(smpCores.possible * sizeof(*runQueues), GFP_KERNEL);
     if (runQueues == nullptr) {
         panic("sched: no memory for %u cores' run queues", smpCores.possible);
@@ -167,6 +185,7 @@ void schedStartCore(void) {
                      .freeStack = freeStack,
                      .allocateThread = allocateThread,
                      .freeThread = freeThread,
+                     .exiting = exiting,
                      .stackCorrupted = stackCorrupted,
                      .referenceBroken = referenceBroken,
                      .schedulingWhileAtomic = schedulingWhileAtomic,
@@ -254,13 +273,28 @@ struct Thread *currentThread(void) {
     return THIS_CORE(runQueue).current;
 }
 
+// A thread with its ID, taken first, as it is the easier given back.
+static struct Thread *makeWithId(struct RunQueue *queue, ThreadFunction *function, void *argument, const char *name) {
+    uint32_t id;
+    if (threadIdTake(&threadIds, &id) != 0) {
+        return nullptr;
+    }
+    struct Thread *thread = threadMake(queue, function, argument, name);
+    if (thread == nullptr) {
+        threadIdRelease(&threadIds, id);
+        return nullptr;
+    }
+    thread->id = id;
+    return thread;
+}
+
 struct Thread *threadCreate(ThreadFunction *function, void *argument, const char *name) {
-    return threadMake(THIS_CORE_POINTER(runQueue), function, argument, name);
+    return makeWithId(THIS_CORE_POINTER(runQueue), function, argument, name);
 }
 
 struct Thread *threadCreateOn(unsigned core, ThreadFunction *function, void *argument, const char *name) {
     struct RunQueue *queue = core < smpCores.possible ? __atomic_load_n(&runQueues[core], __ATOMIC_ACQUIRE) : nullptr;
-    struct Thread *thread = queue != nullptr ? threadMake(queue, function, argument, name) : nullptr;
+    struct Thread *thread = queue != nullptr ? makeWithId(queue, function, argument, name) : nullptr;
     // Linux's kthread_create_on_cpu binds it there.
     if (thread != nullptr) {
         thread->pinned = true;
@@ -268,7 +302,12 @@ struct Thread *threadCreateOn(unsigned core, ThreadFunction *function, void *arg
     return thread;
 }
 
+struct Thread *threadFind(uint32_t id) {
+    return threadIdFind(&threadIds, id);
+}
+
 void threadWakeNew(struct Thread *thread) {
+    threadIdPublish(&threadIds, thread);
     runQueueAdd(thread->queue, thread);
 }
 

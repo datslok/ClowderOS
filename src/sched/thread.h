@@ -62,6 +62,7 @@ typedef void ThreadFunction(void *argument);
 
 struct RunQueue;
 struct SchedCores;
+struct Process;
 
 struct Thread {
     // Where the switch left the stack, while the thread is not running.
@@ -97,6 +98,14 @@ struct Thread {
     // The address space it runs in, holding a reference until it exits (Linux's mm); nullptr for a kernel thread,
     // which runs in whatever its core has loaded (active_mm).
     struct AddressSpace *space;
+    // Its ID, Linux's pid, what gettid answers: from its making to its exit its own alone (sched/thread_id.h); 0 for a
+    // core's idle thread, as Linux's.
+    uint32_t id;
+    // The process it belongs to, holding a reference until it exits (proc/process.h); nullptr for a kernel thread. The
+    // scheduler never looks into it.
+    struct Process *process;
+    // The user address set_tid_address(2) gave, Linux's clear_child_tid; 0 for none.
+    uint64_t clearChildTid;
     // Its vector registers' area and state; no area for a kernel thread, which has none.
     struct FpuState fpu;
     // A user thread's segment registers while it is off its core.
@@ -119,6 +128,8 @@ struct RunQueueHooks {
     // A zeroed thread; nullptr when memory runs out.
     struct Thread *(*allocateThread)(void *context);
     void (*freeThread)(void *context, struct Thread *thread);
+    // The running thread begins its exit, still whole and able to sleep: the kernel takes its ID back.
+    void (*exiting)(void *context, struct Thread *thread);
     // A thread's stack end found overwritten as it switched away: the kernel panics.
     void (*stackCorrupted)(void *context, struct Thread *thread);
     // A thread's reference count misused, now saturated (lib/refcount.h), problem in Linux's words: the kernel warns.

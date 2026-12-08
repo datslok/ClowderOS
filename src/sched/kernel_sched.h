@@ -20,15 +20,18 @@ void schedStartCore(void);
 void schedStartCores(void);
 
 // A thread that will run function(argument), then exit, on this core or on core (once that core has started its
-// scheduler); nullptr when memory runs out or the core has none. Not run until threadWakeNew, as Linux's
-// kthread_create and kthread_create_on_cpu: the first starts here and may move when it wakes (sched/place.h), the
-// second is bound to its core.
+// scheduler), with an ID of its own; nullptr when memory or IDs run out or the core has none. Not run until
+// threadWakeNew, as Linux's kthread_create and kthread_create_on_cpu: the first starts here and may move when it wakes
+// (sched/place.h), the second is bound to its core.
 struct Thread *threadCreate(ThreadFunction *function, void *argument, const char *name);
 struct Thread *threadCreateOn(unsigned core, ThreadFunction *function, void *argument, const char *name);
 
 // A new thread ready on its core, behind those ready already, Linux's wake_up_new_task. Sleeping threads are woken by
-// threadWakeUp (sched/thread.h).
+// threadWakeUp (sched/thread.h). From here on threadFind finds it.
 void threadWakeNew(struct Thread *thread);
+
+// The thread with this ID, from its threadWakeNew to its exit, held for the caller (threadPut); nullptr for none.
+struct Thread *threadFind(uint32_t id);
 
 // The scheduler's part of a core's idle loop, Linux's do_idle and the softirq after a kick: a balance for the idle
 // cores, if this core was kicked for one (sched/nohz.h). From the idle thread, interrupts off, before it halts.

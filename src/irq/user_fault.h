@@ -16,9 +16,8 @@ enum : int { SIGNAL_ILL = 4, SIGNAL_TRAP = 5, SIGNAL_BUS = 7, SIGNAL_FPE = 8, SI
 // other vector SIGSEGV, as Linux's die() kills the task.
 int userFaultSignal(unsigned vector);
 
-// Linux's line for the fault in buffer, cut to size: a page fault's show_signal_msg ("<name>: segfault at <cr2> ip
-// <rip> sp <rsp> error <code> likely on CPU <core>"), else show_signal's ("<name> trap <exception> ip:<rip>
-// sp:<rsp> error:<code>", without "trap " for a general protection fault). Linux writes the process ID after the name,
-// "[<pid>]": left out until there are processes.
-void userFaultLine(char *buffer, size_t size, const char *name, const struct InterruptFrame *frame, uint64_t cr2,
-                   unsigned core);
+// Linux's line for the fault in buffer, cut to size: a page fault's show_signal_msg ("<name>[<id>]: segfault at <cr2>
+// ip <rip> sp <rsp> error <code> likely on CPU <core>"), else show_signal's ("<name>[<id>] trap <exception> ip:<rip>
+// sp:<rsp> error:<code>", without "trap " for a general protection fault). id is the thread's.
+void userFaultLine(char *buffer, size_t size, const char *name, uint32_t id, const struct InterruptFrame *frame,
+                   uint64_t cr2, unsigned core);

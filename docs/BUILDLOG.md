@@ -141,3 +141,12 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 - The user asked that others could run the same tests. Committing the program would mean hosting glibc's source too (21 MB, LGPL); the user's idea, a script each developer runs once, shares nothing of glibc's.
 - The user's rule from it: only tests may need a download, what the OS needs is hosted in the repo (`CLAUDE.md` rule 11).
 - A boot folder's `limine.conf` was written before the program existed, so the first test after the script would have missed the module: the program is now its prerequisite.
+
+### `processes`: what a libc calls, stage 2, processes and IDs (Dec 8, 2026)
+
+- Kernel threads get IDs too, as Linux's, so the IDs live in `src/sched/`, below `src/proc/`; the run queue got one hook, called as a thread begins its exit.
+- Both ways a user thread ends (`exit`, a fatal signal) now go through `processExit`, which lets go of the process while the thread can still sleep, as closing files will need.
+- The tree never allocates: a take short of a node says so, and the caller allocates one without the lock and tries again. Linux's `idr_preload` fills a store for the worst case first.
+- `set_tid_address`'s write at exit waits for `clone`: until then no program's thread shares its space.
+- musl's hello world now lacks only `ioctl`; glibc's `rseq`, `prlimit64`, `readlinkat` and `fstat`.
+- Planted bugs: 25 of 25 caught by the unit tests, two after a check was added (without the full marks the tree's answers are the same, only slower); 3 of 3 by `boot-elf-test`.
