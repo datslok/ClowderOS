@@ -101,13 +101,21 @@ userProgramSyscallsEnd:
     .globl userProgramSpinEnd
 // Spins, never calling the kernel, until its flag (written by the kernel through the direct map) is set: only a
 // preemption from user mode lets anything else run on its core. With an address in RDI (a kernel one, where the CPU
-// has FSGSBASE), GS's base is that address meanwhile, through the interrupts and NMIs. Then exit(0), or exit(1) when
-// the base changed.
+// has FSGSBASE), GS's base is that address meanwhile, through the interrupts and NMIs. With a value in ESI, TSC_AUX must
+// read as it all the while (test-ibrs). Then exit(0), or exit(1) when the base changed, exit(2) when TSC_AUX differed.
 userProgramSpin:
     testq %rdi, %rdi
     jz 1f
     wrgsbase %rdi
 1:
+    testl %esi, %esi
+    jz 4f
+    rdtscp
+    cmpl %esi, %ecx
+    je 4f
+    movl $2, %edi
+    jmp 3f
+4:
     movq userProgramSpinFlag(%rip), %rax
     testq %rax, %rax
     jz 1b
@@ -129,7 +137,7 @@ userProgramSpinFlag:
 userProgramSpinEnd:
 
 // Makes one system call after another until its flag is set, as the spinner's, then exit(0); exit(1) when one was not
-// 0 or lost a register or the stack.
+// 0 or lost a register or the stack, exit(2) when TSC_AUX was not ESI, if not 0, after one.
     .globl userProgramCalls
     .globl userProgramCallsFlag
     .globl userProgramCallsEnd
@@ -145,6 +153,14 @@ userProgramCalls:
     jne 2f
     cmpq $0x7777, %rdi
     jne 2f
+    testl %esi, %esi
+    jz 4f
+    rdtscp
+    cmpl %esi, %ecx
+    je 4f
+    movl $2, %edi
+    jmp 3f
+4:
     cmpq $0, userProgramCallsFlag(%rip)
     je 1b
     xorl %edi, %edi

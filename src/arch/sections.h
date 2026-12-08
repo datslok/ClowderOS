@@ -19,10 +19,6 @@ extern const char entryTextStart[];
 extern const char entryTextEnd[];
 // VERW's operand, in the entries' code (arch/syscall_entry.S).
 extern const uint16_t verwSelector;
-// The loop clearing the branch history at a system call (arch/branch_history.S).
-extern const char clearBranchHistory[];
-// Past the return predictor's fill at a thread switch (arch/switch_stacks.S).
-extern const char switchReturnsFilled[];
 extern const char kernelRodataStart[];
 extern const char kernelRodataEnd[];
 extern const char kernelDataStart[];

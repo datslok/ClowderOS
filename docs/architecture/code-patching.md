@@ -16,13 +16,14 @@ Some instructions are needed, or allowed, only on some CPUs. Instead of testing 
 | `PATCH_VERW` | VERW last before each `sysret` and `iret` to user mode | A flaw whose buffers VERW clears |
 | `PATCH_BRANCH_HISTORY` | A call to the loop clearing the branch history, at each system call | BHI, without the CPU's own bit or retpolines against it |
 | `PATCH_SKIP_RETURN_FILL` | A jump over the return predictor's fill at a thread switch | The fill is not needed |
+| `PATCH_IBRS` | A jump to the code that sets, clears, saves or restores IBRS, at each entry and exit | IBRS at entry is chosen |
 
 All but the first are chosen with the other defences (`speculation.md`), so `mitigations=off` drops them, and `nospectre_v1` the LFENCEs.
 
 - **NOPs first:** CLAC and STAC fault on a CPU without SMAP, and an exception may come before the patching.
 - **Adding one:** a feature in `arch/patch.h`, its name in `init/patch.c`, its bit where `kernelMain` asks for the patching.
-- **A longer piece of code** is one instruction too: a call to it, or code always there with a jump over it patched in. A flag's test could itself be guessed wrong.
-- **Memory or code reached by RIP:** the instruction runs elsewhere than it was assembled, so its distance to the target would be wrong. Its row says at which byte the distance starts (`PATCH_IN`'s third argument), and the patching corrects it. Linux decodes the instruction instead.
+- **A longer piece of code** is one instruction too: a call to it, a jump to it and one back, or code always there with a jump over it patched in. A flag's test could itself be guessed wrong.
+- **Memory or code reached by RIP:** the instruction runs elsewhere than it was assembled, so its distance to the target would be wrong. Its row says at which byte the distance starts (`PATCH_IN`'s third argument), and the patching corrects it. Linux decodes the instruction instead. The fourth argument names the target, for the check after.
 
 ## At boot
 
@@ -31,15 +32,15 @@ All but the first are chosen with the other defences (`speculation.md`), so `mit
 - **Through the direct map,** as the code is read-only at its own address. That view loses its write right with the data read-only after init (`paging.md`), so nothing can patch later.
 - **Every row is checked before any write:** a known feature, 1 to 8 bytes, a distance inside the instruction, a place inside the code, its NOP there. A bad one panics.
 - **One store a place,** so an NMI or machine check arriving meanwhile, which runs this same code, finds the old instruction or the new one. Linux stops NMIs instead.
-- **Then CPUID,** which makes the core drop what it had fetched, and each place read back at its own address; a wrong one panics, as does a VERW, call or jump not reaching its target (`FEATURE_TARGETS`).
+- **Then CPUID,** which makes the core drop what it had fetched, and each place read back at its own address; a wrong one panics, as does a VERW, call or jump not reaching its row's target.
 
 The other cores start later and see only patched code. As in Linux, the boot core decides for all of them.
 
-`patch: 14 of 26 places in the code: CLAC and STAC, LFENCE where swapgs is skipped` is logged with the defences, as the early lines have no room (`speculation.md`).
+`patch: 14 of 44 places in the code: CLAC and STAC, LFENCE where swapgs is skipped` is logged with the defences, as the early lines have no room (`speculation.md`).
 
 **Cost:** a short loop once; after it, a NOP in each place not wanted.
 
 ## Tests
 
-- **`tests/patch_test.c`:** the wanted written through the writable view and nothing else, the check after, an instruction's distance corrected, each kind of bad row refused with nothing written.
-- **Boot tests:** `boot-test` (no SMAP), `boot-cpu-max-test`, `boot-speculation-test`, `boot-mitigations-off-test`, and `boot-patch-all-test`, where every place but the skipped fill is patched and user code runs; `boot-mitigations-off-test` has that one.
+- **`tests/patch_test.c`:** the wanted written through the writable view and nothing else, the check after, an instruction's distance corrected, one missing its target seen, each kind of bad row refused with nothing written.
+- **Boot tests:** `boot-test` (no SMAP), `boot-cpu-max-test`, `boot-speculation-test`, `boot-mitigations-off-test`, and `boot-patch-all-test`, where every place but IBRS's and the skipped fill is patched and user code runs; `boot-ibrs-test` adds IBRS's, `boot-mitigations-off-test` has the skip.

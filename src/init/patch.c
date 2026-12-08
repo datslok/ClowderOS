@@ -15,30 +15,11 @@ static const char *const FEATURE_NAMES[PATCH_FEATURES] = {
     [PATCH_VERW] = "VERW before user mode",
     [PATCH_BRANCH_HISTORY] = "branch history cleared",
     [PATCH_SKIP_RETURN_FILL] = "return fill skipped",
-};
-
-// What an instruction reaching its operand or target by RIP must reach.
-static const void *const FEATURE_TARGETS[PATCH_FEATURES] = {
-    [PATCH_VERW] = &verwSelector,
-    [PATCH_BRANCH_HISTORY] = clearBranchHistory,
-    [PATCH_SKIP_RETURN_FILL] = switchReturnsFilled,
+    [PATCH_IBRS] = "IBRS at entry and exit",
 };
 
 static uint32_t patchedFeatures;
 static int patchedPlaces;
-
-// Apart from patchHolds, which corrects an instruction's distance as the writing did, so would miss one corrected
-// wrong.
-static bool targetsReached(const struct PatchCode *code) {
-    for (size_t index = 0; index < code->count; index++) {
-        const struct PatchSite *site = &code->sites[index];
-        const void *target = FEATURE_TARGETS[site->feature];
-        if (target != nullptr && (code->features >> site->feature & 1) != 0 && patchTarget(site) != (uintptr_t)target) {
-            return false;
-        }
-    }
-    return true;
-}
 
 void patchKernelCode(const struct BootInfo *info, uint32_t features) {
     const struct PatchCode code = {
@@ -53,7 +34,7 @@ void patchKernelCode(const struct BootInfo *info, uint32_t features) {
     patchedPlaces = patchApply(&code);
     // Serializing: written through another address, the old instructions may already be fetched.
     cpuid(0, 0);
-    if (patchedPlaces < 0 || !patchHolds(&code) || !targetsReached(&code)) {
+    if (patchedPlaces < 0 || !patchHolds(&code)) {
         panic("the kernel's code not patched for this CPU (error %d)", patchedPlaces);
     }
 }

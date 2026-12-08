@@ -72,10 +72,12 @@ int patchApply(const struct PatchCode *code) {
     return written;
 }
 
-uintptr_t patchTarget(const struct PatchSite *site) {
+// Read as the CPU would, apart from instructionFor, so a distance corrected wrong shows.
+static bool reachesTarget(const struct PatchSite *site) {
     int32_t distance;
     memcpy(&distance, (const char *)placeOf(site) + site->displacement, sizeof(distance));
-    return placeOf(site) + site->length + (uintptr_t)(intptr_t)distance;
+    return placeOf(site) + site->length + (uintptr_t)(intptr_t)distance ==
+           (uintptr_t)&site->target + (uintptr_t)(intptr_t)site->target;
 }
 
 bool patchHolds(const struct PatchCode *code) {
@@ -84,7 +86,8 @@ bool patchHolds(const struct PatchCode *code) {
         uint8_t instruction[PATCH_LENGTH_MAX];
         instructionFor(site, instruction);
         const uint8_t *expected = wanted(code, site) ? instruction : NOPS[site->length];
-        if (memcmp((const void *)placeOf(site), expected, site->length) != 0) {
+        if (memcmp((const void *)placeOf(site), expected, site->length) != 0 ||
+            (wanted(code, site) && site->target != 0 && !reachesTarget(site))) {
             return false;
         }
     }

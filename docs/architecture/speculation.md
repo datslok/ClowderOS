@@ -4,7 +4,7 @@ Covers: `src/speculation/`, `src/arch/branch_history.S`, `src/arch/cpu_flaws.c`,
 
 A CPU running ahead on guesses can leak the kernel's data to a program. Which flaws a CPU has differs from model to model, so at boot the kernel works out this CPU's and chooses a defence for each, as Linux does. What the flaws are, and the stages: `docs/research/SPECULATION.md`.
 
-**Turned on so far:** page-table isolation (`pti.md`), the LFENCEs at `swapgs`, patched into the code where chosen (`code-patching.md`), the LFENCE before user copies, on every CPU, and the buffers' and branches' defences below. The rest (IBRS at entry, retpolines, returns, store bypass, between programs) is chosen, logged and not turned on.
+**Turned on so far:** page-table isolation (`pti.md`), the LFENCEs at `swapgs`, patched into the code where chosen (`code-patching.md`), the LFENCE before user copies, on every CPU, and the buffers' and branches' defences below. The rest (retpolines, returns, store bypass, between programs) is chosen, logged and not turned on.
 
 ## From CPU to defence
 
@@ -22,7 +22,7 @@ All but the first are pure: a made-up CPU in, the answer out, so CPUs nobody her
 - **SRSO's microcode on Zen 3 and 4 has no CPUID bit.** Linux tries the new command (`PRED_CMD`'s SBPB): taken, the microcode is there; a #GP, sent on by the exception table, means it is not.
 - **The choices lean on one another,** so their order is Linux's. On Intel, IBRS at entry is chosen over retpolines because it stops Retbleed too; one VERW clears for MDS, TAA, MMIO Stale Data and RFDS, so turning off one alone does nothing.
 
-**Cost:** once at boot, a few dozen CPUID reads and two short tables. On the CPUs that need them, not yet measured: VERW at each return to user mode and each halt, 32 calls at each thread switch, the history's loop at each system call. A Zen 4 needs only the first.
+**Cost:** once at boot, a few dozen CPUID reads and two short tables. On the CPUs that need them, not yet measured: VERW at each return to user mode and each halt, 32 calls at each thread switch, the history's loop at each system call, IBRS's two register writes on each trip into the kernel. A Zen 4 needs only the first.
 
 ## The buffers
 
@@ -36,7 +36,7 @@ Small buffers inside a core keep data on its way to and from memory, the kernel'
 
 ## The branches
 
-A program can train the CPU's guesses of where jumps go, so the kernel for a moment runs code of its choosing (Spectre v2). Built so far, what is set once and what cleans up:
+A program can train the CPU's guesses of where jumps go, so the kernel for a moment runs code of its choosing (Spectre v2). Built so far, what is set once, what cleans up, and IBRS at entry (the next section):
 
 - **Switches each core sets as it starts** (`chooseBranchSwitches`), read back with a warning if they did not take:
   - Automatic IBRS on AMD (a bit in EFER) and enhanced IBRS on Intel (`IA32_SPEC_CTRL`): the kernel's jumps are not guessed from what programs trained.
@@ -44,6 +44,16 @@ A program can train the CPU's guesses of where jumps go, so the kernel for a mom
   - The register's other defence bits are cleared: the firmware may have left them on.
 - **The return predictor filled at a thread switch** (`archSwitchStacks`), with retpolines or IBRS at entry: it remembers where the last calls return to, and after a switch those are another thread's. 32 calls overwrite it, each leading a wrong guess to a trap. CPUs with Automatic or enhanced IBRS jump over it.
 - **The branch history cleared at each system call** (`clearBranchHistory`), on Intel's CPUs with BHI but not its bit: Intel's loop of calls and jumps, its inner returns where ITS does not reach. Interrupts do not need it, as in Linux.
+
+## IBRS at entry and exit
+
+Intel's CPUs before enhanced IBRS, Kaby Lake among them, need the IBRS bit of `IA32_SPEC_CTRL` written again at each entry from user mode, and programs run slower with it on. So it is on in the kernel and off in user mode, as Linux's `IBRS_ENTER` and `IBRS_EXIT` (`arch/asm.h`). It stops Retbleed there too.
+
+- **From user mode** (system calls, interrupts, NMIs) it is set before any C code, the kernel's GS and page table loaded. Both ways out clear it just before the program's registers are popped.
+- **An NMI, #DB, #DF or #MC from the kernel** may come where it is off, in an entry or exit. The register is kept in r15, the bit set if it was off, and the old value put back after.
+- **A jump patched in** (`code-patching.md`) leads to a piece of code outside the entries, which jumps back; other CPUs run a NOP. Linux has the code inline and other CPUs jump over it. Not a call: its return, after the exit's write, could be guessed from what a program trained.
+- **The value is a core's own** (`ibrsValue`, Linux's `x86_spec_ctrl_current`), as some of its bits will differ from program to program.
+- **An idle core keeps it on** in `hlt`, as in Linux, which clears it only in deeper sleep.
 
 ## Settings
 
@@ -69,4 +79,5 @@ Linux's names and words: `mitigations=`, `spectre_v2=`, `spectre_v2_user=`, `ret
 - **`tests/switch_test.c`** runs the fill, as the Windows tests are never patched.
 - **`tests/speculation_test.c`:** the branches' switches for each CPU and setting; what Kaby Lake (new and old microcode), Alder Lake, Zen 4 and Zen 2 get, each setting, the defences that share, microcode's switches, `mitigations=off` leaving none.
 - **`boot-patch-all-test`, `boot-user-pti-test`:** user programs with VERW at every way out and the history's loop at every call, without and with isolation; `spectre_v2=retpoline,lfence` is what makes QEMU's CPU want the loop. **`boot-mitigations-off-test`:** threads and a program with the fill skipped. **`boot-no-avx-test`:** AVX off. QEMU has no buffers and no branch predictor, and its CPU names none of the switches, so clearing and switching wait for a real CPU.
+- **`boot-ibrs-test`, `boot-ibrs-pti-test`:** IBRS at entry without and with isolation. QEMU drops writes to the real register, so `test-ibrs` uses `TSC_AUX` in its place, which QEMU stores and a program reads by `rdtscp`: on in system calls, interrupts and NMIs, off in user mode, also after an NMI inside the entry or exit. That is why the register's number is a word (`ibrsRegister`, read-only after init). #DB's and #MC's place is only counted.
 - **`boot-speculation-test`:** a Zen 4 not saying it is QEMU's, so the probe runs: safe RET chosen, TSA without its microcode. QEMU takes any command, so the #GP path was seen once by hand, pointed at a register that faults.

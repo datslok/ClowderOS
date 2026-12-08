@@ -11,7 +11,8 @@
 #define PATCH_VERW 3
 #define PATCH_BRANCH_HISTORY 4
 #define PATCH_SKIP_RETURN_FILL 5
-#define PATCH_FEATURES 6
+#define PATCH_IBRS 6
+#define PATCH_FEATURES 7
 
 #ifndef __ASSEMBLER__
 
@@ -24,10 +25,12 @@ static constexpr size_t PATCH_LENGTH_MAX = 8;
 
 // PATCH_IN's row: 32-bit offsets from their own fields, as the exception table's (lib/extable.h). displacement: where
 // in the instruction its 32-bit distance from RIP starts, 0 without one; assembled for where the copy lies, it is
-// corrected for the place. Linux decodes the instruction to find it.
+// corrected for the place. Linux decodes the instruction to find it. target: what it must then reach, 0 where that is
+// not checked; with one, the distance must end the instruction.
 struct PatchSite {
     int32_t place;
     int32_t code;
+    int32_t target;
     uint8_t length;
     uint8_t feature;
     uint8_t displacement;
@@ -51,10 +54,7 @@ struct PatchCode {
 // One core running; the caller serializes it.
 int patchApply(const struct PatchCode *code);
 
-// The address the instruction now at site's place reaches by its displacement, which must end the instruction.
-uintptr_t patchTarget(const struct PatchSite *site);
-
-// Whether each place holds what patchApply leaves: its instruction where wanted, else its NOP.
+// Whether each place holds what patchApply leaves: its instruction where wanted, reaching its target, else its NOP.
 bool patchHolds(const struct PatchCode *code);
 
 #endif

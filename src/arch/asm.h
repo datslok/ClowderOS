@@ -155,9 +155,9 @@
 .endm
 
 // Linux's ALTERNATIVE "", instruction, feature: a NOP as long as the instruction, which the boot writes over it where
-// the feature is wanted (arch/patch.h, whose struct PatchSite the row is). One reaching memory by RIP says at which
-// byte its displacement starts. The Windows tests keep the NOPs.
-.macro PATCH_IN feature, instruction, displacement=0
+// the feature is wanted (arch/patch.h, whose struct PatchSite the row is). One reaching memory or code by RIP says at
+// which byte its displacement starts, and what it must reach. The Windows tests keep the NOPs.
+.macro PATCH_IN feature, instruction, displacement=0, target
 #ifdef __ELF__
     .pushsection .patch_code, "a", @progbits
 #else
@@ -177,6 +177,11 @@
     .balign 4
     .long .Lpatch_place\@ - .
     .long .Lpatch_code\@ - .
+.ifb \target
+    .long 0
+.else
+    .long \target - .
+.endif
     .byte .Lpatch_code_end\@ - .Lpatch_code\@
     .byte \feature
     .byte \displacement
@@ -199,12 +204,89 @@
 // is the program's, so RIP finds the word. Changes ZF, which the return then loads. An NMI after it, returning to the
 // kernel, may leave a little behind: rare and not to be aimed, accepted as in Linux (its mds.rst).
 .macro CLEAR_BUFFERS
-    PATCH_IN PATCH_VERW, "verw verwSelector(%rip)", 3
+    PATCH_IN PATCH_VERW, "verw verwSelector(%rip)", 3, verwSelector
 .endm
 
 // Linux's CLEAR_BRANCH_HISTORY, at a system call before the first indirect jump or call; leaves rax and rcx 0.
 .macro CLEAR_BRANCH_HISTORY
-    PATCH_IN PATCH_BRANCH_HISTORY, "call clearBranchHistory", 1
+    PATCH_IN PATCH_BRANCH_HISTORY, "call clearBranchHistory", 1, clearBranchHistory
+.endm
+
+// IBRS at entry and exit (docs/architecture/speculation.md), on Intel CPUs before enhanced IBRS: a jump patched in to a
+// piece of code away from the entries, which jumps back, so other CPUs run a NOP. Jumps, not a call: after the exit's
+// write a return could be guessed from what a program trained (Retbleed). Linux has the code inline, jumped over. All
+// need the kernel's GS and table, and clobber rax, rcx and rdx.
+.macro IBRS_PIECE body
+    PATCH_IN PATCH_IBRS, "{disp32} jmp .Librs\@", 1, .Librs\@
+.Librs_back\@:
+#ifdef __ELF__
+    .pushsection .text.ibrs, "ax", @progbits
+#else
+    .pushsection .text$ibrs, "xr"
+#endif
+.Librs\@:
+    movl ibrsRegister(%rip), %ecx
+    \body
+    jmp .Librs_back\@
+    .popsection
+.endm
+
+// The register written with rdx, whole.
+.macro IBRS_WRITE
+    movl %edx, %eax
+    shrq $32, %rdx
+    wrmsr
+.endm
+
+// Linux's IBRS_ENTER, on an entry from user mode, before the first indirect branch or return.
+.macro IBRS_ENTER
+    IBRS_PIECE IBRS_ENTER_BODY
+.endm
+
+// Linux's IBRS_EXIT, after the last return before user mode.
+.macro IBRS_EXIT
+    IBRS_PIECE IBRS_EXIT_BODY
+.endm
+
+// Linux's IBRS_ENTER save_reg and IBRS_EXIT save_reg, for an entry from the kernel that may come where IBRS is off
+// (an NMI, #DB, #DF or #MC in an entry or exit): the register kept in r15, which C keeps, and put back after.
+.macro IBRS_SAVE_AND_ENTER
+    IBRS_PIECE IBRS_SAVE_BODY
+.endm
+
+.macro IBRS_RESTORE
+    IBRS_PIECE IBRS_RESTORE_BODY
+.endm
+
+.macro IBRS_ENTER_BODY
+    movq %gs:ibrsValue(%rip), %rdx
+    IBRS_WRITE
+.endm
+
+.macro IBRS_EXIT_BODY
+    movq %gs:ibrsValue(%rip), %rdx
+    andq $~IBRS_ON, %rdx
+    IBRS_WRITE
+.endm
+
+.macro IBRS_SAVE_BODY
+    rdmsr
+    shlq $32, %rdx
+    orq %rdx, %rax
+    movq %rax, %r15
+    testl $IBRS_ON, %eax
+    jz .Librs_off\@
+    // On already: nothing runs, even as a guess, as if it were not.
+    lfence
+    jmp .Librs_on\@
+.Librs_off\@:
+    IBRS_ENTER_BODY
+.Librs_on\@:
+.endm
+
+.macro IBRS_RESTORE_BODY
+    movq %r15, %rdx
+    IBRS_WRITE
 .endm
 
 // Linux's _ASM_EXTABLE_UA: a fault at instruction goes on at fixup (lib/extable.h's entry, offsets from each field).

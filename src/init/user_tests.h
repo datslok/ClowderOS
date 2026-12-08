@@ -9,8 +9,10 @@
 // A spinner that never enters the kernel is preempted by the slice's timer, so a kernel thread on its core runs and
 // releases it; an NMI backtrace meanwhile finds it in user mode. NMIs are sent at a program making calls until 5 came
 // at the syscall entry's first instruction, the user's GS and table still loaded, and with page-table isolation 5 after
-// the exit's switch to the program's table. Six faulting programs (ud2, cli, a kernel read,
-// int3, int1, 0 / 0) each end by Linux's signal for their exception, its line logged. A panic on anything else.
+// the exit's switch to the program's table. Where IBRS is set at entry it is on in the kernel however it was entered;
+// with test-ibrs on QEMU, on a register programs can read, also off in user mode. Six faulting programs (ud2, cli, a
+// kernel read, int3, int1, 0 / 0) each end by Linux's signal for their exception, its line logged. A panic on anything
+// else.
 void userTestPrograms(const struct AddressSpaceMemory *memory);
 
 // test-entry-debug, on 2 CPUs: a hardware breakpoint on the syscall entry's first instruction, hit by a program's call,

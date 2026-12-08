@@ -339,9 +339,21 @@ TEST(branchSwitchesFollowTheChoice) {
     checkBranchSwitches(with(without(ALDER_LAKE, CPU_SAYS_BHI_CTRL), ""), false, SPEC_CTRL_IBRS);
     checkBranchSwitches(with(ALDER_LAKE, "spectre_v2=eibrs,retpoline"), false,
                         SPEC_CTRL_IBRS | SPEC_CTRL_RETURNS_FROM_STACK);
-    // IBRS at entry is not left on.
-    checkBranchSwitches(with(KABY_LAKE, ""), false, 0);
+    checkBranchSwitches(with(KABY_LAKE, ""), false, SPEC_CTRL_IBRS);
+    checkBranchSwitches(with(KABY_LAKE, "spectre_v2=retpoline"), false, 0);
     checkBranchSwitches(with(ALDER_LAKE, "mitigations=off"), false, 0);
+}
+
+// Linux's X86_FEATURE_KERNEL_IBRS.
+TEST(ibrsAtEntryIsForIntelBeforeEnhancedIbrsOrAsked) {
+    CHECK(with(KABY_LAKE, "").ibrsAtEntry);
+    CHECK(!with(KABY_LAKE, "spectre_v2=retpoline").ibrsAtEntry);
+    CHECK(!with(KABY_LAKE, "mitigations=off").ibrsAtEntry);
+    CHECK(!with(without(KABY_LAKE, INTEL_CONTROL), "").ibrsAtEntry);
+    CHECK(!with(ALDER_LAKE, "").ibrsAtEntry);
+    CHECK(with(ALDER_LAKE, "spectre_v2=ibrs").ibrsAtEntry);
+    CHECK(!with(ZEN_4, "").ibrsAtEntry);
+    CHECK(!with(ZEN_2, "spectre_v2=ibrs").ibrsAtEntry);
 }
 
 TEST(branchSwitchesAreLeftAloneWhereTheCpuLacksThem) {
