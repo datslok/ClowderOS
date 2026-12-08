@@ -312,6 +312,23 @@ static void saveFpu(struct RunQueue *queue, struct Thread *previous) {
     fpu->needLoad = true;
 }
 
+// Only a thread that runs user code has vector registers; a kernel thread in a program's space has none.
+static bool runsUserCode(const struct Thread *thread) {
+    return thread->fpu.area != nullptr;
+}
+
+// Linux's save_fsgs and x86_fsgsbase_load, but for user threads alone: the kernel uses none of these registers, so a
+// kernel thread leaves the last user thread's in place, and a switch to or from one costs half or nothing. A dying
+// thread's are dropped. Lock held, interrupts off.
+static void switchSegments(struct RunQueue *queue, struct Thread *previous, struct Thread *next) {
+    if (runsUserCode(previous) && stateOf(previous) != THREAD_DEAD) {
+        queue->hooks.saveSegments(queue->hooks.context, previous);
+    }
+    if (runsUserCode(next)) {
+        queue->hooks.loadSegments(queue->hooks.context, next);
+    }
+}
+
 // Linux's switch_mm_irqs_off, or enter_lazy_tlb for a kernel thread, which keeps what is loaded: next's space loaded
 // unless the core has it, the core's reference moved to it, the old one left for after the switch. A space the core
 // kept is loaded again when its generation moved since (Linux's tlb_gen check), as a fault elsewhere changed an entry
@@ -368,6 +385,7 @@ static struct SwitchLeftovers switchTo(struct RunQueue **queue, struct Thread *p
         (*queue)->hooks.stackCorrupted((*queue)->hooks.context, previous);
     }
     saveFpu(*queue, previous);
+    switchSegments(*queue, previous, next);
     switchSpace(*queue, next);
     struct Thread *from = archSwitchStacks(&previous->stackPointer, next->stackPointer, previous);
     *queue = runQueueThisCore();

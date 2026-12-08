@@ -175,3 +175,14 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 - `mmap`'s address check and overcommit guess became `mmapCheckAddress` and `mmapEnoughMemory`, shared with `brk`; the check gained `__get_unmapped_area`'s `len > TASK_SIZE`, for a break whose page rounding wraps to 0.
 - Page rounding was copied in `mm/mmap.c`, `proc/exec.c` and `init/memory.c`: now one `pageUp` and `pageDown` in `arch/page.h`.
 - Planted bugs: 12 of 15 caught at first. Two were weak plants or tests, now caught: a shrink with a region above the old break but none in the range, and the address check dropped whole. One wasn't caught: `mmapCheckAddress`'s new length guard, as the region layer refuses the same ranges. It stays, being Linux's. The boot test fails at its first check without `brk` in the call table.
+
+### `arch-prctl`: brk, mmap and arch_prctl stage 4, `arch_prctl` (Dec 8, 2026)
+
+- Followed Linux v6.12's `do_arch_prctl_64`, `save_fsgs`, `x86_fsgsbase_load` and `asm_load_gs_index` (`process_64.c`, `entry_64.S`).
+- The selectors in DS, ES, FS and GS are kept a thread too, which the roadmap line did not name: a program can load them, and they would have leaked into the next thread on the core.
+- Kernel threads skip the save and the load, where Linux does both at every switch: the kernel uses none of these registers.
+- Without FSGSBASE the bases go by MSR at each switch, not by Linux's guess from the selector: only CPUs from before 2012 pay for it.
+- The entries needed no change for a kernel address in a program's GS: they never judged GS by its value.
+- `copyToUser` is the first copy out to a program, with the LFENCE Linux's `copy_to_user` lacks, against speculative stores.
+- The FPU boot test's turn-taking became macros and one function, shared with the segment registers' test.
+- Planted bugs: 13 of 13 in the unit tests, 13 of 14 by boot tests. The miss was setting CR4's bit on each other core: the trampoline already gives them the boot core's CR4, so that code was removed.

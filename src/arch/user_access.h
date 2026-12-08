@@ -1,6 +1,6 @@
-// Copies from user memory, Linux's (include/linux/uaccess.h, arch/x86/include/asm/uaccess_64.h at v6.12): the range
-// checked against user space's end, then copied with SMAP lifted for the copy alone; a fault in it ends the copy early
-// through the exception table (lib/extable.h, irq/exceptions.h) instead of an oops. User addresses are untrusted
+// Copies from and to user memory, Linux's (include/linux/uaccess.h, arch/x86/include/asm/uaccess_64.h at v6.12): the
+// range checked against user space's end, then copied with SMAP lifted for the copy alone; a fault in it ends the copy
+// early through the exception table (lib/extable.h, irq/exceptions.h) instead of an oops. User addresses are untrusted
 // input: a kernel pointer, an unmapped page or a range past user space's end each copy nothing past where they fail.
 #pragma once
 
@@ -26,3 +26,6 @@ static inline bool userAccessOk(uint64_t address, uint64_t size) {
 // Linux's copy_from_user: the bytes not copied, 0 when all were; those left are zeroed in to, so a short copy leaves
 // no stale kernel bytes for a caller to pass on.
 size_t copyFromUser(void *to, uint64_t from, size_t size);
+
+// Linux's copy_to_user: the bytes not copied, 0 when all were.
+size_t copyToUser(uint64_t to, const void *from, size_t size);

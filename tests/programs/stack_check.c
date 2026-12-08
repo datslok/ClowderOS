@@ -37,6 +37,9 @@ enum Key : uint64_t {
     AT_MINSIGSTKSZ = 51,
 };
 
+// AT_HWCAP2's one bit today; whether it is right is arch_prctl_check.c's.
+static constexpr uint64_t HWCAP2_FSGSBASE = 1u << 1;
+
 // The ELF header the linker puts at the first loaded byte; its fields this program reads.
 struct ElfHeader {
     unsigned char ident[16];
@@ -157,7 +160,7 @@ int programCheck(uint64_t *stack, uint64_t registers, uint64_t flags) {
         value(vector, AT_PHDR) == (uint64_t)&__ehdr_start + __ehdr_start.programHeaders,
         value(vector, AT_PHNUM) == __ehdr_start.programHeaderCount,
         value(vector, AT_ENTRY) == (uint64_t)_start,
-        value(vector, AT_HWCAP) == cpuidEdx(1) && value(vector, AT_HWCAP2) == 0,
+        value(vector, AT_HWCAP) == cpuidEdx(1) && (value(vector, AT_HWCAP2) & ~HWCAP2_FSGSBASE) == 0,
         same((const char *)value(vector, AT_EXECFN), arguments[0]),
         same((const char *)value(vector, AT_PLATFORM), "x86_64"),
         randomBytes(vector, stack),

@@ -76,6 +76,18 @@ static void saveFpu(void *context, struct Thread *thread) {
     core->fpuSaves++;
 }
 
+static void saveSegments(void *context, struct Thread *thread) {
+    struct FakeCore *core = context;
+    core->segmentsSavedLast = thread;
+    core->segmentSaves++;
+}
+
+static void loadSegments(void *context, struct Thread *thread) {
+    struct FakeCore *core = context;
+    core->segmentsLoadedLast = thread;
+    core->segmentLoads++;
+}
+
 static uint64_t now(void *context) {
     return __atomic_load_n(&((struct FakeCore *)context)->nowNs, __ATOMIC_RELAXED);
 }
@@ -135,6 +147,8 @@ void fakeCoreStart(struct FakeCore *core, uint64_t baseSlice, uint64_t nowNs) {
                      .running = running,
                      .loadSpace = loadSpace,
                      .saveFpu = saveFpu,
+                     .saveSegments = saveSegments,
+                     .loadSegments = loadSegments,
                      .now = now,
                      .armSlice = armSlice,
                      .disarmSlice = disarmSlice,

@@ -2,14 +2,18 @@
 
 #include "arch/cpu.h"
 #include "arch/interrupt_flag.h"
+#include "arch/segments.h"
+#include "log/log.h"
 #include "mm/slab.h"
 #include "mm/vmalloc.h"
 #include "random/kernel_random.h"
 
 static bool randomizeOff;
+static bool fsGsBaseOff;
 
 static const struct Setting EXEC_SETTINGS[] = {
     {.name = "norandmaps", .type = SETTING_BOOL, .variable = &randomizeOff},
+    {.name = "nofsgsbase", .type = SETTING_BOOL, .variable = &fsGsBaseOff},
 };
 const struct SettingsTable execSettings = SETTINGS_TABLE(EXEC_SETTINGS);
 
@@ -41,19 +45,31 @@ static void release(void *context, void *buffer, size_t size) {
     }
 }
 
+// Linux's HWCAP2_FSGSBASE (arch/x86/include/uapi/asm/hwcap2.h): programs may use the instructions.
+static constexpr uint64_t HWCAP2_FSGSBASE = 1u << 1;
+
+// Linux's identify_cpu and its nofsgsbase, its line only where the CPU has the instructions.
+static void startSegments(void) {
+    bool has = cpuHas(CPU_FSGSBASE);
+    if (has && fsGsBaseOff) {
+        logInfo("FSGSBASE disabled via kernel command line");
+    }
+    segmentsStartBoot(has && !fsGsBaseOff);
+}
+
 static struct ExecContext kernelContext;
 
 void execStart(const struct AddressSpaceMemory *spaces) {
+    startSegments();
     kernelContext = (struct ExecContext){
         .memory = spaces,
         .random = randomWords,
         .allocate = allocate,
         .free = release,
         .randomize = !randomizeOff,
-        // Linux's ELF_HWCAP: CPUID leaf 1's EDX. AT_HWCAP2 stays 0 until the kernel turns FSGSBASE on (ROADMAP.md's
-        // arch_prctl), as Linux sets HWCAP2_FSGSBASE only then.
+        // Linux's ELF_HWCAP: CPUID leaf 1's EDX.
         .hardwareCaps = cpuid(1, 0).edx,
-        .hardwareCaps2 = 0,
+        .hardwareCaps2 = segmentsFsGsBase ? HWCAP2_FSGSBASE : 0,
         .signalStackMin = SIGNAL_STACK_MIN,
         .uid = 0,
         .gid = 0,

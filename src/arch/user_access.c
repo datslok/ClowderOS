@@ -22,3 +22,13 @@ size_t copyFromUser(void *to, uint64_t from, size_t size) {
     }
     return left;
 }
+
+// The barrier here too, where Linux v6.12's copy_to_user has none (its put_user masks the pointer): a mispredicted
+// check must not store a program's bytes over kernel memory even speculatively, for later loads to read (Spectre v1.1).
+size_t copyToUser(uint64_t to, const void *from, size_t size) {
+    if (!userAccessOk(to, size)) {
+        return size;
+    }
+    speculationBarrier();
+    return copyUserGeneric((void *)to, from, size);
+}

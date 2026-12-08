@@ -32,6 +32,8 @@ static constexpr struct CpuFeature CPU_PAT = {.leaf = 1, .reg = CPUID_EDX, .bit 
 // Memory types by range (mm/mtrr.h); the caches snoop the core's own writes, so changing types needs no wbinvd.
 static constexpr struct CpuFeature CPU_MTRR = {.leaf = 1, .reg = CPUID_EDX, .bit = 12};
 static constexpr struct CpuFeature CPU_SELF_SNOOP = {.leaf = 1, .reg = CPUID_EDX, .bit = 27};
+// rdfsbase, wrfsbase and GS's pair (arch/segments.h): Intel since 2012, every Zen; not QEMU's default CPU.
+static constexpr struct CpuFeature CPU_FSGSBASE = {.leaf = 7, .reg = CPUID_EBX, .bit = 0};
 static constexpr struct CpuFeature CPU_SMEP = {.leaf = 7, .reg = CPUID_EBX, .bit = 7};
 static constexpr struct CpuFeature CPU_SMAP = {.leaf = 7, .reg = CPUID_EBX, .bit = 20};
 static constexpr struct CpuFeature CPU_UMIP = {.leaf = 7, .reg = CPUID_ECX, .bit = 2};
@@ -95,6 +97,8 @@ static constexpr uint64_t CR4_GLOBAL_PAGES = 1ull << 7;
 // CR4: a machine check raises #MC; clear, it shuts the core down.
 static constexpr uint64_t CR4_MCE = 1ull << 6;
 static constexpr uint64_t CR4_UMIP = 1ull << 11;
+// CR4: FS's and GS's bases read and written by their own instructions, user code's too.
+static constexpr uint64_t CR4_FSGSBASE = 1ull << 16;
 static constexpr uint64_t CR4_SMEP = 1ull << 20;
 static constexpr uint64_t CR4_SMAP = 1ull << 21;
 

@@ -32,6 +32,11 @@ struct FakeCore {
     // Threads whose vector registers a switch saved, and the last.
     struct Thread *fpuSavedLast;
     unsigned fpuSaves;
+    // Threads whose segment registers a switch saved or loaded, and the last of each.
+    struct Thread *segmentsSavedLast;
+    unsigned segmentSaves;
+    struct Thread *segmentsLoadedLast;
+    unsigned segmentLoads;
     uint64_t nowNs;
     unsigned arms;
     unsigned disarms;

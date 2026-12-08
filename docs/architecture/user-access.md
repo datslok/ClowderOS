@@ -1,8 +1,8 @@
-# Copies from user memory
+# Copies from and to user memory
 
 Covers: `src/arch/user_access.c`, `src/arch/user_access.h`, `src/arch/user_copy.S`, `src/lib/extable.c`, `src/lib/extable.h`
 
-How the kernel reads memory a program points it at, as Linux v6.12 does (its uaccess.h, generic and x86-64, and x86's extable.c). The pointer is untrusted input: it may name the kernel, an unmapped page, or a range running off user space's end. Tests: `tests/user_access_test.c`, `tests/extable_test.c`, `tests/exception_fixup_test.c`; in QEMU, `boot-user-test` and `boot-user-max-test` (with SMAP).
+How the kernel reads and writes memory a program points it at, as Linux v6.12 does (its uaccess.h, generic and x86-64, and x86's extable.c). The pointer is untrusted input: it may name the kernel, an unmapped page, or a range running off user space's end. Tests: `tests/user_access_test.c`, `tests/extable_test.c`, `tests/exception_fixup_test.c`; in QEMU, `boot-user-test` and `boot-user-max-test` (with SMAP).
 
 ## The copy
 
@@ -12,6 +12,8 @@ How the kernel reads memory a program points it at, as Linux v6.12 does (its uac
 - **A speculation barrier,** LFENCE (Linux's `barrier_nospec`), so a mispredicted check cannot load kernel memory into the cache (Spectre v1). On x86-64, Linux v6.12 masks the pointer instead (`mask_user_address`: a kernel pointer becomes all ones and faults), which saves the fence but depends on the top of the address space faulting. Measure before switching to it.
 - **`copyUserGeneric`** (`arch/user_copy.S`): one `rep movsb` between STAC and CLAC where SMAP is on (`STAC_IF_SMAP`, the same flag as the entries' `CLAC_IF_SMAP`), so user pages are open to the kernel for that instruction alone. A fault stops it with RCX counting the bytes left; the fixup returns that count. Linux uses `rep_movs_alternative` on CPUs without FSRM; one `rep movsb` everywhere until a measurement says otherwise.
 - **The rest zeroed,** as Linux's `_copy_from_user`: after a short copy, the destination's tail holds no stale kernel bytes for a caller to pass on.
+
+`copyToUser(to, from, size)`, Linux's `copy_to_user`, is the same check, barrier and copy the other way. Linux v6.12 has no barrier there, but masks the pointer in `put_user`; ours keeps a mispredicted check from storing a program's bytes over kernel memory even speculatively (Spectre v1.1).
 
 ## The exception table
 

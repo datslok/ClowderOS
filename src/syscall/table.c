@@ -8,5 +8,6 @@ SyscallHandler *const syscallHandlers[SYSCALL_COUNT] = {
     [SYS_brk] = sysBrk,
     [SYS_sched_yield] = sysSchedYield,
     [SYS_exit] = sysExit,
+    [SYS_arch_prctl] = sysArchPrctl,
     [SYS_exit_group] = sysExitGroup,
 };
