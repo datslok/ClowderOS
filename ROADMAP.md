@@ -275,9 +275,11 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
   - [x] 1. The clocks by system call, the date from the battery clock ([how](docs/architecture/clock-calls.md), `clock-calls`)
   - [x] 2. The vDSO: the library, its pages in every program, the clock's functions ([how](docs/architecture/vdso.md), `vdso`)
   - [x] 3. `getcpu` and `getrandom` in it; `getcpu` by system call (`vdso-random`)
-- [ ] User and system time counted apart, as Linux's `utime` and `stime`, measured at each way into the kernel and out
+- [x] User and system time counted apart, as Linux's `utime` and `stime`, measured at each way into the kernel and out
   - [x] 1. The split, `times`, the other two CPU clocks ([how](docs/architecture/clock-calls.md), `cpu-time`)
-  - [ ] 2. `getrusage`: page faults, thread switches and peak memory counted; the children's with `fork` and `wait4`
+  - [x] 2. `getrusage`: page faults, thread switches and peak memory counted ([how](docs/architecture/clock-calls.md), `getrusage`)
+- [ ] No boot test fails on a busy PC: `test-wake`'s 50 ms, `test-balance`'s 100 ms, waits of 1 s, the runner's 10 s a boot
+- [ ] With `clone`, `fork` and `wait4`: `getrusage` and `times` sum a process's threads, and its children's once waited for
 - [ ] With credentials: the clock set (`clock_settime`, `settimeofday`, `adjtimex`), time zone and TAI offset with it
 - [ ] A space's pages freed at its last thread's exit, lazy cores flushed: Linux's `mm_users`, `mm_count`, `mm_cpumask`
 - [ ] With `mm_cpumask`: lazy cores flushed before an unmap frees tables, as Linux's `freed_tables`, not only by generation
@@ -376,6 +378,7 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
 - [ ] With `clone`: that page-table lock around `madvise`'s drop too, which clears entries under the read lock
 - [ ] With `clone`, measured first: a writer spins on `mmap_lock` while its owner runs (Linux's `rwsem_optimistic_spin`)
 - [ ] Regions in a maple tree, faults under per-region locks and RCU (Linux 6.4), once threads share a space ([plan](docs/research/FAULTS.md))
+- [ ] With per-region locks: a space's `heldPages` a counter a core, as Linux's `rss_stat`
 - [ ] Credentials: users, groups and capabilities, `setuid` and its kin; every program is root until then
 - [ ] With credentials: capabilities, `CAP_SYS_RAWIO` mapping below `mmap_min_addr`, `CAP_IPC_LOCK` past `RLIMIT_MEMLOCK`
 - [ ] The limits left (CPU time, core dumps, pending signals, message queues), each enforced with what it limits

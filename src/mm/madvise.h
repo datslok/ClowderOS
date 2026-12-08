@@ -42,5 +42,5 @@ bool madviseNeedsWriteLock(int advice);
 //   kind refuses: MADV_REMOVE on private memory, MADV_FREE and MADV_WIPEONFORK on shared, MADV_KEEPONFORK and
 //   MADV_DODUMP on droppable; -EAGAIN when its flags cannot change (addressSpaceProtect's -ENOMEM).
 // O(k log n) for k regions touched of n, and the tables' entries in the range where pages are dropped, missing tables
-// skipped; populating, O(pages log n).
-int madviseRange(struct AddressSpace *space, uint64_t start, uint64_t length, int advice);
+// skipped; populating, O(pages log n), *faults raised by the page faults that took (addressSpaceFaultIn).
+int madviseRange(struct AddressSpace *space, uint64_t start, uint64_t length, int advice, uint64_t *faults);

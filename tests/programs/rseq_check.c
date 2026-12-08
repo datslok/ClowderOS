@@ -76,6 +76,13 @@ static int checkSection(uint64_t size, uint32_t core) {
     return area->section != 0 || area->core != core ? 3 : 0;
 }
 
+// Preempted at least once by now, and it never slept.
+static bool switchesCounted(void) {
+    struct Rusage usage = {};
+    return linuxCall3(SYS_getrusage, 0, (uint64_t)(uintptr_t)&usage, 0) == 0 && usage.involuntarySwitches > 0 &&
+           usage.voluntarySwitches == 0;
+}
+
 int programCheck(uint64_t *stack, uint64_t registers, uint64_t flags) {
     (void)stack;
     (void)registers;
@@ -104,6 +111,9 @@ int programCheck(uint64_t *stack, uint64_t registers, uint64_t flags) {
     failed = checkSection(64, core);
     if (failed != 0) {
         return 10 + failed;
+    }
+    if (!switchesCounted()) {
+        return 14;
     }
     if (linuxWrite(1, (uint64_t)(uintptr_t)PASSED, sizeof PASSED - 1) != sizeof PASSED - 1) {
         return 8;

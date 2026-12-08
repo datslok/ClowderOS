@@ -1,5 +1,6 @@
 // A static Linux program asking the time by clock_gettime(2), clock_getres(2), gettimeofday(2), time(2) and times(2),
-// built by Clang without a libc (the Makefile's programs; tests/programs/start.S): each answer checked against Linux's.
+// and what it has used by getrusage(2), built by Clang without a libc (the Makefile's programs;
+// tests/programs/start.S): each answer checked against Linux's.
 // The boot test powers the machine on at 2028-02-29T23:30:00, a leap day. The exit code is the number of the first
 // check that failed, 0 when all passed.
 #include "syscalls.h"
@@ -33,6 +34,16 @@ static constexpr uint64_t PROT_READ_WRITE = 3;
 static constexpr uint64_t MAP_PRIVATE_ANONYMOUS = 0x22;
 static constexpr uint64_t MAP_POPULATE = 0x8000;
 static constexpr int64_t CLOCK_TICK = SECOND / 100;
+
+// The least time spin takes in user mode, and a block's pages in the kernel, on any machine: far less than either
+// takes, far more than the calls around them.
+static constexpr int64_t SPIN_LEAST_US = 2'000;
+static constexpr int64_t PAGES_LEAST_US = 200;
+static constexpr int TRIES = 10;
+static constexpr uint64_t MADV_DONTNEED = 4;
+static constexpr uint64_t MADV_POPULATE_WRITE = 23;
+static constexpr int64_t BLOCK_PAGES = BLOCK / PAGE;
+static constexpr int64_t BLOCK_KIB = BLOCK / 1024;
 
 static const char PASSED[] = "clock_check: the date, the clocks and the CPU time as Linux's\n";
 
@@ -120,7 +131,24 @@ static int checkCpuTime(void) {
     return now((~(id + 1000) << 3 | 2) & UINT32_MAX) != -EINVAL ? 9 : 0;
 }
 
-static void spin(void) {
+// What the process has used; majorFaults -1 when the call fails.
+static struct Rusage usageNow(void) {
+    struct Rusage usage = {};
+    if (linuxCall3(SYS_getrusage, 0, address(&usage), 0) != 0) {
+        usage.majorFaults = -1;
+    }
+    return usage;
+}
+
+static int64_t userUs(const struct Rusage *usage) {
+    return usage->userSeconds * 1'000'000 + usage->userMicroseconds;
+}
+
+static int64_t systemUs(const struct Rusage *usage) {
+    return usage->systemSeconds * 1'000'000 + usage->systemMicroseconds;
+}
+
+static void spin(uint64_t) {
     for (volatile uint32_t count = 0; count < 20'000'000; count++) {
     }
 }
@@ -129,41 +157,54 @@ static long mapBlock(uint64_t flags) {
     return linuxCall6(SYS_mmap, 0, BLOCK, PROT_READ_WRITE, MAP_PRIVATE_ANONYMOUS | flags, UINT64_MAX, 0);
 }
 
-// One call that zeroes 8 MiB.
-static void populate(void) {
-    mapBlock(MAP_POPULATE);
+// One call that zeroes the block's 8 MiB.
+static void populate(uint64_t block) {
+    linuxCall3(SYS_madvise, block, BLOCK, MADV_POPULATE_WRITE);
 }
 
 // 2048 page faults, so into the kernel by exceptions, not calls.
-static void touch(void) {
-    volatile uint8_t *block = (volatile uint8_t *)mapBlock(0);
+static void touch(uint64_t block) {
     for (uint64_t at = 0; at < BLOCK; at += PAGE) {
-        block[at] = 1;
+        *(volatile uint8_t *)(block + at) = 1;
     }
 }
 
-// Whether most of the time work took was in user mode: 1 or 0, or -1 for clocks that disagree.
-static int mostlyUser(void (*work)(void)) {
+// Whether work, on an empty block, took at least leastUs of the time of tells. Never at most, nor a share of the
+// whole: a busy PC stops QEMU anywhere, which only adds time. A few tries, as one such stop while the kernel reads its
+// two clocks shifts a little time from one count to the other.
+static bool takesAtLeast(int64_t (*of)(const struct Rusage *usage), int64_t leastUs, void (*work)(uint64_t block)) {
+    long block = mapBlock(0);
+    for (int attempt = 0; block > 0 && attempt < TRIES; attempt++) {
+        struct Rusage before = usageNow();
+        work((uint64_t)block);
+        struct Rusage after = usageNow();
+        if (of(&after) - of(&before) >= leastUs) {
+            return linuxCall3(SYS_munmap, (uint64_t)block, BLOCK, 0) == 0;
+        }
+        linuxCall3(SYS_madvise, (uint64_t)block, BLOCK, MADV_DONTNEED);
+    }
+    return false;
+}
+
+// Each clock read no less than the one before: user mode's part, all of it twice.
+static bool clocksAgree(void) {
     int64_t user = now(OWN_VIRT);
     int64_t all = now(OWN_SCHED);
-    work();
-    int64_t userAfter = now(OWN_VIRT);
-    int64_t allAfter = now(OWN_SCHED);
-    if (user <= 0 || user > all || userAfter < user || userAfter > allAfter || now(OWN_PROF) < allAfter) {
-        return -1;
-    }
-    return (userAfter - user) * 2 > allAfter - all;
+    return user > 0 && user <= all && now(OWN_PROF) >= all && now(OWN_VIRT) >= user;
 }
 
 // User mode again at the end: an exception's way in not counted breaks the sum only from there on.
 static int checkUserTime(void) {
-    if (mostlyUser(spin) != 1) {
+    if (!takesAtLeast(userUs, SPIN_LEAST_US, spin) || !clocksAgree()) {
         return 13;
     }
-    if (mostlyUser(populate) != 0) {
+    if (!takesAtLeast(systemUs, PAGES_LEAST_US, populate)) {
         return 14;
     }
-    return mostlyUser(touch) != 0 || mostlyUser(spin) != 1 ? 15 : 0;
+    return !takesAtLeast(systemUs, PAGES_LEAST_US, touch) || !takesAtLeast(userUs, SPIN_LEAST_US, spin) ||
+                   !clocksAgree()
+               ? 15
+               : 0;
 }
 
 // struct tms against the clocks read around it.
@@ -180,6 +221,69 @@ static int checkTimes(void) {
         return 17;
     }
     return linuxCall3(SYS_times, UNMAPPED, 0, 0) != -EFAULT ? 18 : 0;
+}
+
+// Each page of a block of BLOCK_PAGES read, or written too.
+static void touchBlock(uint64_t block, bool write) {
+    for (uint64_t at = 0; at < BLOCK; at += PAGE) {
+        volatile uint8_t *byte = (volatile uint8_t *)(block + at);
+        if (write) {
+            *byte = 1;
+        } else {
+            (void)*byte;
+        }
+    }
+}
+
+// A block read is a fault a page but no memory; written, a fault and a page each; dropped and populated again, the
+// same peak.
+static int checkMemoryUsed(void) {
+    long mapped = mapBlock(0);
+    if (mapped < 0) {
+        return 19;
+    }
+    // The peak brought up to what is held, as the block above was given back.
+    uint64_t block = (uint64_t)mapped;
+    if (mapBlock(MAP_POPULATE) < 0) {
+        return 19;
+    }
+    struct Rusage start = usageNow();
+    touchBlock(block, false);
+    struct Rusage readOnce = usageNow();
+    if (readOnce.majorFaults != 0 || readOnce.minorFaults != start.minorFaults + BLOCK_PAGES ||
+        readOnce.peakKib != start.peakKib) {
+        return 20;
+    }
+    touchBlock(block, true);
+    struct Rusage written = usageNow();
+    if (written.minorFaults != readOnce.minorFaults + BLOCK_PAGES || written.peakKib != start.peakKib + BLOCK_KIB) {
+        return 21;
+    }
+    if (linuxCall3(SYS_madvise, block, BLOCK, MADV_DONTNEED) != 0 || usageNow().peakKib != written.peakKib ||
+        mapBlock(MAP_POPULATE) < 0) {
+        return 22;
+    }
+    struct Rusage populated = usageNow();
+    return populated.peakKib != written.peakKib || populated.minorFaults != written.minorFaults + BLOCK_PAGES ? 23 : 0;
+}
+
+// The times against the clocks read around the call.
+static int checkUsage(void) {
+    int64_t user = now(OWN_VIRT) / 1000;
+    struct Rusage usage = usageNow();
+    int64_t told = userUs(&usage);
+    int64_t system = systemUs(&usage);
+    if (told < user || told > now(OWN_VIRT) / 1000 || system <= 0 || told + system > now(OWN_SCHED) / 1000) {
+        return 24;
+    }
+    struct Rusage children = {.peakKib = 1, .minorFaults = 1};
+    if (linuxCall3(SYS_getrusage, (uint64_t)-1, address(&children), 0) != 0 || children.peakKib != 0 ||
+        children.minorFaults != 0) {
+        return 25;
+    }
+    return linuxCall3(SYS_getrusage, 2, UNMAPPED, 0) != -EINVAL || linuxCall3(SYS_getrusage, 0, UNMAPPED, 0) != -EFAULT
+               ? 26
+               : 0;
 }
 
 static int checkRefusals(void) {
@@ -205,7 +309,8 @@ int programCheck(uint64_t *stack, uint64_t registers, uint64_t flags) {
     (void)stack;
     (void)registers;
     (void)flags;
-    int (*const checks[])(void) = {checkClocks, checkOldCalls, checkCpuTime, checkUserTime, checkTimes, checkRefusals};
+    int (*const checks[])(void) = {checkClocks, checkOldCalls,   checkCpuTime, checkUserTime,
+                                   checkTimes,  checkMemoryUsed, checkUsage,   checkRefusals};
     for (size_t index = 0; index < sizeof checks / sizeof checks[0]; index++) {
         int failed = checks[index]();
         if (failed != 0) {

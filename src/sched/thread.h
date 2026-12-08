@@ -94,6 +94,11 @@ struct Thread {
     // Its time in user mode, and the last answer of threadCpuTime, under its queue's lock (Linux's prev_cputime).
     struct UserCycles userCycles;
     struct CpuTime toldTime;
+    // For getrusage(2), written only where the thread runs: page faults handled without waiting for a disk (Linux's
+    // min_flt); switches away as it slept or ended (nvcsw), and while it could still run, a yield's too (nivcsw).
+    uint64_t minorFaults;
+    uint64_t voluntarySwitches;
+    uint64_t involuntarySwitches;
     // Its core's queue, Linux's task_cpu.
     struct RunQueue *queue;
     // Holders of this struct, Linux's usage (threadGet): the thread itself until its exit's switch, and each other.

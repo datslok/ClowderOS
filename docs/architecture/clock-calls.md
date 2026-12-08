@@ -43,3 +43,14 @@ How long a thread has run, and how much of it in user mode and in the kernel, Li
 - **`times`** (100, `syscall/usage.c`): in hundredths of a second, Linux's `USER_HZ`; its answer counts from the boot. The children's are 0 until `fork`.
 
 **Cost:** two `rdtsc`, an addition and a subtraction each trip into the kernel, about 58 cycles on Zen 4, timed in a Windows program: at 100,000 calls a second, 0.14% of a core. Idle costs nothing.
+
+## What a process has used
+
+`getrusage` (98, `syscall/usage.c`): the two times above in microseconds, and what is counted below. `RUSAGE_SELF` and `RUSAGE_THREAD` answer alike until `clone`; `RUSAGE_CHILDREN` all 0 until `fork`; anyone else is `-EINVAL`, before the address is looked at. Tests: `tests/usage_test.c`; `clock_check` and `rseq_check` in `boot-elf-test`.
+
+- **Page faults** (`minorFaults` in `struct Thread`): those handled, the kernel's own on user memory too, as Linux's `mm_account_fault`. A populate counts the pages that were not there yet (`addressSpaceFaultIn`). Major ones, which wait for a disk, and blocks read or written stay 0 until files come from one.
+- **Switches,** counted in `schedule` when another thread takes the core: voluntary as the thread slept or ended, else involuntary. A `sched_yield` is involuntary, as Linux's.
+- **Memory** (`heldPages` in `struct AddressSpace`, Linux's RSS): each page mapped, the vDSO's too, the shared zero page not. One exact counter on the cache line of the space's lock, which every fault writes; Linux's is one a core, its quick sum a guess.
+- **The peak** is noted only when pages go, as the count passes it only by growing: the answer is the larger of that and the count now (Linux's `hiwater_rss`).
+
+**Cost:** one atomic addition a page mapped, one subtraction a batch of up to 512 unmapped, an addition a fault and a switch. Idle costs nothing.

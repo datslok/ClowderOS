@@ -28,7 +28,7 @@ int64_t sysMmap(struct InterruptFrame *frame) {
     rwsemWriteUnlock(&space->mmapLock);
     if (populate != 0) {
         rwsemReadLock(&space->mmapLock);
-        mmapPopulate(space, (uint64_t)result, populate);
+        currentThread()->minorFaults += mmapPopulate(space, (uint64_t)result, populate);
         rwsemReadUnlock(&space->mmapLock);
     }
     return result;
@@ -78,18 +78,19 @@ int64_t sysMremap(struct InterruptFrame *frame) {
 
 // The advice is an int in Linux: the register's upper half is ignored.
 int64_t sysMadvise(struct InterruptFrame *frame) {
-    struct AddressSpace *space = currentThread()->space;
+    struct Thread *thread = currentThread();
+    struct AddressSpace *space = thread->space;
     uint64_t start = syscallArgument(frame, 0);
     uint64_t length = syscallArgument(frame, 1);
     int advice = (int)syscallArgument(frame, 2);
     int result;
     if (madviseNeedsWriteLock(advice)) {
         rwsemWriteLock(&space->mmapLock);
-        result = madviseRange(space, start, length, advice);
+        result = madviseRange(space, start, length, advice, &thread->minorFaults);
         rwsemWriteUnlock(&space->mmapLock);
     } else {
         rwsemReadLock(&space->mmapLock);
-        result = madviseRange(space, start, length, advice);
+        result = madviseRange(space, start, length, advice, &thread->minorFaults);
         rwsemReadUnlock(&space->mmapLock);
     }
     return result;

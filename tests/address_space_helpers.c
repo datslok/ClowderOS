@@ -172,6 +172,31 @@ static uint64_t checkSubtree(const struct RbNode *node) {
 
 // Every region above the last, knowing where the one below ends; each node's largest gap its subtree's; the count
 // right, and the pages counted as each change left them (Linux's total_vm and data_vm). Returns the count.
+// The pages of region the space holds by its tables: those mapped, but the zero page.
+static uint64_t pagesHeldIn(const struct AddressSpace *space, const struct Region *region) {
+    uint64_t held = 0;
+    for (uint64_t virtual = region->start; virtual < region->end; virtual += PAGE_SIZE) {
+        struct PageTranslation translation = {};
+        held += pageTableTranslate(&fakeSpaces.tables, space->root, virtual, &translation) == 0 &&
+                translation.physical != fakeSpaces.memory.zeroPage;
+    }
+    return held;
+}
+
+// heldPages against the tables. Not for a space too large to walk, nor with PROT_NONE pages, held but not translated.
+static void checkHeldPages(const struct AddressSpace *space) {
+    static constexpr uint64_t WALK_MOST = 4096;
+    uint64_t held = 0;
+    for (const struct RbNode *node = rbFirst(&space->regions); node != nullptr; node = rbNext(node)) {
+        const struct Region *region = regionOf(node);
+        if ((region->flags & REGION_ACCESS) == 0 || (region->end - region->start) / PAGE_SIZE > WALK_MOST) {
+            return;
+        }
+        held += pagesHeldIn(space, region);
+    }
+    CHECK_EQUAL(space->heldPages, held);
+}
+
 size_t fakeSpaceCheckRegions(const struct AddressSpace *space) {
     uint64_t end = 0;
     size_t count = 0;
@@ -191,6 +216,7 @@ size_t fakeSpaceCheckRegions(const struct AddressSpace *space) {
     CHECK_EQUAL(space->pageCounts.data, pages.data);
     CHECK_EQUAL(space->regionCount, (uint64_t)count);
     checkSubtree(space->regions.root);
+    checkHeldPages(space);
     return count;
 }
 

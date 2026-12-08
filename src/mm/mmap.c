@@ -213,22 +213,24 @@ int64_t mmapMap(struct AddressSpace *space, const struct MmapRequest *request, u
 // populate_vma_page_range: a write fault in a writable region (FOLL_WRITE), a read one in another accessible one
 // (FOLL_FORCE), so each page is what the program's first touch would have made it. A PROT_NONE region's first fault
 // is refused, which skips it.
-void mmapPopulate(struct AddressSpace *space, uint64_t start, uint64_t length) {
+uint64_t mmapPopulate(struct AddressSpace *space, uint64_t start, uint64_t length) {
+    uint64_t faults = 0;
     uint64_t end = start + length;
     uint64_t address = start;
     while (address < end) {
         const struct Region *region = addressSpaceFindRegion(space, address);
         if (region == nullptr || region->start >= end) {
-            return;
+            break;
         }
         address = region->start > address ? region->start : address;
         uint64_t stop = region->end < end ? region->end : end;
         uint64_t code = PAGE_FAULT_USER | ((region->flags & REGION_WRITE) != 0 ? PAGE_FAULT_WRITE : 0);
-        while (address < stop && addressSpaceFault(space, address, code) == FAULT_HANDLED) {
+        while (address < stop && addressSpaceFaultIn(space, address, code, &faults) == FAULT_HANDLED) {
             address += PAGE_SIZE;
         }
         address = stop;
     }
+    return faults;
 }
 
 // do_vmi_munmap's checks are addressSpaceUnmap's: a length wrapping when page-aligned becomes 0, refused with the rest.

@@ -467,13 +467,19 @@ static void schedule(struct RunQueue *queue, bool preempted) {
     uint64_t now = timeNow(queue);
     struct Thread *previous = queue->current;
     unsigned state = stateOf(previous);
+    uint64_t *switches = &previous->involuntarySwitches;
     if (state != THREAD_RUNNING && !preempted) {
         blockPrevious(queue, previous, state, now);
+        switches = &previous->voluntarySwitches;
     }
     struct Thread *next = pickNext(queue, &now);
     clearNeedResched();
     setSliceTimer(queue, now);
-    struct SwitchLeftovers leftovers = next != previous ? switchTo(&queue, previous, next) : (struct SwitchLeftovers){};
+    struct SwitchLeftovers leftovers = {};
+    if (next != previous) {
+        (*switches)++;
+        leftovers = switchTo(&queue, previous, next);
+    }
     spinUnlockIrqRestore(&queue->lock, flags);
     letGo(leftovers);
 }

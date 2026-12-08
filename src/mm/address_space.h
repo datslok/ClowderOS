@@ -161,6 +161,12 @@ struct AddressSpace {
     struct RbTree regions;
     uint64_t regionCount;
     struct PageCounts pageCounts;
+    // Linux's hiwater_rss: the most pages held before the last time some went (addressSpacePeakPages).
+    uint64_t peakPages;
+    // Linux's get_mm_rss: the pages mapped, the zero page left out, PROT_NONE's and the special mappings' counted in.
+    // Atomic, as faults share the lock; on the cache line of the lock's count, which each fault writes anyway, so
+    // cores faulting together pass one line about, not two. Linux has a counter a core, its quick sum a guess.
+    alignas(16) uint64_t heldPages;
     // Linux's mmap_lock: held for reading to look at the regions (a fault), for writing to change them (a stack
     // grown, mmap, brk); taken by the callers, never in here (sched/rwsem.h). A space no other thread can reach yet,
     // as exec's while it builds one, needs none: Linux takes it there only for its lock checker.
@@ -296,6 +302,13 @@ int addressSpaceMove(struct AddressSpace *space, const struct RegionMove *move);
 // tlbGeneration raised. A fault where a page with the rights is already mapped is handled (a stale TLB entry).
 // O(log n), n the regions, and at most one page and the tables above it.
 enum AddressSpaceFault addressSpaceFault(struct AddressSpace *space, uint64_t address, uint64_t errorCode);
+// The same for a page touched on the program's behalf (a populate): *faults raised by one when it was handled, unless
+// the page was there with the rights already, where Linux's __get_user_pages takes no fault.
+enum AddressSpaceFault addressSpaceFaultIn(struct AddressSpace *space, uint64_t address, uint64_t errorCode,
+                                           uint64_t *faults);
+
+// Linux's get_mm_hiwater_rss: the most pages the space ever held at once. No lock needed.
+uint64_t addressSpacePeakPages(const struct AddressSpace *space);
 
 // Linux's expand_stack_locked, mmapLock held for writing: true when a region holds address, a stack region above it
 // grown down to its page if need be (expand_downwards: not below mmapMinAddress, not within stackGuardGap of an
