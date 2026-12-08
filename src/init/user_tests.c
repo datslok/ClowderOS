@@ -477,6 +477,10 @@ void userTestElf(const struct BootInfo *info) {
     struct ExecImage rights = loadModule(info, "mprotect_check");
     runImageTo(&rights, "mprotect_check", SIGNAL_SEGV);
     logInfo("test-elf: mprotect_check: SIGSEGV on a page it made read-only");
+    // tests/programs/madvise_check.c: its line before this one.
+    struct ExecImage advice = loadModule(info, "madvise_check");
+    runImage(&advice, "madvise_check");
+    logInfo("test-elf: madvise_check: madvise answered as Linux's");
     // tests/programs/arch_prctl_check.c: its line, with what AT_HWCAP2 told it, before this one.
     struct ExecImage segments = loadModule(info, "arch_prctl_check");
     runImage(&segments, "arch_prctl_check");

@@ -261,12 +261,14 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
 - [ ] With credentials: capabilities, `CAP_SYS_RAWIO` mapping below `mmap_min_addr`, `CAP_IPC_LOCK` past `RLIMIT_MEMLOCK`
 - [ ] `mprotect`, `madvise` (`MADV_DONTNEED`, `MADV_FREE`), `mremap`: what memory allocators call ([plan](docs/research/MPROTECT.md))
   - [x] 1. `mprotect`: regions cut and merged, `PROT_NONE` pages kept as Linux's inverted entries; a boot test (`mprotect`)
-  - [ ] 2. `madvise`: pages dropped, populated, the advice kept as region flags; a boot test (`madvise`)
+  - [x] 2. `madvise`: pages dropped, populated, the advice kept as region flags; a boot test (`madvise`)
   - [ ] 3. `mremap`: shrunk, grown in place or moved by page-table entries, whole tables where aligned; a boot test (`mremap`)
 - [ ] With reclaim: `MADV_FREE` lazy as Linux's, its pages dropped only when memory runs short; freed at once until then
 - [ ] `arch_prctl`'s other options: `ARCH_GET_CPUID`, `ARCH_SET_CPUID` by CPUID faulting, `ARCH_GET_XCOMP_SUPP`
 - [ ] With `clone`: a fault's changed entry flushed on the other cores running the space (`flush_tlb_mm_range`)
 - [ ] With `clone`: two faults on one page under the read lock, the entry checked again under Linux's page-table lock
+- [ ] With `clone`: that page-table lock around `madvise`'s drop too, which clears entries under the read lock
+- [ ] With `fork`: shared memory held by an object, so `MADV_DONTNEED` unmaps its pages and loses nothing
 - [ ] With `clone`, measured first: a writer spins on `mmap_lock` while its owner runs (Linux's `rwsem_optimistic_spin`)
 - [ ] Linux's OOM killer, its victim chosen by `oom_score`; a fault out of memory kills its own thread until then
 - [ ] Protection keys (PKRU in XCR0, `pkey_alloc`, `pkey_mprotect`); AMX's `arch_prctl` permission, XFD, where a CPU has it

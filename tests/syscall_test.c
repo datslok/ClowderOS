@@ -203,6 +203,7 @@ TEST(theKernelAnswersItsCalls) {
     CHECK_EQUAL(syscallHandlers[SYS_mmap], sysMmap);
     CHECK_EQUAL(syscallHandlers[SYS_mprotect], sysMprotect);
     CHECK_EQUAL(syscallHandlers[SYS_munmap], sysMunmap);
+    CHECK_EQUAL(syscallHandlers[SYS_madvise], sysMadvise);
     CHECK_EQUAL(syscallHandlers[SYS_exit], sysExit);
     CHECK_EQUAL(syscallHandlers[SYS_exit_group], sysExitGroup);
     CHECK_EQUAL(syscallHandlers[SYS_sched_yield], sysSchedYield);

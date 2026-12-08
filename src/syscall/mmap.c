@@ -1,7 +1,9 @@
-// mmap(2), mprotect(2) and munmap(2): the calling thread's space under its mmap_lock, as Linux's vm_mmap_pgoff,
-// do_mprotect_pkey and __vm_munmap take it; what they do is mm/mmap.h's and mm/mprotect.h's.
+// mmap(2), mprotect(2), munmap(2) and madvise(2): the calling thread's space under its mmap_lock, as Linux's
+// vm_mmap_pgoff, do_mprotect_pkey, __vm_munmap and do_madvise take it; what they do is mm/mmap.h's, mm/mprotect.h's and
+// mm/madvise.h's.
 #include "mm/mmap.h"
 
+#include "mm/madvise.h"
 #include "mm/mprotect.h"
 #include "sched/rwsem.h"
 #include "sched/thread.h"
@@ -44,5 +46,24 @@ int64_t sysMunmap(struct InterruptFrame *frame) {
     rwsemWriteLock(&space->mmapLock);
     int result = mmapUnmap(space, syscallArgument(frame, 0), syscallArgument(frame, 1));
     rwsemWriteUnlock(&space->mmapLock);
+    return result;
+}
+
+// The advice is an int in Linux: the register's upper half is ignored.
+int64_t sysMadvise(struct InterruptFrame *frame) {
+    struct AddressSpace *space = currentThread()->space;
+    uint64_t start = syscallArgument(frame, 0);
+    uint64_t length = syscallArgument(frame, 1);
+    int advice = (int)syscallArgument(frame, 2);
+    int result;
+    if (madviseNeedsWriteLock(advice)) {
+        rwsemWriteLock(&space->mmapLock);
+        result = madviseRange(space, start, length, advice);
+        rwsemWriteUnlock(&space->mmapLock);
+    } else {
+        rwsemReadLock(&space->mmapLock);
+        result = madviseRange(space, start, length, advice);
+        rwsemReadUnlock(&space->mmapLock);
+    }
     return result;
 }

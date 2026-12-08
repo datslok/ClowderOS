@@ -259,7 +259,12 @@ TEST(mmapRefusesUnknownMappingTypes) {
     CHECK_EQUAL(mapAt(space, 0, PAGE_SIZE, READ_WRITE, MAP_ANONYMOUS | MAP_DROPPABLE | MAP_LOCKED), -EINVAL);
     CHECK_EQUAL(space->regionCount, 0);
     CHECK_EQUAL(mapAt(space, HINT, PAGE_SIZE, READ_WRITE, MAP_ANONYMOUS | MAP_SHARED), (int64_t)HINT);
+    fakeSpaceCheckRegion(space, HINT, HINT, HINT + PAGE_SIZE, REGION_READ | REGION_WRITE | REGION_SHARED);
     CHECK_EQUAL(mapAt(space, 2 * HINT, PAGE_SIZE, READ_WRITE, MAP_ANONYMOUS | MAP_DROPPABLE), (int64_t)(2 * HINT));
+    // VM_DROPPABLE is bit 40; never charged, dumped or kept by a fork's child.
+    fakeSpaceCheckRegion(space, 2 * HINT, 2 * HINT, 2 * HINT + PAGE_SIZE,
+                         REGION_READ | REGION_WRITE | (enum RegionFlags)(1ull << 40) | REGION_NO_RESERVE |
+                             REGION_WIPE_ON_FORK | REGION_DONT_DUMP);
     addressSpacePut(space);
 }
 

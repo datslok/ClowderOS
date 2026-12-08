@@ -178,5 +178,5 @@ void fakeSpaceCheckRegion(const struct AddressSpace *space, uint64_t address, ui
     REQUIRE(region != nullptr);
     CHECK_EQUAL(region->start, start);
     CHECK_EQUAL(region->end, end);
-    CHECK_EQUAL((unsigned)region->flags, (unsigned)flags);
+    CHECK_EQUAL((uint64_t)region->flags, (uint64_t)flags);
 }

@@ -2,58 +2,17 @@
 // do_mprotect_pkey, mprotect_fixup, vma_modify_flags and change_protection, and the man page mprotect(2).
 #include "mm/mprotect.h"
 
-#include "address_space_helpers.h"
-#include "arch/paging.h"
 #include "lib/errno.h"
 #include "mm/mmap.h"
-#include "test.h"
+#include "region_pages_helpers.h"
 
-static constexpr uint64_t HERE = 0x10000000;
-static constexpr enum RegionFlags RW = REGION_READ | REGION_WRITE | REGION_ACCOUNT;
 // Charged once, as after RW was written to and made read-only.
 static constexpr enum RegionFlags CHARGED_READ = REGION_READ | REGION_ACCOUNT;
 static constexpr uint64_t READ_WRITE = PROT_READ | PROT_WRITE;
-static constexpr uint64_t READ_FAULT = PAGE_FAULT_USER;
-static constexpr uint64_t WRITE_FAULT = PAGE_FAULT_WRITE | PAGE_FAULT_USER;
 static constexpr uint64_t LEAF = PAGE_PRESENT | PAGE_USER | PAGE_ACCESSED | PAGE_DIRTY;
-
-static uint64_t page(uint64_t index) {
-    return HERE + index * PAGE_SIZE;
-}
-
-// A space with one region of count pages at HERE.
-static struct AddressSpace *spaceWith(uint64_t count, enum RegionFlags flags) {
-    fakeSpacesStart(FAKE_PHYSICAL_PAGES);
-    struct AddressSpace *space = fakeSpaceCreate();
-    REQUIRE_EQUAL(addressSpaceAddRegion(space, HERE, count * PAGE_SIZE, flags), 0);
-    return space;
-}
-
-// The page written by the program: value in its first byte.
-static void writePage(struct AddressSpace *space, uint64_t index, unsigned char value) {
-    REQUIRE_EQUAL(addressSpaceFault(space, page(index), WRITE_FAULT), FAULT_HANDLED);
-    *fakeSpaceByte(space, page(index)) = value;
-}
 
 static int protect(struct AddressSpace *space, uint64_t first, uint64_t count, uint64_t prot) {
     return mprotectChange(space, page(first), count * PAGE_SIZE, prot);
-}
-
-static void checkPages(const struct AddressSpace *space, uint64_t first, uint64_t end, enum RegionFlags flags) {
-    fakeSpaceCheckRegion(space, page(first), page(first), page(end), flags);
-}
-
-static bool isMapped(const struct AddressSpace *space, uint64_t index) {
-    struct PageTranslation translation = {};
-    return pageTableTranslate(&fakeSpaces.tables, space->root, page(index), &translation) == 0;
-}
-
-// Every page the space took is given back at its end, none twice (the fake allocator fails a second free).
-static void finish(struct AddressSpace *space) {
-    fakeSpaceCheckRegions(space);
-    addressSpacePut(space);
-    CHECK_EQUAL(fakeSpaces.physical.used - fakeSpaces.physical.freedCount, FAKE_SPACE_KERNEL_PAGES);
-    CHECK_EQUAL(fakeSpaces.regionsFreed, fakeSpaces.regionsMade);
 }
 
 TEST(mprotectRefusesInLinuxsOrder) {
@@ -354,5 +313,14 @@ TEST(protectingOutsideOneRegionIsEinval) {
     CHECK_EQUAL(addressSpaceProtect(space, HERE + 1, PAGE_SIZE, REGION_READ), -EINVAL);
     CHECK_EQUAL(addressSpaceProtect(space, HERE, PAGE_SIZE, (enum RegionFlags)0x10), -EINVAL);
     checkPages(space, 0, 1, RW);
+    finish(space);
+}
+
+// Linux charges shared memory to its file: opened for writing it passes no guess again.
+TEST(mprotectChargesNoSharedMemory) {
+    struct AddressSpace *space = spaceWith(4, REGION_READ | REGION_SHARED);
+    fakeSpaces.ramPages = 3;
+    CHECK_EQUAL(protect(space, 0, 4, READ_WRITE), 0);
+    checkPages(space, 0, 4, REGION_READ | REGION_WRITE | REGION_SHARED);
     finish(space);
 }

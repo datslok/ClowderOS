@@ -60,6 +60,14 @@ struct PageTableMemory fakePhysicalMemory(struct FakePhysical *fake) {
     return (struct PageTableMemory){.allocate = allocate, .reach = reach, .free = freePage, .context = fake};
 }
 
+size_t fakePhysicalHeld(const struct FakePhysical *fake) {
+    size_t held = 0;
+    for (size_t index = 0; index < fake->used; index++) {
+        held += !fake->freed[index];
+    }
+    return held;
+}
+
 uint64_t fakeEntry(struct FakePhysical *fake, uint64_t table, size_t index) {
     const uint64_t *entries = reach(fake, table);
     return entries[index];

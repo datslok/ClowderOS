@@ -1,6 +1,7 @@
 // The calls answered, one line each by Linux's number: a new call is its handler and its line here.
 #include "syscall/handlers.h"
 
+// clang-format off: it would set them in columns.
 SyscallHandler *const syscallHandlers[SYSCALL_COUNT] = {
     [SYS_write] = sysWrite,
     [SYS_mmap] = sysMmap,
@@ -8,7 +9,9 @@ SyscallHandler *const syscallHandlers[SYSCALL_COUNT] = {
     [SYS_munmap] = sysMunmap,
     [SYS_brk] = sysBrk,
     [SYS_sched_yield] = sysSchedYield,
+    [SYS_madvise] = sysMadvise,
     [SYS_exit] = sysExit,
     [SYS_arch_prctl] = sysArchPrctl,
     [SYS_exit_group] = sysExitGroup,
 };
+// clang-format on
