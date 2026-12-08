@@ -190,3 +190,9 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 - The NMI test first counted NMIs anywhere in the entry code; two planted bugs passed, as none came on the program's table. Counted at the exact places, one still passed: the next NMI, already waiting, left by a correct exit and hid it. A 20 us gap between NMIs showed the bug, and took 1387 NMIs instead of 22673.
 - A hardware breakpoint on the `syscall` entry's first instruction tests the #DB path, which nothing else reaches at such a moment.
 - Planted bugs: 11 of 11 caught by the unit tests, 11 of 11 by the boot tests.
+
+### `hooks-python-sed`: two repeated mistakes blocked (Dec 8, 2026)
+
+- The user's go: Python left at its prompt (4 times) and `sed -i` by line number (3) are refused before they run.
+- `/dev/null` does not help on Windows: Python takes it for a console and shows its prompt all the same.
+- Planted bugs: 12 of 12 caught, after one missed: `-c"code"` without a space would have been refused.

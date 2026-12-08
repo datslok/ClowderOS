@@ -196,6 +196,89 @@ def heredoc_problem(command_line):
     return None
 
 
+PYTHON = re.compile(r"python[\d.]*|py")
+
+# Python's options naming what it runs (-c, -m, alone or in a group, the code in the same word or the next: -Ic"x") or
+# asking about Python itself, after which it never waits at its prompt; and those whose value is the next word.
+PYTHON_RUNS = re.compile(r"-[A-Za-z]*([cm].*|[Vh?])|--(version|help.*)")
+PYTHON_OPTIONS_WITH_VALUE = {"-X", "-W"}
+
+# A redirect, its target in the same word or the next; < reads from a file.
+REDIRECT = re.compile(r"(?:\d|&)?(>>?|<)(.*)")
+
+
+# Why a command line must not run, or None: Python with no script (or -), and no pipe or file to read one from, waits at
+# its prompt until stopped, as it did four times (docs/MISTAKES_FIXED.md). Windows takes /dev/null for a console.
+def python_prompt(command_line):
+    for command in commands_run(command_line):
+        if PYTHON.fullmatch(command.program) and not command.after_pipe and waits_at_prompt(command.words[1:]):
+            return (f"'{command.text}' gives Python no script, so it waits at its prompt until stopped: write the "
+                    "script to the scratchpad with Write and run that.")
+    return None
+
+
+# Whether Python, given these words, has no script and no file on its input.
+def waits_at_prompt(words):
+    words = iter(words)
+    from_input = False
+    for word in words:
+        redirect = REDIRECT.fullmatch(word)
+        if redirect is not None:
+            target = redirect.group(2) or next(words, "")
+            if redirect.group(1) == "<" and target.lower() not in NO_FILE:
+                return False
+        elif from_input:
+            continue
+        elif word == "-":
+            from_input = True
+        elif not word.startswith("-") or PYTHON_RUNS.fullmatch(word):
+            return False
+        elif word in PYTHON_OPTIONS_WITH_VALUE:
+            next(words, None)
+    return True
+
+
+# A command's words with quoted text kept whole, and sed's options: in place, alone or in a group (-Ei, -i.bak); its
+# script or script file given by an option.
+WHOLE_WORD = re.compile(r"(?:\"[^\"]*\"|'[^']*'|[^\s\"'])+")
+SED_IN_PLACE = re.compile(r"-[nErsuz]*i.*|--in-place(=.*)?")
+SED_SCRIPT = re.compile(r"(?:-[nErsuz]*e|--expression=?)(.*)", re.DOTALL)
+SED_SCRIPT_FILE = re.compile(r"-[nErsuz]*f.*|--file.*")
+
+# A sed script starting at a line number, or at a range ending in one.
+SED_LINE_NUMBER = re.compile(r"\s*(\d|/[^/]*/\s*,\s*\d)")
+
+
+# The scripts in sed's words: each -e's, else the first word that is no option; none with a script file.
+def sed_scripts(words):
+    scripts = []
+    plain = []
+    words = iter(words)
+    for word in words:
+        script = SED_SCRIPT.fullmatch(word)
+        if SED_SCRIPT_FILE.fullmatch(word):
+            return []
+        if script is not None:
+            scripts.append(script.group(1) or next(words, ""))
+        elif not word.startswith("-"):
+            plain.append(word)
+    return scripts or plain[:1]
+
+
+# Why a command line must not run, or None: sed changing a file in place by line number, which hit the wrong lines
+# (docs/MISTAKES_FIXED.md, at 3). Only a script's first address is read.
+def sed_by_line(command_line):
+    for command in commands_run(command_line):
+        if command.program != "sed":
+            continue
+        words = [re.sub(r"[\"']", "", word) for word in WHOLE_WORD.findall(command.text)[1:]]
+        if (any(SED_IN_PLACE.fullmatch(word) for word in words)
+                and any(SED_LINE_NUMBER.match(script) for script in sed_scripts(words))):
+            return (f"'{command.text}' changes a file by line number, which is easily the wrong line: change it with "
+                    "Edit, by its text (tooling rule).")
+    return None
+
+
 GREP_MAX_COUNT = re.compile(r"-m\d*|--max-count(=\d+)?")
 
 
@@ -554,12 +637,14 @@ def check_qemu(event):
 
 
 # The commands check (PreToolUse, Bash and PowerShell): blocks forbidden flags, disk writes, QEMU shown or unnamed, a
-# heredoc with a backslash, feeding an interpreter or writing a file, breaks of the branch flow and code committed
-# without the roadmap; asks before slow runs; reminds of the docs before a commit.
+# heredoc with a backslash, feeding an interpreter or writing a file, Python left at its prompt, sed by line number,
+# make's output cut short, breaks of the branch flow and code committed without the roadmap; asks before slow runs;
+# reminds of the docs before a commit.
 def check_commands(event):
     command_line = event.get("tool_input", {}).get("command", "")
     problem = (forbidden_flags(command_line) or disk_write(command_line) or qemu_problem(command_line)
-               or heredoc_problem(command_line) or make_output_problem(command_line))
+               or heredoc_problem(command_line) or python_prompt(command_line) or sed_by_line(command_line)
+               or make_output_problem(command_line))
     subcommands = [name for name, _ in git_subcommands(command_line)]
     if problem is None and ("commit" in subcommands or "merge" in subcommands):
         branch = git("rev-parse", "--abbrev-ref", "HEAD")

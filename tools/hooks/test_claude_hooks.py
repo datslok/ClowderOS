@@ -218,6 +218,42 @@ class Heredocs(unittest.TestCase):
             self.assertIsNone(claude_hooks.heredoc_problem(line), line)
 
 
+class PythonPrompt(unittest.TestCase):
+    # Python without a script and nothing to read one from waits at its prompt until stopped (docs/MISTAKES_FIXED.md);
+    # /dev/null counts as a console on Windows.
+    def test_no_script_is_blocked(self):
+        for line in ["python -", "python", "python -I - build/x.elf 2>/dev/null </dev/null",
+                     "python -I - a < /dev/null", "ls; python -i -", "py -3", "C:/conda/python.exe -B", "python -X utf8", "python 2>&1",
+                     "python > out.txt", "ls && python3 - $null"]:
+            self.assertIn("Write", claude_hooks.python_prompt(line) or "", line)
+
+    # A script, a module, -c, a question about Python itself, and a script read from a pipe or a file pass.
+    def test_others_pass(self):
+        for line in ["python -I tools/docs_check.py", "python -I -B \"C:/a b/x.py\" -", "python -m unittest",
+                     "python -Ic 'print(1)'", "python -c\"print(1)\"", "python -munittest", "python --version",
+                     "python -V", "python -X utf8 a.py", "python -h",
+                     "type a.py | python -", "python - < a.py", "python <a.py", "py -3 a.py", "grep python -", "ls -",
+                     "echo 'python -'", "python $script"]:
+            self.assertIsNone(claude_hooks.python_prompt(line), line)
+
+
+class SedByLine(unittest.TestCase):
+    # A file changed in place by line number, the number wrong or the lines not looked at: three times
+    # (docs/MISTAKES_FIXED.md).
+    def test_line_numbers_are_blocked(self):
+        for line in ["sed -i '202,203d' a.S", "sed -i 1d a.c", "sed -i \"377s/a/b/\" Makefile", "sed -i.bak 5d a.c",
+                     "sed -i -e 's/a/b/' -e '3d' a.c", "sed --in-place '1i x' a.c", "sed -Ei '2s/a/b/' a.c",
+                     "ls; sed -i '/x/,9d' a.c", "sed '4d' -i a.c", "sed -i --expression='3d' a.c", "sed -i -e3d a.c"]:
+            self.assertIn("Edit", claude_hooks.sed_by_line(line) or "", line)
+
+    # Reading by line number, and changing by text, pass.
+    def test_others_pass(self):
+        for line in ["sed -n '1,20p' a.c", "sed 5d a.c", "sed -i 's/12/13/' a.c", "sed -i '/x/d' 5.txt",
+                     "sed -i -e 's/1,2/3/' a.c", "grep -i 5d a.c", "sed -n 5p a-i.c", "git commit -m \"sed -i 5d\"",
+                     "sed -i -f 5.sed a.c"]:
+            self.assertIsNone(claude_hooks.sed_by_line(line), line)
+
+
 class MakeOutput(unittest.TestCase):
     # make's output cut short: the pipe closes, make dies before it links, and a stale exe runs (docs/MISTAKES.md).
     def test_cutting_makes_output_is_blocked(self):
@@ -452,6 +488,13 @@ class EndToEnd(unittest.TestCase):
         result = run_hook("commands", {"tool_name": "Bash", "tool_input": {"command": "python - <<'EOF'\nx = 1\nEOF"}})
         self.assertEqual(result.returncode, 2)
         self.assertIn("heredoc", result.stderr)
+
+    # Python's prompt and sed by line number are blocked through the commands check.
+    def test_python_prompt_and_sed_block(self):
+        for line, reason in [("python - x < /dev/null", "prompt"), ("sed -i 5d a.c", "line number")]:
+            result = run_hook("commands", {"tool_name": "Bash", "tool_input": {"command": line}})
+            self.assertEqual(result.returncode, 2)
+            self.assertIn(reason, result.stderr)
 
     # make's output cut short is blocked through the commands check.
     def test_make_output_cut_blocks(self):
