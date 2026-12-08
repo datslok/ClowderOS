@@ -94,6 +94,12 @@ int mmapCheckAddress(const struct AddressSpace *space, uint64_t address, uint64_
     return address < space->memory->mmapMinAddress ? -EPERM : 0;
 }
 
+int mmapPickAddress(const struct AddressSpace *space, uint64_t hint, uint64_t length, uint64_t flags,
+                    uint64_t *address) {
+    int error = pickAddress(space, hint, length, flags, address);
+    return error != 0 ? error : mmapCheckAddress(space, *address, length);
+}
+
 enum RegionFlags mmapAccess(uint64_t prot) {
     enum RegionFlags access = 0;
     access |= (prot & PROT_READ) != 0 ? REGION_READ : 0;
@@ -166,10 +172,7 @@ int64_t mmapMap(struct AddressSpace *space, const struct MmapRequest *request, u
         return -ENOMEM;
     }
     uint64_t address = 0;
-    int error = pickAddress(space, hint, length, flags, &address);
-    if (error == 0) {
-        error = mmapCheckAddress(space, address, length);
-    }
+    int error = mmapPickAddress(space, hint, length, flags, &address);
     if (error != 0) {
         return error;
     }

@@ -112,6 +112,19 @@ struct PageProtection {
 int pageTableProtect(const struct PageTableMemory *memory, uint64_t root, uint64_t start, uint64_t end,
                      const struct PageProtection *protection);
 
+// The tables pageTableMove needs at to, made ahead so that it cannot fail. 0; -EINVAL, nothing changed, unless both
+// ranges are page-aligned, not empty, in the user half and apart; -ENOMEM, the tables made staying.
+int pageTablePrepareMove(const struct PageTableMemory *memory, uint64_t root, uint64_t from, uint64_t to,
+                         uint64_t size);
+
+// Linux's move_page_tables, in the user half: the entries of [from, from + size), pages kept by PAGE_NONE too, moved to
+// [to, to + size), which holds no page, after pageTablePrepareMove of the same ranges with nothing changed at from
+// since. Where both addresses are aligned to 2 MiB or 1 GiB, whole tables change places by one entry each; an empty one
+// left at to ends up at from, where Linux warns and goes entry by entry. moved names each run of addresses, first page
+// to last, to flush. Costs an entry a whole table, else the entries; a missing table is one step.
+void pageTableMove(const struct PageTableMemory *memory, uint64_t root, uint64_t from, uint64_t to, uint64_t size,
+                   void (*moved)(void *context, uint64_t first, uint64_t last), void *context);
+
 // What one virtual address is mapped to: the physical address it reaches, the size of the page holding it, and the
 // leaf entry's bits other than the address.
 struct PageTranslation {

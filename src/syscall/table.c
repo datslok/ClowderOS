@@ -9,6 +9,7 @@ SyscallHandler *const syscallHandlers[SYSCALL_COUNT] = {
     [SYS_munmap] = sysMunmap,
     [SYS_brk] = sysBrk,
     [SYS_sched_yield] = sysSchedYield,
+    [SYS_mremap] = sysMremap,
     [SYS_madvise] = sysMadvise,
     [SYS_exit] = sysExit,
     [SYS_arch_prctl] = sysArchPrctl,

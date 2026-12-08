@@ -1,10 +1,11 @@
-// mmap(2), mprotect(2), munmap(2) and madvise(2): the calling thread's space under its mmap_lock, as Linux's
-// vm_mmap_pgoff, do_mprotect_pkey, __vm_munmap and do_madvise take it; what they do is mm/mmap.h's, mm/mprotect.h's and
-// mm/madvise.h's.
+// mmap(2), mprotect(2), munmap(2), mremap(2) and madvise(2): the calling thread's space under its mmap_lock, as
+// Linux's vm_mmap_pgoff, do_mprotect_pkey, __vm_munmap, sys_mremap and do_madvise take it; what they do is
+// mm/mmap.h's, mm/mprotect.h's, mm/mremap.h's and mm/madvise.h's.
 #include "mm/mmap.h"
 
 #include "mm/madvise.h"
 #include "mm/mprotect.h"
+#include "mm/mremap.h"
 #include "sched/rwsem.h"
 #include "sched/thread.h"
 #include "syscall/handlers.h"
@@ -45,6 +46,22 @@ int64_t sysMunmap(struct InterruptFrame *frame) {
     struct AddressSpace *space = currentThread()->space;
     rwsemWriteLock(&space->mmapLock);
     int result = mmapUnmap(space, syscallArgument(frame, 0), syscallArgument(frame, 1));
+    rwsemWriteUnlock(&space->mmapLock);
+    return result;
+}
+
+// Linux lets the lock go before freeing what a shrink unmapped; here it is held, as munmap's.
+int64_t sysMremap(struct InterruptFrame *frame) {
+    struct AddressSpace *space = currentThread()->space;
+    const struct MremapRequest request = {
+        .address = syscallArgument(frame, 0),
+        .oldLength = syscallArgument(frame, 1),
+        .newLength = syscallArgument(frame, 2),
+        .flags = syscallArgument(frame, 3),
+        .newAddress = syscallArgument(frame, 4),
+    };
+    rwsemWriteLock(&space->mmapLock);
+    int64_t result = mremapChange(space, &request);
     rwsemWriteUnlock(&space->mmapLock);
     return result;
 }

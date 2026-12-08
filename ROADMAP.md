@@ -221,6 +221,7 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
 - [x] A hook blocks any heredoc writing or feeding Python, not only one holding a backslash (`docs/MISTAKES.md`, at 3) (`heredoc-hook`)
 - [x] The heredoc hook's pattern sees a heredoc with an empty body, or none closed (`docs/MISTAKES.md`) (`heredoc-empty`)
 - [x] The plant script in `tools/`: unused names as warnings, restores retried and checked (`docs/MISTAKES.md`, at 37) (`plant-tool`)
+- [x] Mistakes split in two, as Caracal's: those that can still happen, and those something automatic stops (`mremap`)
 - [x] The visible runner pinned to all cores but 2, so the user's own programs (a call) always have cores free (`suite-pinned`)
 - [ ] Linux's PELT load averages: the balance weighs them (stages below); still open, the frequency's choice (`docs/research/PELT.md`)
   - [x] 1. PELT's arithmetic, pure: the decay, the sums and averages over time, a queue's averages read as of now (`pelt-math`)
@@ -259,16 +260,17 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
 - [ ] The huge page pool (`vm.nr_hugepages`, hugetlbfs) for `MAP_HUGETLB`; 1 GiB pages where the CPU has them
 - [ ] `vm.overcommit_memory`'s modes 1 and 2, the committed pages counted (Linux's `vm_committed_as`, `Committed_AS`)
 - [ ] With credentials: capabilities, `CAP_SYS_RAWIO` mapping below `mmap_min_addr`, `CAP_IPC_LOCK` past `RLIMIT_MEMLOCK`
-- [ ] `mprotect`, `madvise` (`MADV_DONTNEED`, `MADV_FREE`), `mremap`: what memory allocators call ([plan](docs/research/MPROTECT.md))
+- [x] `mprotect`, `madvise` (`MADV_DONTNEED`, `MADV_FREE`), `mremap`: what memory allocators call ([plan](docs/research/MPROTECT.md))
   - [x] 1. `mprotect`: regions cut and merged, `PROT_NONE` pages kept as Linux's inverted entries; a boot test (`mprotect`)
   - [x] 2. `madvise`: pages dropped, populated, the advice kept as region flags; a boot test (`madvise`)
-  - [ ] 3. `mremap`: shrunk, grown in place or moved by page-table entries, whole tables where aligned; a boot test (`mremap`)
+  - [x] 3. `mremap`: shrunk, grown in place or moved by page-table entries, whole tables where aligned; a boot test (`mremap`)
 - [ ] With reclaim: `MADV_FREE` lazy as Linux's, its pages dropped only when memory runs short; freed at once until then
 - [ ] `arch_prctl`'s other options: `ARCH_GET_CPUID`, `ARCH_SET_CPUID` by CPUID faulting, `ARCH_GET_XCOMP_SUPP`
 - [ ] With `clone`: a fault's changed entry flushed on the other cores running the space (`flush_tlb_mm_range`)
 - [ ] With `clone`: two faults on one page under the read lock, the entry checked again under Linux's page-table lock
 - [ ] With `clone`: that page-table lock around `madvise`'s drop too, which clears entries under the read lock
 - [ ] With `fork`: shared memory held by an object, so `MADV_DONTNEED` unmaps its pages and loses nothing
+- [ ] With it: `mremap` duplicating a shared mapping, `MREMAP_DONTUNMAP` of one, `SIGBUS` past its object's end
 - [ ] With `clone`, measured first: a writer spins on `mmap_lock` while its owner runs (Linux's `rwsem_optimistic_spin`)
 - [ ] Linux's OOM killer, its victim chosen by `oom_score`; a fault out of memory kills its own thread until then
 - [ ] Protection keys (PKRU in XCR0, `pkey_alloc`, `pkey_mprotect`); AMX's `arch_prctl` permission, XFD, where a CPU has it

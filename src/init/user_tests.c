@@ -481,6 +481,10 @@ void userTestElf(const struct BootInfo *info) {
     struct ExecImage advice = loadModule(info, "madvise_check");
     runImage(&advice, "madvise_check");
     logInfo("test-elf: madvise_check: madvise answered as Linux's");
+    // tests/programs/mremap_check.c: its line before this one; then a read where its block was before a move, SIGSEGV.
+    struct ExecImage moves = loadModule(info, "mremap_check");
+    runImageTo(&moves, "mremap_check", SIGNAL_SEGV);
+    logInfo("test-elf: mremap_check: SIGSEGV where its block was before it moved");
     // tests/programs/arch_prctl_check.c: its line, with what AT_HWCAP2 told it, before this one.
     struct ExecImage segments = loadModule(info, "arch_prctl_check");
     runImage(&segments, "arch_prctl_check");
