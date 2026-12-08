@@ -1,6 +1,6 @@
 # Processes, IDs and limits
 
-How a program becomes a process: what its threads share, its ID, its limits. From Linux v6.12's source and our own code as it was on Dec 8, 2026. Stages 2 and 3 of `LIBC_START.md`'s plan; shown to the user Dec 8, 2026, not yet given the go.
+How a program becomes a process: what its threads share, its ID, its limits. From Linux v6.12's source and our own code as it was on Dec 8, 2026. Stages 2 and 3 of `LIBC_START.md`'s plan; the user's go Dec 8, 2026. Processes and IDs are built (`docs/architecture/processes.md`), limits not yet.
 
 Marks: [read] read in Linux's source, [inf] our own reasoning.
 

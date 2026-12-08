@@ -2,14 +2,14 @@
 // sched_yield(2).
 #include "syscall/handlers.h"
 
+#include "proc/process.h"
 #include "sched/thread.h"
 
 // exit(2): the calling thread ends with status's low 8 bits, which wait4 reports in bits 8-15 (Linux's do_exit of
 // (error_code & 0xff) << 8). Never returns.
 int64_t sysExit(struct InterruptFrame *frame) {
     int status = (int)syscallArgument(frame, 0);
-    currentThread()->exitCode = (status & 0xff) << 8;
-    threadExit();
+    processExit((status & 0xff) << 8);
 }
 
 // exit_group(2): every thread of the process ends with exit's code (Linux's do_group_exit). A program has one thread

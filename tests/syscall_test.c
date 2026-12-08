@@ -7,6 +7,7 @@
 #include "lib/errno.h"
 #include "log/log.h"
 #include "log_helpers.h"
+#include "proc/process.h"
 #include "sched/thread.h"
 #include "syscall/handlers.h"
 #include "syscall/syscall.h"
@@ -302,6 +303,8 @@ static void checkExitCode(void (*call)(void *), const char *name) {
     struct InterruptFrame frame = {.rdi = 0x1234};
     struct Thread *thread = threadMake(&core.queue, call, &frame, name);
     REQUIRE(thread != nullptr);
+    struct Process process = {};
+    processStart(&process, thread);
     threadGet(thread);
     runQueueAdd(&core.queue, thread);
     for (unsigned turn = 0; turn < 10 && !runQueueOnlyIdle(&core.queue); turn++) {
@@ -338,6 +341,8 @@ TEST(aThreadsUserFrameIsAtItsStacksTopAndItsKernelStackBelow) {
     CHECK(thread->stackPointer < (uintptr_t)threadUserFrame(thread));
     struct InterruptFrame exitFrame = {};
     thread->argument = &exitFrame;
+    struct Process process = {};
+    processStart(&process, thread);
     runQueueAdd(&core.queue, thread);
     for (unsigned turn = 0; turn < 10 && !runQueueOnlyIdle(&core.queue); turn++) {
         threadYield();

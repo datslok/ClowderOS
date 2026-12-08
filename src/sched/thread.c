@@ -461,6 +461,9 @@ void threadYield(void) {
 // Linux's do_task_dead, on this core's queue, looked up with preemption off as threadYield's; the state under the
 // wake lock, as its set_special_state.
 void threadExit(void) {
+    // Any core's hooks: they are the same on each, and the thread may still move.
+    const struct RunQueueHooks *hooks = &runQueueThisCore()->hooks;
+    hooks->exiting(hooks->context, currentThread());
     preemptDisable();
     struct RunQueue *queue = runQueueThisCore();
     struct Thread *thread = queue->current;

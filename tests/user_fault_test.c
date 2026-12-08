@@ -1,6 +1,6 @@
 // A fault in user code (irq/user_fault.h): Linux's signal for each exception (arch/x86/kernel/traps.c's do_error_trap
 // and friends, fault.c for #PF) and the line it logs for an unhandled one (traps.c's show_signal, fault.c's
-// show_signal_msg), without the process ID until processes have one.
+// show_signal_msg).
 #include "irq/user_fault.h"
 #include "test.h"
 
@@ -34,9 +34,9 @@ TEST(eachExceptionGivesLinuxsSignal) {
 TEST(aPageFaultLogsLinuxsSegfaultLine) {
     struct InterruptFrame frame = {.vector = 14, .errorCode = 5, .rip = 0x401004, .rsp = 0x7ffffffff000};
     char line[160];
-    userFaultLine(line, sizeof(line), "test-user", &frame, 0xffff800000000000, 1);
+    userFaultLine(line, sizeof(line), "t", 4194303, &frame, 0xffff800000000000, 1);
     const char *wanted =
-        "test-user: segfault at ffff800000000000 ip 0000000000401004 sp 00007ffffffff000 error 5 " "likely on CPU 1";
+        "t[4194303]: segfault at ffff800000000000 ip 0000000000401004 sp 00007ffffffff000 error 5 likely on CPU 1";
     CHECK_EQUAL((const char *)line, wanted);
 }
 
@@ -44,14 +44,14 @@ TEST(aPageFaultLogsLinuxsSegfaultLine) {
 TEST(otherFaultsLogLinuxsTrapLine) {
     struct InterruptFrame frame = {.vector = 6, .rip = 0x401004, .rsp = 0x7fffffffeff8};
     char line[160];
-    userFaultLine(line, sizeof(line), "test-user", &frame, 0, 0);
-    CHECK_EQUAL((const char *)line, "test-user trap invalid opcode ip:401004 sp:7fffffffeff8 error:0");
+    userFaultLine(line, sizeof(line), "test-user", 7, &frame, 0, 0);
+    CHECK_EQUAL((const char *)line, "test-user[7] trap invalid opcode ip:401004 sp:7fffffffeff8 error:0");
     frame.vector = 13;
-    userFaultLine(line, sizeof(line), "test-user", &frame, 0, 0);
-    CHECK_EQUAL((const char *)line, "test-user general protection fault ip:401004 sp:7fffffffeff8 error:0");
+    userFaultLine(line, sizeof(line), "test-user", 7, &frame, 0, 0);
+    CHECK_EQUAL((const char *)line, "test-user[7] general protection fault ip:401004 sp:7fffffffeff8 error:0");
     frame.vector = 0;
-    userFaultLine(line, sizeof(line), "t", &frame, 0, 0);
-    CHECK_EQUAL((const char *)line, "t trap divide error ip:401004 sp:7fffffffeff8 error:0");
+    userFaultLine(line, sizeof(line), "t", 1, &frame, 0, 0);
+    CHECK_EQUAL((const char *)line, "t[1] trap divide error ip:401004 sp:7fffffffeff8 error:0");
 }
 
 // Cut to the buffer, never past it.
@@ -59,7 +59,7 @@ TEST(theLineFitsItsBuffer) {
     struct InterruptFrame frame = {.vector = 13};
     char line[12];
     memset(line, 'x', sizeof(line));
-    userFaultLine(line, 10, "test-user", &frame, 0, 0);
+    userFaultLine(line, 10, "test-user", 7, &frame, 0, 0);
     CHECK_EQUAL(strlen(line), 9u);
     CHECK_EQUAL(line[11], 'x');
 }

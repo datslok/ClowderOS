@@ -39,6 +39,12 @@ static void freeThread(void *context, struct Thread *thread) {
     free(thread);
 }
 
+static void exiting(void *context, struct Thread *thread) {
+    struct FakeCore *core = context;
+    __atomic_add_fetch(&core->exits, 1, __ATOMIC_RELAXED);
+    __atomic_store_n(&core->exitingLast, thread, __ATOMIC_RELAXED);
+}
+
 static void stackCorrupted(void *context, struct Thread *thread) {
     struct FakeCore *core = context;
     core->corrupted = thread;
@@ -141,6 +147,7 @@ void fakeCoreStart(struct FakeCore *core, uint64_t baseSlice, uint64_t nowNs) {
                      .freeStack = freeStack,
                      .allocateThread = allocateThread,
                      .freeThread = freeThread,
+                     .exiting = exiting,
                      .stackCorrupted = stackCorrupted,
                      .referenceBroken = referenceBroken,
                      .schedulingWhileAtomic = schedulingWhileAtomic,

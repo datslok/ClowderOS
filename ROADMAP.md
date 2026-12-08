@@ -267,7 +267,7 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
 - [ ] What musl and glibc call as they start, so ordinary static programs run unchanged ([plan](docs/research/LIBC_START.md))
   - [x] 1. `writev`, `getrandom`, `set_robust_list`; a musl and a glibc hello world run unchanged; a boot test (`libc-hello`)
     - [x] glibc's hello world built by anyone: a script fetches Debian's glibc and links it (`glibc-fetch`)
-  - [ ] 2. Processes and IDs: `struct Process`, the ID tree; `getpid`, `gettid`, `set_tid_address` ([plan](docs/research/PROCESSES.md), `processes`)
+  - [x] 2. Processes and IDs: `struct Process`, the ID tree; `getpid`, `gettid`, `set_tid_address` ([plan](docs/research/PROCESSES.md), `processes`)
   - [ ] 3. Limits: `prlimit64`, `getrlimit`, `setrlimit`; `RLIMIT_AS`, `RLIMIT_DATA` and `RLIMIT_STACK` enforced
   - [ ] 4. `rseq`: the CPU's number kept in user memory, a critical section restarted when preempted or moved
 - [ ] With reclaim: `MADV_FREE` lazy as Linux's, its pages dropped only when memory runs short; freed at once until then
@@ -334,6 +334,7 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
 
 ## Phase 8: Linux programs
 
+- [ ] With `clone` and `futex`: `set_tid_address`'s word zeroed at exit, a waiter woken, if others use the space
 - [ ] With `futex`: the robust list walked at a thread's exit, its locks marked `FUTEX_OWNER_DIED`
 - [ ] `mmap` of files, `futex`, threads by `clone`, full signals; `AT_MINSIGSTKSZ` from the signal frame's size
 - [ ] glibc's dynamic loader and a distribution's packages

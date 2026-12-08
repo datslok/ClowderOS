@@ -12,6 +12,7 @@
 #include "log/log.h"
 #include "log/panic.h"
 #include "mm/slab.h"
+#include "proc/process.h"
 #include "random/kernel_random.h"
 #include "sched/kernel_sched.h"
 #include "syscall/fault.h"
@@ -58,8 +59,7 @@ bool syscallDispatch(struct InterruptFrame *frame, int64_t number) {
 // Linux's get_signal for a fatal one, its default action: the thread ends, its exit code the signal (no core dump:
 // Linux's default RLIMIT_CORE is 0).
 [[noreturn]] static void dieOf(int signal) {
-    currentThread()->exitCode = signal;
-    threadExit();
+    processExit(signal);
 }
 
 // The area whose registers this core holds, Linux's fpu_fpregs_owner_ctx.
@@ -116,7 +116,7 @@ void syscallUserFault(struct InterruptFrame *frame, uint64_t cr2) {
     }
     // Linux's lines are about 150 characters; the name is at most 15.
     char line[256];
-    userFaultLine(line, sizeof(line), thread->name, frame, cr2, thisCoreNumber());
+    userFaultLine(line, sizeof(line), thread->name, thread->id, frame, cr2, thisCoreNumber());
     logWriteLimitedTo(&kernelLog, &faultLimit, clockNow(), __func__, LOG_INFO, "%s", line);
     spinUnlock(&faultLock);
 }
@@ -139,9 +139,9 @@ bool syscallPageFault(struct InterruptFrame *frame, uint64_t cr2) {
     }
     thread->fatalSignal = SIGNAL_KILL;
     if (spinTryLock(&faultLock)) {
-        // Linux's oom_kill_process line, without the pid until processes.
-        logWriteLimitedTo(&kernelLog, &faultLimit, clockNow(), __func__, LOG_ERR, "Out of memory: Killed process (%s)",
-                          thread->name);
+        // Linux's oom_kill_process line, its start.
+        logWriteLimitedTo(&kernelLog, &faultLimit, clockNow(), __func__, LOG_ERR,
+                          "Out of memory: Killed process %u (%s)", thread->process->id, thread->name);
         spinUnlock(&faultLock);
     }
     return true;
@@ -168,11 +168,14 @@ struct Thread *userThreadCreateOn(unsigned core, struct AddressSpace *space, uin
     if ((uintptr_t)area % FPU_AREA_ALIGN != 0) {
         panic("an FPU area of %u bytes at %p, not 64-byte aligned", fpuKernel.size, area);
     }
-    struct Thread *thread = threadCreateOn(core, enterUser, nullptr, name);
+    struct Process *process = kzalloc(sizeof(*process), GFP_KERNEL);
+    struct Thread *thread = process != nullptr ? threadCreateOn(core, enterUser, nullptr, name) : nullptr;
     if (thread == nullptr) {
+        kfree(process);
         kfree(area);
         return nullptr;
     }
+    processStart(process, thread);
     fpuInitArea(&fpuKernel, area);
     thread->fpu = fpuFreshState(area);
     threadSetSpace(thread, space);

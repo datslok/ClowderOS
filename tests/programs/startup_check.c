@@ -1,7 +1,7 @@
 // A static Linux program making the calls musl and glibc make as they start and print, built by Clang without a libc
-// (the Makefile's programs; tests/programs/start.S): writev(2), getrandom(2) and set_robust_list(2), each answer
-// checked against Linux's, above all where a page is missing, which the Windows tests cannot show. The exit code is
-// the number of the first check that failed, 0 when all passed.
+// (the Makefile's programs; tests/programs/start.S): writev(2), getrandom(2), set_robust_list(2) and the process's
+// IDs, each answer checked against Linux's, above all where a page is missing, which the Windows tests cannot show. The
+// exit code is the number of the first check that failed, 0 when all passed.
 #include "syscalls.h"
 
 #include <stddef.h>
@@ -20,7 +20,7 @@ struct Segment {
     uint64_t length;
 };
 
-static const char PASSED[] = "startup_check: writev, getrandom and set_robust_list as Linux's\n";
+static const char PASSED[] = "startup_check: writev, getrandom, set_robust_list and IDs as Linux's\n";
 static constexpr size_t PASSED_LENGTH = sizeof PASSED - 1;
 
 // Two pages, the second unmapped by the check.
@@ -75,6 +75,19 @@ static int checkRandom(void) {
     return first[0] == second[0] && first[1] == second[1] ? 8 : 0;
 }
 
+// A process's first thread has its process's ID; no process started this one. The address is kept unread, so a bad
+// one is fine.
+static int checkIds(void) {
+    long id = linuxCall3(SYS_getpid, 0, 0, 0);
+    if (id < 1 || linuxCall3(SYS_gettid, 0, 0, 0) != id) {
+        return 12;
+    }
+    if (linuxCall3(SYS_set_tid_address, UNMAPPED, 0, 0) != id || linuxCall3(SYS_getpid, 0, 0, 0) != id) {
+        return 13;
+    }
+    return linuxCall3(SYS_getppid, 0, 0, 0) != 0 ? 14 : 0;
+}
+
 // The line in as many segments as a call may name, one byte each and the rest empty.
 static int writeLine(void) {
     for (size_t index = 0; index < SEGMENTS_MAX; index++) {
@@ -93,6 +106,9 @@ int programCheck(uint64_t *stack, uint64_t registers, uint64_t flags) {
     int failed = checkWritevRefused();
     if (failed == 0) {
         failed = checkRandom();
+    }
+    if (failed == 0) {
+        failed = checkIds();
     }
     if (failed != 0) {
         return failed;

@@ -421,13 +421,13 @@ boot-user-test_RUN := --smp 2 --expect "] test-user: system call 9999 (no such c
     --expect "] NMI backtrace for cpu 1" --expect "] RIP: 0033:0x4000" \
     --expect "] test-user: two threads kept their selectors and FS and GS bases over 1000 turns each, FSGSBASE off" \
     --expect "] test-user: a spinner never entering the kernel was preempted on CPU 1, an NMI taken in user mode" \
-    --expect "] test-user trap invalid opcode ip:400000 sp:7ffffffff000 error:0" \
-    --expect "] test-user general protection fault ip:400000 sp:7ffffffff000 error:0" \
-    --expect "] test-user: segfault at ffff" \
+    --expect "] trap invalid opcode ip:400000 sp:7ffffffff000 error:0" \
+    --expect "] general protection fault ip:400000 sp:7ffffffff000 error:0" \
+    --expect "] test-user[" --expect "]: segfault at ffff" \
     --expect " ip 0000000000400000 sp 00007ffffffff000 error 5 likely on CPU 1" \
-    --expect "] test-user trap int3 ip:400001 sp:7ffffffff000 error:0" \
-    --expect "] test-user trap debug ip:400001 sp:7ffffffff000 error:0" \
-    --expect "] test-user trap divide error ip:400000 sp:7ffffffff000 error:0" \
+    --expect "] trap int3 ip:400001 sp:7ffffffff000 error:0" \
+    --expect "] trap debug ip:400001 sp:7ffffffff000 error:0" \
+    --expect "] trap divide error ip:400000 sp:7ffffffff000 error:0" \
     --expect "] test-user: 6 faulting programs ended by Linux's signals, the kernel unharmed" \
     --expect "] test-user: copies from user memory: whole; 8 of 16 bytes before an unmapped page, the rest zeroed" \
     --expect "] test-user: none from an unmapped page or the kernel's data" \
@@ -463,12 +463,13 @@ boot-user-max-test_RUN := --smp 2 --cpu max \
 # here left unanswered.
 HELLO_GLIBC_FILE := $(wildcard tests/programs/hello_glibc.local.elf)
 HELLO_GLIBC := $(if $(HELLO_GLIBC_FILE),hello_glibc)
-LIBC_RUN := --expect-before "startup_check: writev, getrandom and set_robust_list as Linux's" \
-    "] test-elf: startup_check: writev, getrandom and set_robust_list answered as Linux's" \
+LIBC_RUN := --expect-before "startup_check: writev, getrandom, set_robust_list and IDs as Linux's" \
+    "] test-elf: startup_check: writev, getrandom, set_robust_list and IDs answered as Linux's" \
     --expect-before "hello_musl: hello from libc, 3 arguments, the last world, pi 3.142" \
     "] test-elf: hello_musl: musl's printf, unchanged" \
     --reject "(writev) not implemented" --reject "(getrandom) not implemented" \
-    --reject "(set_robust_list) not implemented" --reject "(clock_gettime) not implemented" \
+    --reject "(set_robust_list) not implemented" --reject "(set_tid_address) not implemented" \
+    --reject "(clock_gettime) not implemented" \
     $(if $(HELLO_GLIBC),--expect-before "hello_glibc: hello from libc$(COMMA) 3 arguments$(COMMA) the last world$(COMMA) pi 3.142" \
     "] test-elf: hello_glibc: glibc's printf$(COMMA) unchanged",--expect "] test-elf: hello_glibc skipped: not on this PC")
 FSGSBASE_CPU := qemu64,+rdrand,+rdseed,+x2apic,+fsgsbase

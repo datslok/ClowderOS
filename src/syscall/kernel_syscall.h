@@ -22,7 +22,8 @@ void syscallUserFault(struct InterruptFrame *frame, uint64_t cr2);
 // pick it, until there is one; a copy goes on to its fixup, as Linux's.
 bool syscallPageFault(struct InterruptFrame *frame, uint64_t cr2);
 
-// A thread bound to core that starts in user mode in space at rip, its stack at rsp: Linux's start_thread, its frame
-// at the top of its stack, every register zero. Not queued yet (threadWakeNew); nullptr when memory runs out.
+// A new process's first thread, bound to core, that starts in user mode in space at rip, its stack at rsp: Linux's
+// start_thread, its frame at the top of its stack, every register zero. Not queued yet (threadWakeNew); nullptr when
+// memory or IDs run out.
 struct Thread *userThreadCreateOn(unsigned core, struct AddressSpace *space, uint64_t rip, uint64_t rsp,
                                   const char *name);

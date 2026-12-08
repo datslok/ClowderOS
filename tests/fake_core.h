@@ -16,6 +16,9 @@ struct FakeCore {
     unsigned stacksFreed;
     unsigned threadsMade;
     unsigned threadsFreed;
+    // Threads that began their exit, and the last.
+    unsigned exits;
+    struct Thread *exitingLast;
     bool failStack;
     bool failThread;
     struct Thread *corrupted;
