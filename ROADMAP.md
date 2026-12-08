@@ -274,7 +274,6 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
   - [x] 1. The clocks by system call, the date from the battery clock ([how](docs/architecture/clock-calls.md), `clock-calls`)
   - [x] 2. The vDSO: the library, its pages in every program, the clock's functions ([how](docs/architecture/vdso.md), `vdso`)
   - [x] 3. `getcpu` and `getrandom` in it; `getcpu` by system call (`vdso-random`)
-- [ ] With memory nodes (ACPI's SRAT), if ever: `getcpu`'s node, by system call and in the vDSO; 0 until then
 - [ ] User and system time counted apart, as Linux's `utime` and `stime`: `times`, `getrusage`, the other two CPU clocks
 - [ ] With credentials: the clock set (`clock_settime`, `settimeofday`, `adjtimex`), time zone and TAI offset with it
 - [ ] A space's pages freed at its last thread's exit, lazy cores flushed: Linux's `mm_users`, `mm_count`, `mm_cpumask`
@@ -456,4 +455,5 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
 - [ ] Our own UEFI boot loader, handing over as Limine does; the kernel's physical address randomised, as Linux's
 - [ ] Secure Boot with our own key
 - [ ] USB webcams (UVC)
+- [ ] With memory nodes (ACPI's SRAT): `getcpu`'s node, by system call and in the vDSO; 0 until then
 - [ ] An animated panic cat: the kernel nudged a few times before it falls, frames timed by the clock
