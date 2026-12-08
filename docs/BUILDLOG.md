@@ -170,3 +170,13 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 - The slice extension (5 us more for a lock's holder) waits for `clone`: one thread has nobody to keep waiting.
 - glibc's hello world now lacks only `readlinkat` and `fstat`, musl's `ioctl`: all three ask about files, phase 5.
 - Planted bugs: 32 of 32 caught by the unit tests, 3 of 3 by `boot-elf-test`.
+
+### `kpti-tables`: page-table isolation, stage 1, the second table (Dec 8, 2026)
+
+- The plan put the no-execute safety net in this stage, but programs still run on the kernel's table, so it would have stopped every one: it comes with the switch.
+- The doorway got a top-level slot of its own, as Linux's `cpu_entry_area`, rather than the kernel's own addresses: once the tables are loaded from there, `sgdt` on a CPU without UMIP (the test laptop's) no longer gives away where the direct map is.
+- Linux draws each core's place until no two are the same; here each core draws within its own share of the slot, so none can be.
+- Linux fills both top-level tables under a lock. Ours hooks tables without one, so a program could have run before the hooking core filled the user's entry; every walk that finds it missing now fills it.
+- The boot counts every kernel page in a program's table instead of looking for a few that should be missing, so one page too many is a panic. 25 pages on two cores.
+- In a section of its own the `syscall` entry landed on an odd address; it is aligned to 16 bytes now, 4 before.
+- Planted bugs: 27 of 27 caught by the unit tests, 2 of 2 by the boot's check.

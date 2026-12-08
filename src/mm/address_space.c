@@ -58,6 +58,9 @@ int addressSpaceCreate(const struct AddressSpaceMemory *memory, struct AddressSp
         return error;
     }
     pageTableCopyKernelHalf(memory->tables, memory->kernelRoot, made->root);
+    if (memory->userRoot != 0) {
+        pageTableCopyKernelHalf(memory->tables, memory->userRoot, made->root + PAGE_SIZE);
+    }
     made->memory = memory;
     made->regions = (struct RbTree){};
     rwsemInit(&made->mmapLock);
@@ -1028,6 +1031,6 @@ void addressSpacePut(struct AddressSpace *space) {
     const struct AddressSpaceMemory *memory = space->memory;
     freeRegions(space);
     pageTableFreeUserHalf(memory->tables, space->root, freeUserPage, (void *)memory);
-    memory->tables->free(memory->tables->context, space->root);
+    pageTableDestroy(memory->tables, space->root);
     memory->free(memory->context, space);
 }

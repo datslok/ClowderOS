@@ -20,6 +20,7 @@
 #include "arch/syscall.h"
 #include "boot/boot.h"
 #include "init/commands.h"
+#include "init/isolation.h"
 #include "init/memory.h"
 #include "init/thread_tests.h"
 #include "init/user_tests.h"
@@ -44,6 +45,7 @@
 #include "mm/layout.h"
 #include "mm/memory_stress.h"
 #include "mm/mtrr.h"
+#include "mm/pti.h"
 #include "proc/kernel_exec.h"
 #include "proc/limits.h"
 #include "random/kernel_random.h"
@@ -225,9 +227,6 @@ static const struct PanicScreen panicScreen = {
     .picture = &panicCat,
 };
 
-// The boot core's GDT and TSS: Limine's GDT lies in memory the buddy takes back, so ours is loaded first thing.
-static struct CpuTables bootCpuTables;
-
 // The kernel's page tables and boot stack (init/memory.h).
 static struct KernelMemory kernelMemory;
 
@@ -248,7 +247,7 @@ static void reportSettingNotice(void *context, const char *format, va_list argum
 static const struct SettingsReport settingsReport = {.error = reportSettingError, .notice = reportSettingNotice};
 
 // Every system's settings, filled by applySettings, kept for the serial command `settings`.
-static struct SettingsTable allSettings[19];
+static struct SettingsTable allSettings[20];
 static size_t allSettingsCount;
 
 // Every system's settings, each table named once (docs/architecture/settings.md). Before the screen console starts,
@@ -257,25 +256,12 @@ static int applySettings(const struct BootInfo *info) {
     if (info->commandLineCut) {
         logWarning("command line cut at %zu bytes, Linux's limit", COMMAND_LINE_SIZE - 1);
     }
-    const struct SettingsTable tables[] = {logSettings,
-                                           panicInfoSettings,
-                                           fontSettings,
-                                           buddySettings,
-                                           addressSpaceSettings,
-                                           layoutSettings,
-                                           acpiSettings,
-                                           apicSettings,
-                                           clockSettings,
-                                           hpetSettings,
-                                           nmiSettings,
-                                           mceSettings,
-                                           smpSettings,
-                                           smpBacktraceSettings,
-                                           mtrrSettings,
-                                           schedSettings,
-                                           commandSettings,
-                                           execSettings,
-                                           SETTINGS_TABLE(TEST_SETTINGS)};
+    const struct SettingsTable tables[] = {
+        logSettings,    panicInfoSettings, fontSettings,    buddySettings, addressSpaceSettings,
+        layoutSettings, ptiSettings,       acpiSettings,    apicSettings,  clockSettings,
+        hpetSettings,   nmiSettings,       mceSettings,     smpSettings,   smpBacktraceSettings,
+        mtrrSettings,   schedSettings,     commandSettings, execSettings,  SETTINGS_TABLE(TEST_SETTINGS),
+    };
     static_assert(sizeof(tables) == sizeof(allSettings));
     allSettingsCount = sizeof(tables) / sizeof(tables[0]);
     memcpy(allSettings, tables, sizeof(tables));
@@ -981,7 +967,7 @@ static void idleTestExpire(struct TimerEvent *, uint64_t) {
 // Once vmalloc is up: until then a #DF runs on the stack that broke, so a boot stack overflow resets the machine.
 static void startExceptionStacks(void) {
     nmiStart();
-    int error = exceptionsStartStacks(&bootCpuTables, THIS_CORE(perCoreOffset));
+    int error = exceptionsStartStacks(THIS_CORE_POINTER(coreTables), THIS_CORE(perCoreOffset));
     if (error != 0) {
         panic("no IST stacks (error %d)", error);
     }
@@ -1021,6 +1007,7 @@ static bool screenStarted;
     memoryLogSwitch(&kernelMemory);
     startAcpi();
     memoryStartPages(&bootInfo, &kernelMemory);
+    isolationStart(&kernelMemory);
     limitsSetDefaults(kernelMemory.ramPages);
     execStart(&kernelMemory.spaces);
     moveAcpiToKmalloc();
@@ -1042,6 +1029,7 @@ static bool screenStarted;
         mtrrKernelTestCheck();
     }
     wakeCores();
+    isolationCheck(&kernelMemory);
     startTimers();
     mceStartPolling();
     panicSettings.stopOtherCores = smpStopOtherCores;
@@ -1091,15 +1079,19 @@ static bool screenStarted;
 // page tables, built; then the move to the kernel's own stack, as the loader's lies in memory the switch unmaps.
 [[noreturn]] void kernelMain(void) {
     clockMarkBoot();
-    cpuTablesInit(&bootCpuTables);
-    cpuTablesLoad(&bootCpuTables);
-    perCoreStartBoot();
+    // Our GDT first thing, as Limine's lies in memory the buddy takes back. GS only then: loading its null selector
+    // clears its base on Intel.
+    uintptr_t perCore = perCoreMakeBoot();
+    struct CpuTables *tables = perCoreIn(perCore, &coreTables);
+    cpuTablesInit(tables);
+    cpuTablesLoad(tables);
+    perCoreUse(perCore);
     exceptionsStart();
     // Sorted while the data read-only after init is still writable; before any user copy can fault.
     size_t fixupCount = (size_t)(exceptionTableEnd - exceptionTableStart);
     exceptionTableSort(exceptionTableStart, fixupCount);
     exceptionsSetFixups(exceptionTableStart, fixupCount);
-    syscallStartCore(&bootCpuTables.tss, cpuIsIntel());
+    syscallStartCore(&tables->tss, cpuIsIntel());
     fpuStartBoot();
     // The walk's top is this frame: its two words are the loader's frame pointer and return address, never read.
     panicSettings = (struct PanicSetup){

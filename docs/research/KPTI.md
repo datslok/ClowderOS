@@ -1,6 +1,6 @@
 # Page-table isolation against Meltdown (KPTI)
 
-Why a program must not have the kernel in its page tables on some CPUs, what Linux does, and our proposed design. Proposed Dec 8, 2026; the user's go not given yet. Nothing built.
+Why a program must not have the kernel in its page tables on some CPUs, what Linux does, and our design (the user's go, Dec 8, 2026). Stage 1 is built: `docs/architecture/pti.md`.
 
 Read: Linux v6.12's `Documentation/arch/x86/pti.rst`, `arch/x86/mm/pti.c`, `arch/x86/entry/calling.h`, `arch/x86/entry/entry_64.S`, `arch/x86/include/asm/cpu_entry_area.h`, `arch/x86/kernel/cpu/common.c`; QEMU's `target/i386/cpu.c` (master, Dec 8, 2026). Marks: [read] read there, [inf] our own reasoning.
 
@@ -19,17 +19,19 @@ A CPU with Meltdown reads a kernel page from user mode for a moment before refus
 - **PCID:** two numbers a space, kernel's and user's, so a CR3 write keeps the TLB. A user-side flush waits for the way back (`user_pcid_flush_mask`). Without PCID every call and interrupt empties the TLB.
 - **Cost:** a CR3 write is about a hundred cycles, at every entry and exit.
 
-## The proposed design [inf]
+## The design [inf]
 
 - **Linux's two tables,** the shared lower levels and the no-execute safety net.
-- **The doorway** a core: the GDT, the TSS, an entry stack, the IST stacks, and the `syscall` entry's two per-core words (`syscallUserStack`, `syscallStackTop`); for all, the IDT and the entry code in a section of its own. The flags the entries read (`entryClac`, `entryIstGs`) must be mapped too, or read only after the switch.
+- **The doorway** a core: the GDT, the TSS, an entry stack, the IST stacks; for all, the IDT and the entry code in a section of its own. The flags the entries read (`entryClac`, `entryIstGs`) must be mapped too, or read only after the switch.
 - **The entries assembled twice,** with and without the switch, the MSRs and gates pointed at one set at boot. CPUs without the flaw (the Zen 4 target) pay nothing, and no branch can be mispredicted past the switch. Linux patches its code at boot instead.
 - **PCID in the same step:** without it each call would empty the TLB. It is now in another roadmap line, with the slab caches.
 
-## The proposed stages
+- **The `syscall` entry's one word before the switch** is the TSS's unused RSP2, as Linux's, in the core's page of tables, reached through GS. `syscallStackTop` is read after it. The entry without the switch keeps `syscallUserStack`, beside `syscallStackTop` in one cache line.
 
-- **The second table:** the CPU check and the settings, the doorway, the user's table kept in step; unit tests, not used yet.
-- **The switch:** every entry and exit, the NMI's and the IST's too; kernel pages not global; the program boot tests also with `pti=on`.
+## The stages
+
+- **The second table** (built): the CPU check and the settings, the doorway, the user's table kept in step; unit tests, not used yet.
+- **The switch:** every entry and exit, the NMI's and the IST's too; kernel pages not global; the program boot tests also with `pti=on`. The GDT, IDT, TSS and IST stacks then used through the entry area, and the no-execute safety net: before the switch it would stop every program, as they run on the kernel's table.
 - **PCID:** the flushes by number, the user's side put off to the way back.
 
 ## Testing

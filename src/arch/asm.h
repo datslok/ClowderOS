@@ -6,6 +6,18 @@
 #ifdef __ASSEMBLER__
 // clang-format off
 
+// The kernel's entry code, in pages of its own (kernel.ld): under page-table isolation the only code a program's table
+// maps (mm/entry_area.h).
+.macro ENTRY_TEXT
+#ifdef __ELF__
+    .section .entry.text, "ax", @progbits
+#else
+    .text
+#endif
+    // A section of our own naming starts at any byte; the syscall entry, run on every call, is first in its file.
+    .balign 16
+.endm
+
 // A function's symbol: typed and sized in the kernel's ELF, so a call trace names it.
 .macro FUNCTION name
     .globl \name

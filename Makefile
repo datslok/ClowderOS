@@ -107,7 +107,7 @@ boot-test_RUN := --expect "[    0.000000] ClowderOS, kernel Whisker $(VERSION) (
     --expect "] boot: ioUnmap: a second mapping of the screen's page taken back, checked" \
     --expect "] boot: IST: \#DF, NMI, \#DB, \#MC each on its own 8 KiB stack, a guard page below it" \
     --expect "] boot: NMI: Linux's nested-NMI entry; an NMI let in by an IRET in the handler runs after it" \
-    --expect "] mce: CPU 0: 10 banks, polled every 300 s" --reject "Machine Check" \
+    --expect "] mce: CPU 0: 10 banks, polled every 300 s" --reject "Machine Check" --reject "isolation" \
     --expect "] boot: read-only after init: 16 KiB write-protected" \
     --expect "] ACPI: RSDP 0x" --expect " (v02 BOCHS )" --expect "] ACPI: XSDT 0x" --expect "] ACPI: FACP 0x" \
     --expect "] ACPI: DSDT 0x" --expect "] ACPI: FACS 0x" --expect "] ACPI: APIC 0x" \
@@ -374,6 +374,7 @@ boot-mce-twice-test_RUN := \
 boot-mce-intel-test_COMMAND_LINE := test-exit test-mce-wait mce.check_interval=0
 boot-mce-intel-test_RUN := --cpu Skylake-Client,+x2apic,-pcid,-tsc-deadline,-hle,-invpcid,-rtm,-xsavec \
     --monitor-when "] boot: test-mce-wait: waiting for a machine check" "mce 0 1 0xb100000000000000 7 0 0" \
+    --expect "] page-table isolation: a second table a program, " --reject "page tables isolation: force" \
     --expect "] mce: CPU 0: 10 banks, not polled" \
     --expect "] mce: [Hardware Error]: CPU 0: Machine Check Exception: 7 Bank 1: b100000000000000" \
     --expect "] mce: [Hardware Error]: RIP 10:<" --expect "] mce: [Hardware Error]: PROCESSOR 0:" \
@@ -505,10 +506,12 @@ boot-elf-test_RUN := --smp 2 --cpu $(FSGSBASE_CPU) $(LIBC_RUN) \
     "] test-elf: arch_prctl_check: thread-local data reached through FS and GS"
 # The same with Linux's norandmaps: the stack at user space's top, mmap's base 128 MiB below it, the static-pie under
 # that, at the same places each time; the heap right above the bss. And with Linux's nofsgsbase on a CPU with it.
-boot-elf-norandmaps-test_COMMAND_LINE := test-exit test-elf norandmaps nofsgsbase
+boot-elf-norandmaps-test_COMMAND_LINE := test-exit test-elf norandmaps nofsgsbase pti=on
 boot-elf-norandmaps-test_MODULES := stack_check stack_check_pie hello lazy_memory mmap_check brk_check mprotect_check \
     madvise_check mremap_check limits_check rseq_check arch_prctl_check startup_check hello_musl $(HELLO_GLIBC)
 boot-elf-norandmaps-test_RUN := --smp 2 --cpu $(FSGSBASE_CPU) $(LIBC_RUN) \
+    --expect "] Kernel/User page tables isolation: force enabled on command line." \
+    --expect "] page-table isolation: a second table a program, " --expect " pages of the kernel in it for 2 cores, checked" \
     --expect "] test-elf: stack_check, a static program, found its registers, stack and memory as Linux starts them" \
     --expect "] test-elf: stack_check_pie, a static-pie at 0x7ffff7ff" \
     --expect "] test-elf: norandmaps: two loads of stack_check_pie at the same places, the stack's top at 0x7ffffffff000" \
@@ -615,7 +618,7 @@ boot-exec-kmalloc-test_RUN := $(EXEC_FAULT_RUN)
 # KASLR moved vmalloc, so the buffer is not at the fixed place's start: false only once in about 31,000 boots, when the
 # draw lands there.
 boot-exec-vmalloc-test_RUN := $(EXEC_FAULT_RUN) \
-    --expect "; KASLR: it (1 TiB), vmalloc and the page array moved in 1 GiB steps through 93 TiB" \
+    --expect "; KASLR: it (1 TiB), vmalloc and the page array moved in 1 GiB steps through 92 TiB" \
     --reject "bad execution at ffffc0000"
 # nokaslr: the regions at their fixed places, the kernel not slid (Limine's kaslr off too), seen in the vmalloc
 # buffer's address.

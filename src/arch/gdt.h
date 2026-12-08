@@ -3,6 +3,9 @@
 // the 32- and 64-bit user code. The TSS holds the IST stacks' tops and, with user mode, RSP0.
 #pragma once
 
+#include "arch/page.h"
+#include "arch/per_core.h"
+
 #include <stdint.h>
 
 // Linux's GDT_ENTRY_* (arch/x86/include/asm/segment.h); the TSS takes two entries. 10-15 (LDT, TLS, the CPU and node
@@ -43,13 +46,16 @@ struct [[gnu::packed]] Tss {
 };
 static_assert(sizeof(struct Tss) == 104);
 
-// One core's tables. Aligned to their size rounded up, so the TSS never crosses a page, as Linux asserts (its
-// errata, the SDM's advice).
+// One core's tables, a page with nothing else in it: page-table isolation maps it in programs' tables
+// (mm/entry_area.h). So the TSS never crosses a page either, as Linux asserts (its errata, the SDM's advice).
 struct CpuTables {
-    alignas(256) uint64_t gdt[GDT_ENTRIES];
+    alignas(PAGE_SIZE) uint64_t gdt[GDT_ENTRIES];
     struct Tss tss;
 };
-static_assert(sizeof(struct CpuTables) <= 256);
+static_assert(sizeof(struct CpuTables) == PAGE_SIZE);
+
+// Each core's, in its own per-core copy, as Linux's gdt_page and cpu_tss_rw.
+PER_CORE extern struct CpuTables coreTables;
 
 // What lgdt and lidt read: a table's limit (its size less 1) and its address.
 struct [[gnu::packed]] TableRegister {

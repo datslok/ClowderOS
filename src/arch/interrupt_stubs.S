@@ -16,7 +16,7 @@
 // The IST stack's GS word, seen from RSP once the frame is pushed: the frame's end is where the TSS started the stack.
 #define FRAME_GS_SLOT (FRAME_SIZE + IST_TOP_RESERVE - IST_GS_BASE_SLOT)
 
-    .text
+    ENTRY_TEXT
     .globl interruptStubs
     .balign INTERRUPT_STUB_SIZE
 interruptStubs:

@@ -12,11 +12,20 @@ struct PageTableMemory {
     // A table's page given back, once nothing reaches it and the TLB is flushed; nullptr where tables never go back
     // (the early allocator's).
     void (*free)(void *context, uint64_t physical);
+    // Page-table isolation (docs/architecture/pti.md): a top-level table made as two zeroed pages, 8 KiB-aligned, as
+    // Linux's, and given back. The first is the kernel's; the second, the user's, is loaded while the program runs.
+    // Every user-half entry of the first is kept in the second too, so they share every table below. nullptr, both,
+    // for one page.
+    int (*allocatePair)(void *context, uint64_t *physical);
+    void (*freePair)(void *context, uint64_t physical);
     void *context;
 };
 
-// A new empty top-level table: 0 and its physical address, or -ENOMEM.
+// A new empty top-level table, or pair: 0 and its physical address, or -ENOMEM.
 int pageTableCreate(const struct PageTableMemory *memory, uint64_t *root);
+
+// Gives back what pageTableCreate made, the tables below it already gone; no core has it loaded.
+void pageTableDestroy(const struct PageTableMemory *memory, uint64_t root);
 
 // Maps [virtual, virtual + size) to [physical, physical + size) with the entry bits flags (PAGE_WRITE, PAGE_GLOBAL,
 // PAGE_NO_EXECUTE, ...), each piece in the largest page up to largestPage (PAGE_SIZE, PAGE_SIZE_2M or PAGE_SIZE_1G)
@@ -68,6 +77,13 @@ int pageTablePrepareTop(const struct PageTableMemory *memory, uint64_t root, uin
 
 // Linux's pgd_ctor: the kernel half's 256 top-level entries of from copied into to, so to shares every kernel table.
 void pageTableCopyKernelHalf(const struct PageTableMemory *memory, uint64_t from, uint64_t to);
+
+// The top-level entry for virtual, in the kernel half, copied from from to to, which then share the tables below it.
+void pageTableShareTop(const struct PageTableMemory *memory, uint64_t from, uint64_t to, uint64_t virtual);
+
+// The bytes of [virtual, virtual + size) that root maps, for a check: a step a page mapped and a hole at any level.
+// UINT64_MAX for a range as pageTableUnmap refuses it.
+uint64_t pageTableMapped(const struct PageTableMemory *memory, uint64_t root, uint64_t virtual, uint64_t size);
 
 // A page of size bytes at physical leaving the page tables, for its owner to free.
 typedef void PageLeafFree(void *context, uint64_t physical, uint64_t size);

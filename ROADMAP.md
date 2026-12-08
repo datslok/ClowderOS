@@ -248,9 +248,9 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
   - [x] 2. `mmap` and `munmap`: Linux's flags, the top-down search and its fallback, `MAP_FIXED`, the overcommit guess; a boot test (`mmap`)
   - [x] 3. `brk`: grown and shrunk as Linux's, the guard gap kept; a boot test (`brk`)
   - [x] 4. `arch_prctl`: FS and GS bases a thread, kept over switches; FSGSBASE and `AT_HWCAP2`'s bit; a boot test (`arch-prctl`)
-- [ ] KPTI on CPUs with Meltdown (the test laptop's): a user page table a process; proposed ([plan](docs/research/KPTI.md))
-  - [ ] 1. The second table: the CPU check, `pti=`, each core's entry area (Linux's trampoline stack), not used yet
-  - [ ] 2. The switch on every entry and exit, the NMI's and IST's too; boot tests with `pti=on`
+- [ ] KPTI on CPUs with Meltdown (the test laptop's): a user page table a process ([plan](docs/research/KPTI.md))
+  - [x] 1. The second table: the CPU check, `pti=`, each core's entry area (Linux's trampoline stack), not used yet (`kpti-tables`)
+  - [ ] 2. The switch on every entry and exit, the NMI's and IST's too; no-execute on the kernel's table's user half
   - [ ] 3. PCID per address space (from the line below), so a switch keeps the TLB
 - [ ] Speculation defences chosen per CPU, as Linux's defaults: Spectre v2, the RSB at a switch, MDS's VERW, SRSO on Zen 4
 - [ ] The vDSO and `AT_SYSINFO_EHDR`: the clock read without a system call

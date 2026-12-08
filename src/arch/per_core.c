@@ -31,8 +31,8 @@ void perCoreUse(uintptr_t offset) {
     cpuWriteMsr(MSR_KERNEL_GS_BASE, 0);
 }
 
-void perCoreStartBoot(void) {
-    perCoreUse(perCoreMake(perCoreBootCopy, 0));
+uintptr_t perCoreMakeBoot(void) {
+    return perCoreMake(perCoreBootCopy, 0);
 }
 
 // A word whose template keeps its first value while the boot core's copy is changed.

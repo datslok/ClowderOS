@@ -132,8 +132,9 @@ struct CpuTables;
 
 // On vmalloc: a stack for #DF, NMI, #DB and #MC each, zeroed, a guard page below it (vmalloc leaves one after every
 // range, and below a range lies another's guard or free space), the core's GS base gsBase in its top word
-// (IST_TOP_RESERVE), its start below that in tables' TSS. For any core's tables. 0, or -ENOMEM with nothing taken.
-int exceptionsMakeStacks(struct CpuTables *tables, uintptr_t gsBase);
+// (IST_TOP_RESERVE), its start below that in tables' TSS. For any core's tables. With page-table isolation, core
+// number's entry area too (mm/entry_area.h). 0, or an error (-ENOMEM) with nothing taken.
+int exceptionsMakeStacks(struct CpuTables *tables, uintptr_t gsBase, unsigned number);
 
 // Watches, on this core, the IST stacks whose tops are in tables' TSS.
 void exceptionsWatchStacks(const struct CpuTables *tables);

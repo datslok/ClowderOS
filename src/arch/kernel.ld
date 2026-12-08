@@ -20,6 +20,11 @@ SECTIONS {
     /* The kernel's code, named for the panic's call stack: a return address outside it is not the kernel's. */
     .text : {
         kernelCodeStart = .;
+        /* The entries' code (arch/asm.h's ENTRY_TEXT), whole pages with nothing else in them. */
+        entryTextStart = .;
+        *(.entry.text)
+        . = ALIGN(CONSTANT(MAXPAGESIZE));
+        entryTextEnd = .;
         *(.text .text.*)
         /* Linux's __cpuidle functions, for its cpu_in_idle (arch/idle.h). */
         cpuidleTextStart = .;
@@ -53,10 +58,10 @@ SECTIONS {
     ASSERT(SIZEOF(.got) == 0, "a symbol reached through the GOT")
 
     /* The per-core template (arch/per_core.h): read-only, so only a core's copy is ever written. Before .data, whose
-       .data.* would take it. */
+       .data.* would take it. The most aligned first, so the page of tables (arch/gdt.h) leaves no hole before it. */
     .data..percore : {
         perCoreStart = .;
-        KEEP(*(.data..percore))
+        KEEP(*(SORT_BY_ALIGNMENT(.data..percore)))
         perCoreEnd = .;
     } :rodata
 

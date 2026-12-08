@@ -27,6 +27,8 @@ struct FakePhysical {
 // Empty, handing out at most most pages, none freed (at most FAKE_PHYSICAL_PAGES), from FAKE_PHYSICAL_BASE.
 void fakePhysicalInit(struct FakePhysical *fake, size_t most);
 struct PageTableMemory fakePhysicalMemory(struct FakePhysical *fake);
+// The same, its top-level tables made as pairs, as page-table isolation wants.
+struct PageTableMemory fakePhysicalPairs(struct FakePhysical *fake);
 // The pages handed out and not given back.
 size_t fakePhysicalHeld(const struct FakePhysical *fake);
 // The raw entry at index of the table at physical.
