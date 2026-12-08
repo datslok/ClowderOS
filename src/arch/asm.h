@@ -202,6 +202,11 @@
     PATCH_IN PATCH_VERW, "verw verwSelector(%rip)", 3
 .endm
 
+// Linux's CLEAR_BRANCH_HISTORY, at a system call before the first indirect jump or call; leaves rax and rcx 0.
+.macro CLEAR_BRANCH_HISTORY
+    PATCH_IN PATCH_BRANCH_HISTORY, "call clearBranchHistory", 1
+.endm
+
 // Linux's _ASM_EXTABLE_UA: a fault at instruction goes on at fixup (lib/extable.h's entry, offsets from each field).
 // The section holds no addresses to fix, so the Windows tests take it as read-only data.
 .macro EXCEPTION_TABLE instruction, fixup

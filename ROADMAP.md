@@ -259,7 +259,11 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
   - [x] 2. Code patched at boot: first the swapgs LFENCE, CLAC, STAC ([how](docs/architecture/code-patching.md), `code-patching`)
     - [x] The direct map's view of the kernel's code and read-only data made read-only, as Linux (`code-patching`)
   - [x] 3. VERW on the ways to user mode and before idling (MDS, MMIO Stale Data, TSA); SRBDS's and GDS's MSR switch (`verw`)
-  - [ ] 4. Spectre v2: Automatic and enhanced IBRS, IBRS at entry, retpolines, the RSB at a switch, BHI, ITS
+  - [ ] 4. Spectre v2 in the kernel, in four parts, a branch each
+    - [x] Automatic and enhanced IBRS, BHI's bit and loop, the return predictor filled at a switch (`branch-switches`)
+    - [ ] IBRS at every entry and exit, NMIs and the IST's too: Intel before enhanced IBRS
+    - [ ] Retpolines: the compiler's thunks, their 716 places listed from the linker's relocations, patched at boot
+    - [ ] ITS: indirect jumps and returns kept out of a cache line's first half; the returns' places listed for stage 5
   - [ ] 5. Returns: safe RET against SRSO on Zen 1 to 4, Retbleed on Zen 1 and 2, the interrupt fix-up
   - [ ] 6. Between programs: IBPB, STIBP and store bypass, by `prctl(PR_SET_SPECULATION_CTRL)`
 - [ ] CPU microcode loaded at boot, as Linux's early loader; the files are Intel's and AMD's, so the user's go first

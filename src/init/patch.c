@@ -13,6 +13,15 @@ static const char *const FEATURE_NAMES[PATCH_FEATURES] = {
     [PATCH_FENCE_SWAPGS_USER] = "LFENCE after swapgs",
     [PATCH_FENCE_SWAPGS_KERNEL] = "LFENCE where swapgs is skipped",
     [PATCH_VERW] = "VERW before user mode",
+    [PATCH_BRANCH_HISTORY] = "branch history cleared",
+    [PATCH_SKIP_RETURN_FILL] = "return fill skipped",
+};
+
+// What an instruction reaching its operand or target by RIP must reach.
+static const void *const FEATURE_TARGETS[PATCH_FEATURES] = {
+    [PATCH_VERW] = &verwSelector,
+    [PATCH_BRANCH_HISTORY] = clearBranchHistory,
+    [PATCH_SKIP_RETURN_FILL] = switchReturnsFilled,
 };
 
 static uint32_t patchedFeatures;
@@ -20,13 +29,11 @@ static int patchedPlaces;
 
 // Apart from patchHolds, which corrects an instruction's distance as the writing did, so would miss one corrected
 // wrong.
-static bool verwReachesItsWord(const struct PatchCode *code) {
-    if ((code->features >> PATCH_VERW & 1) == 0) {
-        return true;
-    }
+static bool targetsReached(const struct PatchCode *code) {
     for (size_t index = 0; index < code->count; index++) {
         const struct PatchSite *site = &code->sites[index];
-        if (site->feature == PATCH_VERW && patchTarget(site) != (uintptr_t)&verwSelector) {
+        const void *target = FEATURE_TARGETS[site->feature];
+        if (target != nullptr && (code->features >> site->feature & 1) != 0 && patchTarget(site) != (uintptr_t)target) {
             return false;
         }
     }
@@ -46,13 +53,13 @@ void patchKernelCode(const struct BootInfo *info, uint32_t features) {
     patchedPlaces = patchApply(&code);
     // Serializing: written through another address, the old instructions may already be fetched.
     cpuid(0, 0);
-    if (patchedPlaces < 0 || !patchHolds(&code) || !verwReachesItsWord(&code)) {
+    if (patchedPlaces < 0 || !patchHolds(&code) || !targetsReached(&code)) {
         panic("the kernel's code not patched for this CPU (error %d)", patchedPlaces);
     }
 }
 
 void patchReport(void) {
-    char names[128] = "";
+    char names[192] = "";
     size_t length = 0;
     for (unsigned feature = 0; feature < PATCH_FEATURES; feature++) {
         if ((patchedFeatures >> feature & 1) != 0) {

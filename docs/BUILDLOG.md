@@ -134,3 +134,12 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 - The new AVX-off boot test failed at first: `test-user`'s program trusted CPUID and never asked XGETBV, so it ran AVX the kernel had turned off.
 - Not seen working: the clearing and microcode's switches, which QEMU lacks.
 - Planted bugs: 10 of 10 by the unit tests, 6 of 6 by boots. One way out losing its VERW shows only as the count of places, so `boot-patch-all-test` wants 23 of 23.
+
+### `branch-switches`: speculation defences, stage 4, Spectre v2's first part (Dec 8, 2026)
+
+- Stage 4 split in four: what is set once and what cleans up, IBRS at entry, retpolines, ITS. This part finishes Spectre v2 on a Zen 4 with one bit of EFER.
+- No new patching needed: the history's loop is a call patched in, the return predictor's fill a jump over it patched in, so before the patching the fill simply runs.
+- The jump was first two bytes worked out by hand. Planted a byte too far it lost r15 at every thread switch, and two versions of the boot test passed all the same: hardly any code keeps r15 over a switch. Now an ordinary five-byte jump, its target checked at boot as VERW's is.
+- Retpolines tried on a scratch build first: the linker lists their 716 places, 1.8% more code.
+- Not seen working: the switches, which QEMU's CPU does not name.
+- Planted bugs: 10 of 10 by the unit tests, 7 of 7 by boots once the jump was changed.

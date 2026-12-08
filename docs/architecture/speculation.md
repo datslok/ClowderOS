@@ -1,10 +1,10 @@
 # Speculation defences
 
-Covers: `src/speculation/`, `src/arch/cpu_flaws.c`, `src/arch/cpu_flaws.h`, `src/init/speculation.c`, `src/init/speculation.h`, `tests/cpu_flaws_test.c`, `tests/speculation_test.c`
+Covers: `src/speculation/`, `src/arch/branch_history.S`, `src/arch/cpu_flaws.c`, `src/arch/cpu_flaws.h`, `src/init/speculation.c`, `src/init/speculation.h`, `tests/cpu_flaws_test.c`, `tests/speculation_test.c`
 
 A CPU running ahead on guesses can leak the kernel's data to a program. Which flaws a CPU has differs from model to model, so at boot the kernel works out this CPU's and chooses a defence for each, as Linux does. What the flaws are, and the stages: `docs/research/SPECULATION.md`.
 
-**Turned on so far:** page-table isolation (`pti.md`), the LFENCEs at `swapgs`, patched into the code where chosen (`code-patching.md`), the LFENCE before user copies, on every CPU, and the buffers' defences below. The rest is chosen, logged and not turned on.
+**Turned on so far:** page-table isolation (`pti.md`), the LFENCEs at `swapgs`, patched into the code where chosen (`code-patching.md`), the LFENCE before user copies, on every CPU, and the buffers' and branches' defences below. The rest (IBRS at entry, retpolines, returns, store bypass, between programs) is chosen, logged and not turned on.
 
 ## From CPU to defence
 
@@ -22,7 +22,7 @@ All but the first are pure: a made-up CPU in, the answer out, so CPUs nobody her
 - **SRSO's microcode on Zen 3 and 4 has no CPUID bit.** Linux tries the new command (`PRED_CMD`'s SBPB): taken, the microcode is there; a #GP, sent on by the exception table, means it is not.
 - **The choices lean on one another,** so their order is Linux's. On Intel, IBRS at entry is chosen over retpolines because it stops Retbleed too; one VERW clears for MDS, TAA, MMIO Stale Data and RFDS, so turning off one alone does nothing.
 
-**Cost:** once at boot, a few dozen CPUID reads and two short tables. VERW costs at each return to user mode and each halt, on the CPUs that need it; not yet measured.
+**Cost:** once at boot, a few dozen CPUID reads and two short tables. On the CPUs that need them, not yet measured: VERW at each return to user mode and each halt, 32 calls at each thread switch, the history's loop at each system call. A Zen 4 needs only the first.
 
 ## The buffers
 
@@ -33,6 +33,17 @@ Small buffers inside a core keep data on its way to and from memory, the kernel'
 - **Not covered, as in Linux:** an NMI between VERW and the return may leave a little of what it touched. It is rare, and no program is known to be able to aim it.
 - **SRBDS and GDS** (random numbers, vector registers) are stopped by microcode itself, with off switches in `IA32_MCU_OPT_CTRL`. Each core sets them as chosen when it starts and reads them back, warning if they did not take. Firmware may lock GDS's defence on: `Mitigation: Microcode (locked)`, whatever the setting says.
 - **`gather_data_sampling=force`** on a CPU without GDS's microcode leaves AVX out of XCR0, so its instructions fault. CPUID still names AVX; programs must ask XGETBV too.
+
+## The branches
+
+A program can train the CPU's guesses of where jumps go, so the kernel for a moment runs code of its choosing (Spectre v2). Built so far, what is set once and what cleans up:
+
+- **Switches each core sets as it starts** (`chooseBranchSwitches`), read back with a warning if they did not take:
+  - Automatic IBRS on AMD (a bit in EFER) and enhanced IBRS on Intel (`IA32_SPEC_CTRL`): the kernel's jumps are not guessed from what programs trained.
+  - `BHI_DIS_S`: nor from the history of branches a program took. `RRSBA_DIS_S`, with retpolines: returns guessed from the return predictor alone.
+  - The register's other defence bits are cleared: the firmware may have left them on.
+- **The return predictor filled at a thread switch** (`archSwitchStacks`), with retpolines or IBRS at entry: it remembers where the last calls return to, and after a switch those are another thread's. 32 calls overwrite it, each leading a wrong guess to a trap. CPUs with Automatic or enhanced IBRS jump over it.
+- **The branch history cleared at each system call** (`clearBranchHistory`), on Intel's CPUs with BHI but not its bit: Intel's loop of calls and jumps, its inner returns where ITS does not reach. Interrupts do not need it, as in Linux.
 
 ## Settings
 
@@ -55,6 +66,7 @@ Linux's names and words: `mitigations=`, `spectre_v2=`, `spectre_v2_user=`, `ret
 ## Tests
 
 - **`tests/cpu_flaws_test.c`:** Kaby Lake's and Zen 4's whole sets, the Atoms, steppings, each bit that frees a CPU, hypervisors, the microcode revisions.
-- **`tests/speculation_test.c`:** what Kaby Lake (new and old microcode), Alder Lake, Zen 4 and Zen 2 get, each setting, the defences that share, microcode's switches, `mitigations=off` leaving none.
-- **`boot-patch-all-test`, `boot-user-pti-test`:** user programs with VERW at every way out, without and with isolation. **`boot-no-avx-test`:** AVX off. QEMU has no buffers and not the switches' MSR, so clearing and switching wait for a real CPU.
+- **`tests/switch_test.c`** runs the fill, as the Windows tests are never patched.
+- **`tests/speculation_test.c`:** the branches' switches for each CPU and setting; what Kaby Lake (new and old microcode), Alder Lake, Zen 4 and Zen 2 get, each setting, the defences that share, microcode's switches, `mitigations=off` leaving none.
+- **`boot-patch-all-test`, `boot-user-pti-test`:** user programs with VERW at every way out and the history's loop at every call, without and with isolation; `spectre_v2=retpoline,lfence` is what makes QEMU's CPU want the loop. **`boot-mitigations-off-test`:** threads and a program with the fill skipped. **`boot-no-avx-test`:** AVX off. QEMU has no buffers and no branch predictor, and its CPU names none of the switches, so clearing and switching wait for a real CPU.
 - **`boot-speculation-test`:** a Zen 4 not saying it is QEMU's, so the probe runs: safe RET chosen, TSA without its microcode. QEMU takes any command, so the #GP path was seen once by hand, pointed at a register that faults.
