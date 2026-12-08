@@ -5,9 +5,10 @@
 // wrap (time/counter.h).
 #pragma once
 
-#include <stdint.h>
-
+#include "arch/cpu.h"
 #include "settings/settings.h"
+
+#include <stdint.h>
 
 // Linux's tsc=reliable (trust a TSC whose CPU does not say it is invariant: QEMU's software CPU never does) and
 // tsc=unstable (never the clock); Linux's clocksource=tsc, hpet or acpi_pm.
@@ -48,6 +49,15 @@ uint64_t clockNow(void);
 
 // The clock's counter now: the TSC, or another stretched to 64 bits.
 uint64_t clockCyclesNow(void);
+
+// The TSC, whichever counter the clock is on, for a stretch that begins and ends on one core where clockNow costs too
+// much: every way into the kernel and out (sched/cpu_time.h). Not ordered with the instructions around it.
+static inline uint64_t clockTsc(void) {
+    return cpuCycleCounter();
+}
+
+// How long cycles of the TSC lasted, in nanoseconds; on another counter by the TSC's average rate since clockStart.
+uint64_t clockTscSpan(uint64_t cycles);
 
 // The first count of the clock's counter at which clockNow reads ns: a timer's deadline in the hardware's terms.
 uint64_t clockCyclesAt(uint64_t ns);

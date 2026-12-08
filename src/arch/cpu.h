@@ -280,6 +280,15 @@ static inline uint64_t cpuReadTsc(void) {
     return (uint64_t)high << 32 | low;
 }
 
+// The TSC without waiting for earlier instructions, Linux's rdtsc: the random seed's (its random_get_entropy), and the
+// clock interface's clockTsc (CLAUDE.md rule 8).
+static inline uint64_t cpuCycleCounter(void) {
+    uint32_t low = 0;
+    uint32_t high = 0;
+    __asm__ volatile("rdtsc" : "=a"(low), "=d"(high));
+    return (uint64_t)high << 32 | low;
+}
+
 enum CpuVendor : uint8_t { CPU_VENDOR_OTHER, CPU_VENDOR_INTEL, CPU_VENDOR_AMD, CPU_VENDOR_HYGON };
 
 // CPUID 0's vendor string in EBX, EDX, ECX: "GenuineIntel", "AuthenticAMD", "HygonGenuine".

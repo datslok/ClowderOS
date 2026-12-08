@@ -16,6 +16,7 @@ SyscallHandler *const syscallHandlers[SYSCALL_COUNT] = {
     [SYS_exit] = sysExit,
     [SYS_gettimeofday] = sysGettimeofday,
     [SYS_getrlimit] = sysGetrlimit,
+    [SYS_times] = sysTimes,
     [SYS_getppid] = sysGetppid,
     [SYS_prctl] = sysPrctl,
     [SYS_arch_prctl] = sysArchPrctl,

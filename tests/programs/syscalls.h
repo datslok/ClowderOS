@@ -15,6 +15,7 @@ static constexpr long SYS_madvise = 28;
 static constexpr long SYS_getpid = 39;
 static constexpr long SYS_gettimeofday = 96;
 static constexpr long SYS_getrlimit = 97;
+static constexpr long SYS_times = 100;
 static constexpr long SYS_getppid = 110;
 static constexpr long SYS_arch_prctl = 158;
 static constexpr long SYS_setrlimit = 160;

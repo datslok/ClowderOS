@@ -26,6 +26,8 @@ bool syscallDispatch(struct InterruptFrame *frame, int64_t number) {
     return false;
 }
 
+void syscallEnterFromUser(void) {}
+
 void syscallExitToUser(struct InterruptFrame *frame) {
     (void)frame;
 }

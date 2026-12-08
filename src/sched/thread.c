@@ -564,16 +564,34 @@ static struct RunQueue *lockQueueOf(const struct Thread *thread) {
 }
 
 // The switch a used-up slice asks for is left to the slice's timer, set for that moment.
-uint64_t threadRuntime(struct Thread *thread) {
-    uint64_t flags = cpuInterruptsSave();
-    struct RunQueue *queue = lockQueueOf(thread);
+static uint64_t runtimeLocked(struct RunQueue *queue, struct Thread *thread) {
     if (queue->fair.current == &thread->fair) {
         fairUpdateCurrent(&queue->fair, timeNow(queue));
     }
-    uint64_t runtime = thread->fair.sumExecRuntime;
+    return thread->fair.sumExecRuntime;
+}
+
+uint64_t threadRuntime(struct Thread *thread) {
+    uint64_t flags = cpuInterruptsSave();
+    struct RunQueue *queue = lockQueueOf(thread);
+    uint64_t runtime = runtimeLocked(queue, thread);
     spinUnlock(&queue->lock);
     cpuInterruptsRestore(flags);
     return runtime;
+}
+
+// The user's part read first, so a thread that never left user mode has no more of it than it ran.
+struct CpuTime threadCpuTime(struct Thread *thread) {
+    uint64_t flags = cpuInterruptsSave();
+    struct RunQueue *queue = lockQueueOf(thread);
+    const struct RunQueueHooks *hooks = &queue->hooks;
+    uint64_t cycles = userCyclesAt(&thread->userCycles, hooks->tsc(hooks->context));
+    uint64_t userNs = hooks->tscSpan(hooks->context, cycles);
+    cpuTimeSplit(&thread->toldTime, runtimeLocked(queue, thread), userNs);
+    struct CpuTime time = thread->toldTime;
+    spinUnlock(&queue->lock);
+    cpuInterruptsRestore(flags);
+    return time;
 }
 
 // Linux's ttwu_runnable: a thread still queued (delayed, or preempted before it slept) is only marked running, a

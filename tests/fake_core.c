@@ -108,6 +108,15 @@ static uint64_t now(void *context) {
     return __atomic_load_n(&((struct FakeCore *)context)->nowNs, __ATOMIC_RELAXED);
 }
 
+// 2 cycles a nanosecond.
+static uint64_t tsc(void *context) {
+    return now(context) * 2;
+}
+
+static uint64_t tscSpan(void *, uint64_t cycles) {
+    return cycles / 2;
+}
+
 static void armSlice(void *context, uint64_t) {
     ((struct FakeCore *)context)->arms++;
 }
@@ -169,6 +178,8 @@ void fakeCoreStart(struct FakeCore *core, uint64_t baseSlice, uint64_t nowNs) {
                      .dropGuesses = dropGuesses,
                      .applyWishes = applyWishes,
                      .now = now,
+                     .tsc = tsc,
+                     .tscSpan = tscSpan,
                      .armSlice = armSlice,
                      .disarmSlice = disarmSlice,
                      .kick = kick,

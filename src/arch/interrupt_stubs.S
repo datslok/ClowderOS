@@ -62,6 +62,7 @@ interruptCommon:
     rep movsq
     leaq -FRAME_SIZE(%rdi), %rsp
 .LonThreadStack:
+    call syscallEnterFromUser
     movq %rsp, %rdi
     call interruptDispatch
     // The work before user mode, then out by the syscall entry's iret, which swaps GS back.

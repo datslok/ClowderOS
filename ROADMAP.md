@@ -275,7 +275,9 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
   - [x] 1. The clocks by system call, the date from the battery clock ([how](docs/architecture/clock-calls.md), `clock-calls`)
   - [x] 2. The vDSO: the library, its pages in every program, the clock's functions ([how](docs/architecture/vdso.md), `vdso`)
   - [x] 3. `getcpu` and `getrandom` in it; `getcpu` by system call (`vdso-random`)
-- [ ] User and system time counted apart, as Linux's `utime` and `stime`: `times`, `getrusage`, the other two CPU clocks
+- [ ] User and system time counted apart, as Linux's `utime` and `stime`, measured at each way into the kernel and out
+  - [x] 1. The split, `times`, the other two CPU clocks ([how](docs/architecture/clock-calls.md), `cpu-time`)
+  - [ ] 2. `getrusage`: page faults, thread switches and peak memory counted; the children's with `fork` and `wait4`
 - [ ] With credentials: the clock set (`clock_settime`, `settimeofday`, `adjtimex`), time zone and TAI offset with it
 - [ ] A space's pages freed at its last thread's exit, lazy cores flushed: Linux's `mm_users`, `mm_count`, `mm_cpumask`
 - [ ] With `mm_cpumask`: lazy cores flushed before an unmap frees tables, as Linux's `freed_tables`, not only by generation
