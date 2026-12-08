@@ -140,27 +140,35 @@ void speculationDecide(const struct CpuIdentity *cpu, bool isolated) {
 }
 
 // Read back, as Linux: a core the firmware locked while the boot core's was not ignores the write.
-void speculationStartCore(void) {
-    if ((defences.microcodeSet | defences.microcodeClear) == 0) {
+static void setSwitches(const char *name, uint32_t msr, uint64_t set, uint64_t clear) {
+    if ((set | clear) == 0) {
         return;
     }
-    uint64_t options = (cpuReadMsr(MSR_MCU_OPT_CTRL) & ~defences.microcodeClear) | defences.microcodeSet;
-    cpuWriteMsr(MSR_MCU_OPT_CTRL, options);
-    uint64_t now = cpuReadMsr(MSR_MCU_OPT_CTRL);
-    if (now != options) {
-        logWarning("speculation: core %u kept its microcode's switches at %#llx, %#llx written", thisCoreNumber(),
-                   (unsigned long long)now, (unsigned long long)options);
+    uint64_t wanted = (cpuReadMsr(msr) & ~clear) | set;
+    cpuWriteMsr(msr, wanted);
+    uint64_t now = cpuReadMsr(msr);
+    if (now != wanted) {
+        logWarning("speculation: core %u kept %s at %#llx, %#llx written", thisCoreNumber(), name,
+                   (unsigned long long)now, (unsigned long long)wanted);
     }
+}
+
+void speculationStartCore(void) {
+    setSwitches("EFER", MSR_EFER, defences.automaticIbrs ? EFER_AUTOMATIC_IBRS : 0, 0);
+    setSwitches("SPEC_CTRL", MSR_SPEC_CTRL, defences.branchesSet, defences.branchesClear);
+    setSwitches("MCU_OPT_CTRL", MSR_MCU_OPT_CTRL, defences.microcodeSet, defences.microcodeClear);
 }
 
 uint32_t speculationPatches(void) {
     return (defences.fenceSwapgsUser ? 1u << PATCH_FENCE_SWAPGS_USER : 0) |
            (defences.fenceSwapgsKernel ? 1u << PATCH_FENCE_SWAPGS_KERNEL : 0) |
-           (defences.clearBuffers ? 1u << PATCH_VERW : 0);
+           (defences.clearBuffers ? 1u << PATCH_VERW : 0) |
+           (defences.bhi == BHI_LOOP ? 1u << PATCH_BRANCH_HISTORY : 0) |
+           (defences.fillReturns ? 0 : 1u << PATCH_SKIP_RETURN_FILL);
 }
 
 void speculationReport(void) {
-    logInfo("speculation: the defences chosen for this CPU; not turned on yet: branches, returns, store bypass");
+    logInfo("speculation: defences chosen for this CPU; not on yet: IBRS at entry, retpolines, returns, store bypass");
     speculationLog(&kernelLog, &defences);
     if (cpuIdleClearsBuffers) {
         logInfo("speculation: VERW before a core idles");

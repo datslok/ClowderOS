@@ -12,7 +12,7 @@ struct CpuIdentity speculationReadCpu(void);
 // in is turned on, on this core.
 void speculationDecide(const struct CpuIdentity *cpu, bool isolated);
 
-// Each other core as it starts: the switches of the defences microcode makes itself.
+// Each other core as it starts: the switches of the branches' defences and of those microcode makes itself.
 void speculationStartCore(void);
 
 // The instructions the defences want patched in, a bit for each PATCH_* (arch/patch.h).

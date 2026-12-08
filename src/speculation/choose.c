@@ -392,6 +392,22 @@ static bool wantsSmtOff(const struct Choice *choice) {
     return mds || taa || mmio || retbleed || l1tf;
 }
 
+// What Linux's spectre_v2_apply_mitigation and bhi_apply_mitigation leave on for good. The rest of its bits are
+// cleared: the firmware or a kernel before may have left them. SPECTRE_V2_IBRS sets its bit at each entry instead.
+static void chooseBranchSwitches(struct Choice *choice) {
+    struct SpeculationDefences *defences = &choice->defences;
+    bool ibrs = defences->spectreV2 == SPECTRE_V2_EIBRS || defences->spectreV2 == SPECTRE_V2_EIBRS_LFENCE ||
+                defences->spectreV2 == SPECTRE_V2_EIBRS_RETPOLINE;
+    defences->automaticIbrs = ibrs && says(choice, CPU_SAYS_AUTO_IBRS);
+    if (!says(choice, CPU_SAYS_SPEC_CTRL | CPU_SAYS_AMD_IBRS | CPU_SAYS_AMD_STIBP | CPU_SAYS_AMD_SSBD)) {
+        return;
+    }
+    defences->branchesSet = (ibrs && !defences->automaticIbrs ? SPEC_CTRL_IBRS : 0) |
+                            (defences->returnsOnlyFromStack ? SPEC_CTRL_RETURNS_FROM_STACK : 0) |
+                            (defences->bhi == BHI_HARDWARE ? SPEC_CTRL_HISTORY_OFF : 0);
+    defences->branchesClear = SPEC_CTRL_DEFENCES & ~defences->branchesSet;
+}
+
 struct SpeculationDefences speculationChoose(const struct CpuIdentity *cpu, const struct SpeculationSettings *settings,
                                              bool isolated) {
     struct Choice choice = {
@@ -410,6 +426,7 @@ struct SpeculationDefences speculationChoose(const struct CpuIdentity *cpu, cons
         spectreV2 == SPECTRE_V2_RETPOLINE || spectreV2 == SPECTRE_V2_LFENCE || spectreV2 == SPECTRE_V2_IBRS;
     defences->returnsOnlyFromStack = (hasRetpolines(spectreV2) || spectreV2 == SPECTRE_V2_EIBRS_LFENCE) &&
                                      capable(&choice, ARCH_CAPABILITIES_RRSBA) && says(&choice, CPU_SAYS_RRSBA_CTRL);
+    chooseBranchSwitches(&choice);
     defences->smtOff = wantsSmtOff(&choice);
     return choice.defences;
 }

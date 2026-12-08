@@ -70,6 +70,18 @@ static constexpr uint64_t ARCH_CAPABILITIES_RFDS_NO = 1ull << 27;
 static constexpr uint64_t ARCH_CAPABILITIES_RFDS_CLEAR = 1ull << 28;
 static constexpr uint64_t ARCH_CAPABILITIES_ITS_NO = 1ull << 62;
 
+// IA32_SPEC_CTRL: how the CPU may guess branches, Linux's SPEC_CTRL_*. RETURNS_FROM_STACK (RRSBA_DIS_S): the kernel's
+// returns guessed from the return predictor alone. HISTORY_OFF (BHI_DIS_S): the kernel's jumps not by programs'
+// history.
+static constexpr uint32_t MSR_SPEC_CTRL = 0x48;
+static constexpr uint64_t SPEC_CTRL_IBRS = 1ull << 0;
+static constexpr uint64_t SPEC_CTRL_STIBP = 1ull << 1;
+static constexpr uint64_t SPEC_CTRL_SSBD = 1ull << 2;
+static constexpr uint64_t SPEC_CTRL_RETURNS_FROM_STACK = 1ull << 6;
+static constexpr uint64_t SPEC_CTRL_HISTORY_OFF = 1ull << 10;
+static constexpr uint64_t SPEC_CTRL_DEFENCES =
+    SPEC_CTRL_IBRS | SPEC_CTRL_STIBP | SPEC_CTRL_SSBD | SPEC_CTRL_RETURNS_FROM_STACK | SPEC_CTRL_HISTORY_OFF;
+
 // IA32_MCU_OPT_CTRL: the off switches of the defences microcode makes itself, Linux's RNGDS_MITG_DIS (SRBDS) and
 // GDS_MITG_DIS, and GDS_MITG_LOCKED: the firmware has locked GDS's on.
 static constexpr uint32_t MSR_MCU_OPT_CTRL = 0x123;

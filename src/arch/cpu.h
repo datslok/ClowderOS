@@ -118,6 +118,8 @@ static constexpr uint32_t MSR_KERNEL_GS_BASE = 0xc0000102;
 static constexpr uint64_t EFER_NO_EXECUTE = 1ull << 11;
 // EFER: the syscall and sysret instructions allowed; without it they raise #UD.
 static constexpr uint64_t EFER_SYSCALL = 1ull << 0;
+// EFER: AMD's Automatic IBRS, Linux's EFER_AUTOIBRS: the kernel's jumps not guessed from what programs trained.
+static constexpr uint64_t EFER_AUTOMATIC_IBRS = 1ull << 21;
 // What syscall loads: the segments' selectors, the 64-bit and 32-bit entries, the flags it clears.
 static constexpr uint32_t MSR_STAR = 0xc0000081;
 static constexpr uint32_t MSR_LSTAR = 0xc0000082;

@@ -1,6 +1,6 @@
 # Defences against speculation attacks
 
-What a CPU's guesses can leak besides Meltdown (`docs/research/KPTI.md`), what Linux does on each CPU, and our plan. Built so far: the choice and VERW (`docs/architecture/speculation.md`), and the patching (`docs/architecture/code-patching.md`).
+What a CPU's guesses can leak besides Meltdown (`docs/research/KPTI.md`), what Linux does on each CPU, and our plan. Built so far: the choice, VERW and the branches' switches (`docs/architecture/speculation.md`), and the patching (`docs/architecture/code-patching.md`).
 
 Read: Linux master of Dec 7, 2026 (`36727e33dc6a`): `arch/x86/kernel/cpu/bugs.c`, `common.c`, `amd.c`, `arch/x86/include/asm/nospec-branch.h`, `arch/x86/lib/retpoline.S`, `arch/x86/entry/entry_64.S`, `calling.h`, `entry.S`, `arch/x86/mm/tlb.c`, `Documentation/admin-guide/hw-vuln/srso.rst`; QEMU master's `target/i386/cpu.c` and `misc_helper.c`. Marks: [read] read there, [search] from a web search's summary, [inf] our own reasoning, [ran] tried here.
 
@@ -34,7 +34,8 @@ A CPU runs ahead on guesses: where a jump goes, where a function returns to. A w
 ## The plan [inf]
 
 - **Patching at boot, as Linux.** The kernel has 993 returns and 736 indirect calls and jumps [ran], too many to assemble twice as the entries are for KPTI, and a thunk left in place would cost CPUs that need none. Patched once, before the other cores start and before the code is made read-only, so no live patching is needed.
-- **The compiler's side works:** our Clang takes `-mfunction-return=thunk-extern`, `-mretpoline-external-thunk` and `-mindirect-branch-cs-prefix`, and leaves a relocation at each place [ran]. The list of places comes from those relocations, how is settled in that stage.
+- **The compiler's side works:** our Clang takes `-mfunction-return=thunk-extern`, `-mretpoline-external-thunk` and `-mindirect-branch-cs-prefix`, and leaves a relocation at each place [ran].
+- **Retpolines' list of places:** linked with `--emit-relocs`, a scratch build named all 716 (671 calls, 45 jumps, no conditional ones), all to the thunk for r11; code grew 1.8% (307,673 to 313,241 bytes), read-only data shrank 3.4% as `switch` tables go. Three indirect calls stay, in assembly: `archThreadStart`, the trampoline's and one by rcx [ran]. The code lies first in the image, so a table of offsets into it, linked in by a second pass, moves none of them [inf].
 - **Safe RET's addresses and KASLR:** Limine slides the kernel in 4 KiB steps, which would carry into bits 14 and 20. Either the slide goes to 2 MiB steps (19 bits of chance become 10), or the two functions get a mapping of their own, 2 MiB aligned; the second keeps KASLR's strength.
 - **Microcode loading is a step of its own:** the files are Intel's and AMD's binaries, which need the user's go (hard rule 11).
 
@@ -43,7 +44,7 @@ A CPU runs ahead on guesses: where a jump goes, where a function returns to. A w
 - **The choice:** which flaws the CPU has, Linux's lists and settings, what is chosen for each; pure, unit tests, a log line; nothing turned on.
 - **Patching at boot,** its first users the swapgs LFENCE, CLAC and STAC, before it on every CPU or behind a test.
 - **VERW** on the ways to user mode and before idling where Linux does.
-- **Spectre v2 in the kernel:** Automatic and enhanced IBRS, IBRS at entry, retpolines, the return predictor filled at a switch, branch history (BHI), ITS.
+- **Spectre v2 in the kernel,** in the four parts `ROADMAP.md` lists: Automatic and enhanced IBRS, IBRS at entry, retpolines, the return predictor filled at a switch, branch history (BHI), ITS.
 - **Returns:** safe RET for Zen 1 to 4, Retbleed's on Zen 1 and 2, the interrupt fix-up.
 - **Between programs:** IBPB, STIBP and store bypass, by `prctl(PR_SET_SPECULATION_CTRL)`.
 

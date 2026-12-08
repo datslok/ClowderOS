@@ -47,6 +47,7 @@ FUNCTION ENTRY_NAME(syscallEntry)
     // Linux reads the number as an int: its upper half is ignored, sign-extended.
     movslq %eax, %rsi
     xorl %eax, %eax
+    CLEAR_BRANCH_HISTORY
     call syscallDispatch
     testb %al, %al
     jz syscallExitIret

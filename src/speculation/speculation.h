@@ -145,6 +145,10 @@ struct SpeculationDefences {
     bool clearBuffersIdle;
     bool fillReturns;
     bool returnsOnlyFromStack;
+    // EFER's Automatic IBRS, and IA32_SPEC_CTRL's bits each core sets and clears; both 0 where the CPU lacks it.
+    bool automaticIbrs;
+    uint64_t branchesSet;
+    uint64_t branchesClear;
     // IA32_MCU_OPT_CTRL's switches each core sets and clears; both 0 where it is left alone, or the CPU lacks it.
     uint64_t microcodeSet;
     uint64_t microcodeClear;

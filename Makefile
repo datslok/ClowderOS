@@ -250,15 +250,19 @@ boot-cpu-max-test_RUN := --cpu max --expect ", pages up to 1 GiB" --expect " pla
 # any, so safe RET is chosen whole, while its microcode revision is too old for TSA (docs/architecture/speculation.md).
 boot-speculation-test_COMMAND_LINE := test-exit spec_store_bypass_disable=off
 boot-speculation-test_RUN := --cpu max,family=25,model=97,stepping=2,-hypervisor \
-    --expect "] speculation: the defences chosen for this CPU; not turned on yet: branches, returns, store bypass" \
+    --expect "] speculation: defences chosen for this CPU; not on yet: IBRS at entry, retpolines, returns, store bypass" \
     --reject "VERW before" \
     --expect " places in the code: CLAC and STAC, LFENCE where swapgs is skipped" --reject "LFENCE after swapgs" \
     --expect "] Speculative Return Stack Overflow: Mitigation: Safe RET" \
     --expect "] Speculative Store Bypass: Vulnerable" \
     --expect "] Transient Scheduler Attacks: Vulnerable: No microcode" --reject "] MDS: " --reject "] RETBleed: "
-# mitigations=off on the fullest CPU: no LFENCE patched in, CLAC and STAC still.
-boot-mitigations-off-test_COMMAND_LINE := test-exit mitigations=off
-boot-mitigations-off-test_RUN := --cpu max --expect " places in the code: CLAC and STAC" --reject "LFENCE "
+# mitigations=off on the fullest CPU: no LFENCE patched in, CLAC and STAC still. The one boot whose thread switches jump
+# over the return predictor's fill, so threads and a program run.
+boot-mitigations-off-test_COMMAND_LINE := test-exit test-threads test-preempt test-user mitigations=off
+boot-mitigations-off-test_RUN := --smp 2 --cpu max --reject "LFENCE " \
+    --expect " places in the code: CLAC and STAC, return fill skipped" \
+    --expect "] test-threads: 3 threads, 3 turns each, exited, freed; 2 of 3 stacks cached" \
+    --expect "] test-user: unknown calls and -1 were -ENOSYS, sched_yield 0, every register kept; exit(0)"
 # A Kaby Lake that does not say it is QEMU's, without GDS's microcode: AVX turned off in its place, x87 and SSE left.
 boot-no-avx-test_COMMAND_LINE := test-exit test-user gather_data_sampling=force
 boot-no-avx-test_RUN := --smp 2 --cpu $(KABY_LAKE),-hypervisor \
@@ -266,9 +270,9 @@ boot-no-avx-test_RUN := --smp 2 --cpu $(KABY_LAKE),-hypervisor \
     --expect "] GDS: Mitigation: AVX disabled, no microcode"
 # A Kaby Lake without page-table isolation, the one case wanting both LFENCEs: every place patched, user code run. The
 # count is whole, so a way to user mode losing its VERW shows.
-boot-patch-all-test_COMMAND_LINE := test-exit test-user pti=off
+boot-patch-all-test_COMMAND_LINE := test-exit test-user pti=off spectre_v2=retpoline,lfence
 boot-patch-all-test_RUN := --smp 2 --cpu $(KABY_LAKE) --expect "] speculation: VERW before a core idles" \
-    --expect "] patch: 23 of 23 places in the code: CLAC and STAC, LFENCE after swapgs, LFENCE where swapgs is skipped, VERW before user mode"
+    --expect "] patch: 25 of 26 places in the code: CLAC and STAC, LFENCE after swapgs, LFENCE where swapgs is skipped, VERW before user mode, branch history cleared"
 # The screen read back from QEMU's picture: lines at three levels, each in its colour; yellow's red and blue differ,
 # so swapped channels fail too. The kernel waits, so the runner takes the picture and closes QEMU. Memory's stats,
 # phase 2's milestone, are on it: the boot line's start and end, and the low pool's line. The test runs right after
@@ -479,8 +483,8 @@ boot-user-max-test_RUN := --smp 2 --cpu max \
 # The same with page-table isolation, so every entry and exit switches tables: the calls, faults, preemption and NMIs,
 # some where the kernel's code runs on the program's table. With SMAP, whose flag the entries may read only after the
 # switch. A Kaby Lake, so VERW reads its word on the program's table.
-boot-user-pti-test_COMMAND_LINE := test-exit test-user pti=on
-boot-user-pti-test_RUN := --smp 2 --cpu $(KABY_LAKE) --expect ", VERW before user mode" \
+boot-user-pti-test_COMMAND_LINE := test-exit test-user pti=on spectre_v2=retpoline,lfence
+boot-user-pti-test_RUN := --smp 2 --cpu $(KABY_LAKE) --expect ", VERW before user mode, branch history cleared" \
     --expect "] page-table isolation: programs run on a table of their own, " \
     --expect "] test-user: unknown calls and -1 were -ENOSYS, sched_yield 0, every register kept; exit(0)" \
     --expect "] test-user: the spinner's GS base, a kernel address, kept through it" \

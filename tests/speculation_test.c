@@ -322,6 +322,37 @@ TEST(microcodesSwitchesAreLeftAloneWhereTheCpuLacksThem) {
     checkSwitches(with(ZEN_4, "mitigations=off"), 0, 0);
 }
 
+static void checkBranchSwitches(struct SpeculationDefences defences, bool automaticIbrs, uint64_t set) {
+    CHECK_EQUAL(defences.automaticIbrs, automaticIbrs);
+    CHECK_EQUAL(defences.branchesSet, set);
+    CHECK_EQUAL(defences.branchesClear, SPEC_CTRL_DEFENCES & ~set);
+}
+
+// Linux's x86_spec_ctrl_base and EFER once spectre_v2_apply_mitigation and bhi_apply_mitigation have run.
+TEST(branchSwitchesFollowTheChoice) {
+    checkBranchSwitches(with(ZEN_4, ""), true, 0);
+    checkBranchSwitches(with(ZEN_4, "spectre_v2=eibrs,lfence"), true, 0);
+    checkBranchSwitches(with(ZEN_4, "spectre_v2=retpoline"), false, 0);
+    checkBranchSwitches(with(ZEN_2, ""), false, 0);
+    checkBranchSwitches(with(ALDER_LAKE, ""), false, SPEC_CTRL_IBRS | SPEC_CTRL_HISTORY_OFF);
+    checkBranchSwitches(with(ALDER_LAKE, "spectre_bhi=off"), false, SPEC_CTRL_IBRS);
+    checkBranchSwitches(with(without(ALDER_LAKE, CPU_SAYS_BHI_CTRL), ""), false, SPEC_CTRL_IBRS);
+    checkBranchSwitches(with(ALDER_LAKE, "spectre_v2=eibrs,retpoline"), false,
+                        SPEC_CTRL_IBRS | SPEC_CTRL_RETURNS_FROM_STACK);
+    // IBRS at entry is not left on.
+    checkBranchSwitches(with(KABY_LAKE, ""), false, 0);
+    checkBranchSwitches(with(ALDER_LAKE, "mitigations=off"), false, 0);
+}
+
+TEST(branchSwitchesAreLeftAloneWhereTheCpuLacksThem) {
+    struct SpeculationDefences defences = with(without(KABY_LAKE, INTEL_CONTROL), "");
+    CHECK_EQUAL(defences.branchesSet | defences.branchesClear, 0u);
+    defences = with(without(ZEN_2, AMD_CONTROL), "");
+    CHECK_EQUAL(defences.branchesSet | defences.branchesClear, 0u);
+    // Any one of AMD's bits for it means the register is there.
+    checkBranchSwitches(with(without(ZEN_2, CPU_SAYS_AMD_IBRS | CPU_SAYS_AMD_STIBP), ""), false, 0);
+}
+
 TEST(gdsLockedOnByTheFirmwareStaysOn) {
     struct CpuIdentity cpu = KABY_LAKE;
     cpu.microcodeOptions = MCU_OPT_GDS_LOCKED;
@@ -364,6 +395,7 @@ TEST(mitigationsOffTurnsAllOff) {
         struct SpeculationDefences defences = with(cpus[index], "mitigations=off");
         // Microcode's own are on until switched off (microcodesSwitchesFollowTheChoice).
         const struct SpeculationDefences none = {.flaws = cpuFlaws(&cpus[index]),
+                                                 .branchesClear = SPEC_CTRL_DEFENCES,
                                                  .microcodeSet = defences.microcodeSet};
         CHECK_EQUAL(memcmp(&defences, &none, sizeof(none)), 0);
         CHECK_EQUAL(refused, 0);
