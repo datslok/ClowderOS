@@ -1,6 +1,6 @@
 # Others' code in `external/`
 
-Covers: `tools/fetch_external.py`, `tools/test_fetch_external.py`, `src/boot/limine.conf`, `.gitattributes`
+Covers: `tools/fetch_external.py`, `tools/test_fetch_external.py`, `tools/fetch_glibc.py`, `tools/test_fetch_glibc.py`, `src/boot/limine.conf`, `.gitattributes`
 
 Code from outside lives in `external/`, unmodified: fetched by a script, pinned to one version, and checked byte for byte (CLAUDE.md rule 11). The files are committed, so a clone builds offline and every version bump shows in git's history.
 
@@ -32,12 +32,14 @@ Limine signs its release archives with GPG key `05D29860D0A0668AAEFB9D691F3C021B
 
 ## The libc hello worlds
 
-`tests/programs/hello_libc.c` linked with others' libcs, for the boot test (`exec.md`). Finished programs, so no build or test needs a download (why: `docs/research/LIBC_START.md`). `COMMITTED` in `tools/fetch_external.py` pins musl's: `check` covers it, `fetch` never touches it, git restores it.
+`tests/programs/hello_libc.c` linked with others' libcs, for the boot test (`exec.md`). musl's is committed finished; glibc's is built by a script on each PC that wants it (why: `docs/research/LIBC_START.md`). `COMMITTED` in `tools/fetch_external.py` pins musl's: `check` covers it, `fetch` never touches it, git restores it.
 
 | Program | Libraries | Kept |
 |---|---|---|
 | `hello_musl`, 22 KB | Alpine's `musl-dev` 1.2.6-r7 (SHA-256 `4919412b97031273abfb67a863b51a93b3cdbd7e76e8740d73a9409660c4843d`) | `external/musl-hello/` |
-| `hello_glibc`, 695 KB | Debian's `libc6-dev` 2.44-3 (`93fed5274dc89e10a9c77dc008e53052ac80517cbe543a03d8760114dbe7509f`), `libgcc-15-dev` 15.3.0-8 (`d5acaf06f17a469287916cc9570d427fe0e2df31da1d2b31980ee71ca47fbf4a`) | Only on a PC, git-ignored, in `tests/programs/` as `hello_glibc.local.elf`; without it the boot test says `hello_glibc skipped` and passes |
+| `hello_glibc`, 695 KB | Debian's `libc6-dev` 2.44-3 (`93fed5274dc89e10a9c77dc008e53052ac80517cbe543a03d8760114dbe7509f`), `libgcc-15-dev` 15.3.0-8 (`d5acaf06f17a469287916cc9570d427fe0e2df31da1d2b31980ee71ca47fbf4a`) | Only on a PC, git-ignored, in `tests/programs/` as `hello_glibc.local.elf`; without it the boot test passes and `make test` ends with the command that builds it |
+
+**`python -I tools/fetch_glibc.py`**, once, builds glibc's: both packages from Debian's archive of every version (snapshot.debian.org), refused unless their SHA-256 is the pinned one, then compiled and linked by the Clang and lld that build the kernel. A failure keeps the program there was. The next `make test` runs it; after deleting the program, `make clean`. Its tests, run by `make test`, download nothing.
 
 Both compiled with `clang -target x86_64-unknown-linux-gnu -O2 -c`, then linked from the unpacked packages' files:
 
@@ -62,4 +64,4 @@ Licences carry their authors' published notices, emails included, so the privacy
 
 ## Cost
 
-Nothing at run time and nothing per build beyond copying three files; network only on `fetch`, when a version changes.
+Nothing at run time and nothing per build beyond copying three files; network only on `fetch`, when a version changes, and once for glibc's hello world.

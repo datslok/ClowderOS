@@ -266,6 +266,7 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
   - [x] 3. `mremap`: shrunk, grown in place or moved by page-table entries, whole tables where aligned; a boot test (`mremap`)
 - [ ] What musl and glibc call as they start, so ordinary static programs run unchanged ([plan](docs/research/LIBC_START.md))
   - [x] 1. `writev`, `getrandom`, `set_robust_list`; a musl and a glibc hello world run unchanged; a boot test (`libc-hello`)
+    - [x] glibc's hello world built by anyone: a script fetches Debian's glibc and links it (`glibc-fetch`)
   - [ ] 2. Processes: `struct Process`, its ID and limits, enforced; `set_tid_address`, `getpid`, `gettid`, `prlimit64`
   - [ ] 3. `rseq`: the CPU's number kept in user memory, a critical section restarted when preempted or moved
 - [ ] With reclaim: `MADV_FREE` lazy as Linux's, its pages dropped only when memory runs short; freed at once until then

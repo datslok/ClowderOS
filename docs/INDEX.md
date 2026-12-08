@@ -30,7 +30,7 @@ Every doc, one line each.
 | `docs/architecture/build.md` | The toolchain and its versions, the makefile's two rules, the kernel's flags and why, the banner, the linker script |
 | `docs/architecture/docs-check.md` | The docs check: budgets, paths, index, coverage, layers, vendored headers, repeats; the report |
 | `docs/OS_GUIDE.md` | Learning the OS: a chapter per phase, in prose, for a reader with a physics background |
-| `docs/architecture/external.md` | Others' code in `external/`: Limine and musl's hello world, pinned and hash-checked; how the libc hello worlds are linked; the fetch script; the boot folder |
+| `docs/architecture/external.md` | Others' code in `external/`: Limine and musl's hello world, pinned and hash-checked; how the libc hello worlds are linked, glibc's by a script; the fetch script; the boot folder |
 | `docs/architecture/format-check.md` | The check that every C file matches `.clang-format` |
 | `docs/architecture/plant.md` | The plant tool: bugs planted on purpose from a plain-text list, the unused-name rebuild, the backup, the restore and its check |
 | `docs/architecture/personal-check.md` | The git hooks refusing a commit with personal details: home folders, emails, the private list |

@@ -685,7 +685,8 @@ boot-tests: $(ALL_BOOT_TEST_FILES)
 bootTestRun = python -I tools/qemu_run.py $(1) --boot $(BUILD)/$(1) $($(1)_RUN) $(BOOT_TEST_LIST)
 
 # Each boot test's folder and its target. The entry is limine.conf's last block, so a line added at the end belongs
-# to it; the Makefile is a prerequisite, as the command line lives here. QEMU's software CPU never says its TSC is
+# to it; the Makefile is a prerequisite, as the command line lives here, and glibc's hello world, a module once it
+# is there. QEMU's software CPU never says its TSC is
 # invariant, so each test trusts it with tsc=reliable, but those checking the kernel refuses it. A test with nokaslr
 # gets Limine's kaslr off too, as Linux's nokaslr stops both slides. A test's _MODULES, programs from
 # $(BUILD)/programs, go in its folder, each named by its module_string.
@@ -696,7 +697,7 @@ $(BUILD)/$(1)/EFI/BOOT/BOOTX64.EFI $(BUILD)/$(1)/whisker.elf: $(BUILD)/$(1)/%: $
 $(addprefix $(BUILD)/$(1)/,$($(1)_MODULES)): $(BUILD)/$(1)/%: $(BUILD)/programs/%
 	$$(copyFile)
 
-$(BUILD)/$(1)/limine.conf: src/boot/limine.conf Makefile
+$(BUILD)/$(1)/limine.conf: src/boot/limine.conf Makefile $(HELLO_GLIBC_FILE)
 	@mkdir -p $$(dir $$@)
 	{ $(if $(filter nokaslr,$($(1)_COMMAND_LINE)),sed 's/kaslr: yes/kaslr: no/' $$<,cat $$<); echo '    cmdline: $(if $(filter $(1),$(BOOT_TESTS_UNTRUSTED_TSC)),,tsc=reliable )$$($(1)_COMMAND_LINE)'; $(foreach module,$($(1)_MODULES),echo '    module_path: boot():/$(module)'; echo '    module_string: $(module)';) } > $$@
 
@@ -720,6 +721,7 @@ test: $(TESTS) $(ALL_BOOT_TEST_FILES)
 	$(foreach script,$(TOOL_TESTS),python -I $(script) &&) true
 	python -I tools/window.py "boot tests: $(words $(BOOT_TESTS)), each in a hidden QEMU"
 	$(MAKE) --no-print-directory boot-tests
+	$(if $(HELLO_GLIBC),,@echo "hello_glibc skipped: to run it too, python -I tools/fetch_glibc.py (once$(COMMA) 5 MB)")
 
 clean:
 	rm -rf $(BUILD) $(COMPILE_COMMANDS)

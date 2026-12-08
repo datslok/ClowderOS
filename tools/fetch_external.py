@@ -60,7 +60,7 @@ ARCHIVES = [
 ]
 
 # Files no address gives, committed once and only checked: tests/programs/hello_libc.c linked with musl 1.2.6, and
-# musl's licence (docs/architecture/external.md says how it was linked). The user's wish: no test needs a download.
+# musl's licence (docs/architecture/external.md says how it was linked).
 COMMITTED = [
     Vendored("musl-hello/hello_musl", "6357a59906ca29a5439f9888e59c6585f278ffc730879fdd26fb1a90543393a0"),
     Vendored("musl-hello/COPYRIGHT", "b870108ec5e7790e9f9919064f1b9421d62d5f9b0e6c230c6adf7ea2da62e97b"),

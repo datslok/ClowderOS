@@ -1,8 +1,8 @@
 # ClowderOS
 
-An operating system written from scratch, its kernel included, for games, productivity and media; what it is and why: `README.md`. Techy is fine: it is not meant for everyone. Same workflow as the user's GameEngine and Ocelot projects (paths: `CLAUDE.local.md`).
+An operating system written from scratch, its kernel included, for games, productivity and media; what it is and why: `README.md`. Techy is fine: not meant for everyone. Same workflow as the user's GameEngine and Ocelot projects (paths: `CLAUDE.local.md`).
 
-Current phase and work order: `ROADMAP.md`. Research and the plan: `docs/research/OS_PLAN.md` (phases), `NVIDIA.md` (the GPU path), `STEAM.md` (Steam, Proton, anti-cheat).
+Phase and work order: `ROADMAP.md`. Research: `docs/research/OS_PLAN.md` (the plan), `NVIDIA.md` (the GPU path), `STEAM.md` (Steam, Proton, anti-cheat).
 
 ## Build and test
 
@@ -29,7 +29,7 @@ Tools, versions, flags: `docs/architecture/build.md`.
 8. **Deterministic for tests:** the kernel reads time only through its clock interface, so tests can use a fake clock.
 9. **Settings:** every kernel setting in one named place, set from the kernel's command line.
 10. **No duplication:** search before writing; merge near-copies into one function; each tuning value in one named place. Exception: speed (keep the fast form, say why in a comment).
-11. **Not by hand:** booting (Limine) and ACPI's bytecode (uACPI), both vendored unmodified in `external/`, pinned and hash-checked. Anything else from outside needs the user's go.
+11. **Not by hand:** booting (Limine) and ACPI's bytecode (uACPI), both vendored unmodified in `external/`, pinned and hash-checked. Anything else from outside needs the user's go. Only tests may need a download; what the OS needs is hosted here (the user's rule, Dec 8, 2026).
 12. **Branches:** one per feature, descriptive commits. Merged into `main` with `--no-ff`, pushed, deleted (`merge-branch` skill). Commits are authored by the user only.
 13. **IMPORTANT: the finished OS as capable, fast and secure as it can be; never a weaker design because it is easier to build** (the user's rule, Nov 26, 2026). The order of work may start simple, but what the OS ends up with may not: no shortcut stays in. Untrusted input (programs, devices, disks, the network) is checked at the boundary.
     - Cost grows with what is used, not with what exists; idle costs nothing (no timer ticks on idle cores), so games get the machine. Each plan says what its cost grows with. Measure before optimising.
@@ -46,10 +46,10 @@ Tools, versions, flags: `docs/architecture/build.md`.
 - **Monolithic kernel** (the user's choice, Nov 25, 2026): drivers, files and memory inside the kernel; for speed (one trip into the kernel per driver call, not message hops) and because NVIDIA's module expects to live there. Clean interfaces between parts, so each stays testable.
 - **Limine boots it first; our own UEFI loader later** (the user's choice, Nov 25, 2026): the kernel depends only on the Limine protocol's hand-over, so the loader can be swapped.
 - **uACPI for ACPI's bytecode** (the user's go, Nov 25, 2026; MIT): only `src/acpi/` includes it, behind our own small interface, so it can be replaced. Plain ACPI tables (cores, interrupt controllers) are parsed by our own code.
-- **make, with Clang and lld** (the user's choice, Nov 25, 2026): two kinds of output (the freestanding kernel, Windows test programs) are two rules; `compile_commands.json` from Clang's `-MJ`. Why not CMake, and when Ninja: `docs/research/OS_PLAN.md`.
+- **make, with Clang and lld** (the user's choice, Nov 25, 2026): two kinds of output (the freestanding kernel, Windows test programs) are two rules. Why not CMake, and when Ninja: `docs/research/OS_PLAN.md`.
 - **Licence: none until ClowderOS is usable** (the user's choice, Nov 25 and Dec 1, 2026). The repo may go public before; no licence file until then. An OSI licence is needed before sharing it with NVIDIA's firmware.
 - **Speaks Linux's language at both edges** (the user's choice, Nov 25, 2026):
-  - toward programs: Linux's system calls (x86-64 numbers and behaviour), `/dev`, `/proc`, `/sys`, so Steam, Proton, Mesa, SDL3 and NVIDIA's user-space driver run unchanged (Managarm, Asterinas do this);
+  - toward programs: Linux's system calls (x86-64 numbers and behaviour), `/dev`, `/proc`, `/sys`, so Steam, Proton, Mesa, SDL3 and NVIDIA's user-space driver run unchanged;
   - toward NVIDIA's open kernel module (MIT): a glue layer answering the Linux kernel functions it calls, as Haiku's port did.
 - **Why:** games (Steam, Overwatch through Proton) are a goal; Overwatch's anti-cheat is not in the kernel, so it runs on Linux. Linux's interface is the boundary condition; inside, the design is ours.
 - **Apps in Caracal** (the user's choice, Dec 1, 2026), the user's own language: ours and the default for new ones; the kernel stays C, the compositor too until Caracal calls C (`docs/research/APPS.md`).
