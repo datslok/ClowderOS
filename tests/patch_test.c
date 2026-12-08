@@ -111,6 +111,28 @@ TEST(anInstructionReachingMemoryByRipStillReachesItFromItsPlace) {
     CHECK(!patchHolds(&patch));
 }
 
+// The safe return runs at another address than the image's: the distance is to there.
+TEST(anInstructionReachingTheSafeReturnReachesItWhereItIsMapped) {
+    struct PatchCode patch = setUp(1u << PATCH_SAFE_RETURN);
+    patch.safeReturnMoved = 0x12345000;
+    memcpy(&code[41], NOP7, sizeof(NOP7));
+    memcpy(view, code, sizeof(code));
+    int32_t distance = (int32_t)((intptr_t)&word - (intptr_t)(verw + sizeof(verw)));
+    memcpy(&verw[3], &distance, sizeof(distance));
+    point(&sites[1], 41, verw, sizeof(verw), PATCH_SAFE_RETURN);
+    sites[1].displacement = 3;
+    sites[1].target = (int32_t)((intptr_t)&word - (intptr_t)&sites[1].target);
+    sites[1].inSafeReturn = 1;
+    CHECK_EQUAL(patchApply(&patch), 1);
+    memcpy(&distance, &view[44], sizeof(distance));
+    CHECK_EQUAL((intptr_t)&code[48] + distance, (intptr_t)&word + 0x12345000);
+    memcpy(code, view, sizeof(code));
+    CHECK(patchHolds(&patch));
+    sites[1].target++;
+    CHECK(!patchHolds(&patch));
+    sites[1].inSafeReturn = 0;
+}
+
 static void checkRefused(const struct PatchCode *patch) {
     uint8_t before[sizeof(view)];
     memcpy(before, view, sizeof(view));

@@ -59,6 +59,30 @@ TEST(againstItsReturnsInAFirstHalfKeepTheirJump) {
     }
 }
 
+// Every return, those ITS would not reach too: safe RET wins over ITS's defence, as in Linux.
+TEST(withSafeReturnsEveryReturnJumpsToTheSafeOne) {
+    for (int avoidFirstHalf = 0; avoidFirstHalf < 2; avoidFirstHalf++) {
+        struct ReturnCode returns = twoReturns();
+        addBranch(&returns.places, 64 + 40, 0xe9);
+        returns.avoidFirstHalf = avoidFirstHalf != 0;
+        // Outside the code, as it is mapped apart.
+        returns.safeReturn = (uintptr_t)code + 0x104000;
+        uint8_t before[CODE_SIZE];
+        uint8_t expected[CODE_SIZE];
+        memcpy(before, code, sizeof(code));
+        memcpy(expected, code, sizeof(code));
+        branchFrom(expected, FIRST, 0xe9, 0x104000);
+        branchFrom(expected, SECOND, 0xe9, 0x104000);
+        branchFrom(expected, 64 + 40, 0xe9, 0x104000);
+        CHECK(!returnsHold(&returns));
+        CHECK_EQUAL(returnsApply(&returns), 0);
+        checkViewThenRun(expected, before);
+        CHECK(returnsHold(&returns));
+        memcpy(&code[SECOND], PLAIN, sizeof(PLAIN));
+        CHECK(!returnsHold(&returns));
+    }
+}
+
 static void checkRefused(const struct ReturnCode *returns) {
     uint8_t before[CODE_SIZE];
     memcpy(before, view, sizeof(view));
@@ -76,6 +100,12 @@ TEST(aReturnListNotMatchingTheCodeIsRefusedBeforeAnythingIsWritten) {
     checkRefused(&returns);
     returns = twoReturns();
     returns.places.count = 0;
+    checkRefused(&returns);
+    // A safe return farther than a jump reaches, on either side.
+    returns = twoReturns();
+    returns.safeReturn = (uintptr_t)code + (1ull << 31) + 64;
+    checkRefused(&returns);
+    returns.safeReturn = (uintptr_t)code - (1ull << 31);
     checkRefused(&returns);
     // The thunk itself where ITS reaches: refused on every CPU.
     returns = (struct ReturnCode){.places = emptyCode()};

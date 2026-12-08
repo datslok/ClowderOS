@@ -12,7 +12,14 @@ static bool isJump(uintptr_t place) {
 }
 
 static bool keepsJump(const struct ReturnCode *code, uintptr_t place) {
-    return code->avoidFirstHalf && itsReaches(place);
+    return code->safeReturn == 0 && code->avoidFirstHalf && itsReaches(place);
+}
+
+static bool placeHolds(const struct ReturnCode *code, uintptr_t place) {
+    if (code->safeReturn != 0 || keepsJump(code, place)) {
+        return isJump(place) && thunkPlaceReaches(place, code->safeReturn != 0 ? code->safeReturn : code->places.thunk);
+    }
+    return memcmp((const void *)place, PLAIN_RETURN, sizeof(PLAIN_RETURN)) == 0;
 }
 
 static bool codeIsValid(const struct ReturnCode *code) {
@@ -20,7 +27,8 @@ static bool codeIsValid(const struct ReturnCode *code) {
         return false;
     }
     for (size_t index = 0; index < code->places.count; index++) {
-        if (!isJump(thunkPlaceAt(&code->places, index))) {
+        uintptr_t place = thunkPlaceAt(&code->places, index);
+        if (!isJump(place) || (code->safeReturn != 0 && !thunkPlaceCanReach(place, code->safeReturn))) {
             return false;
         }
     }
@@ -34,7 +42,9 @@ int returnsApply(const struct ReturnCode *code) {
     int kept = 0;
     for (size_t index = 0; index < code->places.count; index++) {
         uintptr_t place = thunkPlaceAt(&code->places, index);
-        if (keepsJump(code, place)) {
+        if (code->safeReturn != 0) {
+            thunkPlaceRedirect(&code->places, place, code->safeReturn);
+        } else if (keepsJump(code, place)) {
             kept++;
         } else {
             patchWrite(place, code->places.toWritable, PLAIN_RETURN, sizeof(PLAIN_RETURN));
@@ -45,10 +55,7 @@ int returnsApply(const struct ReturnCode *code) {
 
 bool returnsHold(const struct ReturnCode *code) {
     for (size_t index = 0; index < code->places.count; index++) {
-        uintptr_t place = thunkPlaceAt(&code->places, index);
-        bool holds = keepsJump(code, place) ? isJump(place) && thunkPlaceReaches(place, code->places.thunk)
-                                            : memcmp((const void *)place, PLAIN_RETURN, sizeof(PLAIN_RETURN)) == 0;
-        if (!holds) {
+        if (!placeHolds(code, thunkPlaceAt(&code->places, index))) {
             return false;
         }
     }

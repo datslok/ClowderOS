@@ -6,6 +6,7 @@
 #include "arch/pcid.h"
 #include "arch/per_core.h"
 #include "arch/preempt.h"
+#include "arch/safe_return.h"
 #include "arch/sections.h"
 #include "arch/spinlock.h"
 #include "arch/user_access.h"
@@ -297,6 +298,30 @@ static uint32_t pickRandom(void *context, uint32_t bound) {
     return randomBelow(context, bound);
 }
 
+static uint32_t pickFirst(void *, uint32_t) {
+    return 0;
+}
+
+// The safe return's one page, twice, the only code outside the image.
+static void mapSafeReturn(const struct BootInfo *info, const struct PageTableMemory *tables,
+                          struct KernelMemory *memory) {
+    if (!memory->wantsSafeReturn) {
+        return;
+    }
+    memory->safeReturn = layoutSafeReturn(info->kernelVirtualBase, (uintptr_t)kernelDataEnd,
+                                          layoutKaslrOff() ? pickFirst : pickRandom, kernelRandom());
+    uint64_t physical = imagePhysical(info, (uintptr_t)safeReturnPage);
+    const uint64_t pages[] = {memory->safeReturn, memory->safeReturn + SAFE_RETURN_SECOND_PAGE};
+    for (size_t index = 0; index < sizeof(pages) / sizeof(pages[0]); index++) {
+        int error = pageTableMap(tables, memory->pageTable, pages[index], physical, PAGE_SIZE, PAGE_GLOBAL, PAGE_SIZE);
+        if (error != 0) {
+            panic("the safe return not mapped (error %d)", error);
+        }
+        expectMapped(tables, memory->pageTable, pages[index], physical, PAGE_WRITE | PAGE_NO_EXECUTE, 0,
+                     "the safe return");
+    }
+}
+
 // KASLR's regions, before any table maps them (docs/research/KASLR.md): Linux's walk on the kernel's generator, or the
 // fixed places with nokaslr, as Linux's. Where they went is not logged, as Linux keeps it out of its log; the direct
 // map's line says how.
@@ -344,6 +369,7 @@ void memoryStart(const struct BootInfo *info, struct KernelMemory *memory) {
     }
     buildDirectMap(info, tables, memory->pageTable);
     mapKernelImage(info, tables, memory->pageTable);
+    mapSafeReturn(info, tables, memory);
     memory->framebuffer = mapScreen(info, tables, memory->pageTable);
     memory->bootStackBottom = (uintptr_t)bootStack + PAGE_SIZE;
     memory->bootStackTop = (uintptr_t)bootStack + sizeof(bootStack);

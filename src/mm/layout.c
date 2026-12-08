@@ -1,5 +1,6 @@
 #include "mm/layout.h"
 
+#include "arch/paging.h"
 #include "arch/sections.h"
 #include "mm/page_array.h"
 
@@ -21,6 +22,15 @@ bool layoutKaslrOff(void) {
 
 static uint64_t roundUpToTib(uint64_t bytes) {
     return (bytes + TIB - 1) / TIB * TIB;
+}
+
+uint64_t layoutSafeReturn(uint64_t imageStart, uint64_t imageEnd, LayoutPick *pick, void *context) {
+    static constexpr uint32_t PLACES = (uint32_t)(-KERNEL_VIRTUAL_BASE / PAGE_SIZE_2M) - 1;
+    uint32_t first = (uint32_t)((imageStart - KERNEL_VIRTUAL_BASE) / PAGE_SIZE_2M);
+    uint32_t end = (uint32_t)((imageEnd - 1 - KERNEL_VIRTUAL_BASE) / PAGE_SIZE_2M) + 1;
+    end = end > PLACES ? PLACES : end;
+    uint32_t place = pick(context, PLACES - (end - first));
+    return KERNEL_VIRTUAL_BASE + (place < first ? place : place + end - first) * PAGE_SIZE_2M;
 }
 
 void layoutRandomize(struct KernelLayout *layout, uint64_t ramTop, LayoutPick *pick, void *context) {

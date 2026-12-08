@@ -15,6 +15,9 @@
 struct KernelMemory {
     // Page-table isolation this boot (init/isolation.h), decided before memoryStart: no kernel page is global.
     bool isolated;
+    // Set before memoryStart if returns go by the safe return; then its 2 MiB stretch (arch/safe_return.h), else 0.
+    bool wantsSafeReturn;
+    uint64_t safeReturn;
     // The physical address of the kernel's own top-level table.
     uint64_t pageTable;
     // The kernel's own boot stack, [bottom, top); its guard page, below the bottom, the tables leave unmapped.

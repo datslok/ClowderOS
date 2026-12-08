@@ -39,7 +39,7 @@ Clang and GCC call these on their own, even with `-ffreestanding -fno-builtin`: 
 | The direct map: physical `p` at `directMapStart + p` (`directMapAddress`) | `ffff800000000000` | RAM's top in whole TiB; 64 TiB fixed |
 | vmalloc: device memory now (the screen); scattered pages made contiguous later | `ffffc00000000000` | 32 TiB |
 | The per-page array | `ffffe00000000000` | Its records in whole TiB; 1 TiB fixed |
-| The kernel, linked at `KERNEL_VIRTUAL_BASE` (the Makefile), slid by Limine a page at a time | `ffffffff80000000` and up | 2 GiB |
+| The kernel, linked at `KERNEL_VIRTUAL_BASE` (the Makefile), slid by Limine a page at a time; on Zen 3 and 4 the safe return's 2 MiB, elsewhere in it (`safe-return.md`) | `ffffffff80000000` and up | 2 GiB |
 
 - **Where they are:** `kernelLayout`, read-only after init (Linux's `page_offset_base`, `vmalloc_base`, `vmemmap_base`), `LAYOUT_FIXED` until `memoryStart` chooses, before any table maps them; so the random generator starts before memory.
 - **The walk** (`layoutRandomize`, Linux's `kernel_randomize_memory`): from `ffff800000000000` to the entry area's top-level slot (`ffffff0000000000`, `docs/architecture/pti.md`), just below the kernel image's (`ffffff8000000000`), in order; the room the regions leave, less a 1 GiB step between each, shared out: each region moves by a random number of steps up to its share (room left / regions left), so the last never passes the space's end (Linux's pool leaves out the steps). Picks come through a callback: the kernel's `randomBelow`, a test's fake.

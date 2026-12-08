@@ -5,6 +5,7 @@
 
 #include "arch/patch.h"
 #include "arch/pcid.h"
+#include "arch/safe_return.h"
 #include "arch/syscall.h"
 
 #ifdef __ASSEMBLER__
@@ -168,8 +169,9 @@
 
 // Linux's ALTERNATIVE "", instruction, feature: a NOP as long as the instruction, which the boot writes over it where
 // the feature is wanted (arch/patch.h, whose struct PatchSite the row is). One reaching memory or code by RIP says at
-// which byte its displacement starts, and what it must reach. The Windows tests keep the NOPs.
-.macro PATCH_IN feature, instruction, displacement=0, target
+// which byte its displacement starts, and what it must reach; and whether that is the safe return's page, which runs
+// elsewhere. The Windows tests keep the NOPs.
+.macro PATCH_IN feature, instruction, displacement=0, target, inSafeReturn=0
 #ifdef __ELF__
     .pushsection .patch_code, "a", @progbits
 #else
@@ -197,7 +199,7 @@
     .byte .Lpatch_code_end\@ - .Lpatch_code\@
     .byte \feature
     .byte \displacement
-    .balign 4
+    .byte \inSafeReturn
     .popsection
 .endm
 
@@ -299,6 +301,46 @@
 .macro IBRS_RESTORE_BODY
     movq %r15, %rdx
     IBRS_WRITE
+.endm
+
+// Linux's CALL_UNTRAIN_RET, against SRSO (arch/safe_return.h): on an entry that may come from user mode, the kernel's
+// table and a stack loaded, before the first return. Must itself be the call. Changes no register.
+.macro UNTRAIN_RETURNS
+    PATCH_IN PATCH_SAFE_RETURN, "call safeReturnPage", 1, safeReturnPage, 1
+.endm
+
+// Linux's FIXUP_INTR_SAFERET, on an entry from the kernel, rip and rsp the interrupted ones in the CPU's frame: between
+// the safe return's two instructions the CPU's guess is safe only if nothing runs in between, so a return interrupted
+// there is finished here, in the frame. Clobbers rdx; no stack. Found there, the kernel's table is loaded, as only it
+// maps the page, so the interrupted stack can be read. The piece lies with the entries, which a program's table maps.
+// The C preprocessor leaves quoted text alone, so the instruction below gets the number by a name of the assembler.
+.set .Lsafe_return_second_page, SAFE_RETURN_SECOND_PAGE
+.macro FIX_SAFE_RETURN rip, rsp
+    PATCH_IN PATCH_SAFE_RETURN, "{disp32} jmp .Lsafe_return\@", 1, .Lsafe_return\@
+.Lsafe_return_back\@:
+#ifdef __ELF__
+    .pushsection .entry.text.safe_return, "ax", @progbits
+#else
+    .pushsection .text$safe_return, "xr"
+#endif
+.Lsafe_return\@:
+    PATCH_IN PATCH_SAFE_RETURN, "leaq safeReturnSequence + .Lsafe_return_second_page(%rip), %rdx", 3, \
+        "safeReturnSequence + .Lsafe_return_second_page", 1
+    cmpq %rdx, \rip
+    je .Lsafe_return_whole\@
+    addq $SAFE_RETURN_RET, %rdx
+    cmpq %rdx, \rip
+    je .Lsafe_return_ret\@
+    jmp .Lsafe_return_back\@
+.Lsafe_return_whole\@:
+    addq $8, \rsp
+.Lsafe_return_ret\@:
+    movq \rsp, %rdx
+    movq (%rdx), %rdx
+    movq %rdx, \rip
+    addq $8, \rsp
+    jmp .Lsafe_return_back\@
+    .popsection
 .endm
 
 // Linux's _ASM_EXTABLE_UA: a fault at instruction goes on at fixup (lib/extable.h's entry, offsets from each field).

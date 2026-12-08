@@ -176,3 +176,13 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 - 1.8% more code for the returns' longer places, 2.9 KB of jumps, a 4 KB list.
 - Not seen working: the defence itself and its cost, as QEMU does not guess.
 - Planted bugs: 22 of 22 by the unit tests, one after a test was added; 13 of 13 by the tool's, 9 of 9 by the build and boots.
+
+### `safe-ret`: speculation defences, stage 5, safe RET on Zen 3 and 4 (Dec 8, 2026)
+
+- Stage 5 split in two: this, which the dev PC's Zen 4 needs, and Zen 1 and 2's forms.
+- Linux's two functions byte for byte (`srso_alias_untrain_ret`, `srso_alias_safe_ret`), and its interrupt fix-up with November 2026's change for NMIs, read in source.
+- The plan had two pages in a stretch of their own; one page mapped twice does, as only the virtual addresses matter. It lies in read-only data, so the image's own view of it cannot run.
+- Found while planning: our retpoline ended in a plain `ret`, where Linux's goes by the same thunk as every return. Zen 3 uses both defences, so it would have been a hole; with retpolines on a CPU with ITS it already was one.
+- An interrupt at an exact instruction without debug registers: leave one waiting, then IRET to the instruction. An NMI the same way from inside an NMI's handler.
+- Not seen working: the defence itself and its cost, as QEMU does not guess; both wait for a boot of the dev PC.
+- Planted bugs: 21 of 21 by the unit tests, 11 of 11 by the build and boots.

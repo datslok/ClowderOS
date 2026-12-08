@@ -37,8 +37,8 @@ PLAIN_ALLOWED = {
 # The branches the boot can rewrite.
 BRANCHES = {POINTER_THUNK: {"call", "jmp"}, RETURN_THUNK: {"jmp"}}
 
-# The thunks' own returns (Linux's ANNOTATE_UNRET_SAFE).
-RETURNS_ALLOWED = {POINTER_THUNK, RETURN_THUNK}
+# The shared return's own (Linux's ANNOTATE_UNRET_SAFE). The safe return's lies in read-only data, not disassembled.
+RETURNS_ALLOWED = {RETURN_THUNK}
 
 RELOCATION = re.compile(r"^([0-9a-f]+)\s+[0-9a-f]+\s+(\S+)\s+[0-9a-f]+\s+(\S+)(?:\s+([-+])\s+([0-9a-f]+))?\s*$", re.M)
 FUNCTION = re.compile(r"^[0-9a-f]+ <(.+)>:$")

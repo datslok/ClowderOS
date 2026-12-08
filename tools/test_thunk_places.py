@@ -61,11 +61,12 @@ class FindPlaces(unittest.TestCase):
             self.assertEqual(thunk_places.find_places(RELOCATIONS, with_instruction(function, "callq\t*%rcx")), PLACES)
             self.refused(f"{function}: ffffffff80002004: ", code=with_instruction(function, "retq"))
 
-    def test_a_plain_return_is_refused_but_the_thunks_own(self):
+    # The retpoline's too: Zen 3 needs a safe one there.
+    def test_a_plain_return_is_refused_but_the_shared_ones_own(self):
         for text in ("retq", "ret", "retq\t$0x8", "rep\t\tretq"):
-            self.refused("wakeUp: ffffffff80002004: ", code=with_instruction("wakeUp", text))
-        for thunk in (POINTER_THUNK, RETURN_THUNK):
-            self.assertEqual(thunk_places.find_places(RELOCATIONS, with_instruction(thunk, "retq")), PLACES)
+            for function in ("wakeUp", POINTER_THUNK):
+                self.refused(f"{function}: ffffffff80002004: ", code=with_instruction(function, text))
+        self.assertEqual(thunk_places.find_places(RELOCATIONS, with_instruction(RETURN_THUNK, "retq")), PLACES)
 
     def test_returns_from_interrupts_and_system_calls_are_no_returns(self):
         for text in ("iretq", "sysretq", "lretq"):

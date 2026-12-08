@@ -190,6 +190,10 @@ bool speculationAvoidsFirstHalf(void) {
     return defences.its;
 }
 
+bool speculationSafeReturn(void) {
+    return defences.safeReturn;
+}
+
 bool speculationIbrsHeld(void) {
     return !defences.ibrsAtEntry || cpuReadMsr(ibrsRegister) == ibrsCoreValue();
 }
@@ -199,7 +203,7 @@ uint32_t speculationIbrsTestUserValue(void) {
 }
 
 void speculationReport(void) {
-    logInfo("speculation: defences chosen for this CPU; not on yet: AMD's returns, store bypass");
+    logInfo("speculation: defences chosen for this CPU; not on yet: Zen 1 and 2's returns, store bypass");
     speculationLog(&kernelLog, &defences);
     if (cpuIdleClearsBuffers) {
         logInfo("speculation: VERW before a core idles");

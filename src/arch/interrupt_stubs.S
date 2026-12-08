@@ -10,10 +10,12 @@
 // RFLAGS' direction flag, and its bit 1, always set.
 #define RFLAGS_DIRECTION 0x400
 #define RFLAGS_FIXED 0x2
-// struct InterruptFrame's size and the offsets of its vector and CS.
+// struct InterruptFrame's size and the offsets of its vector, RIP, CS and RSP.
 #define FRAME_SIZE 176
 #define FRAME_VECTOR 120
+#define FRAME_RIP 136
 #define FRAME_CS 144
+#define FRAME_RSP 160
 // The IST stack's GS word, seen from RSP once the frame is pushed: the frame's end is where the TSS started the stack.
 #define FRAME_GS_SLOT (FRAME_SIZE + IST_TOP_RESERVE - IST_GS_BASE_SLOT)
 
@@ -50,6 +52,7 @@ interruptCommon:
     CLAC_IF_SMAP
     CLEAR_REGISTERS
     IBRS_ENTER
+    UNTRAIN_RETURNS
     movq %gs:syscallStackTop(%rip), %rdi
     subq $FRAME_SIZE, %rdi
     cmpq %rdi, %rsp
@@ -68,6 +71,7 @@ interruptCommon:
     jmp ENTRY_NAME(entryReturnToUser)
 .LfromKernel:
     FENCE_SWAPGS_KERNEL_ENTRY
+    FIX_SAFE_RETURN FRAME_RIP(%rsp), FRAME_RSP(%rsp)
     CLEAR_REGISTERS
     // #DB, #DF and #MC, on their IST stacks, may come where the user's GS or table is loaded (between swapgs and
     // sysret): Linux's paranoid_entry, both saved, the kernel's set, put back after.
@@ -93,6 +97,7 @@ interruptCommon:
     CLAC_IF_SMAP
     SAVE_AND_SET_GS_BASE FRAME_GS_SLOT
     IBRS_SAVE_AND_ENTER
+    UNTRAIN_RETURNS
     movq %rsp, %rdi
     call interruptDispatch
     IBRS_RESTORE
@@ -123,6 +128,8 @@ ENTRY_NAME(nmiEntry):
     testb $3, 8(%rsp)
     jnz nmiFromUser
     pushq %rdx
+    // Before the frame is looked at or copied, so every copy has it; a nested NMI's too, which returns by its own.
+    FIX_SAFE_RETURN 8(%rsp), 32(%rsp)
     // Came between nmiRepeat and nmiRepeatEnd: the running NMI is copying its frame, about to run again anyway.
     leaq nmiRepeat(%rip), %rdx
     cmpq %rdx, 8(%rsp)
@@ -187,6 +194,7 @@ nmiRepeatEnd:
     CLAC_IF_SMAP
     SAVE_AND_SET_GS_BASE (272 + IST_TOP_RESERVE - IST_GS_BASE_SLOT)
     IBRS_SAVE_AND_ENTER
+    UNTRAIN_RETURNS
     movq %rsp, %rdi
     call nmiDispatch
     IBRS_RESTORE
@@ -227,6 +235,7 @@ nmiFromUser:
     PUSH_REGISTERS rdx=(%rdx)
     CLEAR_REGISTERS
     IBRS_ENTER
+    UNTRAIN_RETURNS
     movq %rsp, %rdi
     call nmiDispatch
     movq %rsp, %rdi

@@ -62,6 +62,11 @@ typedef uint32_t LayoutPick(void *context, uint32_t bound);
 // from its share. Unlike Linux's, the room counts the steps between regions, so the last never passes the space.
 void layoutRandomize(struct KernelLayout *layout, uint64_t ramTop, LayoutPick *pick, void *context);
 
+// Where the safe return's 2 MiB stretch goes (arch/safe_return.h): a multiple of 2 MiB in the top 2 GiB, so every jump
+// reaches it, clear of the kernel's image [imageStart, imageEnd) and of the last one, where error values point. Over
+// 1,000 places, whatever the kernel's slide, so knowing one says little of the other.
+uint64_t layoutSafeReturn(uint64_t imageStart, uint64_t imageEnd, LayoutPick *pick, void *context);
+
 // The kernel's layout this boot: LAYOUT_FIXED until memory's start chooses, then read-only (RO_AFTER_INIT).
 extern struct KernelLayout kernelLayout;
 

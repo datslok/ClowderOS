@@ -92,6 +92,41 @@ TEST(theRoomIsWhatTheRegionsLeave) {
     CHECK_EQUAL(LAYOUT_FIXED.room, (uint64_t)0);
 }
 
+static constexpr uint64_t MIB = 1ull << 20;
+static constexpr uint64_t TOP = KERNEL_VIRTUAL_BASE;
+
+// The safe return's stretch: the last 2 MiB never, as error values are addresses there.
+TEST(theSafeReturnLiesInAnyFree2MibOfTheKernels2Gib) {
+    // A kernel in the second and third.
+    uint64_t start = TOP + 3 * MIB;
+    uint64_t end = TOP + 4 * MIB + 1;
+    CHECK_EQUAL(layoutSafeReturn(start, end, pickLowest, nullptr), TOP);
+    CHECK_EQUAL(layoutSafeReturn(start, end, pickHighest, nullptr), TOP + 2044 * MIB);
+    // In the first, ending with it.
+    CHECK_EQUAL(layoutSafeReturn(TOP, TOP + 2 * MIB, pickLowest, nullptr), TOP + 2 * MIB);
+    // In the last one allowed.
+    CHECK_EQUAL(layoutSafeReturn(TOP + 2045 * MIB, TOP + 2046 * MIB, pickHighest, nullptr), TOP + 2042 * MIB);
+    // Into the last, up to the top.
+    CHECK_EQUAL(layoutSafeReturn(TOP + 2045 * MIB, TOP + 2047 * MIB, pickHighest, nullptr), TOP + 2042 * MIB);
+}
+
+static uint32_t pickNumber(void *context, uint32_t bound) {
+    CHECK_EQUAL(bound, 1021u);
+    return *(const uint32_t *)context;
+}
+
+TEST(everyPickGivesTheSafeReturnAPlaceOfItsOwn) {
+    uint64_t start = TOP + 101 * MIB;
+    uint64_t end = start + 2 * MIB;
+    uint64_t before = 0;
+    for (uint32_t number = 0; number < 1021; number++) {
+        uint64_t place = layoutSafeReturn(start, end, pickNumber, &number);
+        REQUIRE(place % (2 * MIB) == 0 && place >= TOP && place > before);
+        REQUIRE(place + 2 * MIB <= start || place >= end);
+        before = place;
+    }
+}
+
 // Random picks, a fixed seed: every layout keeps the rules, at every RAM size, and the regions land in many places.
 TEST(randomLayoutsKeepTheRulesAndSpread) {
     struct Random random;

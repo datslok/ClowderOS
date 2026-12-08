@@ -30,6 +30,12 @@ bool thunkPlaceReaches(uintptr_t place, uintptr_t target);
 // Whether there are places, all inside the code and branching to the thunk.
 bool thunkPlacesAreValid(const struct ThunkPlaces *places);
 
+// Whether a branch at the place can reach the target: 2 GiB either way.
+bool thunkPlaceCanReach(uintptr_t place, uintptr_t target);
+
+// Writes the place's branch, a call or a jump as it was, to reach the target.
+void thunkPlaceRedirect(const struct ThunkPlaces *places, uintptr_t place, uintptr_t target);
+
 // Indirect Target Selection, a flaw of some Intel CPUs: a return or a branch by pointer whose last byte is in the first
 // half of a 64-byte cache line may be guessed from another branch's target. Sliding the kernel (KASLR) moves whole
 // pages, so never changes the half.
