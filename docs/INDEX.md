@@ -106,6 +106,7 @@ Every doc, one line each.
 | `docs/research/PROCESSES.md` | Processes, their IDs and limits: what Linux does, the struct, the ID tree, which limits are enforced; the stages |
 | `docs/research/LIBC_START.md` | What musl and glibc call as a program starts, measured on Whisker; Linux's answers; the plan; where the tests' libcs come from |
 | `docs/research/RSEQ.md` | Restartable sequences: what they are for, Linux v7.4's two behaviours, its checks and slice extension; the design; what waits for `clone` and signals |
+| `docs/research/KPTI.md` | Page-table isolation against Meltdown: Linux's two tables, entry area, CR3 switches and PCID; the proposed design and stages; what QEMU cannot test |
 | `docs/research/ELF.md` | Loading ELF programs: Linux's checks, mapping, initial stack, auxiliary vector, registers and randomization; FreeBSD, Managarm, Asterinas and Haiku; the plan |
 | `docs/research/APPS.md` | Apps in Caracal, the user's language: why it fits, Wayland spoken directly, calling C for the GPU |
 | `docs/research/STEAM.md` | What Steam, Proton and Overwatch's anti-cheat need from the kernel |
