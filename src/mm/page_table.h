@@ -14,10 +14,15 @@ struct PageTableMemory {
     void (*free)(void *context, uint64_t physical);
     // Page-table isolation (docs/architecture/pti.md): a top-level table made as two zeroed pages, 8 KiB-aligned, as
     // Linux's, and given back. The first is the kernel's; the second, the user's, is loaded while the program runs.
-    // Every user-half entry of the first is kept in the second too, so they share every table below. nullptr, both,
-    // for one page.
+    // Every user-half entry of the first is kept in the second too, so they share every table below; in the first it
+    // is no-execute, as Linux's, so a program run on the kernel's table by a missed switch faults at once. nullptr,
+    // both, for one page.
     int (*allocatePair)(void *context, uint64_t *physical);
     void (*freePair)(void *context, uint64_t physical);
+    // Bits pageTableMap and pageTableMapRepeated leave out of every page they map: PAGE_GLOBAL in the kernel's tables
+    // with page-table isolation, as a global TLB entry would outlive the switch to the program's table (Linux's
+    // __default_kernel_pte_mask).
+    uint64_t dropped;
     void *context;
 };
 

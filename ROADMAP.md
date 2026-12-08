@@ -250,7 +250,7 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
   - [x] 4. `arch_prctl`: FS and GS bases a thread, kept over switches; FSGSBASE and `AT_HWCAP2`'s bit; a boot test (`arch-prctl`)
 - [ ] KPTI on CPUs with Meltdown (the test laptop's): a user page table a process ([plan](docs/research/KPTI.md))
   - [x] 1. The second table: the CPU check, `pti=`, each core's entry area (Linux's trampoline stack), not used yet (`kpti-tables`)
-  - [ ] 2. The switch on every entry and exit, the NMI's and IST's too; no-execute on the kernel's table's user half
+  - [x] 2. The switch on every entry and exit, the NMI's and IST's too; no-execute on the kernel's table's user half (`kpti-switch`)
   - [ ] 3. PCID per address space (from the line below), so a switch keeps the TLB
 - [ ] Speculation defences chosen per CPU, as Linux's defaults: Spectre v2, the RSB at a switch, MDS's VERW, SRSO on Zen 4
 - [ ] The vDSO and `AT_SYSINFO_EHDR`: the clock read without a system call
@@ -306,6 +306,7 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
 - [ ] With it: `mremap` duplicating a shared mapping, `MREMAP_DONTUNMAP` of one, `SIGBUS` past its object's end
 - [ ] With files and `fork`: `RLIMIT_NOFILE`, `RLIMIT_FSIZE` and `RLIMIT_NPROC` enforced
 - [ ] With signals: `mmap_lock`'s waits killable, as Linux's `mmap_read_lock_killable`
+- [ ] With signals: an `iretq` to a program that faults ends the program, as Linux's `fixup_bad_iret`
 
 **Milestone:** a static busybox shell.
 

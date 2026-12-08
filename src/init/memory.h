@@ -13,6 +13,8 @@
 #include <stdint.h>
 
 struct KernelMemory {
+    // Page-table isolation this boot (init/isolation.h), decided before memoryStart: no kernel page is global.
+    bool isolated;
     // The physical address of the kernel's own top-level table.
     uint64_t pageTable;
     // The kernel's own boot stack, [bottom, top); its guard page, below the bottom, the tables leave unmapped.

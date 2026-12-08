@@ -11,6 +11,9 @@
 #define SYSCALL_USER_DATA 0x2b
 #define SYSCALL_FRAME_VECTOR 0xffffffffffffffff
 #define SYSCALL_ENOSYS 38
+// The TSS's RSP0 and RSP2 in a core's tables (arch/gdt.h).
+#define CORE_TABLES_RSP0 132
+#define CORE_TABLES_RSP2 148
 
 #ifndef __ASSEMBLER__
 
@@ -22,10 +25,13 @@
 
 #include "lib/errno.h"
 
+#include <stddef.h>
 #include <stdint.h>
 
 static_assert(SYSCALL_USER_CODE == SELECTOR_USER_CODE && SYSCALL_USER_DATA == SELECTOR_USER_DATA);
 static_assert(SYSCALL_ENOSYS == ENOSYS);
+static_assert(CORE_TABLES_RSP0 == offsetof(struct CpuTables, tss) + offsetof(struct Tss, rsp));
+static_assert(CORE_TABLES_RSP2 == CORE_TABLES_RSP0 + 2 * sizeof(uint64_t));
 
 // Linux's syscall mask (idt_syscall_init): every flag that could steer the kernel cleared on entry, "as much as
 // possible to minimize user space-kernel interference". Interrupts off until the entry has its stack; AC off, so SMAP
@@ -95,21 +101,33 @@ void entryUseClac(void);
 extern bool entryIstGs;
 void entryIstHoldsGs(void);
 
+// Page-table isolation: from now on user mode is left and entered by the entries that switch tables
+// (arch/entry_isolated.S). This core's syscall MSR is moved to them, other cores' set so as they start. Once its TSS's
+// RSP0 is its entry stack and the interrupt table's gates are the isolated ones.
+extern bool entryIsolated;
+void entryIsolate(void);
+
 // The core's syscall MSRs, Linux's syscall_init: EFER's syscall bit, STAR, the 64-bit entry, the mask; on CPUs
 // other than Intel's the 32-bit entry, answering -ENOSYS until 32-bit programs run (Intel has no 32-bit syscall);
 // sysenter's code segment 0, so a 32-bit program's sysenter faults. tss is this core's, whose RSP0 each switch writes.
 void syscallStartCore(struct Tss *tss, bool intel);
 
 // The top of the stack this core enters the kernel on from user mode, by syscall or (RSP0) an interrupt: the next
-// thread's, at each switch.
+// thread's, at each switch. With isolation RSP0 stays the entry stack, from which the entry goes on to this one.
 void syscallSetStack(uintptr_t top);
 
 // Leaves the kernel for user mode by iret through frame, which lies at the top of the running thread's stack, as an
 // entry builds it; interrupts off, all work before the return done.
 [[noreturn]] void syscallReturnToUser(struct InterruptFrame *frame);
 
-// The entries the MSRs point at (syscall_entry.S).
+// syscallReturnToUser's two ways out, and the entries the MSRs point at (syscall_entry.S).
+[[noreturn]] void entryReturnToUser(struct InterruptFrame *frame);
+[[noreturn]] void entryReturnToUserIsolated(struct InterruptFrame *frame);
 extern const char syscallEntry[];
+extern const char syscallEntryIsolated[];
 extern const char syscallEntry32[];
+// The isolated sysret exit's last instructions, run on the program's table.
+extern const char syscallExitSwitched[];
+extern const char syscallExitSwitchedEnd[];
 
 #endif

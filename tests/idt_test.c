@@ -75,9 +75,9 @@ TEST(theErrorCodeVectorsAreTheManuals) {
 
 // The stubs' own machine code, assembled from interrupt_stubs.S into the tests too: a push $0 (6a 00) first exactly
 // where the CPU pushes no error code, then the vector's push (6a imm8, or 68 imm32 from 128).
-TEST(eachStubPushesAFakeErrorCodeOnlyWhereTheCpuPushesNone) {
+static void checkStubs(const char *stubs) {
     for (unsigned vector = 0; vector < IDT_VECTORS; vector++) {
-        const unsigned char *stub = (const unsigned char *)interruptStubs + vector * INTERRUPT_STUB_SIZE;
+        const unsigned char *stub = (const unsigned char *)stubs + vector * INTERRUPT_STUB_SIZE;
         bool fake = stub[0] == 0x6a && stub[1] == 0x00;
         CHECK_EQUAL(fake, !exceptionHasErrorCode(vector));
         const unsigned char *push = fake ? stub + 2 : stub;
@@ -90,6 +90,11 @@ TEST(eachStubPushesAFakeErrorCodeOnlyWhereTheCpuPushesNone) {
         }
         CHECK_EQUAL(pushed, (uint32_t)vector);
     }
+}
+
+TEST(eachStubPushesAFakeErrorCodeOnlyWhereTheCpuPushesNone) {
+    checkStubs(interruptStubs);
+    checkStubs(interruptStubsIsolated);
 }
 
 // The frame the stubs build: the registers in Linux's pt_regs order, then the vector, the error code and the CPU's
@@ -130,6 +135,18 @@ TEST(gatesTakeTheirIstStacksLater) {
     idtSetStack(idt, 8, IST_DOUBLE_FAULT);
     CHECK_EQUAL(idt[8].ist, (uint8_t)1);
     CHECK_EQUAL(gateTarget(&idt[8]), 0xffffffff80100000 + 8 * INTERRUPT_STUB_SIZE);
+}
+
+// To the isolated entries: the IST's stack and int3's privilege stay.
+TEST(aMovedGateKeepsItsStackAndPrivilege) {
+    idtFill(idt, 0xffffffff80100000);
+    idtSetStack(idt, 8, IST_DOUBLE_FAULT);
+    idtMoveGate(idt, 8, 0xffffffff80234560);
+    idtMoveGate(idt, 3, 0xffffffff80234570);
+    struct IdtGate doubleFault = idtGate(0xffffffff80234560, IST_DOUBLE_FAULT, 0);
+    struct IdtGate breakpoint = idtGate(0xffffffff80234570, 0, 3);
+    CHECK_EQUAL(memcmp(&idt[8], &doubleFault, sizeof(doubleFault)), 0);
+    CHECK_EQUAL(memcmp(&idt[3], &breakpoint, sizeof(breakpoint)), 0);
 }
 
 // Linux's IST order (arch/x86/include/asm/page_64_types.h): #DF, NMI, #DB, #MC, as 1-4.

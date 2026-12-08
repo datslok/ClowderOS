@@ -72,3 +72,7 @@ void cpuTablesInit(struct CpuTables *tables);
 // Loads the GDT, reloads CS by a far return, SS with the kernel's data and DS, ES, FS, GS with null (as Linux's
 // "DS: 0000 ES: 0000"), then the TSS. Once per tables: the TSS's load marks it busy, and a second load faults.
 void cpuTablesLoad(struct CpuTables *tables);
+
+// Page-table isolation: the loaded tables used from now on through address, their second, read-only mapping
+// (mm/entry_area.h), so sgdt tells a program nothing. The GDT last, as the TSS's load writes to it.
+void cpuTablesUseAt(struct CpuTables *tables, uintptr_t address);

@@ -4,7 +4,10 @@
 #include "arch/cpu.h"
 #include "arch/paging.h"
 #include "arch/segments.h"
+#include "arch/syscall.h"
 #include "arch/user_access.h"
+#include "irq/apic.h"
+#include "irq/nmi.h"
 #include "irq/user_fault.h"
 #include "lib/errno.h"
 #include "lib/memory.h"
@@ -15,6 +18,7 @@
 #include "proc/process.h"
 #include "sched/kernel_sched.h"
 #include "smp/kernel_backtrace.h"
+#include "smp/kernel_stop.h"
 #include "syscall/kernel_syscall.h"
 #include "syscall/write.h"
 #include "time/kernel_clock.h"
@@ -27,6 +31,9 @@ extern const char userProgramSyscallsEnd[];
 extern const char userProgramSpin[];
 extern const char userProgramSpinFlag[];
 extern const char userProgramSpinEnd[];
+extern const char userProgramCalls[];
+extern const char userProgramCallsFlag[];
+extern const char userProgramCallsEnd[];
 extern const char userProgramFpuDefaults[];
 extern const char userProgramFpuDefaultsEnd[];
 extern const char userProgramFpuKeep[];
@@ -53,6 +60,8 @@ static constexpr uint64_t USER_DATA = 0x600000;
 static constexpr uint64_t USER_STACK = USER_SPACE_END - PAGE_SIZE;
 static constexpr uint64_t USER_STACK_SECOND = USER_STACK - 2 * PAGE_SIZE;
 static constexpr uint64_t USER_WAIT_NS = 1'000'000'000;
+static constexpr uint64_t ENTRY_NMIS_WAIT_NS = 10'000'000'000;
+static constexpr uint64_t ENTRY_NMIS_GAP_NS = 20'000;
 // The core the programs run on: not the boot core, which waits for them.
 static constexpr unsigned USER_CORE = 1;
 
@@ -184,6 +193,89 @@ static void preemptedInUserMode(const struct AddressSpaceMemory *memory) {
     if (segmentsFsGsBase) {
         logInfo("test-user: the spinner's GS base, a kernel address, kept through it");
     }
+}
+
+// The NMIs USER_CORE took for the test, and those of them that came at the syscall entry's first instruction and after
+// the isolated exit's switch: the kernel's code on the program's table.
+static bool entryNmisWanted;
+static unsigned entryNmisTaken;
+static unsigned entryNmisFirst;
+static unsigned entryNmisLast;
+static constexpr unsigned ENTRY_NMIS_EACH = 5;
+
+static int takeEntryNmi(enum NmiType, struct InterruptFrame *frame) {
+    if (thisCoreNumber() != USER_CORE || !__atomic_load_n(&entryNmisWanted, __ATOMIC_ACQUIRE)) {
+        return NMI_DONE;
+    }
+    bool first = frame->rip == (uintptr_t)(entryIsolated ? syscallEntryIsolated : syscallEntry);
+    bool last = frame->rip >= (uintptr_t)syscallExitSwitched && frame->rip < (uintptr_t)syscallExitSwitchedEnd;
+    __atomic_add_fetch(&entryNmisFirst, first, __ATOMIC_RELAXED);
+    __atomic_add_fetch(&entryNmisLast, last, __ATOMIC_RELAXED);
+    __atomic_add_fetch(&entryNmisTaken, 1, __ATOMIC_RELEASE);
+    return NMI_HANDLED;
+}
+
+static bool entryNmisEnough(void) {
+    return __atomic_load_n(&entryNmisFirst, __ATOMIC_RELAXED) >= ENTRY_NMIS_EACH &&
+           (!entryIsolated || __atomic_load_n(&entryNmisLast, __ATOMIC_RELAXED) >= ENTRY_NMIS_EACH);
+}
+
+// One at a time until enough came where the entries are halfway. The next is sent only once the program has run on: one
+// already waiting would come before its first instruction, and leave by an exit of its own that hides what the one
+// before left wrong. The gap varies, so the sends do not fall in step with the calls.
+static void nmisInTheEntries(const struct AddressSpaceMemory *memory) {
+    static struct NmiAction action = {.handler = takeEntryNmi, .name = "test-user"};
+    nmiRegister(&nmiHandlers, NMI_LOCAL, &action, false);
+    struct Program caller = startProgram(memory, userProgramCalls, userProgramCallsEnd, (struct ProgramArguments){});
+    __atomic_store_n(&entryNmisWanted, true, __ATOMIC_RELEASE);
+    uint64_t deadline = clockNow() + ENTRY_NMIS_WAIT_NS;
+    unsigned sent = 0;
+    while (!entryNmisEnough()) {
+        uint64_t next = clockNow() + ENTRY_NMIS_GAP_NS + sent % 16 * 1000;
+        while (clockNow() < next) {
+            cpuRelax();
+        }
+        apicSendNmi(smpCoresKnown().apicIds[USER_CORE]);
+        sent++;
+        while (__atomic_load_n(&entryNmisTaken, __ATOMIC_ACQUIRE) != sent) {
+            if (clockNow() > deadline) {
+                panic("test-user: %u of %u NMIs taken, %u at the entry's start, %u at the exit's end", entryNmisTaken,
+                      sent, entryNmisFirst, entryNmisLast);
+            }
+            cpuRelax();
+        }
+    }
+    __atomic_store_n(&entryNmisWanted, false, __ATOMIC_RELEASE);
+    __atomic_store_n((uint64_t *)(caller.code + (userProgramCallsFlag - userProgramCalls)), 1, __ATOMIC_RELEASE);
+    int exitCode = waitForExit(caller);
+    if (exitCode != 0) {
+        panic("test-user: a call interrupted by an NMI went wrong (exit code 0x%x)", (unsigned)exitCode);
+    }
+    logInfo("test-user: NMIs at a program making calls: enough at the entry's start%s; %u sent, %u and %u there",
+            entryIsolated ? " and the exit's end, on its own table" : "", sent, entryNmisFirst, entryNmisLast);
+}
+
+// DR7's bit for DR0 on for every thread (G0); the rest zero: at an instruction, before it runs.
+static constexpr uint64_t DEBUG_CONTROL_FIRST = 1 << 1;
+static bool breakpointSet;
+
+static void setEntryBreakpoint(void *) {
+    uint64_t address = (uintptr_t)(entryIsolated ? syscallEntryIsolated : syscallEntry);
+    __asm__ volatile("mov %0, %%dr0\n\tmov %1, %%dr7" : : "r"(address), "r"(DEBUG_CONTROL_FIRST));
+    __atomic_store_n(&breakpointSet, true, __ATOMIC_RELEASE);
+}
+
+void userTestEntryDebug(const struct AddressSpaceMemory *memory) {
+    struct Thread *setter = threadCreateOn(USER_CORE, setEntryBreakpoint, nullptr, "test-debug");
+    if (setter == nullptr) {
+        panic("test-entry-debug: no thread on CPU %u", USER_CORE);
+    }
+    threadWakeNew(setter);
+    while (!__atomic_load_n(&breakpointSet, __ATOMIC_ACQUIRE)) {
+        cpuRelax();
+    }
+    int exitCode = runProgram(memory, userProgramSyscalls, userProgramSyscallsEnd, 0);
+    panic("test-entry-debug: FAIL: the program went on to exit code 0x%x", (unsigned)exitCode);
 }
 
 // Each copy the kernel thread in a program's space makes, from where, and the bytes it must leave uncopied.
@@ -562,6 +654,7 @@ void userTestPrograms(const struct AddressSpaceMemory *memory) {
     logInfo("test-user: a new thread starts with FCW 0x37f and MXCSR 0x1f80, before and after others ran");
     segmentsKept(memory);
     preemptedInUserMode(memory);
+    nmisInTheEntries(memory);
     faultsEndTheThread(memory);
     copiesFromUser(memory);
 }

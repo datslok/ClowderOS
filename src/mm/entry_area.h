@@ -1,8 +1,10 @@
 // The doorway into the kernel under page-table isolation (docs/architecture/pti.md), Linux's cpu_entry_area: all a
 // program's own table holds of the kernel. Most of it lies in one top-level slot that the kernel's table and the
 // programs' share: the IDT, then each core's entry stack, GDT and TSS, and IST stacks, second mappings of pages the
-// kernel keeps elsewhere, so sgdt and sidt will tell a program nothing of where those are. The rest keeps its own
-// address: the entry code, and each core's page of tables, which the syscall entry reaches through GS.
+// kernel keeps elsewhere, so sgdt and sidt tell a program nothing of where those are. These are global pages, the same
+// in both tables. The rest keeps its own address: the entry code, and each core's page of tables, which the syscall
+// entry reaches through GS. Those are not global: the kernel's table may hold them in a huge page, and a CPU whose TLB
+// holds both sizes for one address may raise a machine check.
 #pragma once
 
 #include "arch/page.h"
@@ -30,7 +32,17 @@ static constexpr uint64_t ENTRY_AREA_CORE_PAGES =
 // What a core adds to a program's table: its entry stack, its IST stacks, its tables twice.
 static constexpr uint64_t ENTRY_AREA_CORE_MAPPED = 3 + ENTRY_AREA_IST_STACKS * ENTRY_AREA_IST_PAGES;
 
+static inline uint64_t entryAreaTables(uint64_t start) {
+    return start + ENTRY_AREA_TABLES_PAGE * PAGE_SIZE;
+}
+
+// IST stack index's bottom in the area at start.
+static inline uint64_t entryAreaIstStack(uint64_t start, size_t index) {
+    return start + (ENTRY_AREA_IST_PAGE + index * ENTRY_AREA_IST_STRIDE) * PAGE_SIZE;
+}
+
 struct EntryAreas {
+    // Dropping nothing (mm/page_table.h), so the area's pages are global.
     const struct PageTableMemory *tables;
     uint64_t kernelRoot;
     // The cores that may be added.

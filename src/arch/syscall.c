@@ -1,6 +1,7 @@
 #include "arch/syscall.h"
 
 #include "arch/per_core.h"
+#include "arch/sections.h"
 
 // Read by syscall_entry.S through GS, so not static: the top of the running thread's stack (Linux's
 // cpu_current_top_of_stack), and the user's stack pointer while the entry has no register to keep it in (Linux's
@@ -12,6 +13,7 @@ PER_CORE static struct Tss *coreTss;
 
 bool entryClac;
 bool entryIstGs;
+RO_AFTER_INIT bool entryIsolated;
 
 void entryUseClac(void) {
     entryClac = true;
@@ -21,11 +23,20 @@ void entryIstHoldsGs(void) {
     entryIstGs = true;
 }
 
+static void setSyscallEntry(void) {
+    cpuWriteMsr(MSR_LSTAR, (uintptr_t)(entryIsolated ? syscallEntryIsolated : syscallEntry));
+}
+
+void entryIsolate(void) {
+    entryIsolated = true;
+    setSyscallEntry();
+}
+
 void syscallStartCore(struct Tss *tss, bool intel) {
     THIS_CORE(coreTss) = tss;
     cpuWriteMsr(MSR_EFER, cpuReadMsr(MSR_EFER) | EFER_SYSCALL);
     cpuWriteMsr(MSR_STAR, SYSCALL_STAR);
-    cpuWriteMsr(MSR_LSTAR, (uintptr_t)syscallEntry);
+    setSyscallEntry();
     // Intel ignores CSTAR, and a TDX guest's write raises #VE: Linux skips it there.
     if (!intel) {
         cpuWriteMsr(MSR_CSTAR, (uintptr_t)syscallEntry32);
@@ -39,5 +50,14 @@ void syscallStartCore(struct Tss *tss, bool intel) {
 
 void syscallSetStack(uintptr_t top) {
     THIS_CORE(syscallStackTop) = top;
-    THIS_CORE(coreTss)->rsp[0] = top;
+    if (!entryIsolated) {
+        THIS_CORE(coreTss)->rsp[0] = top;
+    }
+}
+
+void syscallReturnToUser(struct InterruptFrame *frame) {
+    if (entryIsolated) {
+        entryReturnToUserIsolated(frame);
+    }
+    entryReturnToUser(frame);
 }

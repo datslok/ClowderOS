@@ -22,7 +22,8 @@ How a program's code runs in ring 3 and calls the kernel with `syscall`, and the
 - **`syscallDispatch(frame, number)`,** the number sign-extended from 32 bits as Linux reads it, interrupts off; it turns them on for the call. Its answer picks the way back.
 - **`sysret`** only under Linux's checks (`syscallCanSysret`): RCX and R11 still RIP and RFLAGS, CS and SS STAR's, RIP below `USER_SPACE_END` (Intel's `sysret` to a non-canonical address faults in the kernel on the user's stack), neither RF nor TF set. The registers popped, the user's stack, `swapgs`, `sysretq`.
 - **`iret`** otherwise, and for a new thread (`syscallReturnToUser`): the registers popped, a check that the frame returns to ring 3 (else `ud2`, Linux's too), `swapgs`, `iretq`.
-- **Stacks:** each thread's stack keeps the frame's 176 bytes at its top, its kernel stack starting below (`threadUserFrame`, Linux's `task_pt_regs`), so an entry's frame lands on the room kept. At each switch the next thread's stack top goes to the per-core word and the TSS's RSP0 (`syscallSetStack`, as FreeBSD writes RSP0; Linux's trampoline stack comes with KPTI).
+- **Stacks:** each thread's stack keeps the frame's 176 bytes at its top, its kernel stack starting below (`threadUserFrame`, Linux's `task_pt_regs`), so an entry's frame lands on the room kept. At each switch the next thread's stack top goes to the per-core word and the TSS's RSP0 (`syscallSetStack`, as FreeBSD writes RSP0).
+- **With page-table isolation** a second set of entries and exits switches tables and uses Linux's trampoline stack: `docs/architecture/pti.md`.
 
 ## The calls
 
@@ -58,4 +59,5 @@ How the entries swap GS and keep the frame on the thread's stack: `interrupts.md
 
 - **System calls:** an unknown number and -1 are -ENOSYS and both logged, `sched_yield` is 0, every register a call keeps comes back, RCX holds the return address, the stack is unmoved; it exits with 0.
 - **A spinner that never enters the kernel:** only the slice's timer, an interrupt from user mode, lets a kernel thread on its core run and release it; an NMI backtrace meanwhile shows it at `RIP: 0033:0x40000…`.
+- **NMIs at a program making calls,** one after another until 5 have come at the `syscall` entry's first instruction, the user's GS still loaded; every call must still answer 0 and keep its stack.
 - **Six faulting programs:** `ud2`, `cli`, a read of a kernel data word (its address in RDI: KASLR moves it), `int3`, `int1` (a #DB on its IST stack, moved to the thread's), 0 / 0; each ends by its signal, its line as Linux's.

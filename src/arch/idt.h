@@ -68,6 +68,9 @@ static_assert(sizeof(struct InterruptFrame) % 16 == 0);
 
 // The 256 stubs, INTERRUPT_STUB_SIZE bytes apart (interrupt_stubs.S).
 extern const char interruptStubs[];
+// The same and the NMI's entry with page-table isolation's switches (entry_isolated.S).
+extern const char interruptStubsIsolated[];
+extern const char nmiEntryIsolated[];
 
 // The C entry every stub calls, on the stack the interrupt came in on; defined by irq/, the layer that handles them.
 void interruptDispatch(struct InterruptFrame *frame);
@@ -105,6 +108,9 @@ void idtSetStack(struct IdtGate idt[IDT_VECTORS], unsigned vector, unsigned ist)
 // Points vector's gate at handler, on the IST's stack ist, at privilege 0, in one 8-byte store, so an NMI never
 // takes half a gate: the handler's top 32 bits must be the old one's, as the kernel's code lies in the top 2 GiB.
 void idtSetGate(struct IdtGate idt[IDT_VECTORS], unsigned vector, uintptr_t handler, unsigned ist);
+
+// The same, the gate's stack and privilege kept.
+void idtMoveGate(struct IdtGate idt[IDT_VECTORS], unsigned vector, uintptr_t handler);
 
 void idtLoad(const struct IdtGate idt[IDT_VECTORS]);
 
