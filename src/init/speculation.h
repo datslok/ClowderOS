@@ -8,8 +8,12 @@
 // The boot core's, its features corrected. Once the exception table is set, as it tries an MSR the CPU may lack.
 struct CpuIdentity speculationReadCpu(void);
 
-// Chosen once page-table isolation is decided.
+// Chosen once page-table isolation is decided, before any thread's vector registers have an area; what is not patched
+// in is turned on, on this core.
 void speculationDecide(const struct CpuIdentity *cpu, bool isolated);
+
+// Each other core as it starts: the switches of the defences microcode makes itself.
+void speculationStartCore(void);
 
 // The instructions the defences want patched in, a bit for each PATCH_* (arch/patch.h).
 uint32_t speculationPatches(void);

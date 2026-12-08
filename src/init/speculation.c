@@ -2,13 +2,17 @@
 
 #include "arch/apic.h"
 #include "arch/cpu.h"
+#include "arch/fpu.h"
+#include "arch/idle.h"
 #include "arch/patch.h"
+#include "arch/per_core.h"
+#include "arch/sections.h"
 #include "log/log.h"
 #include "speculation/speculation.h"
 
 #include <stddef.h>
 
-static struct SpeculationDefences defences;
+RO_AFTER_INIT static struct SpeculationDefences defences;
 
 static constexpr struct CpuidResult NO_LEAF = {};
 
@@ -106,8 +110,12 @@ struct CpuIdentity speculationReadCpu(void) {
         .archCapabilities = cpuHas(CPU_ARCH_CAPABILITIES) ? cpuReadMsr(MSR_ARCH_CAPABILITIES) : 0,
         .features = readFeatures(),
     };
-    // A hypervisor's revision is not looked at, and its MSR may be missing.
+    // A hypervisor's revision is not looked at, and its MSRs may be missing.
     bool real = (cpu.features & CPU_SAYS_HYPERVISOR) == 0;
+    if (real &&
+        ((cpu.features & CPU_SAYS_SRBDS_CTRL) != 0 || (cpu.archCapabilities & ARCH_CAPABILITIES_GDS_CTRL) != 0)) {
+        cpu.microcodeOptions = cpuReadMsr(MSR_MCU_OPT_CTRL);
+    }
     if (real && cpu.vendor == CPU_VENDOR_INTEL) {
         cpu.microcode = cpuIntelMicrocode();
     } else if (real && cpu.vendor == CPU_VENDOR_AMD) {
@@ -124,14 +132,37 @@ struct CpuIdentity speculationReadCpu(void) {
 
 void speculationDecide(const struct CpuIdentity *cpu, bool isolated) {
     defences = speculationChoose(cpu, &speculationAsked, isolated);
+    cpuIdleClearsBuffers = defences.clearBuffersIdle;
+    if (defences.gds == BUFFERS_FORCED) {
+        fpuStartBoot(false);
+    }
+    speculationStartCore();
+}
+
+// Read back, as Linux: a core the firmware locked while the boot core's was not ignores the write.
+void speculationStartCore(void) {
+    if ((defences.microcodeSet | defences.microcodeClear) == 0) {
+        return;
+    }
+    uint64_t options = (cpuReadMsr(MSR_MCU_OPT_CTRL) & ~defences.microcodeClear) | defences.microcodeSet;
+    cpuWriteMsr(MSR_MCU_OPT_CTRL, options);
+    uint64_t now = cpuReadMsr(MSR_MCU_OPT_CTRL);
+    if (now != options) {
+        logWarning("speculation: core %u kept its microcode's switches at %#llx, %#llx written", thisCoreNumber(),
+                   (unsigned long long)now, (unsigned long long)options);
+    }
 }
 
 uint32_t speculationPatches(void) {
     return (defences.fenceSwapgsUser ? 1u << PATCH_FENCE_SWAPGS_USER : 0) |
-           (defences.fenceSwapgsKernel ? 1u << PATCH_FENCE_SWAPGS_KERNEL : 0);
+           (defences.fenceSwapgsKernel ? 1u << PATCH_FENCE_SWAPGS_KERNEL : 0) |
+           (defences.clearBuffers ? 1u << PATCH_VERW : 0);
 }
 
 void speculationReport(void) {
-    logInfo("speculation: the defences chosen for this CPU, only Meltdown's and Spectre V1's turned on yet:");
+    logInfo("speculation: the defences chosen for this CPU; not turned on yet: branches, returns, store bypass");
     speculationLog(&kernelLog, &defences);
+    if (cpuIdleClearsBuffers) {
+        logInfo("speculation: VERW before a core idles");
+    }
 }

@@ -76,8 +76,10 @@ void fpuDetect(struct FpuCpu *cpu);
 // The kernel's choice, made once by the boot core (fpuStartBoot), read-only after init.
 extern struct FpuConfig fpuKernel;
 
-// The boot core's CPUID read, the choice made into fpuKernel, and the boot core set up for it.
-void fpuStartBoot(void);
+// The boot core's CPUID read, the choice made into fpuKernel, and the boot core set up for it. Without avx only x87 and
+// SSE are enabled in XCR0, so AVX's instructions fault: GDS's defence where its microcode is missing. May be called
+// again until the first area is made.
+void fpuStartBoot(bool avx);
 
 // This core set up for config, Linux's fpu__init_cpu: CR0's TS and EM cleared, MP, NE and AM set (Linux's
 // CR0_STATE); CR4's OSFXSR and OSXMMEXCPT, and OSXSAVE with XCR0 and IA32_XSS (no supervisor states) where XSAVE is

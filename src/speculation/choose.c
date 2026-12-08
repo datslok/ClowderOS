@@ -344,8 +344,26 @@ static enum BufferDefence chooseGds(const struct Choice *choice) {
     if (!capable(choice, ARCH_CAPABILITIES_GDS_CTRL)) {
         return choice->asked->gds == DEFENCE_ASK_FORCE ? BUFFERS_FORCED : BUFFERS_UCODE_NEEDED;
     }
+    if ((choice->cpu->microcodeOptions & MCU_OPT_GDS_LOCKED) != 0) {
+        return BUFFERS_LOCKED;
+    }
     bool byDefault = anyAttacker(choice) || choice->asked->smt != SMT_DEFENCES_OFF;
     return wanted(choice->asked->gds, byDefault) ? BUFFERS_ON : BUFFERS_OFF;
+}
+
+// Linux's update_srbds_msr and update_gds_msr. SRBDS's is turned off where TSX being off already protects, as it makes
+// RDRAND slow. GDS's is cleared even when locked: another core may not be.
+static void chooseMicrocodeSwitches(struct Choice *choice) {
+    struct SpeculationDefences *defences = &choice->defences;
+    if (says(choice, CPU_SAYS_HYPERVISOR)) {
+        return;
+    }
+    if (hasFlaw(choice, CPU_FLAW_SRBDS) && says(choice, CPU_SAYS_SRBDS_CTRL)) {
+        *(defences->srbds == BUFFERS_ON ? &defences->microcodeClear : &defences->microcodeSet) |= MCU_OPT_SRBDS_OFF;
+    }
+    if (hasFlaw(choice, CPU_FLAW_GDS) && capable(choice, ARCH_CAPABILITIES_GDS_CTRL)) {
+        *(defences->gds == BUFFERS_OFF ? &defences->microcodeSet : &defences->microcodeClear) |= MCU_OPT_GDS_OFF;
+    }
 }
 
 // With isolation the write of CR3 already stops the CPU running ahead past swapgs. SMAP stops a guess through a user
@@ -386,6 +404,7 @@ struct SpeculationDefences speculationChoose(const struct CpuIdentity *cpu, cons
     defences->storeBypass = chooseStoreBypass(&choice);
     defences->srbds = chooseSrbds(&choice);
     defences->gds = chooseGds(&choice);
+    chooseMicrocodeSwitches(&choice);
     enum SpectreV2Defence spectreV2 = defences->spectreV2;
     defences->fillReturns =
         spectreV2 == SPECTRE_V2_RETPOLINE || spectreV2 == SPECTRE_V2_LFENCE || spectreV2 == SPECTRE_V2_IBRS;

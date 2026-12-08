@@ -1,0 +1,105 @@
+# Build log: phase 4, part 3
+
+Part of [the build log](../BUILDLOG.md): phase 4's memory calls: a space's regions, the page fault, `mmap`, `brk`, `arch_prctl`, `mprotect`, `madvise`, `mremap`. Numbers are as measured then.
+
+## Phase 4: Processes and system calls
+
+### `regions`: stack growth stage 1, a space's regions (Dec 6, 2026)
+
+- Research first (`docs/research/FAULTS.md`): Linux v6.12's fault path, maple tree, per-region locks and stack growth, and FreeBSD, Haiku, Asterinas and Managarm. Only Linux and FreeBSD grow stacks; Haiku and Asterinas map a fixed stack and fill it on touch.
+- Regions in our augmented red-black tree, not the maple tree: its gain is lookups without the lock, which needs RCU and threads sharing a space, neither here yet. A roadmap item replaces it then. The largest gap below each node waits for `mmap`, its only user.
+- They live in `mm/` beside the page tables, not in `proc/` as the layout first planned: the space frees them, and the fault that reads them is the memory system's, as Linux's `mm/memory.c`.
+- Exec records the stack (growing down) and each segment, a `PROT_NONE` one too, so nothing is placed over it, as Linux keeps its VMA. Pages are still mapped at load; stage 2 maps them on fault.
+- The first free walk went `rbNext` through records already freed; seen on rereading, before any run. Freed children first now, and the fake poisons freed records so a test sees such a walk.
+- Planted bugs: 12 of 13 caught. Missed: the lookup not stopping at a region's first byte, which only walks further left and returns the same region, a speed difference no test can see.
+
+### `fault`: stack growth stage 2, the page fault (Dec 6, 2026)
+
+- `addressSpaceFault` follows Linux v6.12's `do_user_addr_fault`, `access_error`, `expand_downwards` and `do_anonymous_page`, read in source: the zero page on reads, a page on writes, the zero page swapped for a zeroed one on a later write, the stack grown under `RLIMIT_STACK`, `stack_guard_gap` and `mmap_min_addr`. Linux's `fault.c` never looks at the stack pointer, so neither does ours.
+- Exec now maps only the pages holding file bytes and the stack's contents: a load of the made-up test program takes 11 pages instead of 16 (bss and 128 KiB of stack room left to faults).
+- A copy from user memory tries the fault before the exception table, as Linux; the hook sits in `irq/` and its handler in `syscall/`, which knows the thread's space, so the layers keep their order. The page-fault bits moved from `irq/exceptions.c` to `arch/paging.h` so `mm/` reads them too.
+- The plan missed one case, found while writing: a core that kept a space loaded while running kernel threads could keep the zero page's read-only entry after a fault elsewhere swapped it. Linux's `tlb_gen` answers it: the space counts such changes, a core switching back reloads CR3 if the count moved. Threads sharing a space on several cores will need the change sent to them, a roadmap item with `clone`.
+- Out of memory in a fault kills the user thread (`SIGKILL`) until an OOM killer exists; Linux's would pick its victim by `oom_score`. A roadmap item.
+- `mmap_min_addr` is a sysctl in Linux, set on the command line as `sysctl.vm.mmap_min_addr=` since 5.8; that dotted name is the setting's, and a test sets it. 64 KiB by default, as the distributions ship, not Linux's 4 KiB.
+- The boot test's program first ran its recursion as a loop: Clang turned `deeper(depth + 1) + frame[1]` into one, so the stack never passed 8 MiB. Each frame is now handed down and read after the call.
+- Planted bugs: 32 of 32 caught in unit tests (the fault 20, the switch 3, exec 3, the hook 4, the settings 2), and one by hand in the boot test: kernel-mode faults not handled, which failed `lazy_memory`'s copy check.
+
+### `mmap-lock`: stack growth stage 3, Linux's `mmap_lock` (Dec 6, 2026)
+
+- The lock is Linux v6.12's rwsem, read in source (`kernel/locking/rwsem.c`): its count word and bits, the reader fast path of one `lock xadd`, new readers queued behind a waiting writer, phase-fair reader wakes up to 256, the grant before the wake, the 4 ms handoff, downgrade. Linux's writers' optimistic spinning is left for when threads share a space and it can be measured, and killable waits for signals: two roadmap lines.
+- The lock's state sits in `arch/rwsem.h`, beside the spinlock, because `mm/` holds it and sits below the scheduler that sleeps; the operations are in `sched/`. Linux's reader-owner hint is replaced by what it tells: more than one reader counted and no writer.
+- The fault is split as Linux's `lock_mm_and_find_vma`: `addressSpaceFault` under the read lock answers `FAULT_GROW_STACK` below a stack, and the caller (`syscall/fault.c`) lets go, takes the write lock, looks up again, grows, downgrades and faults again. Linux 6.12 has no upgrade in place either.
+- The fault now runs with interrupts on, refused where nothing may sleep (preemption off, interrupts off where it struck), as Linux's `faulthandler_disabled`; a kernel fault without an exception table entry never waits for the lock (`get_mmap_lock_carefully`), so a bug under the write lock oopses instead of hanging.
+- Exec does not take the lock on the space it builds: no other thread can reach it, and Linux takes it there only for lockdep, which we do not have.
+- Two faults on one page under the read lock will need Linux's page-table lock once `clone` lets threads share a space: a roadmap line.
+- Planted bugs: 23 of 25 caught in unit tests (the lock 14 of 16, the fault 9 of 9). Not caught: an unlock waking an empty queue (only slower), and the reader-side handoff, which needs a writer to take the lock on another core between an unlock and its wake.
+
+### `unmap`: brk, mmap and arch_prctl stage 1, regions merged, searched and unmapped (Dec 6, 2026)
+
+- Read in Linux v6.12's source first: `brk`, `do_mmap`, `unmapped_area_topdown` and `do_brk_flags` (`mm/mmap.c`), `do_vmi_munmap` and its `map_count` check (`mm/vma.c`), x86's search and its bottom-up fallback (`sys_x86_64.c`), `do_arch_prctl_64`, the overcommit guess (`mm/util.c`). The plan for all four stages is on `ROADMAP.md`.
+- The gap search is the one Linux had before the maple tree (4.20's `rb_subtree_gap`), FreeBSD's `max_free` too: each region keeps its gap and its subtree's largest, so a search skips full subtrees. The tree already took such values for the vmalloc area; its walk up became `rbPropagate`, shared by both.
+- The search is a recursion, own gap between the subtrees, pruned by the largest gap and the limits, checked against a walk of every gap over 400 random adds and unmaps; Linux's climbs with gotos to the same answers. A stack's guard gap is part of the gap, so no retry is needed as in 6.12's.
+- Regions merge with a neighbour of the same flags, as `vma_merge`, so `/proc/self/maps` and the 65530 limit see what Linux's would. One older test expected four regions where Linux has one.
+- Unmapping frees tables only between the regions left (Linux's floor and ceiling), walking a freed table whole so nothing outside a region can leak. Pages and tables are gathered and freed only after the flush, as `mmu_gather`; past 16 entries the batch is a borrowed page, so a large unmap flushes once in 512 entries, not once in 16.
+- Cores that kept the space loaded flush by the generation before running it again; with `clone`, cores running it need the flush at once, on the `mm_cpumask` line.
+- `pageTableFreeUserHalf` is now `pageTableRelease` over the whole user half: one walk, not two.
+- Planted bugs: 23 caught of 25. Missed: a `>=` made `>` in a prune, which no input tells apart (a left subtree's gaps end below the region's `previousEnd`), so a real prune bug was planted instead and caught; and the table floor, which the test reached only from below, so it now unmaps a region above one sharing its table.
+
+### `mmap`: brk, mmap and arch_prctl stage 2, `mmap` and `munmap` (Dec 6, 2026)
+
+- Followed Linux v6.12's `ksys_mmap_pgoff`, `do_mmap`, `__get_unmapped_area`, `mmap_region`, `arch_get_unmapped_area_topdown`, `__vm_enough_memory` and `__mm_populate` check by check, in their order, so each error code is the one Linux gives first.
+- The whole call is in `mm/mmap.c` without a lock, tested on fake spaces; `syscall/mmap.c` only takes `mmap_lock`, and populates under the read lock as `mm_populate`. The random word and the RAM's size come through the space's memory hooks, so the handlers build in the Windows tests too (the call table is checked there).
+- `MAP_FIXED` reserves the new region's record before unmapping, so it never leaves a hole on failure; Linux 6.12 needs `vms_abort_munmap_vmas` to undo instead.
+- The loader now sets `mmap_legacy_base` (a third of user space plus the same shift) for the bottom-up fallback, and `PF_RANDOMIZE` for `MAP_32BIT`'s random start.
+- Below `mmap_min_addr`, `MAP_FIXED` is `-EPERM`, as for a program without `CAP_SYS_RAWIO`: the safe side until credentials. `MAP_HUGETLB` answers as Linux with an empty pool (`-ENOMEM`), anonymous `MAP_SHARED_VALIDATE` `-EINVAL` as Linux.
+- Left for later, each a roadmap line: transparent huge pages' 2 MiB alignment, the huge page pool, the other overcommit modes, `mlock`, the rlimits, capabilities.
+- The test programs' `syscall` wrappers moved to one header (`tests/programs/syscalls.h`), used by `hello`, `lazy_memory` and `mmap_check`.
+- Planted bugs: 41 of 50 caught at first, then all 10 of a second round. Six misses were tests too weak, now strengthened: `MAP_FIXED` with a wrapping length, one too long (read-write, so the overcommit check refused it first), one off a page, `MAP_FIXED_NOREPLACE` over a region starting inside the range, the record reserved before unmapping, a record leaked on a merge. Three were checks no input tells apart (populate skipping `PROT_NONE`, `munmap`'s own range checks), removed as the fault and `addressSpaceUnmap` already refuse the same.
+
+### `brk`: brk, mmap and arch_prctl stage 3, `brk` (Dec 6, 2026)
+
+- Followed Linux v6.12's `sys_brk`, `check_brk_limits` and `do_brk_flags`. Every refusal answers the same (the old break), so their order cannot show; each is still Linux's check.
+- Without `CONFIG_COMPAT_BRK` (read in v6.12's `mm/Kconfig`: on by Linux's own default, but "N is usually a safe choice" since 2000): the floor is `startBrk`, never the end of data, as our loader randomizes the break.
+- The heap keeps its own region, as 6.12's `vma_prev_limit` lets it expand only itself: a join floor on `addressSpaceAddRegionAbove`. Without it, under `norandmaps` the heap would merge with the bss, and the region count and `/proc/self/maps` would differ from Linux's.
+- `mmap`'s address check and overcommit guess became `mmapCheckAddress` and `mmapEnoughMemory`, shared with `brk`; the check gained `__get_unmapped_area`'s `len > TASK_SIZE`, for a break whose page rounding wraps to 0.
+- Page rounding was copied in `mm/mmap.c`, `proc/exec.c` and `init/memory.c`: now one `pageUp` and `pageDown` in `arch/page.h`.
+- Planted bugs: 12 of 15 caught at first. Two were weak plants or tests, now caught: a shrink with a region above the old break but none in the range, and the address check dropped whole. One wasn't caught: `mmapCheckAddress`'s new length guard, as the region layer refuses the same ranges. It stays, being Linux's. The boot test fails at its first check without `brk` in the call table.
+
+### `arch-prctl`: brk, mmap and arch_prctl stage 4, `arch_prctl` (Dec 8, 2026)
+
+- Followed Linux v6.12's `do_arch_prctl_64`, `save_fsgs`, `x86_fsgsbase_load` and `asm_load_gs_index` (`process_64.c`, `entry_64.S`).
+- The selectors in DS, ES, FS and GS are kept a thread too, which the roadmap line did not name: a program can load them, and they would have leaked into the next thread on the core.
+- Kernel threads skip the save and the load, where Linux does both at every switch: the kernel uses none of these registers.
+- Without FSGSBASE the bases go by MSR at each switch, not by Linux's guess from the selector: only CPUs from before 2012 pay for it.
+- The entries needed no change for a kernel address in a program's GS: they never judged GS by its value.
+- `copyToUser` is the first copy out to a program, with the LFENCE Linux's `copy_to_user` lacks, against speculative stores.
+- The FPU boot test's turn-taking became macros and one function, shared with the segment registers' test.
+- Planted bugs: 13 of 13 in the unit tests, 13 of 14 by boot tests. The miss was setting CR4's bit on each other core: the trampoline already gives them the boot core's CR4, so that code was removed.
+
+### `mprotect`: mprotect, madvise and mremap stage 1, `mprotect` (Dec 8, 2026)
+
+- The research and the choices: `docs/research/MPROTECT.md`. A static glibc program calls `mprotect` at startup.
+- `PROT_NONE` pages stay in the tables as Linux's not-present, flipped entries, as nothing else of ours remembers a page.
+- `VM_ACCOUNT`, `VM_NORESERVE` and a "written" mark joined the regions: without them, a region larger than RAM after merging, made read-only and back, would be refused where Linux allows it.
+- All or nothing at the region limit; Linux may leave a region split, which only its count shows.
+- The tests' region checks moved to `tests/address_space_helpers.c`, shared by four files.
+- Planted bugs: 34 of 34 in the unit tests, 3 of 3 by `boot-elf-test` (no flush, a writable zero page, no call).
+
+### `madvise`: mprotect, madvise and mremap stage 2, `madvise` (Dec 8, 2026)
+
+- Followed Linux v6.12's `do_madvise`, `madvise_walk_vmas`, `madvise_vma_behavior` and `madvise_populate`, read in source.
+- The plan had missed shared memory: Linux's `MADV_DONTNEED` loses nothing there, as a file holds the pages too. Ours would have wiped it, so regions now remember `MAP_SHARED` and the pages stay.
+- `MAP_DROPPABLE` is remembered too, as Linux refuses some advice there; its flag is bit 40, so the region flags became 64 bits.
+- Shared regions no longer carry `VM_ACCOUNT`, as Linux's do not: `mprotect` neither charges nor uncharges them.
+- Dropping pages is the unmap's gather with every table kept; the flag advice is `addressSpaceProtect`, which now skips the page walk when the access stays the same.
+- `mprotect`'s test helpers moved to `tests/region_pages_helpers.h`, shared with `madvise`'s.
+- Planted bugs: 34 of 35 caught by the unit tests at first, then the last (a hole below a region without the right must be `-ENOMEM`, not `-EINVAL`); 4 of 4 by `boot-elf-test`.
+
+### `mremap`: mprotect, madvise and mremap stage 3, `mremap` (Dec 8, 2026)
+
+- Followed Linux v6.12's `sys_mremap`, `mremap_to`, `vma_to_resize`, `move_vma` and `move_page_tables`, read in source.
+- Linux's search rarely gives an address where tables can move whole, so a large block's is picked for it: 512 times fewer entries. Transparent huge pages will need the same, or be split by a move.
+- The tables are made before anything moves, so a replaced range must keep its own until the move is done: freed first, they would have to be had again, and that could fail. An empty table in the way changes places with the moved one.
+- The old range leaves the regions before the new one joins: side by side they would merge, and the cut would need one record more.
+- The plan had missed `MREMAP_DONTUNMAP` of shared memory: the old region must still show the pages, which waits for `fork` as duplicating does.
+- Planted bugs: 46 of 47 caught by the unit tests, five after tests were sharpened; the last drops a guard whose work `pageTableRelease` also does. 5 of 5 by `boot-elf-test`.

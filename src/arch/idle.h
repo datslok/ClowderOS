@@ -10,5 +10,9 @@
 // section.
 void cpuWaitForInterrupt(void);
 
+// Linux's cpu_buf_idle_clear: VERW before the halt, as a core's other thread takes over the halted one's share of its
+// buffers. Set by the boot (init/speculation.c), read-only after init. Tested, not patched in: nothing beside a halt.
+extern bool cpuIdleClearsBuffers;
+
 // Whether rip is in the idle section: a core halted there, or about to.
 bool cpuInIdle(uintptr_t rip);

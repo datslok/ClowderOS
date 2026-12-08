@@ -9,6 +9,7 @@
 // and Linux's ENOSYS.
 #define SYSCALL_USER_CODE 0x33
 #define SYSCALL_USER_DATA 0x2b
+#define SYSCALL_KERNEL_DATA 0x18
 #define SYSCALL_FRAME_VECTOR 0xffffffffffffffff
 #define SYSCALL_ENOSYS 38
 // The TSS's RSP0, RSP1 and RSP2 in a core's tables (arch/gdt.h). No code runs in ring 1 or 2, so RSP1 and RSP2 are
@@ -31,6 +32,7 @@
 #include <stdint.h>
 
 static_assert(SYSCALL_USER_CODE == SELECTOR_USER_CODE && SYSCALL_USER_DATA == SELECTOR_USER_DATA);
+static_assert(SYSCALL_KERNEL_DATA == SELECTOR_KERNEL_DATA);
 static_assert(SYSCALL_ENOSYS == ENOSYS);
 static_assert(CORE_TABLES_RSP0 == offsetof(struct CpuTables, tss) + offsetof(struct Tss, rsp));
 static_assert(CORE_TABLES_RSP1 == CORE_TABLES_RSP0 + sizeof(uint64_t));

@@ -8,6 +8,7 @@ What can still go wrong in Claude's work on ClowderOS, since only remembering pr
 
 | Mistake | Count | Last | What prevents it |
 |---|---|---|---|
+| `test-user`'s program used AVX on CPUID's word alone, without asking XGETBV, so it got SIGILL once the kernel could turn AVX off (`verw`) | 1 | Dec 8 2026 | A CPU feature the OS must enable is checked as the SDM says, XGETBV included |
 | The suite started in the same step as the script making its last edits; the script stopped on an include the formatter had already sorted, so the suite ran on the old files and failed at the docs check (`arch-prctl`) | 1 | Dec 8 2026 | Start the suite only after reading that the last edits were written and `tools/docs_check.py` passed |
 | A plan put a safety net (no-execute on programs' memory) a stage before what makes it safe; built so, it would have stopped every program. Seen while designing, after the user had said go (`kpti-tables`) | 1 | Dec 8 2026 | For each stage of a plan, ask what runs with only that stage built |
 | A long Edit of a file just written failed on its short old text, a line ending in a space; the 300 lines of new text had to be fetched from the session's log (`kpti-pcid`) | 1 | Dec 8 2026 | Long new text in a file of its own, by Write |

@@ -70,7 +70,14 @@ static constexpr uint64_t ARCH_CAPABILITIES_RFDS_NO = 1ull << 27;
 static constexpr uint64_t ARCH_CAPABILITIES_RFDS_CLEAR = 1ull << 28;
 static constexpr uint64_t ARCH_CAPABILITIES_ITS_NO = 1ull << 62;
 
-// archCapabilities is IA32_ARCH_CAPABILITIES, 0 where the CPU lacks it.
+// IA32_MCU_OPT_CTRL: the off switches of the defences microcode makes itself, Linux's RNGDS_MITG_DIS (SRBDS) and
+// GDS_MITG_DIS, and GDS_MITG_LOCKED: the firmware has locked GDS's on.
+static constexpr uint32_t MSR_MCU_OPT_CTRL = 0x123;
+static constexpr uint64_t MCU_OPT_SRBDS_OFF = 1ull << 0;
+static constexpr uint64_t MCU_OPT_GDS_OFF = 1ull << 4;
+static constexpr uint64_t MCU_OPT_GDS_LOCKED = 1ull << 5;
+
+// archCapabilities is IA32_ARCH_CAPABILITIES, microcodeOptions IA32_MCU_OPT_CTRL, 0 where the CPU lacks it.
 struct CpuIdentity {
     enum CpuVendor vendor;
     unsigned family;
@@ -78,6 +85,7 @@ struct CpuIdentity {
     unsigned stepping;
     uint32_t microcode;
     uint64_t archCapabilities;
+    uint64_t microcodeOptions;
     uint64_t features;
 };
 

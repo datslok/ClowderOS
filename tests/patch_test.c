@@ -17,6 +17,10 @@ static const uint8_t LFENCE[] = {0x0f, 0xae, 0xe8};
 static const uint8_t LONG[] = {1, 2, 3, 4, 5, 6, 7, 8};
 static const uint8_t NOP3[] = {0x0f, 0x1f, 0x00};
 static const uint8_t NOP8[] = {0x0f, 0x1f, 0x84, 0, 0, 0, 0, 0};
+// VERW of a word by RIP, its displacement at byte 3, filled in for where this copy lies.
+static uint8_t verw[] = {0x0f, 0x00, 0x2d, 0, 0, 0, 0};
+static const uint8_t NOP7[] = {0x0f, 0x1f, 0x80, 0, 0, 0, 0};
+static uint16_t word;
 static struct PatchSite sites[3];
 
 static void point(struct PatchSite *site, size_t place, const uint8_t *bytes, uint8_t length, uint8_t feature) {
@@ -24,6 +28,7 @@ static void point(struct PatchSite *site, size_t place, const uint8_t *bytes, ui
     site->code = (int32_t)((intptr_t)bytes - (intptr_t)&site->code);
     site->length = length;
     site->feature = feature;
+    site->displacement = 0;
 }
 
 // A 3-byte place at 5, another at 30, an 8-byte one ending the code.
@@ -78,6 +83,30 @@ TEST(theCheckSeesAPlaceHoldingTheWrongBytes) {
     CHECK(!patchHolds(&patch));
 }
 
+// Worked out here from the bytes, as the CPU would: the next instruction's address and the displacement.
+TEST(anInstructionReachingMemoryByRipStillReachesItFromItsPlace) {
+    struct PatchCode patch = setUp(1u << PATCH_VERW);
+    memcpy(&code[41], NOP7, sizeof(NOP7));
+    memcpy(view, code, sizeof(code));
+    int32_t distance = (int32_t)((intptr_t)&word - (intptr_t)(verw + sizeof(verw)));
+    memcpy(&verw[3], &distance, sizeof(distance));
+    point(&sites[1], 41, verw, sizeof(verw), PATCH_VERW);
+    sites[1].displacement = 3;
+    CHECK_EQUAL(patchApply(&patch), 1);
+    CHECK_EQUAL(memcmp(&view[41], verw, 3), 0);
+    memcpy(&distance, &view[44], sizeof(distance));
+    CHECK_EQUAL((intptr_t)&code[48] + distance, (intptr_t)&word);
+    CHECK_EQUAL(view[48], FILLER);
+    CHECK(!patchHolds(&patch));
+    memcpy(code, view, sizeof(code));
+    CHECK(patchHolds(&patch));
+    CHECK_EQUAL(patchTarget(&sites[1]), (uintptr_t)&word);
+    // The distance left as it was assembled.
+    memcpy(&code[41], verw, sizeof(verw));
+    CHECK(!patchHolds(&patch));
+    CHECK(patchTarget(&sites[1]) != (uintptr_t)&word);
+}
+
 static void checkRefused(const struct PatchCode *patch) {
     uint8_t before[sizeof(view)];
     memcpy(before, view, sizeof(view));
@@ -96,6 +125,10 @@ TEST(aBadRowIsRefusedBeforeAnythingIsWritten) {
     checkRefused(&patch);
     patch = setUp(all);
     sites[2].length = PATCH_LENGTH_MAX + 1;
+    checkRefused(&patch);
+    // Its displacement's last byte past the instruction's.
+    patch = setUp(all);
+    sites[2].displacement = 5;
     checkRefused(&patch);
     // Its last byte past the code's end; then before its start.
     patch = setUp(all);

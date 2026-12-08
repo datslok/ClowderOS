@@ -66,6 +66,7 @@ static const char *const MICROCODE_WORDS[] = {
     [BUFFERS_TSX_OFF] = "Mitigation: TSX disabled",
     [BUFFERS_HYPERVISOR] = "Unknown: Dependent on hypervisor status",
     [BUFFERS_FORCED] = "Mitigation: AVX disabled, no microcode",
+    [BUFFERS_LOCKED] = "Mitigation: Microcode (locked)",
 };
 
 // From Linux's spectre_bhi_state.

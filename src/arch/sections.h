@@ -5,6 +5,8 @@
 #include "arch/patch.h"
 #include "lib/extable.h"
 
+#include <stdint.h>
+
 // Linux's __ro_after_init: written while the kernel starts, read-only from then on (memoryProtectAfterInit,
 // init/memory.h), so a stray or hostile write cannot change it. Linux's section name; its double dot keeps it from
 // ever matching a variable's own section under -ffunction-sections and -fdata-sections.
@@ -15,6 +17,8 @@ extern const char kernelCodeEnd[];
 // The entries' code within it, page-aligned.
 extern const char entryTextStart[];
 extern const char entryTextEnd[];
+// VERW's operand, in the entries' code (arch/syscall_entry.S).
+extern const uint16_t verwSelector;
 extern const char kernelRodataStart[];
 extern const char kernelRodataEnd[];
 extern const char kernelDataStart[];
