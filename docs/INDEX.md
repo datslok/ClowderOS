@@ -98,6 +98,7 @@ Every doc, one line each.
 | `docs/research/PELT.md` | Load tracking: Linux's PELT (its sums, constants, updates, util_est, moves), Linux without a tick, ULE, Haiku and Managarm's average read as of now; the plan |
 | `docs/research/USER_MODE.md` | User mode: the `syscall` entry and its `sysret`/`iret` returns, interrupts from user mode and GS, address spaces sharing the kernel half, the vector registers, from Linux and FreeBSD; the plan |
 | `docs/research/FAULTS.md` | Page faults in user memory: Linux's regions, maple tree, per-region locks, zero page and stack growth; FreeBSD, Haiku, Asterinas, Managarm; the plan |
+| `docs/research/MPROTECT.md` | `mprotect`, `madvise` and `mremap`: who calls them, Linux's `PROT_NONE` entries and moved page tables, FreeBSD's; the plan |
 | `docs/research/ELF.md` | Loading ELF programs: Linux's checks, mapping, initial stack, auxiliary vector, registers and randomization; FreeBSD, Managarm, Asterinas and Haiku; the plan |
 | `docs/research/APPS.md` | Apps in Caracal, the user's language: why it fits, Wayland spoken directly, calling C for the GPU |
 | `docs/research/STEAM.md` | What Steam, Proton and Overwatch's anti-cheat need from the kernel |

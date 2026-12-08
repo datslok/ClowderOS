@@ -259,7 +259,11 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
 - [ ] The huge page pool (`vm.nr_hugepages`, hugetlbfs) for `MAP_HUGETLB`; 1 GiB pages where the CPU has them
 - [ ] `vm.overcommit_memory`'s modes 1 and 2, the committed pages counted (Linux's `vm_committed_as`, `Committed_AS`)
 - [ ] With credentials: capabilities, `CAP_SYS_RAWIO` mapping below `mmap_min_addr`, `CAP_IPC_LOCK` past `RLIMIT_MEMLOCK`
-- [ ] `mprotect`, `madvise` (`MADV_DONTNEED`, `MADV_FREE`), `mremap`: what memory allocators call
+- [ ] `mprotect`, `madvise` (`MADV_DONTNEED`, `MADV_FREE`), `mremap`: what memory allocators call ([plan](docs/research/MPROTECT.md))
+  - [ ] 1. `mprotect`: regions cut and merged, `PROT_NONE` pages kept as Linux's inverted entries; a boot test (`mprotect`)
+  - [ ] 2. `madvise`: pages dropped, populated, the advice kept as region flags; a boot test (`madvise`)
+  - [ ] 3. `mremap`: shrunk, grown in place or moved by page-table entries, whole tables where aligned; a boot test (`mremap`)
+- [ ] With reclaim: `MADV_FREE` lazy as Linux's, its pages dropped only when memory runs short; freed at once until then
 - [ ] `arch_prctl`'s other options: `ARCH_GET_CPUID`, `ARCH_SET_CPUID` by CPUID faulting, `ARCH_GET_XCOMP_SUPP`
 - [ ] With `clone`: a fault's changed entry flushed on the other cores running the space (`flush_tlb_mm_range`)
 - [ ] With `clone`: two faults on one page under the read lock, the entry checked again under Linux's page-table lock
