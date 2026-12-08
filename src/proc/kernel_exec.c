@@ -62,7 +62,7 @@ static void startSegments(void) {
 
 static struct ExecContext kernelContext;
 
-void execStart(const struct AddressSpaceMemory *spaces) {
+void execStart(const struct AddressSpaceMemory *spaces, bool rdpid) {
     startSegments();
     kernelContext = (struct ExecContext){
         .memory = spaces,
@@ -74,7 +74,7 @@ void execStart(const struct AddressSpaceMemory *spaces) {
         .hardwareCaps = cpuid(1, 0).edx,
         .hardwareCaps2 = segmentsFsGsBase ? HWCAP2_FSGSBASE : 0,
         .signalStackMin = SIGNAL_STACK_MIN,
-        .vdso = vdsoOn ? vdsoStart(spaces) : nullptr,
+        .vdso = vdsoOn ? vdsoStart(spaces, rdpid) : nullptr,
         .uid = 0,
         .gid = 0,
     };

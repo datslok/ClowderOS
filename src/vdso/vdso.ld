@@ -2,6 +2,9 @@
    segment, read and execute, the headers first. Nothing relocates it, so a stored address stops the link. */
 OUTPUT_FORMAT(elf64-x86-64)
 
+/* A library has no entry point, so its header's field tells the kernel where the core's number is read (getcpu.S). */
+ENTRY(vdsoReadCore)
+
 PHDRS {
     text         PT_LOAD FLAGS(5) FILEHDR PHDRS;
     dynamic      PT_DYNAMIC FLAGS(4);
@@ -48,6 +51,10 @@ VERSION {
         __vdso_time;
         clock_getres;
         __vdso_clock_getres;
+        getcpu;
+        __vdso_getcpu;
+        getrandom;
+        __vdso_getrandom;
     local: *;
     };
 }

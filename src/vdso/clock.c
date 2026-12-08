@@ -4,17 +4,7 @@
 // as with Linux's.
 #include "arch/cpu.h"
 #include "lib/clock_types.h"
-#include "syscall/numbers.h"
-#include "time/clock_page.h"
-
-// Hidden, so reached relative to the code: nothing relocates this library.
-[[gnu::visibility("hidden")]] extern struct ClockPage vdsoClockPage;
-
-static int64_t systemCall(int64_t number, uint64_t first, const void *second) {
-    int64_t result;
-    __asm__ volatile("syscall" : "=a"(result) : "a"(number), "D"(first), "S"(second) : "rcx", "r11", "memory");
-    return result;
-}
+#include "vdso/vdso.h"
 
 static uint64_t sinceBoot(void) {
     return clockRead(&vdsoClockPage.clock, cpuReadTsc());
@@ -23,7 +13,7 @@ static uint64_t sinceBoot(void) {
 int __vdso_clock_gettime(int32_t clock, struct Timespec *time) {
     bool tellsDate = clockIsIn(clock, DATE_CLOCKS);
     if (!vdsoClockPage.onTsc || (!tellsDate && !clockIsIn(clock, BOOT_CLOCKS))) {
-        return (int)systemCall(SYS_clock_gettime, (uint32_t)clock, time);
+        return (int)systemCall(SYS_clock_gettime, (uint32_t)clock, (uintptr_t)time, 0);
     }
     uint64_t ns = sinceBoot();
     *time = timespecFrom(tellsDate ? clockPageDate(&vdsoClockPage, ns) : ns);
@@ -32,7 +22,7 @@ int __vdso_clock_gettime(int32_t clock, struct Timespec *time) {
 
 int __vdso_clock_getres(int32_t clock, struct Timespec *resolution) {
     if (!clockIsIn(clock, DATE_CLOCKS | BOOT_CLOCKS)) {
-        return (int)systemCall(SYS_clock_getres, (uint32_t)clock, resolution);
+        return (int)systemCall(SYS_clock_getres, (uint32_t)clock, (uintptr_t)resolution, 0);
     }
     if (resolution != nullptr) {
         *resolution = timespecFrom(CLOCK_RESOLUTION_NS);
@@ -42,7 +32,7 @@ int __vdso_clock_getres(int32_t clock, struct Timespec *resolution) {
 
 int __vdso_gettimeofday(struct Timeval *time, struct Timezone *zone) {
     if (!vdsoClockPage.onTsc) {
-        return (int)systemCall(SYS_gettimeofday, (uintptr_t)time, zone);
+        return (int)systemCall(SYS_gettimeofday, (uintptr_t)time, (uintptr_t)zone, 0);
     }
     if (time != nullptr) {
         *time = timevalFrom(clockPageDate(&vdsoClockPage, sinceBoot()));
@@ -55,7 +45,7 @@ int __vdso_gettimeofday(struct Timeval *time, struct Timezone *zone) {
 
 int64_t __vdso_time(int64_t *time) {
     if (!vdsoClockPage.onTsc) {
-        return systemCall(SYS_time, (uintptr_t)time, nullptr);
+        return systemCall(SYS_time, (uintptr_t)time, 0, 0);
     }
     int64_t seconds = timespecFrom(clockPageDate(&vdsoClockPage, sinceBoot())).seconds;
     if (time != nullptr) {

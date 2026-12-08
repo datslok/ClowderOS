@@ -41,6 +41,6 @@ How a program reads the time, and how to spare it the system call. The vDSO is a
 
 - **1. The clocks by system call:** `clock_gettime`, `clock_getres`, `gettimeofday`, `time`, what the vDSO falls back to; the date from the PC's battery clock.
 - **2. The vDSO:** the library built into the kernel, its mappings, `AT_SYSINFO_EHDR`, the clock's functions.
-- **3. `getcpu` and `getrandom`** in it; `getcpu` by system call. `TSC_AUX`, which RDPID reads, is the stand-in register of `test-ibrs` and `test-wishes`: they must give it back.
+- **3. `getcpu` and `getrandom`** in it; `getcpu` by system call. `TSC_AUX`, which RDPID reads, is the stand-in register of `test-ibrs` and `test-wishes`: those boots keep it and read the core's number by LSL.
 
 **Not in them:** setting the clock (`clock_settime`, `settimeofday`, `adjtimex`), which waits for credentials; the futex functions, with `futex`; UEFI's `GetTime`, for machines without the battery clock.

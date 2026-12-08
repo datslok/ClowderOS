@@ -8,7 +8,7 @@
 static struct CpuTables tables;
 
 TEST(theGdtHoldsLinuxsSegments) {
-    cpuTablesInit(&tables);
+    cpuTablesInit(&tables, 0);
     CHECK_EQUAL(tables.gdt[0], 0ull);
     CHECK_EQUAL(tables.gdt[GDT_KERNEL32_CODE], 0x00cf9b000000ffffull);
     CHECK_EQUAL(tables.gdt[GDT_KERNEL_CODE], 0x00af9b000000ffffull);
@@ -19,6 +19,14 @@ TEST(theGdtHoldsLinuxsSegments) {
     CHECK_EQUAL(tables.gdt[7], 0ull);
 }
 
+// Linux's setup_getcpu (arch/x86/kernel/cpu/common.c): type 5, for user mode, 32-bit, in bytes; the limit the number.
+TEST(theGdtsLastLimitIsTheCoresNumber) {
+    cpuTablesInit(&tables, 0);
+    CHECK_EQUAL(tables.gdt[15], 0x0040f50000000000ull);
+    cpuTablesInit(&tables, 0x12345);
+    CHECK_EQUAL(tables.gdt[15], 0x0041f50000002345ull);
+}
+
 // What user programs see in their registers, signal frames and ptrace: Linux's __USER_CS and friends.
 TEST(theSelectorsAreLinuxs) {
     CHECK_EQUAL(SELECTOR_KERNEL_CODE, 0x10);
@@ -27,6 +35,7 @@ TEST(theSelectorsAreLinuxs) {
     CHECK_EQUAL(SELECTOR_USER_DATA, 0x2b);
     CHECK_EQUAL(SELECTOR_USER_CODE, 0x33);
     CHECK_EQUAL(SELECTOR_TSS, 0x40);
+    CHECK_EQUAL(SELECTOR_CORE_NUMBER, 0x7b);
 }
 
 // The SDM's 64-bit TSS descriptor (figure 10-4): limit 15:0, base 23:0, type 9 present, base 31:24, then base 63:32.
@@ -38,7 +47,7 @@ TEST(theTssDescriptorSplitsItsBase) {
 }
 
 TEST(theGdtPointsAtItsOwnTss) {
-    cpuTablesInit(&tables);
+    cpuTablesInit(&tables, 0);
     uint64_t expected[2];
     gdtTssEntry(expected, (uintptr_t)&tables.tss, sizeof(tables.tss) - 1);
     CHECK_EQUAL(tables.gdt[GDT_TSS], expected[0]);
@@ -55,6 +64,6 @@ TEST(theTssHasTheSdmsLayout) {
 
 // Linux's IO_BITMAP_OFFSET_INVALID: the map's base past the TSS's limit, so user port I/O faults.
 TEST(theIoMapLiesPastTheLimit) {
-    cpuTablesInit(&tables);
+    cpuTablesInit(&tables, 0);
     CHECK_EQUAL(tables.tss.ioMapBase, (uint16_t)sizeof(struct Tss));
 }

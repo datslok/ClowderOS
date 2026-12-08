@@ -1,7 +1,8 @@
 // A static Linux program timing a system call in TSC cycles, built by Clang without a libc (the Makefile's programs;
 // tests/programs/start.S): the call alone, then with pages read between the calls, whose TLB entries a switch of tables
 // throws away unless the CPU keeps them by PCID (docs/architecture/pcid.md). The least of many rounds, so interrupts do
-// not count. Then the clock read by system call and by the vDSO. Its numbers mean something only on a real CPU.
+// not count. Then the clock, 4 random bytes and the core's number, by system call and by the vDSO. Its numbers mean
+// something only on a real CPU.
 #include "syscalls.h"
 #include "vdso.h"
 
@@ -60,7 +61,47 @@ static uint64_t leastClockCycles(ClockGettime *gettime) {
     return least;
 }
 
-static char line[256];
+typedef int64_t GetRandom(void *to, uint64_t size, unsigned flags, void *state, uint64_t stateSize);
+typedef int64_t GetCore(uint32_t *core, uint32_t *node, void *unused);
+
+static int64_t calledRandom(void *to, uint64_t size, unsigned flags, void *, uint64_t) {
+    return linuxCall3(SYS_getrandom, (uintptr_t)to, size, flags);
+}
+
+static int64_t calledCore(uint32_t *core, uint32_t *node, void *) {
+    return linuxCall3(SYS_getcpu, (uintptr_t)core, (uintptr_t)node, 0);
+}
+
+static constexpr unsigned RANDOM_DRAWS = 24;
+
+// The least a draw of 4 bytes took: the mean of a batch's worth, so one refill of the vDSO's is in it.
+static uint64_t leastRandomCycles(GetRandom *random, void *state) {
+    uint64_t least = UINT64_MAX;
+    for (unsigned round = 0; round < ROUNDS; round++) {
+        uint32_t word;
+        uint64_t start = cycles();
+        for (unsigned draw = 0; draw < RANDOM_DRAWS; draw++) {
+            random(&word, sizeof word, 0, state, 144);
+        }
+        uint64_t took = (cycles() - start) / RANDOM_DRAWS;
+        least = took < least ? took : least;
+    }
+    return least;
+}
+
+static uint64_t leastCoreCycles(GetCore *getCore) {
+    uint64_t least = UINT64_MAX;
+    for (unsigned round = 0; round < ROUNDS; round++) {
+        uint32_t core;
+        uint64_t start = cycles();
+        getCore(&core, nullptr, nullptr);
+        uint64_t took = cycles() - start;
+        least = took < least ? took : least;
+    }
+    return least;
+}
+
+static char line[512];
 static size_t length;
 
 static void addText(const char *text) {
@@ -84,7 +125,11 @@ static void addNumber(uint64_t number) {
 int programCheck(uint64_t *stack, uint64_t, uint64_t) {
     uint64_t vdso = vdsoAddress(stack);
     uint64_t gettime = vdso == 0 ? 0 : vdsoFind(vdso, "__vdso_clock_gettime");
-    if (gettime == 0) {
+    uint64_t random = vdso == 0 ? 0 : vdsoFind(vdso, "__vdso_getrandom");
+    uint64_t getCore = vdso == 0 ? 0 : vdsoFind(vdso, "__vdso_getcpu");
+    // As the vDSO asks for its state: read and write, droppable and anonymous.
+    long state = linuxCall6(SYS_mmap, 0, PAGE, 3, 0x28, (uint64_t)-1, 0);
+    if (gettime == 0 || random == 0 || getCore == 0 || state < 0) {
         return 2;
     }
     for (uint64_t page = 0; page < PAGES; page++) {
@@ -98,6 +143,14 @@ int programCheck(uint64_t *stack, uint64_t, uint64_t) {
     addNumber(leastClockCycles(calledGettime));
     addText(" the clock by system call, ");
     addNumber(leastClockCycles((ClockGettime *)gettime));
-    addText(" by the vDSO\n");
+    addText(" by the vDSO\ncall_cost: 4 random bytes: ");
+    addNumber(leastRandomCycles(calledRandom, nullptr));
+    addText(" by system call, ");
+    addNumber(leastRandomCycles((GetRandom *)random, (void *)state));
+    addText(" by the vDSO; the core's number: ");
+    addNumber(leastCoreCycles(calledCore));
+    addText(", ");
+    addNumber(leastCoreCycles((GetCore *)getCore));
+    addText("\n");
     return linuxWrite(1, (uintptr_t)line, length) == (long)length ? 0 : 1;
 }

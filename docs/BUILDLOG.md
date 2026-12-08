@@ -230,3 +230,14 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 - The fallback is tested by moving an existing boot (`boot-elf-norandmaps-test`) to the HPET, so no boot was added.
 - Not seen yet: real hardware, where `call_cost` now times the clock both ways.
 - Planted bugs: 18 of 18 by the unit tests, 12 of 12 by the boots and the link.
+
+### `vdso-random`: the vDSO, stage 3, `getcpu` and `getrandom` (Dec 8, 2026)
+
+- Followed Linux's master of the same day (`__cvdso_getrandom_data`, `setup_getcpu`); its checks and their order, the code our own.
+- ChaCha20 runs two blocks at once, where Linux's assembly runs one: a refill is exactly two.
+- The core's number is stored whole, not packed with a node as Linux's, so it stays right past 4096 cores.
+- RDPID is written over LSL at boot. The kernel finds the place by the image's entry point, which a library does not use.
+- Clang's unrolled loops pushed the code 110 bytes past one page; without them it fits, 4.0 KB, with the section headers on a second.
+- A state wiped in the middle of a draw is tested by drawing onto the state's own generation.
+- Under QEMU, whose cycles mean little: 4 random bytes 311 cycles by the vDSO, 3,221 by system call. Not seen yet: real hardware.
+- Planted bugs: 11 of 11 by the unit tests, 23 of 23 by the boots, one after it was moved to a boot where it matters.

@@ -16,6 +16,8 @@ struct VdsoHeader {
     uint16_t headerSize;
     uint16_t programHeaderSize;
     uint16_t programHeaderCount;
+    uint16_t sectionHeaderSize;
+    uint16_t sectionHeaderCount;
 };
 
 struct VdsoProgramHeader {

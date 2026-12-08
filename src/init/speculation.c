@@ -151,7 +151,6 @@ struct CpuIdentity speculationReadCpu(void) {
 
 // test-ibrs's and test-wishes's stand-in for IA32_SPEC_CTRL, and bits no defence uses, in both halves, so one lost
 // shows too.
-static constexpr uint32_t MSR_TSC_AUX = 0xc0000103;
 static constexpr uint64_t STAND_IN_BITS = 1ull << 33 | 1ull << 20;
 
 static void useStandIn(void) {

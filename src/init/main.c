@@ -63,6 +63,7 @@
 #include "smp/wake.h"
 #include "speculation/speculation.h"
 #include "syscall/kernel_syscall.h"
+#include "time/clock_page.h"
 #include "time/kernel_clock.h"
 #include "time/kernel_hpet.h"
 #include "time/kernel_real_time.h"
@@ -692,11 +693,24 @@ static void stopDeafExpire(struct TimerEvent *, uint64_t) {
     }
 }
 
+// Not with test-ibrs or test-wishes, whose stand-in register it is.
+static bool coreNumberInTscAux(void) {
+    return speculationStandInValue() == 0 && (cpuHas(CPU_RDTSCP) || cpuHas(CPU_RDPID));
+}
+
+// Linux's setup_getcpu: what RDPID and RDTSCP give programs. The GDT has the number too (arch/gdt.h).
+static void tellCoreNumber(void) {
+    if (coreNumberInTscAux()) {
+        cpuWriteMsr(MSR_TSC_AUX, thisCoreNumber());
+    }
+}
+
 // Another core's systems once the boot core says go, in the boot core's order, as Linux's start_secondary: its NMI
 // state, its banks, its APIC in the boot core's mode, its irq work, its timer; then its banks' poll; then it takes
 // device lines. Its random generator needs nothing: it is keyed from the base on its first use.
 static void startCoreSystems(void) {
     speculationStartCore();
+    tellCoreNumber();
     schedStartCore();
     nmiStart();
     mceStartThisCore();
@@ -787,11 +801,39 @@ static void checkRandomCores(void) {
         panic("random: the other cores could not be asked to draw");
     }
     checkRandomHere(&generation);
+    uint64_t shown = __atomic_load_n(&kernelClockPage.randomGeneration, __ATOMIC_RELAXED);
+    // 0 with vdso=0.
+    if (shown != 0 && shown < generation) {
+        panic("random: programs shown generation %llu, not %llu", (unsigned long long)shown,
+              (unsigned long long)generation);
+    }
     unsigned stale = __atomic_load_n(&randomStaleCores, __ATOMIC_RELAXED);
     if (stale != 0) {
         panic("random: %u of %u cores kept a key from before the reseed", stale, smpOnlineCount());
     }
     logInfo("random: reseeded; all %u cores took the new key on their next use", smpOnlineCount());
+}
+
+// Cores telling programs another number than their own.
+static unsigned misnumberedCores;
+
+static void checkCoreNumberHere(void *) {
+    unsigned core = thisCoreNumber();
+    if (gdtCoreNumber() != core || (coreNumberInTscAux() && cpuReadMsr(MSR_TSC_AUX) != core)) {
+        __atomic_add_fetch(&misnumberedCores, 1, __ATOMIC_RELAXED);
+    }
+}
+
+// No line when right: the screen tests' rows are full.
+static void checkCoreNumbers(void) {
+    if (!smpCallOthers(checkCoreNumberHere, nullptr)) {
+        panic("getcpu: the other cores could not be asked for their numbers");
+    }
+    checkCoreNumberHere(nullptr);
+    unsigned wrong = __atomic_load_n(&misnumberedCores, __ATOMIC_RELAXED);
+    if (wrong != 0) {
+        panic("getcpu: %u of %u cores tell programs a wrong number", wrong, smpOnlineCount());
+    }
 }
 
 // Each other core's timer, proven: an event 1 ms ahead on each, on its own timer or woken by the shared one.
@@ -828,9 +870,9 @@ static void checkTimerCores(void) {
     logInfo("timer: an event 1 ms ahead fired on each of %u other cores", others);
 }
 
-// The slab's drain, the TLB's flush, the random reseed and the timers across cores, checked. The boot core runs with
-// interrupts off until it idles; the call across cores needs them on, as Linux's boot has. Not with test-stop-deaf: CPU
-// 1 spins with interrupts off on purpose, so the call would wait for ever, as Linux's.
+// The slab's drain, the TLB's flush, the random reseed, the cores' numbers and the timers across cores, checked. The
+// boot core runs with interrupts off until it idles; the call across cores needs them on, as Linux's boot has. Not with
+// test-stop-deaf: CPU 1 spins with interrupts off on purpose, so the call would wait for ever, as Linux's.
 static void checkCores(void) {
     if (testStopDeaf) {
         return;
@@ -840,6 +882,7 @@ static void checkCores(void) {
     memoryCheckCoresFlush(&kernelMemory);
     memoryCheckCoresFreeInInterrupts(&kernelMemory);
     checkRandomCores();
+    checkCoreNumbers();
     checkTimerCores();
     cpuInterruptsOff();
 }
@@ -1055,7 +1098,7 @@ static bool screenStarted;
     memoryStartPages(&bootInfo, &kernelMemory);
     isolationStart(&kernelMemory);
     limitsSetDefaults(kernelMemory.ramPages);
-    execStart(&kernelMemory.spaces);
+    execStart(&kernelMemory.spaces, cpuHas(CPU_RDPID) && coreNumberInTscAux());
     moveAcpiToKmalloc();
     // Here, as memory's stats are its last lines to show: whatever starts later would push the banner off the screen.
     runScreenTest();
@@ -1143,7 +1186,7 @@ static void nameSafeReturn(void) {
     // clears its base on Intel.
     uintptr_t perCore = perCoreMakeBoot();
     struct CpuTables *tables = perCoreIn(perCore, &coreTables);
-    cpuTablesInit(tables);
+    cpuTablesInit(tables, 0);
     cpuTablesLoad(tables);
     perCoreUse(perCore);
     exceptionsStart();
@@ -1192,6 +1235,7 @@ static void nameSafeReturn(void) {
     const struct CpuIdentity cpu = speculationReadCpu();
     isolationDecide(&kernelMemory, &cpu);
     speculationDecide(&cpu, kernelMemory.isolated, testSpeculation);
+    tellCoreNumber();
     kernelMemory.wantsSafeReturn = speculationReturnForm() == RETURN_SAFE_ZEN4;
     memoryStart(&bootInfo, &kernelMemory);
     nameSafeReturn();

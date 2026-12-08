@@ -54,13 +54,15 @@ GENERATED_SOURCES := $(FONT_SOURCES) $(PICTURE_SOURCES)
 
 # src/vdso/ runs in programs, so it is built apart.
 VDSO_SOURCES := $(call findFiles,src/vdso,*.c)
+VDSO_ASSEMBLY := $(call findFiles,src/vdso,*.S)
 KERNEL_SOURCES := $(filter-out $(VDSO_SOURCES),$(call findFiles,src,*.c)) $(GENERATED_SOURCES)
 # Assembly, preprocessed by Clang (.S), for what C cannot say: the interrupt entry stubs.
-KERNEL_ASSEMBLY := $(call findFiles,src,*.S)
+KERNEL_ASSEMBLY := $(filter-out $(VDSO_ASSEMBLY),$(call findFiles,src,*.S))
 KERNEL_OBJECTS := $(KERNEL_SOURCES:%.c=$(BUILD)/kernel/%.o) $(KERNEL_ASSEMBLY:%.S=$(BUILD)/kernel/%.o)
 # The tests build the kernel's lib/, arch/, boot/, settings/, log/, mm/, speculation/, irq/, acpi/, time/, smp/, mce/ and sched/ too:
 # their C needs no hardware, or reaches it through the fake ports (tests/fake), so it is tested on Windows. arch/'s
-# assembly too: the tests read the stubs' bytes and run the switch between stacks. Not boot/limine.c: it holds the
+# assembly too: the tests read the stubs' bytes and run the switch between stacks; and the vDSO's ChaCha20. Not
+# boot/limine.c: it holds the
 # requests a real Limine answers; nor arch/per_core.c: it reads the linker script's per-core section and writes GS,
 # which Windows keeps its thread data in (tests/fake); nor arch/idle.c: it reads the idle section's bounds. Not the
 # kernel glue of mce/, smp/, sched/, syscall/ and proc/: it drives the real cores. Nor tests/programs/: Linux programs.
@@ -71,7 +73,7 @@ TEST_SOURCES := $(filter-out tests/programs/%,$(call findFiles,tests,*.c)) $(cal
     $(filter-out src/boot/limine.c,$(call findFiles,src/boot,*.c)) \
     $(filter-out src/sched/kernel_%,$(call findFiles,src/sched,*.c)) \
     $(filter-out src/syscall/kernel_%,$(call findFiles,src/syscall,*.c)) $(filter-out src/proc/kernel_%,$(call findFiles,src/proc,*.c))
-TEST_ASSEMBLY := $(call findFiles,src/arch,*.S)
+TEST_ASSEMBLY := $(call findFiles,src/arch,*.S) src/vdso/chacha20.S
 TEST_OBJECTS := $(TEST_SOURCES:%.c=$(BUILD)/tests/%.o) $(TEST_ASSEMBLY:%.S=$(BUILD)/tests/%.o)
 
 KERNEL := $(BUILD)/whisker.elf
@@ -605,6 +607,7 @@ boot-elf-test_MODULES := stack_check stack_check_pie hello lazy_memory mmap_chec
     madvise_check mremap_check limits_check rseq_check arch_prctl_check clock_check vdso_check call_cost startup_check hello_musl $(HELLO_GLIBC)
 VDSO_CHECKED := "] test-elf: vdso_check: SIGSEGV on the clock's page$(COMMA) twice; the library never changed"
 boot-elf-test_RUN := --smp 2 --cpu $(FSGSBASE_CPU) $(LIBC_RUN) \
+    --expect-before "vdso_check: the core's number from the GDT" $(VDSO_CHECKED) \
     --expect-before "vdso_check: the vDSO as Linux's, the time read without a system call" $(VDSO_CHECKED) \
     --expect "] test-elf: stack_check, a static program, found its registers, stack and memory as Linux starts them" \
     --expect "] test-elf: stack_check_pie, a static-pie at 0x" --expect ", the same" \
@@ -629,11 +632,12 @@ boot-elf-test_RUN := --smp 2 --cpu $(FSGSBASE_CPU) $(LIBC_RUN) \
     "] test-elf: arch_prctl_check: thread-local data reached through FS and GS"
 # The same with Linux's norandmaps: the stack at user space's top, mmap's base 128 MiB below it, the static-pie under
 # that, at the same places each time; the heap right above the bss. And with Linux's nofsgsbase on a CPU with it, and on
-# the HPET, which a program cannot read, so the vDSO makes the system call.
+# the HPET, which a program cannot read, so the vDSO makes the system call; and with RDPID.
 boot-elf-norandmaps-test_COMMAND_LINE := test-exit test-elf norandmaps nofsgsbase pti=on clocksource=hpet
 boot-elf-norandmaps-test_MODULES := stack_check stack_check_pie hello lazy_memory mmap_check brk_check mprotect_check \
     madvise_check mremap_check limits_check rseq_check arch_prctl_check clock_check vdso_check call_cost startup_check hello_musl $(HELLO_GLIBC)
-boot-elf-norandmaps-test_RUN := --smp 2 --cpu $(FSGSBASE_CPU) $(LIBC_RUN) \
+boot-elf-norandmaps-test_RUN := --smp 2 --cpu $(FSGSBASE_CPU),+rdpid,+rdtscp $(LIBC_RUN) \
+    --expect-before "vdso_check: the core's number by RDPID" $(VDSO_CHECKED) \
     --expect-before "vdso_check: the vDSO as Linux's, the time by its system call" $(VDSO_CHECKED) \
     --expect "] Kernel/User page tables isolation: force enabled on command line." \
     --expect "] page-table isolation: programs run on a table of their own, " \
@@ -911,14 +915,19 @@ $(BUILD)/kernel/src/init/version.o: $(VERSION_VALUES)
 
 # The vDSO (docs/architecture/vdso.md): src/vdso/ built as a Linux shared library, then put whole into the kernel. Both
 # hash tables, as Linux's: older libcs read only the first kind. No jump tables: a jump by pointer would need a defence.
+# No loops unrolled: what programs run fits the first page, so one TLB entry; debuggers' section headers are past it.
 VDSO := $(BUILD)/generated/proc/vdso.so
-VDSO_OBJECTS := $(VDSO_SOURCES:%.c=$(BUILD)/vdso/%.o)
+VDSO_OBJECTS := $(VDSO_SOURCES:%.c=$(BUILD)/vdso/%.o) $(VDSO_ASSEMBLY:%.S=$(BUILD)/vdso/%.o)
 VDSO_CFLAGS := -target x86_64-unknown-linux-gnu -std=c23 $(WARNINGS) -O2 -ffreestanding -nostdlibinc \
-    -fno-stack-protector -fPIC -fno-jump-tables -fasynchronous-unwind-tables -Isrc -MMD -MP
+    -fno-stack-protector -fPIC -fno-jump-tables -fno-unroll-loops -fasynchronous-unwind-tables -Isrc -MMD -MP
 VDSO_LDFLAGS := -m elf_x86_64 -shared -soname linux-vdso.so.1 --hash-style=both --build-id=sha1 --eh-frame-hdr \
     --no-undefined -Bsymbolic -z text -z noexecstack --strip-all
 
 $(BUILD)/vdso/%.o: %.c
+	@mkdir -p $(dir $@)
+	$(CC) $(VDSO_CFLAGS) -c $< -o $@
+
+$(BUILD)/vdso/%.o: %.S
 	@mkdir -p $(dir $@)
 	$(CC) $(VDSO_CFLAGS) -c $< -o $@
 

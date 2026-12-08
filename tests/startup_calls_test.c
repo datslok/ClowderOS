@@ -1,5 +1,6 @@
 // What a libc calls as it starts and prints: writev(2) and the segments it names (syscall/iovec.h), getrandom(2) and
-// set_robust_list(2), against Linux v6.12's lib/iov_iter.c, drivers/char/random.c and kernel/futex/syscalls.c. Windows'
+// set_robust_list(2), against Linux v6.12's lib/iov_iter.c, drivers/char/random.c and kernel/futex/syscalls.c; and
+// getcpu(2), against its kernel/sys.c. Windows'
 // own addresses lie below 2^47, so they stand in for user memory; missing pages are the boot test's
 // (tests/programs/startup_check.c).
 #include "fake_core.h"
@@ -39,6 +40,7 @@ static int64_t callWritev(uint64_t fd, uint64_t vectors, uint64_t count) {
 TEST(startupCallsAreRegisteredByLinuxsNumbers) {
     CHECK_EQUAL(syscallHandlers[20], sysWritev);
     CHECK_EQUAL(syscallHandlers[273], sysSetRobustList);
+    CHECK_EQUAL(syscallHandlers[309], sysGetcpu);
     CHECK_EQUAL(syscallHandlers[318], sysGetrandom);
     CHECK_EQUAL(IOVEC_MAX, 1024u);
     CHECK_EQUAL(IOVEC_FAST, 8u);
@@ -185,6 +187,26 @@ TEST(getrandomRefusesInLinuxsOrder) {
     CHECK_EQUAL(callGetrandom(KERNEL_ADDRESS, 1, 0), (int64_t)-EFAULT);
     CHECK_EQUAL(callGetrandom(0, 0, 0), 0);
     CHECK_EQUAL(keysDrawn, 0u);
+}
+
+static int64_t callGetcpu(uint64_t core, uint64_t node) {
+    struct InterruptFrame frame = {.rdi = core, .rsi = node, .rdx = KERNEL_ADDRESS};
+    return sysGetcpu(&frame);
+}
+
+// The tests' one core is 0. Null is skipped; a bad pointer is -EFAULT, the other written all the same.
+TEST(getcpuTellsTheCoreAndItsNode) {
+    uint32_t told[4] = {7, 7, 7, 7};
+    CHECK_EQUAL(callGetcpu(address(&told[0]), address(&told[2])), 0);
+    CHECK_EQUAL(told[0], 0u);
+    CHECK_EQUAL(told[1], 7u);
+    CHECK_EQUAL(told[2], 0u);
+    CHECK_EQUAL(told[3], 7u);
+    CHECK_EQUAL(callGetcpu(0, 0), 0);
+    CHECK_EQUAL(callGetcpu(KERNEL_ADDRESS, address(&told[1])), (int64_t)-EFAULT);
+    CHECK_EQUAL(told[1], 0u);
+    CHECK_EQUAL(callGetcpu(address(&told[3]), KERNEL_ADDRESS), (int64_t)-EFAULT);
+    CHECK_EQUAL(told[3], 0u);
 }
 
 static struct FakeCore core;
