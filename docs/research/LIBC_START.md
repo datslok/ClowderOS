@@ -31,13 +31,13 @@ So glibc's hello world printed on the kernel as it was; musl's only needed `writ
 - **`prlimit64`:** limits belong to the process (`signal->rlim`), from `INIT_RLIMITS`: the stack 8 MiB, core dumps 0, most of the rest unlimited. A soft limit over its hard one `-EINVAL`; raising a hard one needs `CAP_SYS_RESOURCE`.
 - **`rseq`:** a thread registers 32 bytes or more where the kernel keeps its CPU number, and names a critical section there; preempted, moved or signalled inside it, the thread resumes at the section's abort address. The address must follow the signature the thread registered, else `SIGSEGV`.
 
-Linux has reworked `rseq` since (v7.4-rc5: the update in the exit path, a time slice extension with `rseq_slice_yield`): to be read before stage 3.
+Linux has reworked `rseq` since (v7.4-rc5: the update in the exit path, a time slice extension with `rseq_slice_yield`): to be read before stage 4.
 
 ## The plan
 
 - **Stage 1, the hello worlds:** `writev`, `getrandom`, `set_robust_list`; both programs run by the boot test.
-- **Stage 2, processes:** a `struct Process` apart from the thread, as `fork`, `clone` and open files need it: its ID and its limits, those on memory and the stack enforced. `set_tid_address`, `getpid`, `gettid`, `prlimit64`, `getrlimit`, `setrlimit`.
-- **Stage 3, `rseq`:** the cost only when a thread using it is preempted or moved.
+- **Stages 2 and 3, processes and their limits** (`PROCESSES.md`): a `struct Process` apart from the thread, as `fork`, `clone` and open files need it, with `set_tid_address`, `getpid`, `gettid`; then its limits, those on memory and the stack enforced, with `prlimit64`, `getrlimit`, `setrlimit`.
+- **Stage 4, `rseq`:** the cost only when a thread using it is preempted or moved.
 - **Left for phase 5:** `fstat`, `ioctl`, `readlinkat`: they ask about open files, the terminal and `/proc`.
 
 ## Where the libcs come from
