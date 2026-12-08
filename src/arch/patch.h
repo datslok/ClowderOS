@@ -8,7 +8,8 @@
 #define PATCH_SMAP 0
 #define PATCH_FENCE_SWAPGS_USER 1
 #define PATCH_FENCE_SWAPGS_KERNEL 2
-#define PATCH_FEATURES 3
+#define PATCH_VERW 3
+#define PATCH_FEATURES 4
 
 #ifndef __ASSEMBLER__
 
@@ -19,13 +20,16 @@
 // and an interrupt never splits a store of its own core. Linux stops NMIs instead.
 static constexpr size_t PATCH_LENGTH_MAX = 8;
 
-// PATCH_IN's row: 32-bit offsets from their own fields, as the exception table's (lib/extable.h).
+// PATCH_IN's row: 32-bit offsets from their own fields, as the exception table's (lib/extable.h). displacement: where
+// in the instruction its 32-bit distance from RIP starts, 0 without one; assembled for where the copy lies, it is
+// corrected for the place. Linux decodes the instruction to find it.
 struct PatchSite {
     int32_t place;
     int32_t code;
     uint8_t length;
     uint8_t feature;
-    uint16_t unused;
+    uint8_t displacement;
+    uint8_t unused;
 };
 
 struct PatchCode {
@@ -41,8 +45,12 @@ struct PatchCode {
 };
 
 // Writes each wanted instruction: the places written, or -EINVAL, nothing written, for a row of no known feature, a
-// length of 0 or past 8, a place outside the code or not holding its NOP. One core running; the caller serializes it.
+// length of 0 or past 8, a displacement past the instruction's end, a place outside the code or not holding its NOP.
+// One core running; the caller serializes it.
 int patchApply(const struct PatchCode *code);
+
+// The address the instruction now at site's place reaches by its displacement, which must end the instruction.
+uintptr_t patchTarget(const struct PatchSite *site);
 
 // Whether each place holds what patchApply leaves: its instruction where wanted, else its NOP.
 bool patchHolds(const struct PatchCode *code);

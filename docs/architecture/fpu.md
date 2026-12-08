@@ -10,6 +10,7 @@ User threads' x87, SSE, AVX and AVX-512 registers, kept as Linux keeps them. Why
 
 - **The method,** Linux's order: XSAVES, XSAVEC, XSAVEOPT, XSAVE; FXSAVE where the CPU has no XSAVE. XSAVEC and XSAVES write the compacted format, the others the standard one.
 - **The states,** XCR0: those the CPU has among x87, SSE, AVX and AVX-512's three (`FPU_USER_FEATURES`, 0xe7). MPX's never, as Linux dropped MPX; PKRU waits for protection keys' calls, AMX for a CPU with it and its `arch_prctl` permission (both on the roadmap). FXSAVE takes x87 and SSE.
+- **Without AVX** (`fpuStartBoot(false)`, called again once the defences are chosen): x87 and SSE alone, GDS's defence where its microcode is missing (`speculation.md`).
 - **The size,** Linux's `xstate_calculate_size` from CPUID leaf 0xD: compacted, the legacy area and header (576 bytes) then each state packed, padded to 64 where CPUID marks it; standard, the furthest state's end. 832 bytes for AVX, 2432 compacted or 2688 standard with AVX-512, 512 for FXSAVE.
 - **Each core** (`fpuStartCore`, Linux's `fpu__init_cpu`): CR0's TS and EM cleared, MP, NE and AM set (Linux's `CR0_STATE`); CR4's OSFXSR and OSXMMEXCPT, OSXSAVE and XCR0 where XSAVE is used, IA32_XSS 0 with XSAVES (no supervisor states); `fninit`.
 - **The boot line** is Linux's: `x86/fpu: Enabled xstate features 0x7, context size is 832 bytes, using 'standard' format.`, or `x86/fpu: x87 FPU will use FXSAVE`.

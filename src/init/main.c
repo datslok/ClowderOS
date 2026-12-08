@@ -683,6 +683,7 @@ static void stopDeafExpire(struct TimerEvent *, uint64_t) {
 // state, its banks, its APIC in the boot core's mode, its irq work, its timer; then its banks' poll; then it takes
 // device lines. Its random generator needs nothing: it is keyed from the base on its first use.
 static void startCoreSystems(void) {
+    speculationStartCore();
     schedStartCore();
     nmiStart();
     mceStartThisCore();
@@ -1117,7 +1118,7 @@ static bool screenStarted;
     exceptionTableSort(exceptionTableStart, fixupCount);
     exceptionsSetFixups(exceptionTableStart, fixupCount);
     syscallStartCore(&tables->tss, cpuIsIntel());
-    fpuStartBoot();
+    fpuStartBoot(true);
     // The walk's top is this frame: its two words are the loader's frame pointer and return address, never read.
     panicSettings = (struct PanicSetup){
         .codeStart = (uintptr_t)kernelCodeStart,

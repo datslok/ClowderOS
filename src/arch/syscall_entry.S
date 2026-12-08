@@ -70,6 +70,7 @@ syscallExitSwitched:
     movq LEFT_RSP-8(%rsp), %rsp
 #endif
     swapgs
+    CLEAR_BUFFERS
     sysretq
 #ifdef ENTRY_ISOLATED
 syscallExitSwitchedEnd:
@@ -101,6 +102,7 @@ syscallExitIret:
     addq $16, %rsp
 #endif
     swapgs
+    CLEAR_BUFFERS
     iretq
 1:
     ud2
@@ -111,6 +113,15 @@ END ENTRY_NAME(entryReturnToUser)
 // entry_SYSCALL32_ignore. Nothing was swapped or saved.
 FUNCTION syscallEntry32
     movl $-SYSCALL_ENOSYS, %eax
+    CLEAR_BUFFERS
     sysretl
 END syscallEntry32
+
+// VERW's operand, Linux's x86_verw_sel: among the entries' code, as with isolation only that is mapped when VERW runs,
+// in a cache line of its own. A writable data segment is the fastest kind.
+    .balign 64, 0xcc
+    .globl verwSelector
+verwSelector:
+    .word SYSCALL_KERNEL_DATA
+    .balign 64, 0xcc
 #endif

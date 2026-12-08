@@ -258,7 +258,7 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
   - [x] 1. The choice: the CPU's flaws, Linux's lists and settings, a defence for each ([how](docs/architecture/speculation.md), `speculation-choice`)
   - [x] 2. Code patched at boot: first the swapgs LFENCE, CLAC, STAC ([how](docs/architecture/code-patching.md), `code-patching`)
     - [x] The direct map's view of the kernel's code and read-only data made read-only, as Linux (`code-patching`)
-  - [ ] 3. VERW on the ways to user mode and before idling (MDS, MMIO Stale Data, TSA); SRBDS's and GDS's MSR switch
+  - [x] 3. VERW on the ways to user mode and before idling (MDS, MMIO Stale Data, TSA); SRBDS's and GDS's MSR switch (`verw`)
   - [ ] 4. Spectre v2: Automatic and enhanced IBRS, IBRS at entry, retpolines, the RSB at a switch, BHI, ITS
   - [ ] 5. Returns: safe RET against SRSO on Zen 1 to 4, Retbleed on Zen 1 and 2, the interrupt fix-up
   - [ ] 6. Between programs: IBPB, STIBP and store bypass, by `prctl(PR_SET_SPECULATION_CTRL)`

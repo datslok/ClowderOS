@@ -88,7 +88,9 @@ BOOT_TESTS := boot-test boot-panic-test boot-nested-panic-test boot-panic-screen
     boot-noapictimer-pit-test boot-threads-test boot-thread-panic-test boot-thread-overflow-test boot-wake-test \
     boot-balance-test boot-slice-test boot-wake-stress-test boot-user-test boot-user-max-test boot-elf-test \
     boot-elf-norandmaps-test boot-user-pti-test boot-entry-debug-test boot-entry-debug-pti-test boot-speculation-test \
-    boot-mitigations-off-test boot-patch-all-test boot-write-direct-map-test
+    boot-mitigations-off-test boot-patch-all-test boot-write-direct-map-test boot-no-avx-test
+# QEMU's fullest CPU as a Kaby Lake, which has most of Intel's speculation flaws.
+KABY_LAKE := max,vendor=GenuineIntel,family=6,model=142,stepping=9
 boot-test_COMMAND_LINE := test-exit test-idle
 boot-test_RUN := --expect "[    0.000000] ClowderOS, kernel Whisker $(VERSION) (clang " --expect "] Hello!" \
     --expect "[    0.000000] boot: serial console on COM1 at 115200 baud" \
@@ -248,7 +250,8 @@ boot-cpu-max-test_RUN := --cpu max --expect ", pages up to 1 GiB" --expect " pla
 # any, so safe RET is chosen whole, while its microcode revision is too old for TSA (docs/architecture/speculation.md).
 boot-speculation-test_COMMAND_LINE := test-exit spec_store_bypass_disable=off
 boot-speculation-test_RUN := --cpu max,family=25,model=97,stepping=2,-hypervisor \
-    --expect "] speculation: the defences chosen for this CPU, only Meltdown's and Spectre V1's turned on yet:" \
+    --expect "] speculation: the defences chosen for this CPU; not turned on yet: branches, returns, store bypass" \
+    --reject "VERW before" \
     --expect " places in the code: CLAC and STAC, LFENCE where swapgs is skipped" --reject "LFENCE after swapgs" \
     --expect "] Speculative Return Stack Overflow: Mitigation: Safe RET" \
     --expect "] Speculative Store Bypass: Vulnerable" \
@@ -256,10 +259,16 @@ boot-speculation-test_RUN := --cpu max,family=25,model=97,stepping=2,-hypervisor
 # mitigations=off on the fullest CPU: no LFENCE patched in, CLAC and STAC still.
 boot-mitigations-off-test_COMMAND_LINE := test-exit mitigations=off
 boot-mitigations-off-test_RUN := --cpu max --expect " places in the code: CLAC and STAC" --reject "LFENCE "
-# A Kaby Lake without page-table isolation, the one case wanting both LFENCEs: every place patched, user code run.
+# A Kaby Lake that does not say it is QEMU's, without GDS's microcode: AVX turned off in its place, x87 and SSE left.
+boot-no-avx-test_COMMAND_LINE := test-exit test-user gather_data_sampling=force
+boot-no-avx-test_RUN := --smp 2 --cpu $(KABY_LAKE),-hypervisor \
+    --expect "x86/fpu: Enabled xstate features 0x3, context size is 576 bytes" \
+    --expect "] GDS: Mitigation: AVX disabled, no microcode"
+# A Kaby Lake without page-table isolation, the one case wanting both LFENCEs: every place patched, user code run. The
+# count is whole, so a way to user mode losing its VERW shows.
 boot-patch-all-test_COMMAND_LINE := test-exit test-user pti=off
-boot-patch-all-test_RUN := --smp 2 --cpu max,vendor=GenuineIntel,family=6,model=142,stepping=9 \
-    --expect " places in the code: CLAC and STAC, LFENCE after swapgs, LFENCE where swapgs is skipped"
+boot-patch-all-test_RUN := --smp 2 --cpu $(KABY_LAKE) --expect "] speculation: VERW before a core idles" \
+    --expect "] patch: 23 of 23 places in the code: CLAC and STAC, LFENCE after swapgs, LFENCE where swapgs is skipped, VERW before user mode"
 # The screen read back from QEMU's picture: lines at three levels, each in its colour; yellow's red and blue differ,
 # so swapped channels fail too. The kernel waits, so the runner takes the picture and closes QEMU. Memory's stats,
 # phase 2's milestone, are on it: the boot line's start and end, and the low pool's line. The test runs right after
@@ -469,9 +478,9 @@ boot-user-max-test_RUN := --smp 2 --cpu max \
     --expect "] test-user: tty writes over a page's end: a whole chunk before a fault, -EFAULT for one in the first"
 # The same with page-table isolation, so every entry and exit switches tables: the calls, faults, preemption and NMIs,
 # some where the kernel's code runs on the program's table. With SMAP, whose flag the entries may read only after the
-# switch.
+# switch. A Kaby Lake, so VERW reads its word on the program's table.
 boot-user-pti-test_COMMAND_LINE := test-exit test-user pti=on
-boot-user-pti-test_RUN := --smp 2 --cpu max \
+boot-user-pti-test_RUN := --smp 2 --cpu $(KABY_LAKE) --expect ", VERW before user mode" \
     --expect "] page-table isolation: programs run on a table of their own, " \
     --expect "] test-user: unknown calls and -1 were -ENOSYS, sched_yield 0, every register kept; exit(0)" \
     --expect "] test-user: the spinner's GS base, a kernel address, kept through it" \

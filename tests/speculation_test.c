@@ -295,6 +295,41 @@ TEST(microcodesOwnDefencesFollowTheirSettings) {
     CHECK_EQUAL((int)with(mdsFree, "").srbds, (int)BUFFERS_TSX_OFF);
 }
 
+static void checkSwitches(struct SpeculationDefences defences, uint64_t set, uint64_t clear) {
+    CHECK_EQUAL(defences.microcodeSet, set);
+    CHECK_EQUAL(defences.microcodeClear, clear);
+}
+
+// Linux's update_srbds_msr and update_gds_msr.
+TEST(microcodesSwitchesFollowTheChoice) {
+    checkSwitches(with(KABY_LAKE, ""), 0, MCU_OPT_SRBDS_OFF | MCU_OPT_GDS_OFF);
+    checkSwitches(with(KABY_LAKE, "srbds=off"), MCU_OPT_SRBDS_OFF, MCU_OPT_GDS_OFF);
+    checkSwitches(with(KABY_LAKE, "gather_data_sampling=off"), MCU_OPT_GDS_OFF, MCU_OPT_SRBDS_OFF);
+    checkSwitches(with(KABY_LAKE, "mitigations=off"), MCU_OPT_SRBDS_OFF | MCU_OPT_GDS_OFF, 0);
+    // Free of MDS and without TSX: SRBDS's only slows RDRAND.
+    struct CpuIdentity mdsFree = KABY_LAKE;
+    mdsFree.archCapabilities = ARCH_CAPABILITIES_MDS_NO | ARCH_CAPABILITIES_FBSDP_NO | ARCH_CAPABILITIES_PSDP_NO |
+                               ARCH_CAPABILITIES_SBDR_SSDP_NO;
+    checkSwitches(with(mdsFree, ""), MCU_OPT_SRBDS_OFF, 0);
+}
+
+TEST(microcodesSwitchesAreLeftAloneWhereTheCpuLacksThem) {
+    struct CpuIdentity old = without(KABY_LAKE, CPU_SAYS_SRBDS_CTRL);
+    checkSwitches(with(old, "mitigations=off"), MCU_OPT_GDS_OFF, 0);
+    old.archCapabilities = 0;
+    checkSwitches(with(old, "mitigations=off"), 0, 0);
+    checkSwitches(with(saying(KABY_LAKE, CPU_SAYS_HYPERVISOR), "mitigations=off"), 0, 0);
+    checkSwitches(with(ZEN_4, "mitigations=off"), 0, 0);
+}
+
+TEST(gdsLockedOnByTheFirmwareStaysOn) {
+    struct CpuIdentity cpu = KABY_LAKE;
+    cpu.microcodeOptions = MCU_OPT_GDS_LOCKED;
+    struct SpeculationDefences defences = with(cpu, "gather_data_sampling=off");
+    CHECK_EQUAL((int)defences.gds, (int)BUFFERS_LOCKED);
+    checkSwitches(defences, 0, MCU_OPT_SRBDS_OFF | MCU_OPT_GDS_OFF);
+}
+
 TEST(itsNeedsSpectreV2sDefence) {
     struct CpuIdentity cpu = KABY_LAKE;
     cpu.stepping = 0xc;
@@ -327,7 +362,9 @@ TEST(mitigationsOffTurnsAllOff) {
     const struct CpuIdentity cpus[] = {KABY_LAKE, ALDER_LAKE, ZEN_4, ZEN_2};
     for (size_t index = 0; index < sizeof(cpus) / sizeof(cpus[0]); index++) {
         struct SpeculationDefences defences = with(cpus[index], "mitigations=off");
-        const struct SpeculationDefences none = {.flaws = cpuFlaws(&cpus[index])};
+        // Microcode's own are on until switched off (microcodesSwitchesFollowTheChoice).
+        const struct SpeculationDefences none = {.flaws = cpuFlaws(&cpus[index]),
+                                                 .microcodeSet = defences.microcodeSet};
         CHECK_EQUAL(memcmp(&defences, &none, sizeof(none)), 0);
         CHECK_EQUAL(refused, 0);
     }

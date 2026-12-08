@@ -1,5 +1,5 @@
 // Which defence this boot takes against each speculation flaw (docs/architecture/speculation.md), as Linux's
-// cpu_select_mitigations with its settings. A pure choice: what turns each defence on comes in later stages.
+// cpu_select_mitigations with its settings. A pure choice: init/speculation.c turns on those built so far.
 #pragma once
 
 #include "arch/cpu_flaws.h"
@@ -105,7 +105,8 @@ enum SrsoDefence : uint8_t {
     SRSO_USER_IBPB,
 };
 enum StoreBypassDefence : uint8_t { STORE_BYPASS_NONE, STORE_BYPASS_DISABLE, STORE_BYPASS_PRCTL, STORE_BYPASS_SECCOMP };
-// The buffers' VERW, and the defences microcode makes itself. FORCED is GDS's: AVX off, as there is no microcode.
+// The buffers' VERW, and the defences microcode makes itself. FORCED is GDS's: AVX off, as there is no microcode;
+// LOCKED too: on, and the firmware lets nobody turn it off.
 enum BufferDefence : uint8_t {
     BUFFERS_OFF,
     BUFFERS_ON,
@@ -113,6 +114,7 @@ enum BufferDefence : uint8_t {
     BUFFERS_TSX_OFF,
     BUFFERS_HYPERVISOR,
     BUFFERS_FORCED,
+    BUFFERS_LOCKED,
 };
 // BHI_RETPOLINE: the retpolines already cover it.
 enum BhiDefence : uint8_t { BHI_OFF, BHI_RETPOLINE, BHI_HARDWARE, BHI_LOOP };
@@ -143,6 +145,9 @@ struct SpeculationDefences {
     bool clearBuffersIdle;
     bool fillReturns;
     bool returnsOnlyFromStack;
+    // IA32_MCU_OPT_CTRL's switches each core sets and clears; both 0 where it is left alone, or the CPU lacks it.
+    uint64_t microcodeSet;
+    uint64_t microcodeClear;
     // A setting asks for one thread a core.
     bool smtOff;
 };

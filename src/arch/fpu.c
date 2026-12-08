@@ -177,9 +177,10 @@ void fpuRestore(const struct FpuConfig *config, const void *area) {
 
 RO_AFTER_INIT struct FpuConfig fpuKernel;
 
-void fpuStartBoot(void) {
+void fpuStartBoot(bool avx) {
     struct FpuCpu cpu;
     fpuDetect(&cpu);
+    cpu.supported &= avx ? UINT64_MAX : FPU_LEGACY_FEATURES;
     fpuKernel = fpuChoose(&cpu);
     fpuStartCore(&fpuKernel);
 }

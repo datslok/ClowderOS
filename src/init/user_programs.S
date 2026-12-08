@@ -228,7 +228,8 @@ userProgramFpuDefaultsEnd:
     .globl userProgramFpuKeep
     .globl userProgramFpuKeepEnd
 userProgramFpuKeep:
-    // AVX in use: CPUID 1 ECX's AVX (28) and OSXSAVE (27) bits, as user code is told to check.
+    // AVX in use: CPUID 1 ECX's AVX (28) and OSXSAVE (27) bits, then XCR0's SSE and AVX states, as user code is told to
+    // check: the CPU still says AVX where the kernel turned it off.
     movq %rdi, %r12
     movq %rsi, %r13
     movq %rdx, %rbp
@@ -237,6 +238,11 @@ userProgramFpuKeep:
     xorl %r15d, %r15d
     andl $0x18000000, %ecx
     cmpl $0x18000000, %ecx
+    jne 2f
+    xorl %ecx, %ecx
+    xgetbv
+    andl $6, %eax
+    cmpl $6, %eax
     jne 2f
     movl $1, %r15d
 2:

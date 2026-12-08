@@ -155,8 +155,9 @@
 .endm
 
 // Linux's ALTERNATIVE "", instruction, feature: a NOP as long as the instruction, which the boot writes over it where
-// the feature is wanted (arch/patch.h, whose struct PatchSite the row is). The Windows tests keep the NOPs.
-.macro PATCH_IN feature, instruction
+// the feature is wanted (arch/patch.h, whose struct PatchSite the row is). One reaching memory by RIP says at which
+// byte its displacement starts. The Windows tests keep the NOPs.
+.macro PATCH_IN feature, instruction, displacement=0
 #ifdef __ELF__
     .pushsection .patch_code, "a", @progbits
 #else
@@ -178,6 +179,7 @@
     .long .Lpatch_code\@ - .
     .byte .Lpatch_code_end\@ - .Lpatch_code\@
     .byte \feature
+    .byte \displacement
     .balign 4
     .popsection
 .endm
@@ -190,6 +192,14 @@
 // Linux's STAC: user pages open to the kernel until the next CLAC, around a user copy alone.
 .macro STAC_IF_SMAP
     PATCH_IN PATCH_SMAP, stac
+.endm
+
+// Linux's CLEAR_CPU_BUFFERS, last before user mode: with the right microcode VERW empties the buffers inside the core
+// that a program could sample (MDS, MMIO Stale Data, TSA). Only its memory form does, and by then every other register
+// is the program's, so RIP finds the word. Changes ZF, which the return then loads. An NMI after it, returning to the
+// kernel, may leave a little behind: rare and not to be aimed, accepted as in Linux (its mds.rst).
+.macro CLEAR_BUFFERS
+    PATCH_IN PATCH_VERW, "verw verwSelector(%rip)", 3
 .endm
 
 // Linux's _ASM_EXTABLE_UA: a fault at instruction goes on at fixup (lib/extable.h's entry, offsets from each field).
