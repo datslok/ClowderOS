@@ -288,7 +288,7 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
 - [x] User and system time counted apart, as Linux's `utime` and `stime`, measured at each way into the kernel and out
   - [x] 1. The split, `times`, the other two CPU clocks ([how](docs/architecture/clock-calls.md), `cpu-time`)
   - [x] 2. `getrusage`: page faults, thread switches and peak memory counted ([how](docs/architecture/clock-calls.md), `getrusage`)
-- [ ] No boot test fails on a busy PC: `test-wake`'s 50 ms, `test-balance`'s 100 ms, waits of 1 s, the runner's 10 s a boot
+- [x] No boot test fails on a busy PC: none asks how fast, waits end only a hang ([how](docs/architecture/boot-tests.md), `busy-proof-boots`)
 - [ ] A space's pages freed at its last thread's exit, lazy cores flushed: Linux's `mm_users`, `mm_count`, `mm_cpumask`
 - [ ] With `mm_cpumask`: lazy cores flushed before an unmap frees tables, as Linux's `freed_tables`, not only by generation
 - [ ] `mlock`, `munlock`: `VM_LOCKED` regions and `locked_vm`, `MAP_LOCKED` marking its region ([mmap](docs/architecture/mmap.md))

@@ -829,8 +829,11 @@ boot-tests: $(ALL_BOOT_TEST_FILES)
 	rm -rf $(BOOT_PLACES)
 	$(MAKE) --no-print-directory -j$(BOOT_TEST_JOBS) -O $(BOOT_TESTS) BOOT_TEST_LIST="--progress $(words $(BOOT_TESTS))"
 
+# Seconds a boot test may take: only a hang should reach it, past the tests' own limit (src/init/test_wait.h), so the
+# kernel says first what hung.
+BOOT_TEST_TIMEOUT := 60
 # A boot test's run, the same alone (make boot-test) and in the list, where BOOT_TEST_LIST adds --progress.
-bootTestRun = python -I tools/qemu_run.py $(1) --boot $(BUILD)/$(1) $($(1)_RUN) $(BOOT_TEST_LIST)
+bootTestRun = python -I tools/qemu_run.py $(1) --boot $(BUILD)/$(1) --timeout $(BOOT_TEST_TIMEOUT) $($(1)_RUN) $(BOOT_TEST_LIST)
 
 # Each boot test's folder and its target. The entry is limine.conf's last block, so a line added at the end belongs
 # to it; the Makefile is a prerequisite, as the command line lives here, and glibc's hello world, a module once it

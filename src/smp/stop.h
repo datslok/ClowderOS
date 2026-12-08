@@ -28,6 +28,8 @@ struct SmpStop {
     int stopping;
     // Linux's nonmi_ipi: no NMIs to cores the stop vector did not stop.
     bool noNmi;
+    // Added to the stop vector's second by a boot test, as the host may stop QEMU for longer; 0 otherwise.
+    uint64_t testWait_ns;
 };
 
 struct SmpStopResult {

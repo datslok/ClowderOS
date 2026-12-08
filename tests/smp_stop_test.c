@@ -93,6 +93,16 @@ TEST(aCoreDeafToTheStopVectorGetsAnNmiAfterASecond) {
     CHECK(clock_ns < SMP_STOP_WAIT_NS + 3'000'000);
 }
 
+// A boot test's longer wait comes before the NMI.
+TEST(aBootTestsWaitHoldsTheNmiBack) {
+    setUp();
+    answersStop[2] = false;
+    stop.testWait_ns = 2'000'000'000;
+    smpStopOthers(&stop, 0);
+    CHECK_EQUAL(nmisSent[2], 1);
+    CHECK(clock_ns >= SMP_STOP_WAIT_NS + 2'000'000'000);
+}
+
 // Nothing waited for when every core stopped at once.
 TEST(noWaitWhenEveryCoreStopsAtOnce) {
     setUp();

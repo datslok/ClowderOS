@@ -100,10 +100,12 @@ userProgramSyscallsEnd:
     .globl userProgramSpinFlag
     .globl userProgramSpinEnd
 // Spins, never calling the kernel, until its flag (written by the kernel through the direct map) is set: only a
-// preemption from user mode lets anything else run on its core. With an address in RDI (a kernel one, where the CPU
+// preemption from user mode lets anything else run on its core. Its first act is a 1 in the data page (USER_DATA), so
+// the kernel knows it is in user mode. With an address in RDI (a kernel one, where the CPU
 // has FSGSBASE), GS's base is that address meanwhile, through the interrupts and NMIs. With a value in ESI, TSC_AUX must
 // read as it all the while (test-ibrs). Then exit(0), or exit(1) when the base changed, exit(2) when TSC_AUX differed.
 userProgramSpin:
+    movl $1, 0x600000
     testq %rdi, %rdi
     jz 1f
     wrgsbase %rdi

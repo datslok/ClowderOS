@@ -26,6 +26,7 @@
 #include "init/patch.h"
 #include "init/safe_return_test.h"
 #include "init/speculation.h"
+#include "init/test_wait.h"
 #include "init/thread_tests.h"
 #include "init/user_tests.h"
 #include "init/version.h"
@@ -109,9 +110,11 @@ static bool testMceWait;
 static bool testMceTwice;
 
 // test-idle: the boot ends idle, halted with interrupts on, and exits once a timer event 1.5 s on wakes it: past the
-// clock's refinement at 1 s, so the boot test sees it and the core woken from halt by the timer.
+// clock's refinement at 1 s, so the boot test sees it and the core woken from halt by the timer. A wake-up more than
+// 100 ms late is tried again, for TEST_WAIT_NS: a busy host delays some, a timer at a wrong rate every one.
 static bool testIdle;
 static constexpr uint64_t TEST_IDLE_NS = 1'500'000'000;
+static constexpr uint64_t TEST_IDLE_LATE_NS = 100'000'000;
 
 // test-tsc-sync: Linux's TSC warp test run on each core although tsc=reliable says to trust the TSC: QEMU's software
 // CPU is never invariant, so its boots always run reliable, and the test would never run there.
@@ -125,7 +128,6 @@ static bool testMtrrCheck;
 // stops it; with test-panic, the panic's stop takes the NMI.
 static bool testStop;
 static bool testStopDeaf;
-static constexpr uint64_t TEST_STOP_DEAF_NS = 20'000'000;
 
 // test-backtrace: once every core runs, the boot core asks every core for its NMI backtrace, as Linux's sysrq 'l'.
 static bool testBacktrace;
@@ -719,18 +721,25 @@ static void startCoreSystems(void) {
     timerStartCore();
     mceStartPolling();
     irqLinesCoreOnline(thisCoreNumber(), apicCoreId());
-    if (testStopDeaf && thisCoreNumber() == 1) {
+}
+
+static void armStopDeaf(void *) {
+    if (thisCoreNumber() == 1) {
         static struct TimerEvent deaf = {.expire = stopDeafExpire};
-        timerArm(&deaf, clockNow() + TEST_STOP_DEAF_NS);
+        timerArm(&deaf, clockNow());
     }
 }
 
-// test-stop-deaf waits for CPU 1 to be stuck, for the backtrace, the stop and the panic after it.
-static void waitStopDeaf(void) {
+// test-stop-deaf makes CPU 1 stuck, for the backtrace, the stop and the panic after it: only now, as the boot's calls
+// across cores before would wait for it for ever.
+static void makeStopDeaf(void) {
     if (!testStopDeaf) {
         return;
     }
-    uint64_t end = clockNow() + 1'000'000'000;
+    cpuInterruptsOn();
+    smpCallOthers(armStopDeaf, nullptr);
+    cpuInterruptsOff();
+    uint64_t end = clockNow() + TEST_WAIT_NS;
     while (!stopDeafSpinning && clockNow() < end) {
         cpuRelax();
     }
@@ -743,13 +752,21 @@ static void runBacktraceTest(void) {
     }
 }
 
-// test-stop stops the other cores and says what is left.
+// test-stop stops the other cores and says what is left. The kernel's waits are Linux's 1 s and 10 ms, which a busy
+// host may outlast: with every core listening the first is longer, and the NMI's cores are waited for here.
 static void runStopTest(void) {
     if (!testStop) {
         return;
     }
     unsigned before = smpOnlineCount();
+    if (!testStopDeaf) {
+        smpStopTestWait(TEST_WAIT_NS);
+    }
     bool byNmi = smpStopOtherCores();
+    uint64_t end = clockNow() + TEST_WAIT_NS;
+    while (smpOnlineCount() > 1 && clockNow() < end) {
+        cpuRelax();
+    }
     logInfo("test-stop: %u of %u cores online after the stop, %s", smpOnlineCount(), before,
             byNmi ? "some by NMI" : "no NMI needed");
     if (panicSettings.exitsQemu) {
@@ -838,7 +855,8 @@ static void checkCoreNumbers(void) {
 
 // Each other core's timer, proven: an event 1 ms ahead on each, on its own timer or woken by the shared one.
 static constexpr uint64_t TIMER_CHECK_AHEAD_NS = 1'000'000;
-static constexpr uint64_t TIMER_CHECK_WAIT_NS = 1'000'000'000;
+// As kernel_timer.c's check: only a dead timer should reach it.
+static constexpr uint64_t TIMER_CHECK_WAIT_NS = 10'000'000'000;
 static unsigned timerFiredCores;
 
 static void timerCheckExpire(struct TimerEvent *, uint64_t) {
@@ -871,12 +889,8 @@ static void checkTimerCores(void) {
 }
 
 // The slab's drain, the TLB's flush, the random reseed, the cores' numbers and the timers across cores, checked. The
-// boot core runs with interrupts off until it idles; the call across cores needs them on, as Linux's boot has. Not with
-// test-stop-deaf: CPU 1 spins with interrupts off on purpose, so the call would wait for ever, as Linux's.
+// boot core runs with interrupts off until it idles; the call across cores needs them on, as Linux's boot has.
 static void checkCores(void) {
-    if (testStopDeaf) {
-        return;
-    }
     cpuInterruptsOn();
     memoryCheckCoresDrain(&kernelMemory);
     memoryCheckCoresFlush(&kernelMemory);
@@ -1027,17 +1041,24 @@ static void idleTestExpire(struct TimerEvent *, uint64_t) {
 [[noreturn]] static void idleForever(bool exitAfterTest) {
     static struct TimerEvent idleTest = {.expire = idleTestExpire};
     uint64_t start = clockNow();
+    uint64_t lastTry = start + TEST_WAIT_NS;
     if (testIdle) {
         timerArm(&idleTest, start + TEST_IDLE_NS);
     }
     for (;;) {
         if (idleTestWoke) {
-            logInfo("test-idle: woken from halt by the timer after %llu ms",
-                    (unsigned long long)((clockNow() - start) / 1'000'000));
-            if (exitAfterTest) {
-                qemuPass();
-            }
             idleTestWoke = false;
+            uint64_t now = clockNow();
+            if (now - start >= TEST_IDLE_NS + TEST_IDLE_LATE_NS && now < lastTry) {
+                start = now;
+                timerArm(&idleTest, start + TEST_IDLE_NS);
+            } else {
+                logInfo("test-idle: woken from halt by the timer after %llu ms",
+                        (unsigned long long)((now - start) / 1'000'000));
+                if (exitAfterTest) {
+                    qemuPass();
+                }
+            }
         }
         schedIdle();
         smpIdleCheck();
@@ -1146,7 +1167,7 @@ static bool screenStarted;
     if (testSafeReturn) {
         safeReturnTest(speculationReturnForm(), kernelMemory.safeReturn);
     }
-    waitStopDeaf();
+    makeStopDeaf();
     runBacktraceTest();
     runStopTest();
     runThreadTests();

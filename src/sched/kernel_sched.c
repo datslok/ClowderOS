@@ -341,6 +341,10 @@ bool schedOnlyIdle(void) {
     return runQueueOnlyIdle(THIS_CORE_POINTER(runQueue));
 }
 
+bool schedIdleOn(unsigned core) {
+    return schedCoreIdle(&cores, core);
+}
+
 bool schedSliceArmed(void) {
     return THIS_CORE_POINTER(runQueue)->sliceArmed;
 }

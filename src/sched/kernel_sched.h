@@ -44,6 +44,10 @@ bool schedOnlyIdle(void);
 uint64_t schedBaseSlice(void);
 bool schedSliceArmed(void);
 
+// Whether core, any one online, runs its idle thread with nothing queued or on its way, for the boot's checks; once
+// every core is up.
+bool schedIdleOn(unsigned core);
+
 // Core's wakes so far, for the boot's checks; zeros for a core without a queue.
 struct RunQueueWakes schedWakes(unsigned core);
 

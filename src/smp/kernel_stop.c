@@ -98,6 +98,10 @@ unsigned smpOnlineCount(void) {
     return (unsigned)bitmapCount(stop.online, possible);
 }
 
+void smpStopTestWait(uint64_t wait_ns) {
+    stop.testWait_ns = wait_ns;
+}
+
 bool smpStopOtherCores(void) {
     if (__atomic_load_n(&stop.possible, __ATOMIC_ACQUIRE) == 0) {
         return false;

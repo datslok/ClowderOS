@@ -26,6 +26,9 @@ struct SmpCoresKnown {
 };
 struct SmpCoresKnown smpCoresKnown(void);
 
+// A boot test's longer wait for the stop vector (struct SmpStop's testWait_ns), before the stop.
+void smpStopTestWait(uint64_t wait_ns);
+
 // The panic's hook (log/panic.h): every other core stopped as Linux's; true when some needed an NMI. Then this core's
 // APIC is turned off too, as Linux's native_stop_other_cpus ends.
 bool smpStopOtherCores(void);

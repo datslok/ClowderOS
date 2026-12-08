@@ -267,3 +267,12 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 - The tests of regions now also hold the counter against the page tables each time they check a space.
 - Stage 1's check that page faults are mostly kernel time failed once in the suite, why not proven; the user's answer: a busy PC must not fail a test. It now asks for at least so much time of each kind, which load only adds to.
 - Planted bugs: 22 of 22 by the unit tests, 5 of 5 by the boot. Three passed at first: the vDSO's pages, the loader's, and a populate running out of memory had no test.
+
+### `busy-proof-boots`: no boot test fails on a busy PC (Dec 9, 2026)
+
+- The user's rule (Dec 8): a busy PC must not fail a test. How fast the balance and the kick go stays the unit tests', on a fake clock.
+- `test-wake` caught a wake that never preempts by 1 ms: 51.07 ms against its 50, as a new thread's first slice is half of its 100 ms. Now each of 100 tries fails.
+- Tested by suspending QEMU for 30-400 ms at random moments, its clock going on: no load on the PC. The old `boot-test` failed 2 of 4 so; `test-balance` took up to 202 ms, past its old 100.
+- Windows starts a wait's timeout anew at each suspension: frozen every few ms, QEMU's 1.5 s timer came 20 s late, and so did a bare 1.5 s wait outside QEMU. Boots with long timers get gaps of 0.15-0.4 s.
+- Not QEMU's `-icount`, whose clock ignores load: from memory, it runs every core on one thread, hiding races.
+- Planted bugs: 3 of 3 by the boots.

@@ -7,6 +7,7 @@
 #include "arch/syscall.h"
 #include "arch/user_access.h"
 #include "init/speculation.h"
+#include "init/test_wait.h"
 #include "irq/apic.h"
 #include "irq/nmi.h"
 #include "irq/user_fault.h"
@@ -63,10 +64,6 @@ static constexpr uint64_t USER_CODE = 0x400000;
 static constexpr uint64_t USER_DATA = 0x600000;
 static constexpr uint64_t USER_STACK = USER_SPACE_END - PAGE_SIZE;
 static constexpr uint64_t USER_STACK_SECOND = USER_STACK - 2 * PAGE_SIZE;
-// Only a hang should reach it: real time, and QEMU may be starved (lazy_memory takes 0.34 s on a free PC). Under the
-// runner's 10 s, so the panic is seen.
-static constexpr uint64_t USER_WAIT_NS = 5'000'000'000;
-static constexpr uint64_t ENTRY_NMIS_WAIT_NS = 10'000'000'000;
 static constexpr uint64_t ENTRY_NMIS_GAP_NS = 20'000;
 // The core the programs run on: not the boot core, which waits for them.
 static constexpr unsigned USER_CORE = 1;
@@ -84,6 +81,16 @@ struct Program {
     unsigned char *code;
 };
 
+// The bytes of space's page at address, as the kernel reaches them.
+static unsigned char *pageBytes(const struct AddressSpaceMemory *memory, const struct AddressSpace *space,
+                                uint64_t address) {
+    struct PageTranslation translation = {};
+    if (pageTableTranslate(memory->tables, space->root, address, &translation) != 0) {
+        panic("test-user: the program's page is not mapped");
+    }
+    return directMapAddress(translation.physical);
+}
+
 // A space holding the program on a page for reading and running, the data page and the two stacks; the code written
 // through the direct map, as the kernel never writes a user page through its user address (SMAP).
 static struct AddressSpace *spaceFor(const struct AddressSpaceMemory *memory, const char *code, const char *end,
@@ -98,11 +105,7 @@ static struct AddressSpace *spaceFor(const struct AddressSpaceMemory *memory, co
         addressSpaceMapZeroed(space, USER_STACK_SECOND, PAGE_SIZE, data) != 0) {
         panic("test-user: no memory for a program");
     }
-    struct PageTranslation translation = {};
-    if (pageTableTranslate(memory->tables, space->root, USER_CODE, &translation) != 0) {
-        panic("test-user: the program's page is not mapped");
-    }
-    *page = directMapAddress(translation.physical);
+    *page = pageBytes(memory, space, USER_CODE);
     memcpy(*page, code, size);
     return space;
 }
@@ -134,7 +137,7 @@ static struct Program startProgram(const struct AddressSpaceMemory *memory, cons
 
 // Its exit code, once it ended; the thread let go.
 static int waitForExit(struct Program program) {
-    uint64_t deadline = clockNow() + USER_WAIT_NS;
+    uint64_t deadline = clockNow() + TEST_WAIT_NS;
     while (__atomic_load_n(&program.thread->state, __ATOMIC_ACQUIRE) != THREAD_DEAD) {
         if (clockNow() > deadline) {
             panic("test-user: the program never exited");
@@ -184,13 +187,20 @@ static void releaseSpinner(void *) {
 static void preemptedInUserMode(const struct AddressSpaceMemory *memory) {
     struct ProgramArguments arguments = {.rdi = segmentsFsGsBase ? (uintptr_t)&kernelWord : 0,
                                          .rsi = speculationIbrsTestUserValue()};
-    struct Program spinner = startProgram(memory, userProgramSpin, userProgramSpinEnd, arguments);
+    struct Program spinner = {};
+    struct AddressSpace *space = spaceFor(memory, userProgramSpin, userProgramSpinEnd, &spinner.code);
+    const uint32_t *running = (const uint32_t *)pageBytes(memory, space, USER_DATA);
+    spinner.thread = startThread(space, USER_STACK + PAGE_SIZE, arguments);
     spinFlag = spinner.code + (userProgramSpinFlag - userProgramSpin);
-    // Long enough to be in its loop, so the backtrace's NMI finds it in user mode.
-    uint64_t settle = clockNow() + 10'000'000;
-    while (clockNow() < settle) {
+    // Until it says it runs, so the backtrace's NMI finds it in user mode.
+    uint64_t deadline = clockNow() + TEST_WAIT_NS;
+    while (__atomic_load_n(running, __ATOMIC_ACQUIRE) == 0) {
+        if (clockNow() > deadline) {
+            panic("test-user: the spinner never ran");
+        }
         cpuRelax();
     }
+    addressSpacePut(space);
     if (!smpBacktraceAll()) {
         panic("test-user: no NMI backtrace taken");
     }
@@ -245,7 +255,7 @@ static void nmisInTheEntries(const struct AddressSpaceMemory *memory) {
     struct Program caller = startProgram(memory, userProgramCalls, userProgramCallsEnd,
                                          (struct ProgramArguments){.rsi = speculationIbrsTestUserValue()});
     __atomic_store_n(&entryNmisWanted, true, __ATOMIC_RELEASE);
-    uint64_t deadline = clockNow() + ENTRY_NMIS_WAIT_NS;
+    uint64_t deadline = clockNow() + TEST_WAIT_NS;
     unsigned sent = 0;
     // A program that ended early, its exit code saying why, makes no more calls to wait for.
     while (!entryNmisEnough() && __atomic_load_n(&caller.thread->state, __ATOMIC_ACQUIRE) != THREAD_DEAD) {
@@ -294,7 +304,7 @@ static void ibrsInSystemCalls(const struct AddressSpaceMemory *memory) {
         panic("test-user: no thread on CPU %u", USER_CORE);
     }
     threadWakeNew(checker);
-    uint64_t deadline = clockNow() + ENTRY_NMIS_WAIT_NS;
+    uint64_t deadline = clockNow() + TEST_WAIT_NS;
     while (!__atomic_load_n(&ibrsYieldsDone, __ATOMIC_ACQUIRE)) {
         if (clockNow() > deadline) {
             panic("test-user: the thread checking IBRS never finished");
@@ -433,7 +443,7 @@ static void copiesFromUser(const struct AddressSpaceMemory *memory) {
     threadSetSpace(thread, space);
     addressSpacePut(space);
     threadWakeNew(thread);
-    uint64_t deadline = clockNow() + USER_WAIT_NS;
+    uint64_t deadline = clockNow() + TEST_WAIT_NS;
     while (!__atomic_load_n(&copiesDone, __ATOMIC_ACQUIRE)) {
         if (clockNow() > deadline) {
             panic("test-user: the copying thread never finished");
