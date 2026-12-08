@@ -1,0 +1,50 @@
+// Code patched once at boot to fit the CPU, Linux's alternatives (arch/x86/kernel/alternative.c): each place holds a
+// NOP as long as the instruction some CPUs want there (arch/asm.h's PATCH_IN), and the boot writes the wanted ones over
+// theirs, so no path tests a flag. NOPs first, as CLAC and STAC fault on a CPU without SMAP and an exception may come
+// before the patching. Read by the assembler too, so its C parts are hidden from it.
+#pragma once
+
+// What an instruction is wanted for; a set of them is a bit each.
+#define PATCH_SMAP 0
+#define PATCH_FENCE_SWAPGS_USER 1
+#define PATCH_FENCE_SWAPGS_KERNEL 2
+#define PATCH_FEATURES 3
+
+#ifndef __ASSEMBLER__
+
+#include <stddef.h>
+#include <stdint.h>
+
+// One store's worth: an NMI or #MC while patching runs this very code and must find the old instruction or the new one,
+// and an interrupt never splits a store of its own core. Linux stops NMIs instead.
+static constexpr size_t PATCH_LENGTH_MAX = 8;
+
+// PATCH_IN's row: 32-bit offsets from their own fields, as the exception table's (lib/extable.h).
+struct PatchSite {
+    int32_t place;
+    int32_t code;
+    uint8_t length;
+    uint8_t feature;
+    uint16_t unused;
+};
+
+struct PatchCode {
+    const struct PatchSite *sites;
+    size_t count;
+    // The code's bounds, no place outside them.
+    uintptr_t start;
+    uintptr_t end;
+    // Added to a place's address for one that can be written: the direct map's. The 8 bytes from each place must be
+    // there, the last one's too, which are written back as they were past the instruction.
+    ptrdiff_t toWritable;
+    uint32_t features;
+};
+
+// Writes each wanted instruction: the places written, or -EINVAL, nothing written, for a row of no known feature, a
+// length of 0 or past 8, a place outside the code or not holding its NOP. One core running; the caller serializes it.
+int patchApply(const struct PatchCode *code);
+
+// Whether each place holds what patchApply leaves: its instruction where wanted, else its NOP.
+bool patchHolds(const struct PatchCode *code);
+
+#endif

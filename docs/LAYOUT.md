@@ -5,7 +5,7 @@ The kernel's folders under `src/`, lowest layer first. A folder includes only fr
 | Layer | Folder | Holds |
 |---|---|---|
 | 0 | `lib/` | Freestanding basics: memory and string functions, little-endian loads from unaligned bytes, formatting, UTF-8 decoding, the command line's words and values, ELF symbol tables, lists, red-black trees, the ID tree, bitmaps, checked arithmetic, crc32c, ChaCha20 and the random generator on it, time units, typed command lines and their table, the stress tests' pattern, Linux's rate limit, Linux's heapsort, Linux's saturating reference count, the exception table's sort and search. No hardware, so the Windows unit tests build it too |
-| 1 | `arch/` | x86-64: instructions, registers and MSRs, port I/O, descriptor tables, the interrupt and `syscall` entry stubs, the switch between kernel stacks, per-core data, spinlocks, the sleeping reader-writer lock's state, sequence counts, copies from user memory |
+| 1 | `arch/` | x86-64: instructions, registers and MSRs, port I/O, descriptor tables, the interrupt and `syscall` entry stubs, the switch between kernel stacks, per-core data, spinlocks, the sleeping reader-writer lock's state, sequence counts, copies from user memory, the code patched at boot |
 | 2 | `boot/` | Limine's hand-over read into our own boot information; the only folder including Limine's header, so the loader can be swapped |
 | 2 | `settings/` | Kernel settings, each in one named place, set from the kernel's command line; below every system that declares settings |
 | 3 | `log/` | Serial output, log levels, the framebuffer console and its font, the panic screen |

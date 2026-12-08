@@ -22,7 +22,7 @@ A CPU with Meltdown reads a kernel page from user mode for a moment before refus
 ## The design [inf]
 
 - **Linux's two tables,** the shared lower levels and the no-execute safety net.
-- **The doorway** a core: the GDT, the TSS, an entry stack, the IST stacks; for all, the IDT and the entry code in a section of its own. The flags the entries read (`entryClac`, `entryIstGs`) must be mapped too, or read only after the switch.
+- **The doorway** a core: the GDT, the TSS, an entry stack, the IST stacks; for all, the IDT and the entry code in a section of its own. A flag the entries read (`entryIstGs`) must be mapped too, or read only after the switch.
 - **The entries assembled twice,** with and without the switch, the MSRs and gates pointed at one set at boot. CPUs without the flaw (the Zen 4 target) pay nothing, and no branch can be mispredicted past the switch. Linux patches its code at boot instead.
 - **PCID in the same step:** without it each call would empty the TLB.
 

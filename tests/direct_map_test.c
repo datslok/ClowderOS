@@ -13,6 +13,8 @@ static struct FakePhysical fake;
 static struct PageTableMemory memory;
 static uint64_t root;
 static uint64_t mappedBytes;
+// Kept in pages of its own; none unless a test sets it, and puts it back.
+static struct DirectMapApart apart;
 // Where the map starts: the fixed place, unless a test moves it as KASLR does.
 static uint64_t start;
 
@@ -21,7 +23,7 @@ static int buildAt(uint64_t at, const struct BootMemoryRegion *regions, size_t c
     memory = fakePhysicalMemory(&fake);
     REQUIRE_EQUAL(pageTableCreate(&memory, &root), 0);
     start = at;
-    return directMapBuild(&memory, root, start, regions, count, largestPage, &mappedBytes);
+    return directMapBuild(&memory, root, start, regions, count, largestPage, apart, &mappedBytes);
 }
 
 static int build(const struct BootMemoryRegion *regions, size_t count, uint64_t largestPage) {
@@ -98,6 +100,29 @@ TEST(theDirectMapIsWritableGlobalAndNeverExecutable) {
     uint64_t flags = translate(0x100000).flags;
     CHECK_EQUAL(flags & (PAGE_WRITE | PAGE_GLOBAL | PAGE_NO_EXECUTE | PAGE_USER),
                 PAGE_WRITE | PAGE_GLOBAL | PAGE_NO_EXECUTE);
+}
+
+// The kernel's read-only part inside a gigabyte that would be one page: its rights change alone, to the byte, and
+// nothing is left out or mapped past a run's end. Another run, which it does not touch, keeps its huge page.
+TEST(theStretchKeptApartSharesNoPageWithOtherMemory) {
+    const struct BootMemoryRegion regions[] = {
+        {.base = MIB, .length = MIB, .type = BOOT_MEMORY_USABLE},
+        {.base = GIB, .length = GIB, .type = BOOT_MEMORY_USABLE},
+        {.base = 3 * GIB, .length = GIB, .type = BOOT_MEMORY_USABLE},
+    };
+    apart = (struct DirectMapApart){.base = GIB + 5 * MIB + 0x3000, .end = GIB + 9 * MIB + 0x1000};
+    int error = build(regions, 3, PAGE_SIZE_1G);
+    struct DirectMapApart stretch = apart;
+    apart = (struct DirectMapApart){};
+    REQUIRE_EQUAL(error, 0);
+    CHECK_EQUAL(mappedBytes, 2 * GIB + MIB);
+    CHECK_EQUAL(translate(3 * GIB).pageSize, PAGE_SIZE_1G);
+    CHECK_EQUAL(translate(GIB + 6 * MIB).pageSize, PAGE_SIZE_2M);
+    REQUIRE_EQUAL(pageTableChange(&memory, root, start + stretch.base, stretch.end - stretch.base, 0, PAGE_WRITE), 0);
+    CHECK_EQUAL(translate(stretch.base).flags & PAGE_WRITE, (uint64_t)0);
+    CHECK_EQUAL(translate(stretch.end - PAGE_SIZE).flags & PAGE_WRITE, (uint64_t)0);
+    CHECK_EQUAL(translate(stretch.base - PAGE_SIZE).flags & PAGE_WRITE, PAGE_WRITE);
+    CHECK_EQUAL(translate(stretch.end).flags & PAGE_WRITE, PAGE_WRITE);
 }
 
 // A gigabyte of RAM split across three touching regions of different types still takes one 1 GiB page.

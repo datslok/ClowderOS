@@ -87,7 +87,8 @@ BOOT_TESTS := boot-test boot-panic-test boot-nested-panic-test boot-panic-screen
     boot-mce-broadcast-panic-test boot-commands-test boot-noapictimer-test boot-noapictimer-smp-test \
     boot-noapictimer-pit-test boot-threads-test boot-thread-panic-test boot-thread-overflow-test boot-wake-test \
     boot-balance-test boot-slice-test boot-wake-stress-test boot-user-test boot-user-max-test boot-elf-test \
-    boot-elf-norandmaps-test boot-user-pti-test boot-entry-debug-test boot-entry-debug-pti-test boot-speculation-test
+    boot-elf-norandmaps-test boot-user-pti-test boot-entry-debug-test boot-entry-debug-pti-test boot-speculation-test \
+    boot-mitigations-off-test boot-patch-all-test boot-write-direct-map-test
 boot-test_COMMAND_LINE := test-exit test-idle
 boot-test_RUN := --expect "[    0.000000] ClowderOS, kernel Whisker $(VERSION) (clang " --expect "] Hello!" \
     --expect "[    0.000000] boot: serial console on COM1 at 115200 baud" \
@@ -108,7 +109,8 @@ boot-test_RUN := --expect "[    0.000000] ClowderOS, kernel Whisker $(VERSION) (
     --expect "] boot: IST: \#DF, NMI, \#DB, \#MC each on its own 8 KiB stack, a guard page below it" \
     --expect "] boot: NMI: Linux's nested-NMI entry; an NMI let in by an IRET in the handler runs after it" \
     --expect "] mce: CPU 0: 10 banks, polled every 300 s" --reject "Machine Check" --reject "isolation" \
-    --expect "] boot: read-only after init: 16 KiB write-protected" \
+    --expect "] boot: read-only after init: 16 KiB write-protected, and " --expect " KiB of the kernel in the direct map" \
+    --expect "] patch: " --reject "CLAC and STAC" \
     --expect "] ACPI: RSDP 0x" --expect " (v02 BOCHS )" --expect "] ACPI: XSDT 0x" --expect "] ACPI: FACP 0x" \
     --expect "] ACPI: DSDT 0x" --expect "] ACPI: FACS 0x" --expect "] ACPI: APIC 0x" \
     --expect "] ACPI: PM-Timer IO Port: 0x608" --reject "ACPI BIOS Warning" --reject "] ACPI: no " \
@@ -240,16 +242,24 @@ boot-nosmp-test_RUN := --smp 2 --expect "] setup_percpu: NR_CPUS:8192 nr_cpumask
     --expect "] boot: loader memory: " --expect "] smp: Brought up 1 node, 1 CPU" --reject "Booting SMP"
 # QEMU's fullest CPU, with what its default lacks: 1 GiB pages, SMEP, SMAP, UMIP, so the kernel's paths for them run.
 boot-cpu-max-test_COMMAND_LINE := test-exit
-boot-cpu-max-test_RUN := --cpu max --expect ", pages up to 1 GiB" \
+boot-cpu-max-test_RUN := --cpu max --expect ", pages up to 1 GiB" --expect " places in the code: CLAC and STAC" \
     --expect "] boot: page tables: switched; no-execute, write protection, global pages, SMEP, SMAP, UMIP on"
 # A Zen 4 that does not say it is QEMU's, so the kernel tries the MSR command that tells SRSO's microcode: QEMU takes
 # any, so safe RET is chosen whole, while its microcode revision is too old for TSA (docs/architecture/speculation.md).
 boot-speculation-test_COMMAND_LINE := test-exit spec_store_bypass_disable=off
 boot-speculation-test_RUN := --cpu max,family=25,model=97,stepping=2,-hypervisor \
-    --expect "] speculation: the defences chosen for this CPU, none of them turned on yet:" \
+    --expect "] speculation: the defences chosen for this CPU, only Meltdown's and Spectre V1's turned on yet:" \
+    --expect " places in the code: CLAC and STAC, LFENCE where swapgs is skipped" --reject "LFENCE after swapgs" \
     --expect "] Speculative Return Stack Overflow: Mitigation: Safe RET" \
     --expect "] Speculative Store Bypass: Vulnerable" \
     --expect "] Transient Scheduler Attacks: Vulnerable: No microcode" --reject "] MDS: " --reject "] RETBleed: "
+# mitigations=off on the fullest CPU: no LFENCE patched in, CLAC and STAC still.
+boot-mitigations-off-test_COMMAND_LINE := test-exit mitigations=off
+boot-mitigations-off-test_RUN := --cpu max --expect " places in the code: CLAC and STAC" --reject "LFENCE "
+# A Kaby Lake without page-table isolation, the one case wanting both LFENCEs: every place patched, user code run.
+boot-patch-all-test_COMMAND_LINE := test-exit test-user pti=off
+boot-patch-all-test_RUN := --smp 2 --cpu max,vendor=GenuineIntel,family=6,model=142,stepping=9 \
+    --expect " places in the code: CLAC and STAC, LFENCE after swapgs, LFENCE where swapgs is skipped"
 # The screen read back from QEMU's picture: lines at three levels, each in its colour; yellow's red and blue differ,
 # so swapped channels fail too. The kernel waits, so the runner takes the picture and closes QEMU. Memory's stats,
 # phase 2's milestone, are on it: the boot line's start and end, and the low pool's line. The test runs right after
@@ -626,12 +636,14 @@ boot-null-read-test_RUN := --want panicked \
 boot-write-kern-test_COMMAND_LINE := test-exit test-fault=WRITE_KERN
 boot-write-ro-test_COMMAND_LINE := test-exit test-fault=WRITE_RO
 boot-write-per-core-test_COMMAND_LINE := test-exit test-fault=WRITE_PER_CORE
+boot-write-direct-map-test_COMMAND_LINE := test-exit test-fault=WRITE_DIRECT_MAP
 boot-exec-rodata-test_COMMAND_LINE := test-exit test-fault=EXEC_RODATA
 boot-exec-stack-test_COMMAND_LINE := test-exit test-fault=EXEC_STACK
 boot-exec-kmalloc-test_COMMAND_LINE := test-exit test-fault=EXEC_KMALLOC
 boot-exec-vmalloc-test_COMMAND_LINE := test-exit test-fault=EXEC_VMALLOC
-WRITE_FAULT_RUN := --want panicked --expect "] boot: test-fault: attempting bad write at ffffffff" \
-    --expect "] BUG: unable to handle page fault for address: ffffffff" \
+# $(call WRITE_FAULT_RUN,<how the address starts>)
+WRITE_FAULT_RUN = --want panicked --expect "] boot: test-fault: attempting bad write at $(1)" \
+    --expect "] BUG: unable to handle page fault for address: $(1)" \
     --expect "] \#PF: supervisor write access in kernel mode" \
     --expect "] \#PF: error_code(0x0003) - permissions violation" --expect "] RIP: 0010:runFaultTest+0x" \
     --expect "] Kernel panic - not syncing: Fatal exception" --reject "test-fault: FAIL"
@@ -640,9 +652,10 @@ EXEC_FAULT_RUN := --want panicked --expect "] boot: test-fault: attempting bad e
     --expect "] \#PF: supervisor instruction fetch in kernel mode" \
     --expect "] \#PF: error_code(0x0011) - permissions violation" \
     --expect "] Kernel panic - not syncing: Fatal exception" --reject "test-fault: FAIL"
-boot-write-kern-test_RUN := $(WRITE_FAULT_RUN)
-boot-write-ro-test_RUN := $(WRITE_FAULT_RUN)
-boot-write-per-core-test_RUN := $(WRITE_FAULT_RUN)
+boot-write-kern-test_RUN := $(call WRITE_FAULT_RUN,ffffffff)
+boot-write-ro-test_RUN := $(call WRITE_FAULT_RUN,ffffffff)
+boot-write-per-core-test_RUN := $(call WRITE_FAULT_RUN,ffffffff)
+boot-write-direct-map-test_RUN := $(call WRITE_FAULT_RUN,ffff) --reject "bad write at ffffffff"
 # Where a symbol names the place, RIP says the fetch failed there.
 boot-exec-rodata-test_RUN := $(EXEC_FAULT_RUN) --expect "] RIP: 0010:RETURN_CODE+0x0/0x1"
 boot-exec-stack-test_RUN := $(EXEC_FAULT_RUN) --expect "] RIP: 0010:bootStack+0x"

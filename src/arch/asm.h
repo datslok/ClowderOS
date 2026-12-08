@@ -3,6 +3,7 @@
 // directives only under __ELF__. clang-format reads this as C and would break the macros, so it is off.
 #pragma once
 
+#include "arch/patch.h"
 #include "arch/pcid.h"
 #include "arch/syscall.h"
 
@@ -153,20 +154,42 @@
     xorl %r15d, %r15d
 .endm
 
-// Linux's ASM_CLAC on an interrupt's entry, where SMAP is on (arch/syscall.h's entryClac): AC is the user's then.
-.macro CLAC_IF_SMAP
-    cmpb $0, entryClac(%rip)
-    je .Lno_clac\@
-    clac
-.Lno_clac\@:
+// Linux's ALTERNATIVE "", instruction, feature: a NOP as long as the instruction, which the boot writes over it where
+// the feature is wanted (arch/patch.h, whose struct PatchSite the row is). The Windows tests keep the NOPs.
+.macro PATCH_IN feature, instruction
+#ifdef __ELF__
+    .pushsection .patch_code, "a", @progbits
+#else
+    .pushsection .patch_code, "dr"
+#endif
+.Lpatch_code\@:
+    \instruction
+.Lpatch_code_end\@:
+    .popsection
+.Lpatch_place\@:
+    .nops .Lpatch_code_end\@ - .Lpatch_code\@
+#ifdef __ELF__
+    .pushsection .patch_sites, "a", @progbits
+#else
+    .pushsection .patch_sites, "dr"
+#endif
+    .balign 4
+    .long .Lpatch_place\@ - .
+    .long .Lpatch_code\@ - .
+    .byte .Lpatch_code_end\@ - .Lpatch_code\@
+    .byte \feature
+    .balign 4
+    .popsection
 .endm
 
-// Linux's STAC where SMAP is on: user pages open to the kernel until the next CLAC, around a user copy alone.
+// Linux's ASM_CLAC on every entry from an interrupt: user code may set AC, which would lift SMAP in the kernel.
+.macro CLAC_IF_SMAP
+    PATCH_IN PATCH_SMAP, clac
+.endm
+
+// Linux's STAC: user pages open to the kernel until the next CLAC, around a user copy alone.
 .macro STAC_IF_SMAP
-    cmpb $0, entryClac(%rip)
-    je .Lno_stac\@
-    stac
-.Lno_stac\@:
+    PATCH_IN PATCH_SMAP, stac
 .endm
 
 // Linux's _ASM_EXTABLE_UA: a fault at instruction goes on at fixup (lib/extable.h's entry, offsets from each field).
@@ -183,11 +206,14 @@
     .popsection
 .endm
 
-// Linux's FENCE_SWAPGS_USER_ENTRY and FENCE_SWAPGS_KERNEL_ENTRY: an LFENCE on both paths after the CS test, so a
-// mispredicted branch never runs with the other GS (the swapgs speculation attack, CVE-2019-1125). On every CPU,
-// where Linux patches it in only on those affected; choosing per CPU comes with the speculation defences' roadmap line.
-.macro FENCE_SWAPGS
-    lfence
+// Linux's macros of these names: an LFENCE on each path after the CS test, so a mispredicted branch never runs with the
+// other GS (the swapgs speculation attack, CVE-2019-1125), on the CPUs that need it (speculation/choose.c).
+.macro FENCE_SWAPGS_USER_ENTRY
+    PATCH_IN PATCH_FENCE_SWAPGS_USER, lfence
+.endm
+
+.macro FENCE_SWAPGS_KERNEL_ENTRY
+    PATCH_IN PATCH_FENCE_SWAPGS_KERNEL, lfence
 .endm
 
 // GS's base saved in rbx and this core's set from the IST stack's top word, slot bytes above RSP (arch/syscall.h's

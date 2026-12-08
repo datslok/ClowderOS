@@ -12,6 +12,9 @@
 // Linux's USER_PTR_MAX with 4-level paging: TASK_SIZE_MAX - 1 (arch/x86/kernel/cpu/common.c).
 static constexpr uint64_t USER_POINTER_MAX = USER_SPACE_END - 1;
 
+// SMAP is on: a user page touched outside a copy faults. Set with the CR4 bit.
+extern bool userAccessSmap;
+
 // Linux's __access_ok: the range's end, one past its last byte, at most USER_POINTER_MAX and not wrapped past 2^64.
 // Linux checks only the start for a small constant size, trusting the guard page past user space to fault; every size
 // takes the full check here, one compare more.

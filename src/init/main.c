@@ -22,6 +22,7 @@
 #include "init/commands.h"
 #include "init/isolation.h"
 #include "init/memory.h"
+#include "init/patch.h"
 #include "init/speculation.h"
 #include "init/thread_tests.h"
 #include "init/user_tests.h"
@@ -151,10 +152,12 @@ enum FaultTest {
     FAULT_EXEC_STACK,
     FAULT_EXEC_KMALLOC,
     FAULT_EXEC_VMALLOC,
-    FAULT_WRITE_PER_CORE
+    FAULT_WRITE_PER_CORE,
+    FAULT_WRITE_DIRECT_MAP
 };
-static const char *const FAULT_TESTS[] = {"none",       "WRITE_KERN",   "WRITE_RO",     "EXEC_RODATA",
-                                          "EXEC_STACK", "EXEC_KMALLOC", "EXEC_VMALLOC", "WRITE_PER_CORE"};
+static const char *const FAULT_TESTS[] = {"none",         "WRITE_KERN",     "WRITE_RO",
+                                          "EXEC_RODATA",  "EXEC_STACK",     "EXEC_KMALLOC",
+                                          "EXEC_VMALLOC", "WRITE_PER_CORE", "WRITE_DIRECT_MAP"};
 static int testFault;
 static const struct Setting TEST_SETTINGS[] = {
     {.name = "test-exit", .type = SETTING_BOOL, .variable = &testExit},
@@ -446,6 +449,10 @@ PER_CORE static uint8_t faultTestPerCore;
         break;
     case FAULT_WRITE_PER_CORE:
         target = &faultTestPerCore;
+        break;
+    // Ours too: the kernel's code through the direct map.
+    case FAULT_WRITE_DIRECT_MAP:
+        target = directMapAddress(bootInfo.kernelPhysicalBase + ((uintptr_t)&runAt - bootInfo.kernelVirtualBase));
         break;
     case FAULT_EXEC_RODATA:
         runAt((uint8_t *)(uintptr_t)RETURN_CODE, false);
@@ -1019,6 +1026,8 @@ static bool screenStarted;
         consoleMoveScreen(&screen, screenOffset);
     }
     memoryLogSwitch(&kernelMemory);
+    // Only here can the code be written: the direct map is the kernel's own, and not yet read-only over the code.
+    patchKernelCode(&bootInfo, (kernelMemory.smap ? 1u << PATCH_SMAP : 0) | speculationPatches());
     startAcpi();
     memoryStartPages(&bootInfo, &kernelMemory);
     isolationStart(&kernelMemory);
@@ -1044,6 +1053,7 @@ static bool screenStarted;
     }
     wakeCores();
     isolationCheck(&kernelMemory);
+    patchReport();
     speculationReport();
     startTimers();
     mceStartPolling();

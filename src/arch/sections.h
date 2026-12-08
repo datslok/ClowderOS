@@ -2,6 +2,7 @@
 // data, then data and .bss. The code's and .bss's ends are where their last bytes end; the others are page-aligned.
 #pragma once
 
+#include "arch/patch.h"
 #include "lib/extable.h"
 
 // Linux's __ro_after_init: written while the kernel starts, read-only from then on (memoryProtectAfterInit,
@@ -25,3 +26,6 @@ extern const char kernelBssEnd[];
 // The exception table's entries (lib/extable.h), in the data read-only after init: the boot sorts them first.
 extern struct ExceptionTableEntry exceptionTableStart[];
 extern struct ExceptionTableEntry exceptionTableEnd[];
+// The places in the code the boot may patch (arch/patch.h).
+extern const struct PatchSite patchSitesStart[];
+extern const struct PatchSite patchSitesEnd[];

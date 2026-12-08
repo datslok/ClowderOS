@@ -2,6 +2,7 @@
 // fixup_exception from its page fault and #GP handlers, and the checks of do_user_addr_fault that refuse it first.
 #include "arch/cpu.h"
 #include "arch/syscall.h"
+#include "arch/user_access.h"
 #include "irq/exceptions.h"
 #include "test.h"
 
@@ -34,12 +35,12 @@ static struct InterruptFrame copyFault(void) {
 
 TEST(aPageFaultInTheCopyGoesOnAtItsFixup) {
     setTable();
-    entryClac = true;
+    userAccessSmap = true;
     struct InterruptFrame frame = copyFault();
     CHECK(exceptionsFixup(&frame, USER_ADDRESS));
     CHECK_EQUAL(frame.rip, (uint64_t)(uintptr_t)&code[FIXUP]);
     // Without SMAP, AC means nothing and is not asked for.
-    entryClac = false;
+    userAccessSmap = false;
     frame = copyFault();
     frame.rflags = 0;
     CHECK(exceptionsFixup(&frame, USER_ADDRESS));
@@ -66,13 +67,13 @@ TEST(aFaultAtAnInstructionNotInTheTableIsNotFixed) {
 // SMAP on, AC clear: the kernel touched user memory without STAC, Linux's oops with "No extable entry here".
 TEST(aUserPageTouchedWithoutStacIsNotFixed) {
     setTable();
-    entryClac = true;
+    userAccessSmap = true;
     struct InterruptFrame frame = copyFault();
     frame.rflags = 0;
     CHECK(!exceptionsFixup(&frame, USER_ADDRESS));
     // A kernel address faulting there is fixed whatever AC holds, as Linux's do_kern_addr_fault.
     CHECK(exceptionsFixup(&frame, 0xffff800000000000));
-    entryClac = false;
+    userAccessSmap = false;
 }
 
 // Linux's pgtable_bad: a reserved bit in a page table is the kernel's own corruption.
@@ -116,7 +117,7 @@ static bool pageFaultSeen(struct InterruptFrame frame, uint64_t cr2, bool answer
 
 // do_user_addr_fault: user code's fault and a copy's go to the handler, which says whether it dealt with them.
 TEST(aPageFaultAtAUserAddressGoesToTheHandler) {
-    entryClac = true;
+    userAccessSmap = true;
     struct InterruptFrame frame = copyFault();
     CHECK(pageFaultSeen(frame, USER_ADDRESS, true));
     CHECK_EQUAL(pageFaultCalls, 1u);
@@ -127,12 +128,12 @@ TEST(aPageFaultAtAUserAddressGoesToTheHandler) {
     CHECK_EQUAL(pageFaultCalls, 1u);
     CHECK(!pageFaultSeen(frame, USER_ADDRESS, false));
     CHECK_EQUAL(pageFaultCalls, 1u);
-    entryClac = false;
+    userAccessSmap = false;
 }
 
 // Never a kernel address, another vector, a reserved bit, or SMAP's refusal: those go on to the oops checks.
 TEST(onlyAFixablePageFaultAtAUserAddressGoesToTheHandler) {
-    entryClac = true;
+    userAccessSmap = true;
     struct InterruptFrame frame = copyFault();
     CHECK(!pageFaultSeen(frame, 0xffff800000000000, true));
     CHECK_EQUAL(pageFaultCalls, 0u);
@@ -150,5 +151,5 @@ TEST(onlyAFixablePageFaultAtAUserAddressGoesToTheHandler) {
     // Without a handler, nothing is dealt with.
     frame = copyFault();
     CHECK(!exceptionsPageFault(&frame, USER_ADDRESS));
-    entryClac = false;
+    userAccessSmap = false;
 }

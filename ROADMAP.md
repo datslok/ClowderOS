@@ -256,7 +256,8 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
 - [ ] On the laptop: PCID's first real run, a call timed with and without it, then with global entry code (`call_cost`)
 - [ ] Speculation defences chosen per CPU, as Linux's defaults ([plan](docs/research/SPECULATION.md))
   - [x] 1. The choice: the CPU's flaws, Linux's lists and settings, a defence for each ([how](docs/architecture/speculation.md), `speculation-choice`)
-  - [ ] 2. Code patched at boot, as Linux's alternatives: first the swapgs LFENCE, CLAC and STAC
+  - [x] 2. Code patched at boot: first the swapgs LFENCE, CLAC, STAC ([how](docs/architecture/code-patching.md), `code-patching`)
+    - [x] The direct map's view of the kernel's code and read-only data made read-only, as Linux (`code-patching`)
   - [ ] 3. VERW on the ways to user mode and before idling (MDS, MMIO Stale Data, TSA); SRBDS's and GDS's MSR switch
   - [ ] 4. Spectre v2: Automatic and enhanced IBRS, IBRS at entry, retpolines, the RSB at a switch, BHI, ITS
   - [ ] 5. Returns: safe RET against SRSO on Zen 1 to 4, Retbleed on Zen 1 and 2, the interrupt fix-up

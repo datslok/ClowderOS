@@ -45,7 +45,7 @@ interruptCommon:
     // vector (#DB, #MC) comes in elsewhere, with isolation every vector does; it is copied there, Linux's sync_regs,
     // so its handler runs as any user entry's.
     swapgs
-    FENCE_SWAPGS
+    FENCE_SWAPGS_USER_ENTRY
     SWITCH_TO_KERNEL_TABLE %rax
     CLAC_IF_SMAP
     CLEAR_REGISTERS
@@ -66,7 +66,7 @@ interruptCommon:
     movq %rsp, %rdi
     jmp ENTRY_NAME(entryReturnToUser)
 .LfromKernel:
-    FENCE_SWAPGS
+    FENCE_SWAPGS_KERNEL_ENTRY
     CLEAR_REGISTERS
     // #DB, #DF and #MC, on their IST stacks, may come where the user's GS or table is loaded (between swapgs and
     // sysret): Linux's paranoid_entry, both saved, the kernel's set, put back after.
@@ -205,7 +205,7 @@ nmiRepeatEnd:
 // user code runs, so nothing of it is overwritten; a nested NMI comes from the kernel and takes the path above.
 nmiFromUser:
     swapgs
-    FENCE_SWAPGS
+    FENCE_SWAPGS_USER_ENTRY
     pushq %rdx
     SWITCH_TO_KERNEL_TABLE %rdx
     CLAC_IF_SMAP

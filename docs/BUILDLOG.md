@@ -216,3 +216,11 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 - `mitigations=off` had to reach page-table isolation too, as in Linux.
 - The log lines come after the cores are woken, so they do not push the screen test's first line off its 45 rows.
 - Planted bugs: 18 of 18 caught by the unit tests.
+
+### `code-patching`: speculation defences, stage 2, code patched at boot (Dec 8, 2026)
+
+- Linux's alternatives, smaller: each place starts as a NOP, so no instruction decoder is needed. 18 places; 14 patched on QEMU's fullest CPU.
+- Planned before SMAP is turned on; done just after, once the console can show a panic. Nothing sets AC that early, so a missing CLAC does no harm.
+- One store a place keeps NMIs harmless, as an interrupt never splits its own core's store; Linux stops NMIs.
+- Found while planning: the kernel's code was writable through the direct map. Read-only there now, 452 KiB with the read-only data.
+- Planted bugs: 13 unit and 6 boot, 2 missed at first (no RAM below the kernel in the direct map's test; `boot-cpu-max-test` not reading the patch line), both tests extended.
