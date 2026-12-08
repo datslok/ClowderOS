@@ -2,6 +2,7 @@
 
 #include "arch/interrupt_flag.h"
 #include "arch/safe_return.h"
+#include "arch/zen2_return.h"
 #include "irq/apic.h"
 #include "irq/nmi.h"
 #include "irq/vectors.h"
@@ -85,17 +86,18 @@ static void checkFinished(const char *what, const char *instruction, uint64_t ri
     }
 }
 
-void safeReturnTest(uint64_t stretch) {
-    if (stretch == 0) {
+void safeReturnTest(enum ReturnForm form, uint64_t stretch) {
+    if (form != RETURN_SAFE_ZEN2 && form != RETURN_SAFE_ZEN4) {
         panic("test-safe-return: FAIL: no safe return on this CPU");
     }
+    uint64_t sequence = form == RETURN_SAFE_ZEN2 ? (uint64_t)zen2SafeReturn : stretch + SAFE_RETURN_AT;
     static struct NmiAction action = {.handler = takeNmi, .name = "safeReturnTest"};
     nmiRuns = 2;
     nmiRegister(&nmiHandlers, NMI_LOCAL, &action, true);
     irqSetHandler(VECTOR_IRQ_WORK, takeInterrupt);
     for (size_t index = 0; index < sizeof(INSTRUCTIONS) / sizeof(INSTRUCTIONS[0]); index++) {
         const char *name = INSTRUCTIONS[index].name;
-        uint64_t target = stretch + SAFE_RETURN_AT + INSTRUCTIONS[index].offset;
+        uint64_t target = sequence + INSTRUCTIONS[index].offset;
         interruptRip = 0;
         apicSelfIpi(VECTOR_IRQ_WORK);
         uint64_t back = returnFrom(target, INSTRUCTIONS[index].extraStack, CPU_FLAGS_INTERRUPTS);

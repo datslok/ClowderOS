@@ -121,17 +121,44 @@ TEST(callsByPointerFollowTheSpectreV2Defence) {
     CHECK_EQUAL((int)with(ZEN_2, "mitigations=off").indirectForm, (int)INDIRECT_PLAIN);
 }
 
-// Linux's srso_apply_mitigation: family 19h's form with the microcode or without. Zen 2's is another.
-TEST(zen3And4GetTheSafeReturn) {
-    CHECK(with(ZEN_4, "").safeReturn);
-    CHECK(with(without(ZEN_4, CPU_SAYS_IBPB_BRTYPE), "").safeReturn);
-    CHECK(!with(ZEN_4, "spec_rstack_overflow=off").safeReturn);
-    CHECK(!with(ZEN_4, "spec_rstack_overflow=ibpb").safeReturn);
-    CHECK(!with(ZEN_4, "spec_rstack_overflow=microcode").safeReturn);
-    CHECK(!with(ZEN_4, "mitigations=off").safeReturn);
-    CHECK(!with(saying(ZEN_4, CPU_SAYS_SRSO_USER_KERNEL_NO), "").safeReturn);
-    CHECK(!with(ZEN_2, "").safeReturn);
-    CHECK(!with(KABY_LAKE, "").safeReturn);
+static void checkReturns(struct SpeculationDefences defences, enum ReturnForm form, bool ibpbAtEntry) {
+    CHECK_EQUAL((int)defences.returnForm, (int)form);
+    CHECK_EQUAL(defences.ibpbAtEntry, ibpbAtEntry);
+}
+
+// Linux's srso_apply_mitigation: family 19h's form with the microcode or without.
+TEST(zen3And4GetTheirSafeReturn) {
+    checkReturns(with(ZEN_4, ""), RETURN_SAFE_ZEN4, false);
+    checkReturns(with(without(ZEN_4, CPU_SAYS_IBPB_BRTYPE), ""), RETURN_SAFE_ZEN4, false);
+    checkReturns(with(ZEN_4, "spec_rstack_overflow=off"), RETURN_PLAIN, false);
+    checkReturns(with(ZEN_4, "spec_rstack_overflow=ibpb"), RETURN_PLAIN, true);
+    checkReturns(with(ZEN_4, "spec_rstack_overflow=microcode"), RETURN_PLAIN, false);
+    checkReturns(with(ZEN_4, "mitigations=off"), RETURN_PLAIN, false);
+    checkReturns(with(saying(ZEN_4, CPU_SAYS_SRSO_USER_KERNEL_NO), ""), RETURN_PLAIN, false);
+    checkReturns(with(KABY_LAKE, ""), RETURN_PLAIN, false);
+}
+
+// Safe RET with two threads a core, Retbleed's untraining with one; IBPB at entry in place of either.
+TEST(zen2sReturnsFollowItsThreadsAndSettings) {
+    const struct CpuIdentity oneThread = without(ZEN_2, CPU_SAYS_SMT);
+    checkReturns(with(ZEN_2, ""), RETURN_SAFE_ZEN2, false);
+    checkReturns(with(oneThread, ""), RETURN_UNTRAINED, false);
+    checkReturns(with(ZEN_2, "spec_rstack_overflow=off"), RETURN_UNTRAINED, false);
+    checkReturns(with(ZEN_2, "retbleed=off"), RETURN_SAFE_ZEN2, false);
+    checkReturns(with(ZEN_2, "mitigations=off"), RETURN_PLAIN, false);
+    checkReturns(with(ZEN_2, "retbleed=ibpb"), RETURN_PLAIN, true);
+    checkReturns(with(ZEN_2, "spec_rstack_overflow=ibpb"), RETURN_PLAIN, true);
+    checkReturns(with(oneThread, "retbleed=ibpb"), RETURN_PLAIN, true);
+    // An IBPB that does not reach the returns' guesses leaves SRSO to safe RET: both.
+    checkReturns(with(without(ZEN_2, CPU_SAYS_IBPB_BRTYPE), "retbleed=ibpb"), RETURN_SAFE_ZEN2, true);
+}
+
+// Linux's init_spectral_chicken: not a defence to turn off.
+TEST(zen2sSwitchIsSetOnRealOnesWhateverTheSettings) {
+    CHECK(with(ZEN_2, "").zen2BranchesOnlyReal);
+    CHECK(with(ZEN_2, "mitigations=off").zen2BranchesOnlyReal);
+    CHECK(!with(saying(ZEN_2, CPU_SAYS_HYPERVISOR), "").zen2BranchesOnlyReal);
+    CHECK(!with(ZEN_4, "").zen2BranchesOnlyReal);
 }
 
 TEST(aZen4sDefences) {
@@ -351,12 +378,19 @@ static void checkBranchSwitches(struct SpeculationDefences defences, bool automa
     CHECK_EQUAL(defences.branchesClear, SPEC_CTRL_DEFENCES & ~set);
 }
 
-// Linux's x86_spec_ctrl_base and EFER once spectre_v2_apply_mitigation and bhi_apply_mitigation have run.
+// Linux's x86_spec_ctrl_base and EFER once spectre_v2_apply_mitigation, bhi_apply_mitigation and update_stibp_strict
+// have run.
 TEST(branchSwitchesFollowTheChoice) {
-    checkBranchSwitches(with(ZEN_4, ""), true, 0);
-    checkBranchSwitches(with(ZEN_4, "spectre_v2=eibrs,lfence"), true, 0);
-    checkBranchSwitches(with(ZEN_4, "spectre_v2=retpoline"), false, 0);
-    checkBranchSwitches(with(ZEN_2, ""), false, 0);
+    checkBranchSwitches(with(ZEN_4, ""), true, SPEC_CTRL_STIBP);
+    checkBranchSwitches(with(ZEN_4, "spectre_v2=eibrs,lfence"), true, SPEC_CTRL_STIBP);
+    checkBranchSwitches(with(ZEN_4, "spectre_v2=retpoline"), false, SPEC_CTRL_STIBP);
+    checkBranchSwitches(with(ZEN_4, "spectre_v2_user=off"), true, 0);
+    checkBranchSwitches(with(without(ZEN_4, CPU_SAYS_SMT), ""), true, 0);
+    // Only for the programs that ask, where the CPU does not prefer it always on.
+    checkBranchSwitches(with(without(ZEN_4, CPU_SAYS_STIBP_ALWAYS_ON), ""), true, 0);
+    checkBranchSwitches(with(ZEN_2, ""), false, SPEC_CTRL_STIBP);
+    checkBranchSwitches(with(ZEN_2, "mitigations=off"), false, 0);
+    checkBranchSwitches(with(KABY_LAKE, "spectre_v2_user=on"), false, SPEC_CTRL_IBRS | SPEC_CTRL_STIBP);
     checkBranchSwitches(with(ALDER_LAKE, ""), false, SPEC_CTRL_IBRS | SPEC_CTRL_HISTORY_OFF);
     checkBranchSwitches(with(ALDER_LAKE, "spectre_bhi=off"), false, SPEC_CTRL_IBRS);
     checkBranchSwitches(with(without(ALDER_LAKE, CPU_SAYS_BHI_CTRL), ""), false, SPEC_CTRL_IBRS);
@@ -428,8 +462,10 @@ TEST(mitigationsOffTurnsAllOff) {
     const struct CpuIdentity cpus[] = {KABY_LAKE, ALDER_LAKE, ZEN_4, ZEN_2};
     for (size_t index = 0; index < sizeof(cpus) / sizeof(cpus[0]); index++) {
         struct SpeculationDefences defences = with(cpus[index], "mitigations=off");
-        // Microcode's own are on until switched off (microcodesSwitchesFollowTheChoice).
+        // Microcode's own are on until switched off (microcodesSwitchesFollowTheChoice); Zen 2's switch is no
+        // setting's.
         const struct SpeculationDefences none = {.flaws = cpuFlaws(&cpus[index]),
+                                                 .zen2BranchesOnlyReal = defences.zen2BranchesOnlyReal,
                                                  .branchesClear = SPEC_CTRL_DEFENCES,
                                                  .microcodeSet = defences.microcodeSet};
         CHECK_EQUAL(memcmp(&defences, &none, sizeof(none)), 0);

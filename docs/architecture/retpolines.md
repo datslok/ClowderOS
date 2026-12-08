@@ -2,7 +2,7 @@
 
 Covers: `src/arch/retpoline.c`, `src/arch/retpoline.h`, `src/arch/returns.c`, `src/arch/returns.h`, `src/arch/thunk_places.c`, `src/arch/thunk_places.h`, `src/arch/thunks.S`, `tests/retpoline_test.c`, `tests/returns_test.c`, `tests/thunk_code.h`, `tools/thunk_places.py`, `tools/test_thunk_places.py`
 
-When the kernel calls through a pointer, or returns, the CPU guesses the target before it knows it. A program can train that guess, so that the kernel briefly runs code of the program's choosing (Spectre v2 and its relatives). How a call by pointer or a return should look depends on the CPU, so the boot rewrites all 718 calls and jumps by pointer and all 1,037 returns.
+When the kernel calls through a pointer, or returns, the CPU guesses the target before it knows it. A program can train that guess, so that the kernel briefly runs code of the program's choosing (Spectre v2 and its relatives). How a call by pointer or a return should look depends on the CPU, so the boot rewrites all 718 calls and jumps by pointer and all 1,039 returns.
 
 ## The retpoline
 
@@ -32,7 +32,7 @@ A plain jump is followed by int3, so a CPU running straight on stops there.
 
 ## Returns
 
-Clang (`-mfunction-return=thunk-extern`) makes each return a 6-byte jump to one shared return, `__x86_return_thunk`. The boot writes a plain `ret` over it, int3 after, on every CPU without ITS or SRSO. On Zen 3 and 4 each becomes a jump to the safe return (`safe-return.md`), which wins over ITS's defence where a setting forces both.
+Clang (`-mfunction-return=thunk-extern`) makes each return a 6-byte jump to one shared return, `__x86_return_thunk`. The boot writes a plain `ret` over it, int3 after, on every CPU without ITS, SRSO or AMD's Retbleed. On Zen 1 to 4 each becomes a jump to that CPU's own safe return (`safe-return.md`), which wins over ITS's defence where a setting forces both.
 
 ## ITS: the half of the cache line
 
@@ -52,7 +52,7 @@ With the other patches and by the same rules (`code-patching.md`): every place c
 
 - **Two links.** The first (`build/whisker-unlisted.elf`) has no lists, but keeps the linker's record of every branch to a thunk (`--emit-relocs`). `tools/thunk_places.py` turns the record into two tables, 4 bytes a place, and the second link adds them. The code lies first in the image, so it does not move.
 - **A call by pointer left out would be slower, never open:** it keeps its retpoline. A return left out would keep its jump to the shared return, open under safe RET, so the build fails unless the record and the instructions name the same ones.
-- **Plain branches by pointer and plain returns are refused.** The tool also disassembles the code (`llvm-objdump`) and stops the build at one, as Linux's objtool does, or where the instructions and the record differ, or at a branch the boot cannot rewrite (a conditional jump). Two branches are allowed, both run before any program: the boot's move to its own stack and another core's first call. One return is: the shared one.
+- **Plain branches by pointer and plain returns are refused.** The tool also disassembles the code (`llvm-objdump`) and stops the build at one, as Linux's objtool does, or where the instructions and the record differ, or at a branch the boot cannot rewrite (a conditional jump). Two branches are allowed, both run before any program: the boot's move to its own stack and another core's first call. Three returns are, each one that all others jump to: the shared one and Zen 1 and 2's two.
 - **In assembly,** `CALL_R11` and `RETURN` (`arch/asm.h`).
 - **Objects compiled before the flags** are refused too, as make does not see changed flags: `make clean`.
 

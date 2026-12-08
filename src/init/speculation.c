@@ -6,6 +6,7 @@
 #include "arch/idle.h"
 #include "arch/patch.h"
 #include "arch/per_core.h"
+#include "arch/safe_return.h"
 #include "arch/sections.h"
 #include "arch/syscall.h"
 #include "log/log.h"
@@ -55,9 +56,6 @@ static const struct {
     {.says = CPU_SAYS_BTB_CTX_ISOLATION, .feature = {.leaf = 0x80000021, .reg = CPUID_ECX, .bit = 8}},
 };
 
-static constexpr uint32_t MSR_PRED_CMD = 0x49;
-static constexpr uint64_t PRED_CMD_SBPB = 1ull << 7;
-
 // Linux's wrmsrq_safe: false where the CPU refuses the write with a #GP, which the exception table sends to 2.
 static bool tryWriteMsr(uint32_t msr, uint64_t value) {
     bool written = false;
@@ -75,6 +73,27 @@ static bool tryWriteMsr(uint32_t msr, uint64_t value) {
                      : "memory");
     // clang-format on
     return written;
+}
+
+// Linux's rdmsrq_safe, the same way.
+static bool tryReadMsr(uint32_t msr, uint64_t *value) {
+    bool done = false;
+    uint32_t low = 0;
+    uint32_t high = 0;
+    // clang-format off
+    __asm__ volatile("1: rdmsr\n\t"
+                     "movb $1, %0\n"
+                     "2:\n\t"
+                     ".pushsection __ex_table, \"a\"\n\t"
+                     ".balign 4\n\t"
+                     ".long 1b - .\n\t"
+                     ".long 2b - .\n\t"
+                     ".popsection"
+                     : "+q"(done), "+a"(low), "+d"(high)
+                     : "c"(msr));
+    // clang-format on
+    *value = (uint64_t)high << 32 | low;
+    return done;
 }
 
 static struct CpuidResult leafOrNone(uint32_t leaf, uint32_t subleaf) {
@@ -137,7 +156,7 @@ static constexpr uint64_t IBRS_TEST_BITS = 1ull << 33 | SPEC_CTRL_STIBP;
 
 void speculationDecide(const struct CpuIdentity *cpu, bool isolated, bool testIbrs) {
     defences = speculationChoose(cpu, &speculationAsked, isolated);
-    if (testIbrs && !defences.ibrsAtEntry && (cpu->features & CPU_SAYS_HYPERVISOR) != 0) {
+    if (testIbrs && !defences.ibrsAtEntry && !defences.ibpbAtEntry && (cpu->features & CPU_SAYS_HYPERVISOR) != 0) {
         ibrsRegister = MSR_TSC_AUX;
         defences.ibrsAtEntry = true;
         defences.branchesSet = IBRS_TEST_BITS | SPEC_CTRL_IBRS;
@@ -168,7 +187,18 @@ static uint64_t setSwitches(const char *name, uint32_t msr, uint64_t set, uint64
     return wanted;
 }
 
+// Linux's msr_set_bit, which says nothing where the CPU refuses.
+static void setZen2Switch(void) {
+    uint64_t value;
+    if (tryReadMsr(MSR_ZEN2_BRANCHES, &value)) {
+        tryWriteMsr(MSR_ZEN2_BRANCHES, value | ZEN2_BRANCHES_ONLY_REAL);
+    }
+}
+
 void speculationStartCore(void) {
+    if (defences.zen2BranchesOnlyReal) {
+        setZen2Switch();
+    }
     setSwitches("EFER", MSR_EFER, defences.automaticIbrs ? EFER_AUTOMATIC_IBRS : 0, 0);
     ibrsSetCoreValue(setSwitches("SPEC_CTRL", ibrsRegister, defences.branchesSet, defences.branchesClear));
     setSwitches("MCU_OPT_CTRL", MSR_MCU_OPT_CTRL, defences.microcodeSet, defences.microcodeClear);
@@ -179,7 +209,8 @@ uint32_t speculationPatches(void) {
            (defences.fenceSwapgsKernel ? 1u << PATCH_FENCE_SWAPGS_KERNEL : 0) |
            (defences.clearBuffers ? 1u << PATCH_VERW : 0) |
            (defences.bhi == BHI_LOOP ? 1u << PATCH_BRANCH_HISTORY : 0) |
-           (defences.fillReturns ? 0 : 1u << PATCH_SKIP_RETURN_FILL) | (defences.ibrsAtEntry ? 1u << PATCH_IBRS : 0);
+           (defences.fillReturns ? 0 : 1u << PATCH_SKIP_RETURN_FILL) | (defences.ibrsAtEntry ? 1u << PATCH_IBRS : 0) |
+           (defences.ibpbAtEntry ? 1u << PATCH_IBPB : 0);
 }
 
 enum IndirectForm speculationIndirectForm(void) {
@@ -190,8 +221,8 @@ bool speculationAvoidsFirstHalf(void) {
     return defences.its;
 }
 
-bool speculationSafeReturn(void) {
-    return defences.safeReturn;
+enum ReturnForm speculationReturnForm(void) {
+    return defences.returnForm;
 }
 
 bool speculationIbrsHeld(void) {
@@ -203,7 +234,7 @@ uint32_t speculationIbrsTestUserValue(void) {
 }
 
 void speculationReport(void) {
-    logInfo("speculation: defences chosen for this CPU; not on yet: Zen 1 and 2's returns, store bypass");
+    logInfo("speculation: defences chosen for this CPU; not on yet: store bypass");
     speculationLog(&kernelLog, &defences);
     if (cpuIdleClearsBuffers) {
         logInfo("speculation: VERW before a core idles");

@@ -12,8 +12,11 @@
 #define PATCH_BRANCH_HISTORY 4
 #define PATCH_SKIP_RETURN_FILL 5
 #define PATCH_IBRS 6
-#define PATCH_SAFE_RETURN 7
-#define PATCH_FEATURES 8
+#define PATCH_IBPB 7
+#define PATCH_SAFE_RETURN 8
+#define PATCH_SAFE_RETURN_ZEN2 9
+#define PATCH_UNTRAIN 10
+#define PATCH_FEATURES 11
 
 #ifndef __ASSEMBLER__
 
@@ -28,7 +31,8 @@ static constexpr size_t PATCH_LENGTH_MAX = 8;
 // in the instruction its 32-bit distance from RIP starts, 0 without one; assembled for where the copy lies, it is
 // corrected for the place. Linux decodes the instruction to find it. target: what it must then reach, 0 where that is
 // not checked; with one, the distance must end the instruction. inSafeReturn: 1 if it reaches the safe return's page
-// (arch/safe_return.h), which runs elsewhere than in the image.
+// (arch/safe_return.h), which runs elsewhere than in the image. A place may have several rows, of one length
+// (PATCH_OR), at most one wanted.
 struct PatchSite {
     int32_t place;
     int32_t code;
@@ -61,7 +65,8 @@ int patchApply(const struct PatchCode *code);
 // A place's first bytes written through its writable view, at most PATCH_LENGTH_MAX, in one store.
 void patchWrite(uintptr_t place, ptrdiff_t toWritable, const void *bytes, size_t length);
 
-// Whether each place holds what patchApply leaves: its instruction where wanted, reaching its target, else its NOP.
+// Whether each place holds what patchApply leaves: its wanted row's instruction, reaching its target, else its NOP.
+// False too if two rows want one place.
 bool patchHolds(const struct PatchCode *code);
 
 #endif

@@ -11,6 +11,11 @@
 // In the safe return, its ret.
 #define SAFE_RETURN_RET 5
 
+// IA32_PRED_CMD, a command written: IBPB drops every branch guess made so far, SBPB all but the returns'.
+#define MSR_PRED_CMD 0x49
+#define PRED_CMD_IBPB 0x01
+#define PRED_CMD_SBPB 0x80
+
 #ifndef __ASSEMBLER__
 
 // The page in the kernel's image, read-only data there: the untraining first, then the safe return, then the thunk

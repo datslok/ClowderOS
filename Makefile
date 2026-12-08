@@ -94,7 +94,8 @@ BOOT_TESTS := boot-test boot-panic-test boot-nested-panic-test boot-panic-screen
     boot-balance-test boot-slice-test boot-wake-stress-test boot-user-test boot-user-max-test boot-elf-test \
     boot-elf-norandmaps-test boot-user-pti-test boot-entry-debug-test boot-entry-debug-pti-test boot-speculation-test \
     boot-mitigations-off-test boot-patch-all-test boot-write-direct-map-test boot-no-avx-test \
-    boot-ibrs-test boot-ibrs-pti-test boot-safe-return-test boot-safe-return-pti-test
+    boot-ibrs-test boot-ibrs-pti-test boot-safe-return-test boot-safe-return-pti-test boot-zen2-return-test \
+    boot-zen2-return-pti-test boot-untrain-test boot-ibpb-test
 # QEMU's fullest CPU as a Kaby Lake, which has most of Intel's speculation flaws.
 KABY_LAKE := max,vendor=GenuineIntel,family=6,model=142,stepping=9
 boot-test_COMMAND_LINE := test-exit test-idle
@@ -257,7 +258,7 @@ boot-cpu-max-test_RUN := --cpu max --expect ", pages up to 1 GiB" --expect " pla
 # any, so safe RET is chosen whole, while its microcode revision is too old for TSA (docs/architecture/speculation.md).
 boot-speculation-test_COMMAND_LINE := test-exit spec_store_bypass_disable=off
 boot-speculation-test_RUN := --cpu max,family=25,model=97,stepping=2,-hypervisor \
-    --expect "] speculation: defences chosen for this CPU; not on yet: Zen 1 and 2's returns, store bypass" \
+    --expect "] speculation: defences chosen for this CPU; not on yet: store bypass" \
     --reject "VERW before" \
     --expect " places in the code: CLAC and STAC, LFENCE where swapgs is skipped" --reject "LFENCE after swapgs" \
     --expect "] Speculative Return Stack Overflow: Mitigation: Safe RET" \
@@ -280,32 +281,54 @@ boot-no-avx-test_RUN := --smp 2 --cpu $(KABY_LAKE),-hypervisor \
 boot-patch-all-test_COMMAND_LINE := test-exit test-user pti=off spectre_v2=retpoline,lfence
 boot-patch-all-test_RUN := --smp 2 --cpu $(KABY_LAKE) --expect "] speculation: VERW before a core idles" \
     --expect " calls and jumps by pointer: behind an LFENCE" \
-    --expect "] patch: 25 of 62 places in the code: CLAC and STAC, LFENCE after swapgs, LFENCE where swapgs is skipped, VERW before user mode, branch history cleared"
+    --expect "] patch: 25 places in the code: CLAC and STAC, LFENCE after swapgs, LFENCE where swapgs is skipped, VERW before user mode, branch history cleared"
 # IBRS at entry and exit, both sets of entries, on a register QEMU stores and programs can read: on in the kernel
 # however it was entered, off in user mode (docs/architecture/speculation.md). The count is whole: an entry or exit
 # losing its place shows.
 IBRS_RUN = --smp 2 --cpu $(KABY_LAKE) --expect ", IBRS at entry and exit" --reject " kept SPEC_CTRL at " \
     --expect "] test-user: IBRS on in system calls, interrupts and NMIs, off in user mode, on a stand-in register"
 boot-ibrs-test_COMMAND_LINE := test-exit test-user test-ibrs pti=off spectre_v2=retpoline,lfence
-boot-ibrs-test_RUN = $(IBRS_RUN) --expect "] patch: 43 of 62 places in the code: "
+boot-ibrs-test_RUN = $(IBRS_RUN) --expect "] patch: 43 places in the code: "
 # And ITS's defence, which no CPU of QEMU's has: calls by pointer, plain as IBRS is there, and returns moved.
 boot-ibrs-pti-test_COMMAND_LINE := test-exit test-user test-ibrs pti=on indirect_target_selection=force
 boot-ibrs-pti-test_RUN = $(IBRS_RUN) --expect "] ITS: Mitigation: Aligned branch/return thunks" \
     --expect " by pointer: plain, " --expect " returns: plain, " --expect " moved out of ITS's reach" \
     --expect "] test-user: NMIs at a program making calls: enough at the entry's start and the exit's end, on its own table; "
 # Safe RET, both sets of entries, programs and threads running on it, interrupts and NMIs put at both of the safe
-# return's instructions (docs/architecture/safe-return.md): a Zen 4, then a Zen 3 with isolation.
-# return by it too. The count is whole: an entry losing its untraining or its fix-up shows. QEMU names no Automatic IBRS,
-# so both have retpolines, which return by it too.
-SAFE_RETURN_RUN = --smp 2 --expect "] patch: 32 of 62 places in the code: " --expect ", returns untrained" --expect " returns: safe RET" \
-    --expect "] test-safe-return: an interrupt and an NMI at each of its instructions, each return finished" \
+# return's instructions (docs/architecture/safe-return.md): a Zen 4, then a Zen 3 with isolation. The count is whole: an
+# entry losing its untraining or its fix-up shows. QEMU names no Automatic IBRS, so both have retpolines, which return by
+# it too.
+RETURNS_RUN = --expect ", returns untrained" \
     --expect "] test-threads: 3 threads, 3 turns each, exited, freed; 2 of 3 stacks cached" \
     --expect "] test-user: unknown calls and -1 were -ENOSYS, sched_yield 0, every register kept; exit(0)"
+SAFE_RETURN_RUN = $(RETURNS_RUN) --expect "] patch: 32 places in the code: " \
+    --expect "] test-safe-return: an interrupt and an NMI at each of its instructions, each return finished"
 boot-safe-return-test_COMMAND_LINE := test-exit test-safe-return test-threads test-user
-boot-safe-return-test_RUN = $(SAFE_RETURN_RUN) --cpu max,family=25,model=97,stepping=2
+boot-safe-return-test_RUN = $(SAFE_RETURN_RUN) --smp 2 --cpu max,family=25,model=97,stepping=2 \
+    --expect " returns: safe RET, Zen 3 and 4's, by safeReturn+0x10410b/"
 boot-safe-return-pti-test_COMMAND_LINE := test-exit test-safe-return test-threads test-user pti=on
-boot-safe-return-pti-test_RUN = $(SAFE_RETURN_RUN) --cpu max,family=25,model=33,stepping=0 \
-    --expect " calls and jumps by pointer: retpolines"
+boot-safe-return-pti-test_RUN = $(SAFE_RETURN_RUN) --smp 2 --cpu max,family=25,model=33,stepping=0 \
+    --expect " returns: safe RET, Zen 3 and 4's" --expect " calls and jumps by pointer: retpolines"
+# The same on a Zen 2 with two threads a core, whose safe RET is another.
+ZEN_2 := max,family=23,model=113,stepping=0,topoext=on
+boot-zen2-return-test_COMMAND_LINE := test-exit test-safe-return test-threads test-user
+boot-zen2-return-test_RUN = $(SAFE_RETURN_RUN) --smp 2,threads=2 --cpu $(ZEN_2) \
+    --expect " returns: safe RET, Zen 1 and 2's, by zen2ReturnThunk+0x0/"
+boot-zen2-return-pti-test_COMMAND_LINE := test-exit test-safe-return test-threads test-user pti=on
+boot-zen2-return-pti-test_RUN = $(SAFE_RETURN_RUN) --smp 2,threads=2 --cpu $(ZEN_2) \
+    --expect " returns: safe RET, Zen 1 and 2's"
+# One thread a core: SRSO is no threat, Retbleed's untraining alone, with no fix-up. It does not say it is QEMU's, so
+# Zen 2's switch is written, which QEMU ignores.
+boot-untrain-test_COMMAND_LINE := test-exit test-threads test-user
+boot-untrain-test_RUN = $(RETURNS_RUN) --smp 2,threads=1 --cpu $(ZEN_2),-hypervisor \
+    --expect "] patch: 24 places in the code: " \
+    --expect " returns: untrained return thunk, by retbleedReturn+0x0/"
+# IBPB at each entry, asked for: a Zen 4 not saying it is QEMU's, so SRSO's microcode is found by trying it.
+boot-ibpb-test_COMMAND_LINE := test-exit test-threads test-user spec_rstack_overflow=ibpb
+boot-ibpb-test_RUN = --smp 2 --cpu max,family=25,model=97,stepping=2,-hypervisor --reject ", returns untrained" \
+    --expect "] patch: 24 places in the code: " --expect ", IBPB at entry" --expect " returns: plain" \
+    --expect "] test-threads: 3 threads, 3 turns each, exited, freed; 2 of 3 stacks cached" \
+    --expect "] test-user: unknown calls and -1 were -ENOSYS, sched_yield 0, every register kept; exit(0)"
 # The screen read back from QEMU's picture: lines at three levels, each in its colour; yellow's red and blue differ,
 # so swapped channels fail too. The kernel waits, so the runner takes the picture and closes QEMU. Memory's stats,
 # phase 2's milestone, are on it: the boot line's start and end, and the low pool's line. The test runs right after

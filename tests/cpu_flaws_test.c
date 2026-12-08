@@ -172,6 +172,25 @@ TEST(amdsMissingBitsAreFilledIn) {
     CHECK((corrected(zen2).features & CPU_SAYS_IBPB_BRTYPE) != 0);
 }
 
+// bsp_init_amd's ranges, each end and the model past it.
+TEST(zen2IsLinuxsModels) {
+    const unsigned zen2[] = {0x30, 0x4f, 0x60, 0x7f, 0x90, 0x91, 0xa0, 0xaf};
+    const unsigned others[] = {0x00, 0x2f, 0x50, 0x5f, 0x80, 0x8f, 0x92, 0x9f, 0xb0};
+    for (size_t index = 0; index < sizeof(zen2) / sizeof(zen2[0]); index++) {
+        struct CpuIdentity cpu = amd(0x17, zen2[index]);
+        CHECK(cpuIsZen2(&cpu));
+    }
+    for (size_t index = 0; index < sizeof(others) / sizeof(others[0]); index++) {
+        struct CpuIdentity cpu = amd(0x17, others[index]);
+        CHECK(!cpuIsZen2(&cpu));
+    }
+    struct CpuIdentity cpu = amd(0x19, 0x71);
+    CHECK(!cpuIsZen2(&cpu));
+    cpu = amd(0x17, 0x71);
+    cpu.vendor = CPU_VENDOR_INTEL;
+    CHECK(!cpuIsZen2(&cpu));
+}
+
 TEST(intelsWithdrawnMicrocodeIsNotTrusted) {
     const uint64_t control = CPU_SAYS_SPEC_CTRL | CPU_SAYS_INTEL_STIBP | CPU_SAYS_INTEL_SSBD;
     struct CpuIdentity cpu = intel(0x8e, 9);

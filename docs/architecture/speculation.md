@@ -4,7 +4,7 @@ Covers: `src/speculation/`, `src/arch/branch_history.S`, `src/arch/cpu_flaws.c`,
 
 A CPU running ahead on guesses can leak the kernel's data to a program. Which flaws a CPU has differs from model to model, so at boot the kernel works out this CPU's and chooses a defence for each, as Linux does. What the flaws are, and the stages: `docs/research/SPECULATION.md`.
 
-**Turned on so far:** page-table isolation (`pti.md`), the LFENCEs at `swapgs`, patched into the code where chosen (`code-patching.md`), the LFENCE before user copies, on every CPU, and the buffers' and branches' defences below, retpolines and ITS's among them (`retpolines.md`), and safe RET on Zen 3 and 4 (`safe-return.md`). The rest (Zen 1 and 2's returns, store bypass, between programs) is chosen, logged and not turned on.
+**Turned on so far:** page-table isolation (`pti.md`), the LFENCEs at `swapgs`, patched into the code where chosen (`code-patching.md`), the LFENCE before user copies, on every CPU, and the buffers' and branches' defences below, retpolines and ITS's among them (`retpolines.md`), and the returns' on Zen 1 to 4 (`safe-return.md`). The rest (store bypass, and between programs all but STIBP always on) is chosen, logged and not turned on.
 
 ## From CPU to defence
 
@@ -41,6 +41,7 @@ A program can train the CPU's guesses of where jumps go, so the kernel for a mom
 - **Switches each core sets as it starts** (`chooseBranchSwitches`), read back with a warning if they did not take:
   - Automatic IBRS on AMD (a bit in EFER) and enhanced IBRS on Intel (`IA32_SPEC_CTRL`): the kernel's jumps are not guessed from what programs trained.
   - `BHI_DIS_S`: nor from the history of branches a program took. `RRSBA_DIS_S`, with retpolines: returns guessed from the return predictor alone.
+  - STIBP, where it is always on: a core's two threads do not steer each other's jumps. So on an AMD CPU that says it prefers that, with Retbleed's defences on Zen 1 and 2, and with `spectre_v2_user=on`.
   - The register's other defence bits are cleared: the firmware may have left them on.
 - **The return predictor filled at a thread switch** (`archSwitchStacks`), with retpolines or IBRS at entry: it remembers where the last calls return to, and after a switch those are another thread's. 32 calls overwrite it, each leading a wrong guess to a trap. CPUs with Automatic or enhanced IBRS jump over it.
 - **The branch history cleared at each system call** (`clearBranchHistory`), on Intel's CPUs with BHI but not its bit: Intel's loop of calls and jumps, its inner returns where ITS does not reach. Interrupts do not need it, as in Linux.

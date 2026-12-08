@@ -1,6 +1,6 @@
 # Defences against speculation attacks
 
-What a CPU's guesses can leak besides Meltdown (`docs/research/KPTI.md`), what Linux does on each CPU, and our plan. Built so far: the choice, VERW and the branches' switches (`docs/architecture/speculation.md`), the patching (`docs/architecture/code-patching.md`), retpolines and ITS's defence (`docs/architecture/retpolines.md`), safe RET on Zen 3 and 4 (`docs/architecture/safe-return.md`).
+What a CPU's guesses can leak besides Meltdown (`docs/research/KPTI.md`), what Linux does on each CPU, and our plan. Built so far: the choice, VERW and the branches' switches (`docs/architecture/speculation.md`), the patching (`docs/architecture/code-patching.md`), retpolines and ITS's defence (`docs/architecture/retpolines.md`), the returns' on Zen 1 to 4 (`docs/architecture/safe-return.md`).
 
 Read: Linux master of Dec 7, 2026 (`36727e33dc6a`): `arch/x86/kernel/cpu/bugs.c`, `common.c`, `amd.c`, `arch/x86/include/asm/nospec-branch.h`, `arch/x86/lib/retpoline.S`, `arch/x86/entry/entry_64.S`, `calling.h`, `entry.S`, `arch/x86/mm/tlb.c`, `Documentation/admin-guide/hw-vuln/srso.rst`; QEMU master's `target/i386/cpu.c` and `misc_helper.c`. Marks: [read] read there, [search] from a web search's summary, [inf] our own reasoning, [ran] tried here.
 
