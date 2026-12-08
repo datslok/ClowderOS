@@ -84,11 +84,11 @@ struct AddressSpaceMemory {
     // Linux's empty_zero_page: one zeroed page every space maps read-only where user code read before it wrote. Never
     // written, never freed with a space.
     uint64_t zeroPage;
-    // This core's TLB entry for the user page at virtual, after a fault changed a present entry (invlpg).
-    void (*flushPage)(void *context, uint64_t virtual);
-    // This core's whole TLB but its global entries (a CR3 reload, Linux's flush_tlb_local), past the ceiling of pages
-    // flushed one at a time.
-    void (*flushAll)(void *context);
+    // space's TLB entries on this core, if it has space loaded, after present entries in [start, start + pages pages)
+    // changed and the space's tlbGeneration was raised to generation; pages 0 for the whole space, past the ceiling of
+    // pages flushed one at a time. Raised first, as Linux's inc_mm_tlb_gen: a thread moved to another core in between
+    // is flushed there as its space is loaded.
+    void (*flush)(void *context, const struct AddressSpace *space, uint64_t generation, uint64_t start, uint64_t pages);
     // Linux's stack_guard_gap, mmap_min_addr and max_map_count (addressSpaceSettings): how far a stack stays above the
     // region below it, the lowest address it grows to or a search returns, the most regions a space holds.
     uint64_t stackGuardGap;
@@ -117,6 +117,9 @@ struct PageCounts {
 struct AddressSpace {
     // The top-level table's physical address, what CR3 takes; with page-table isolation the user's lies a page above.
     uint64_t root;
+    // Linux's ctx_id: from 1 up, never used again, so TLB entries a core kept (arch/pcid.h) are never taken for a
+    // later space's at the same address.
+    uint64_t id;
     // Linux's mm_count: each thread in it and each core with it loaded.
     struct Refcount references;
     const struct AddressSpaceMemory *memory;
@@ -132,8 +135,8 @@ struct AddressSpace {
     uint64_t endData;
     // Linux's PF_RANDOMIZE, set by the loader: addresses chosen later (MAP_32BIT's) are randomized too.
     bool randomize;
-    // Linux's tlb_gen: raised each time a fault changes a present entry, so a core that kept the space loaded while
-    // running kernel threads flushes it before running the space again (sched/thread.h).
+    // Linux's tlb_gen: raised each time present entries change, so a core that kept the space loaded while running
+    // kernel threads, or its TLB entries while running others, flushes them before running it again (arch/pcid.h).
     uint64_t tlbGeneration;
     // The regions, by address, and how many: Linux's map_count.
     struct RbTree regions;

@@ -6,7 +6,12 @@
 // INVLPGB.
 #pragma once
 
+#include "settings/settings.h"
+
 #include <stdint.h>
+
+// log/log.h's, not included: a file including this may set its LOG_PREFIX after.
+struct Log;
 
 // Linux's tlb_single_page_flush_ceiling: "large enough to cover the vast majority (at least 95%) of allocations", each
 // single flush about 100 ns, so a flush costs at most about 3 µs before the whole TLB is cheaper.
@@ -40,9 +45,10 @@ void tlbFlushKernelRange(const struct TlbOps *ops, uint64_t start, uint64_t size
 // As tlbFlushKernelRange, telling no one: false when the other cores could not be reached, so the caller waits.
 bool tlbTryFlushKernelRange(const struct TlbOps *ops, uint64_t start, uint64_t size);
 
-// What CPUID says of INVLPGB.
+// What CPUID says of INVLPGB and PCID.
 struct TlbCpu {
     bool amd;
+    bool intel;
     unsigned family;
     unsigned model;
     // CPUID 0x80000008 EBX bit 3, and EDX[15:0]: the pages one INVLPGB flushes past its first.
@@ -50,6 +56,11 @@ struct TlbCpu {
     uint16_t invlpgbCount;
     // CPUID 0x80000021 EAX bit 4: Zen 5's erratum 1718 fixed in microcode (Linux's TLBSYNC_SFW_NO).
     bool tlbsyncFixed;
+    bool globalPages;
+    bool pcid;
+    bool invpcid;
+    // Intel's microcode revision.
+    uint32_t microcode;
 };
 
 struct TlbBroadcast {
@@ -61,3 +72,16 @@ struct TlbBroadcast {
 
 // Linux's: no INVLPGB on any Zen 2, whose CPUID some clients misreport; TLBSYNC twice on Zen 5 without the fix.
 struct TlbBroadcast tlbBroadcastFor(struct TlbCpu cpu);
+
+// What arch/pcid.h is to use.
+struct TlbPcid {
+    bool pcid;
+    bool invpcid;
+};
+
+// Linux's setup_pcid: the CPU's, unless nopcid or noinvpcid is set; no PCID on Alder and Raptor Lake until microcode
+// whose INVLPG flushes global entries with PCID on, nor without global pages, whose CR4 bit flushes every PCID. With
+// Linux's lines.
+struct TlbPcid tlbPcidFor(struct Log *log, struct TlbCpu cpu);
+
+extern const struct SettingsTable tlbSettings;

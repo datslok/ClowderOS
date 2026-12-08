@@ -45,14 +45,14 @@ static void referenceBroken(void *context, struct AddressSpace *space, const cha
     fakeSpaces.problem = what;
 }
 
-static void flushPage(void *context, uint64_t virtual) {
-    (void)context;
-    fakeSpaces.flushed[fakeSpaces.flushCount++ % FAKE_SPACE_FLUSHES] = virtual;
-}
-
-static void flushAll(void *context) {
-    (void)context;
-    fakeSpaces.flushAllCount++;
+// The generation must be raised before the flush (mm/address_space.h).
+static void flush(void *, const struct AddressSpace *space, uint64_t generation, uint64_t start, uint64_t pages) {
+    CHECK(generation != 0);
+    CHECK_EQUAL(space->tlbGeneration, generation);
+    for (uint64_t page = 0; page < pages; page++) {
+        fakeSpaces.flushed[fakeSpaces.flushCount++ % FAKE_SPACE_FLUSHES] = start + page * PAGE_SIZE;
+    }
+    fakeSpaces.flushAllCount += pages == 0;
 }
 
 static uint64_t totalPages(void *context) {
@@ -111,8 +111,7 @@ void fakeSpacesStart(size_t most) {
         .freeRegion = freeRegion,
         .referenceBroken = referenceBroken,
         .zeroPage = zeroPage,
-        .flushPage = flushPage,
-        .flushAll = flushAll,
+        .flush = flush,
         .stackGuardGap = FAKE_SPACE_GUARD_GAP,
         .mmapMinAddress = FAKE_SPACE_MMAP_MIN,
         .maxMapCount = FAKE_SPACE_MAX_MAP_COUNT,

@@ -249,10 +249,11 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
   - [x] 2. `mmap` and `munmap`: Linux's flags, the top-down search and its fallback, `MAP_FIXED`, the overcommit guess; a boot test (`mmap`)
   - [x] 3. `brk`: grown and shrunk as Linux's, the guard gap kept; a boot test (`brk`)
   - [x] 4. `arch_prctl`: FS and GS bases a thread, kept over switches; FSGSBASE and `AT_HWCAP2`'s bit; a boot test (`arch-prctl`)
-- [ ] KPTI on CPUs with Meltdown (the test laptop's): a user page table a process ([plan](docs/research/KPTI.md))
+- [x] KPTI on CPUs with Meltdown (the test laptop's): a user page table a process ([plan](docs/research/KPTI.md))
   - [x] 1. The second table: the CPU check, `pti=`, each core's entry area (Linux's trampoline stack), not used yet (`kpti-tables`)
   - [x] 2. The switch on every entry and exit, the NMI's and IST's too; no-execute on the kernel's table's user half (`kpti-switch`)
-  - [ ] 3. PCID per address space (from the line below), so a switch keeps the TLB
+  - [x] 3. PCID per address space, so a switch keeps the TLB ([how](docs/architecture/pcid.md)) (`kpti-pcid`)
+- [ ] On the laptop: PCID's first real run, a call timed with and without it, then with global entry code (`call_cost`)
 - [ ] Speculation defences chosen per CPU, as Linux's defaults: Spectre v2, the RSB at a switch, MDS's VERW, SRSO on Zen 4
 - [ ] The vDSO and `AT_SYSINFO_EHDR`: the clock read without a system call
 - [ ] A space's pages freed at its last thread's exit, lazy cores flushed: Linux's `mm_users`, `mm_count`, `mm_cpumask`
@@ -285,7 +286,7 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
 - [ ] Kernel worker threads, as Linux's workqueues: the random reseed (~70 us of RDSEED) leaves the timer's interrupt
 - [ ] FRED's entry where the CPU has it, kernel and user halves (no nested-NMI frames); tested in Bochs 3.1, not QEMU
 - [ ] Linux's real-time classes (FIFO, RR), `sched_setscheduler` and `sched_setattr`, the fair server ([plan](docs/research/SCHEDULER.md))
-- [ ] PCID per address space; separate slab caches for sizes user space picks ([plan](docs/research/MEMORY.md))
+- [ ] Separate slab caches for sizes user space picks ([plan](docs/research/MEMORY.md))
 - [ ] Machine checks in user code and in copies from it: Linux's SIGBUS, the page taken off (`kill_me_maybe`, `copy_mc`)
 - [ ] MSR reads that may fault, by the exception table (`rdmsr_safe`): AMD's pre-Zen threshold blocks past MISC0, SYSCFG
 - [ ] CR4's SMEP, SMAP and UMIP pinned, as Linux's `cr4_pinned_bits`, once user code could reach a write to CR4

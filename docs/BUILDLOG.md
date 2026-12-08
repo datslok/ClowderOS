@@ -191,6 +191,17 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 - A hardware breakpoint on the `syscall` entry's first instruction tests the #DB path, which nothing else reaches at such a moment.
 - Planted bugs: 11 of 11 caught by the unit tests, 11 of 11 by the boot tests.
 
+### `kpti-pcid`: page-table isolation, stage 3, PCID (Dec 8, 2026)
+
+- The plan had a third copy of the entry code, for isolation with PCID. Instead the one isolated copy reads words that differ, so QEMU, which has no PCID, runs the very instructions the laptop will.
+- The way out takes a ready CR3 value from the core's data: no CR3 read, no branch, where Linux has both.
+- A bug from before: a space's generation was raised after the flush, so a thread moved to another core in between could go on there with an old entry. Linux raises it first. The kernel's own flush had the same gap, with preemption left on.
+- A freed kernel table was flushed by one `invlpg`, as Linux's, which with PCID reaches only the loaded number's cached pointers to tables. The whole TLB is flushed there now.
+- The boot core sets up `syscall` before PCID is decided, so its switches would have gone on flushing: right, only slow, and invisible in QEMU. Found by reading the boot's order.
+- Bochs accepts PCID but flushes all the same, so it would hide the bugs that matter.
+- A boot line of its own for PCID scrolled the first line `boot-screen-large-test` looks for off its 45 rows; PCID is named on the page tables' line instead. The next boot line added will do the same.
+- Planted bugs: 25 of 26 caught by the unit tests, the last a condition never needed, removed; 13 of 13 by the boot tests.
+
 ### `hooks-python-sed`: two repeated mistakes blocked (Dec 8, 2026)
 
 - The user's go: Python left at its prompt (4 times) and `sed -i` by line number (3) are refused before they run.

@@ -3,7 +3,9 @@
 #include "arch/cpu.h"
 #include "arch/interrupt_flag.h"
 #include "arch/paging.h"
+#include "arch/pcid.h"
 #include "arch/per_core.h"
+#include "arch/preempt.h"
 #include "arch/sections.h"
 #include "arch/spinlock.h"
 #include "arch/syscall.h"
@@ -45,20 +47,37 @@ static struct EarlyTables earlyTables = {.early = &earlyMemory};
 static struct PageTableMemory earlyTableMemory;
 static struct IoMap ioMapArea;
 
-static void flushPage(void *context, uint64_t virtual) {
-    (void)context;
+static void writeCr3(void *, uint64_t value) {
+    cpuWriteCr3(value);
+}
+
+static void invalidatePage(void *, uint64_t virtual) {
     cpuInvalidatePage(virtual);
 }
 
-static void flushAll(void *context) {
-    (void)context;
-    cpuFlushAllTlb(cpuReadCr4());
+static void invalidatePageOf(void *, uint64_t number, uint64_t virtual) {
+    cpuInvpcid(INVPCID_ADDRESS, number, virtual);
 }
 
-// User pages are never global, so a CR3 reload drops them and keeps the kernel's.
-static void flushUser(void *context) {
-    (void)context;
-    cpuFlushNonGlobalTlb();
+static void flushPage(void *, uint64_t virtual) {
+    pcidFlushKernelPage(&pcidCpu, THIS_CORE_POINTER(pcidCore), virtual);
+}
+
+// Linux's native_flush_tlb_global, whose INVPCID is "considerably faster than a pair of writes to CR4".
+static void flushAll(void *) {
+    if (pcidCpu.invpcid) {
+        cpuInvpcid(INVPCID_ALL, 0, 0);
+    } else {
+        cpuFlushAllTlb(cpuReadCr4());
+    }
+}
+
+// Preemption off, so the flush and the note of it are the same core's.
+static void flushSpace(void *, const struct AddressSpace *space, uint64_t generation, uint64_t start, uint64_t pages) {
+    const struct PcidChange change = {.spaceId = space->id, .generation = generation, .start = start, .pages = pages};
+    preemptDisable();
+    pcidFlush(&pcidCpu, THIS_CORE_POINTER(pcidCore), &change);
+    preemptEnable();
 }
 
 // INVLPGB for the host (ASID 0), every PCID, global entries too; the address compared, so only the range goes, as
@@ -75,8 +94,6 @@ static void broadcastAll(void *context) {
 
 static bool syncTwice;
 
-// The INVLPGBs and their TLBSYNC on one core: nothing moves a thread between cores yet (phase 4's scheduler must not
-// in between, as Linux keeps preemption off).
 static void broadcastWait(void *context) {
     (void)context;
     cpuTlbsync();
@@ -110,18 +127,33 @@ static struct TlbOps kernelTlb = {
     .unreached = panicOnUnreached,
 };
 
-static void startTlb(void) {
+static void startTlb(struct KernelMemory *memory) {
     struct TlbCpu cpu = {
         .amd = cpuIsAmd(),
+        .intel = cpuIsIntel(),
         .family = cpuFamily(),
         .model = cpuModel(),
         .invlpgb = cpuHas(CPU_INVLPGB),
         .invlpgbCount = cpuHas(CPU_INVLPGB) ? (uint16_t)cpuid(0x80000008, 0).edx : 0,
         .tlbsyncFixed = cpuHas(CPU_TLBSYNC_FIXED),
+        .globalPages = cpuHas(CPU_GLOBAL_PAGES),
+        .pcid = cpuHas(CPU_PCID),
+        .invpcid = cpuHas(CPU_INVPCID),
+        .microcode = cpuIsIntel() ? cpuIntelMicrocode() : 0,
     };
     struct TlbBroadcast broadcast = tlbBroadcastFor(cpu);
     kernelTlb.broadcastMost = broadcast.mostPages;
     syncTwice = broadcast.syncTwice;
+    struct TlbPcid pcid = tlbPcidFor(&kernelLog, cpu);
+    memory->pcid = pcid.pcid;
+    pcidCpu = (struct PcidCpu){
+        .pcid = pcid.pcid,
+        .invpcid = pcid.invpcid,
+        .isolated = memory->isolated,
+        .writeCr3 = writeCr3,
+        .invalidatePage = invalidatePage,
+        .invalidatePageOf = invalidatePageOf,
+    };
 }
 
 static void panicOnBadIoUnmap(void *context, const void *address) {
@@ -273,7 +305,7 @@ static void chooseLayout(const struct BootInfo *info) {
 
 void memoryStart(const struct BootInfo *info, struct KernelMemory *memory) {
     chooseLayout(info);
-    startTlb();
+    startTlb(memory);
     earlyMemoryInit(&earlyMemory, info->memoryRegions, info->memoryRegionCount);
     logInfo("early allocator: %llu MiB above 1 MiB",
             (unsigned long long)(earlyMemoryFreeBytes(&earlyMemory) / BYTES_PER_MIB));
@@ -322,7 +354,7 @@ static uint64_t protectionsFor(struct KernelMemory *memory) {
 
 uint64_t memoryProtections(const struct KernelMemory *memory) {
     return (memory->globalPages ? CR4_GLOBAL_PAGES : 0) | (memory->smep ? CR4_SMEP : 0) |
-           (memory->smap ? CR4_SMAP : 0) | (memory->umip ? CR4_UMIP : 0);
+           (memory->smap ? CR4_SMAP : 0) | (memory->umip ? CR4_UMIP : 0) | (memory->pcid ? CR4_PCID : 0);
 }
 
 void memorySwitch(struct BootInfo *info, struct KernelMemory *memory) {
@@ -1098,8 +1130,7 @@ void memoryStartPages(const struct BootInfo *info, struct KernelMemory *memory) 
         .freeRegion = freeRegion,
         .referenceBroken = spaceReferenceBroken,
         .zeroPage = zeroPage,
-        .flushPage = flushPage,
-        .flushAll = flushUser,
+        .flush = flushSpace,
         .stackGuardGap = addressSpaceStackGuardGap(),
         .mmapMinAddress = addressSpaceMmapMinAddress(),
         .maxMapCount = addressSpaceMaxMapCount(),
@@ -1133,7 +1164,8 @@ void memoryWriteProtect(struct KernelMemory *memory, uintptr_t start, uint64_t s
 }
 
 void memoryLogSwitch(const struct KernelMemory *memory) {
-    logInfo("page tables: switched; no-execute, write protection%s%s%s%s on",
+    const char *pcid = !memory->pcid ? "" : pcidCpu.invpcid ? ", PCID, INVPCID" : ", PCID";
+    logInfo("page tables: switched; no-execute, write protection%s%s%s%s%s on",
             memory->globalPages ? ", global pages" : "", memory->smep ? ", SMEP" : "", memory->smap ? ", SMAP" : "",
-            memory->umip ? ", UMIP" : "");
+            memory->umip ? ", UMIP" : "", pcid);
 }

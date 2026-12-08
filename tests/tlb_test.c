@@ -1,7 +1,12 @@
 #include "arch/paging.h"
+#include "arch/preempt.h"
+#include "log/log.h"
+#include "log_helpers.h"
 #include "mm/layout.h"
 #include "mm/tlb.h"
 #include "test.h"
+
+#include <string.h>
 
 static constexpr unsigned MOST_PAGES = 64;
 // The cores runOnOthers plays, this one not counted.
@@ -30,8 +35,10 @@ static unsigned unreachedCount;
 static uint64_t unreachedStart;
 static uint64_t unreachedSize;
 
+// Each flush with preemption off, so no thread moves to a core it left out.
 static void flushPage(void *context, uint64_t virtual) {
     (void)context;
+    CHECK(preemptCountValue() != 0);
     struct Flushed *core = &flushed[runningCore];
     REQUIRE(core->pageCount < MOST_PAGES);
     core->pages[core->pageCount++] = virtual;
@@ -56,6 +63,7 @@ static void broadcastAll(void *context) {
 
 static void broadcastWait(void *context) {
     (void)context;
+    CHECK(preemptCountValue() != 0);
     broadcastWaits++;
 }
 
@@ -70,6 +78,7 @@ static bool runOnOthers(void *context, void (*run)(void *argument), void *argume
         run(argument);
     }
     runningCore = 0;
+    CHECK(preemptCountValue() != 0);
     return true;
 }
 
@@ -261,4 +270,68 @@ TEST(zen5WithoutTheFixWaitsTwice) {
     struct TlbCpu other = zen(0x1a, 0x44);
     other.amd = false;
     CHECK(!tlbBroadcastFor(other).syncTwice);
+}
+
+static void ignore(void *, const char *, va_list) {}
+
+// What cpu gets after line; logged is the line of Linux's that must come with it, nullptr for none.
+static struct TlbPcid pcidAfter(const char *line, struct TlbCpu cpu, const char *logged) {
+    const struct SettingsReport quiet = {.error = ignore, .notice = ignore};
+    struct SettingsUnknown unknown;
+    settingsApply(line, &tlbSettings, 1, &quiet, &unknown);
+    static struct Collected collected;
+    static struct LogConsole console;
+    collectFromNow(&kernelLog, &console, &collected);
+    struct TlbPcid pcid = tlbPcidFor(&kernelLog, cpu);
+    logRemoveConsole(&kernelLog, &console);
+    if (logged == nullptr) {
+        CHECK_EQUAL(collected.length, (size_t)0);
+    } else {
+        CHECK(strstr(collected.text, logged) != nullptr);
+    }
+    return pcid;
+}
+
+static struct TlbCpu intel(unsigned model, uint32_t microcode) {
+    return (struct TlbCpu){.intel = true,
+                           .family = 6,
+                           .model = model,
+                           .microcode = microcode,
+                           .globalPages = true,
+                           .pcid = true,
+                           .invpcid = true};
+}
+
+TEST(pcidFollowsTheCpuAndLinuxsSettings) {
+    struct TlbCpu kabyLake = intel(0x8e, 0);
+    struct TlbPcid both = pcidAfter("", kabyLake, nullptr);
+    CHECK(both.pcid && both.invpcid);
+    struct TlbPcid none = pcidAfter("nopcid", kabyLake, "nopcid: PCID feature disabled");
+    CHECK(!none.pcid && none.invpcid);
+    struct TlbPcid alone = pcidAfter("nopcid=0 noinvpcid", kabyLake, "noinvpcid: INVPCID feature disabled");
+    CHECK(alone.pcid && !alone.invpcid);
+    struct TlbPcid old = pcidAfter("nopcid noinvpcid", (struct TlbCpu){.globalPages = true}, nullptr);
+    CHECK(!old.pcid && !old.invpcid);
+    struct TlbCpu noGlobals = kabyLake;
+    noGlobals.globalPages = false;
+    CHECK(!pcidAfter("nopcid=0 noinvpcid=0", noGlobals, nullptr).pcid);
+}
+
+// Linux's invlpg_miss_ids, each a revision short of its fix and at it.
+TEST(pcidIsOffWhereInvlpgMissesGlobalPages) {
+    const struct {
+        unsigned model;
+        uint32_t fixed;
+    } misses[] = {{0x97, 0x2e}, {0x9a, 0x42c}, {0xbe, 0x11}, {0xb7, 0x118}, {0xba, 0x4117}, {0xbf, 0x2e}};
+    const char *line = "Incomplete global flushes, disabling PCID";
+    for (size_t index = 0; index < sizeof(misses) / sizeof(misses[0]); index++) {
+        CHECK(!pcidAfter("", intel(misses[index].model, misses[index].fixed - 1), line).pcid);
+        CHECK(pcidAfter("", intel(misses[index].model, misses[index].fixed), nullptr).pcid);
+    }
+    struct TlbCpu other = intel(0x97, 0);
+    other.intel = false;
+    CHECK(pcidAfter("", other, nullptr).pcid);
+    other = intel(0x97, 0);
+    other.family = 0xf;
+    CHECK(pcidAfter("", other, nullptr).pcid);
 }

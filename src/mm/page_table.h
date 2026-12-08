@@ -99,7 +99,8 @@ typedef void PageLeafFree(void *context, uint64_t physical, uint64_t size);
 void pageTableFreeUserHalf(const struct PageTableMemory *memory, uint64_t root, PageLeafFree *freeLeaf, void *context);
 
 // What leaves the tables in pageTableRelease, each after its entry is cleared: a page with the address it was mapped
-// at; a table with an address in the range, for a flush to name (invlpg drops every paging-structure cache entry).
+// at; a table with an address in the range that it reaches, for a flush to name (INVPCID drops only that address's
+// paging-structure cache entries, invlpg every one of its PCID).
 // table nullptr keeps every table.
 struct PageRelease {
     void (*page)(void *context, uint64_t virtual, uint64_t physical, uint64_t size);

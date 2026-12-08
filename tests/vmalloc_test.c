@@ -94,6 +94,7 @@ static void flushAll(void *) {
     flushes++;
     flushedBytes = UINT64_MAX;
     freeAtFlush = buddyFreePages(&buddy);
+    tablesFreedAtFlush = fake.freedCount;
 }
 
 static const struct TlbOps tlb = {.flushPage = flushPage, .flushAll = flushAll};
@@ -247,7 +248,8 @@ TEST(vzallocZeroesEveryByte) {
 }
 
 // A freed small buffer leaves its table, emptied; a 2 MiB buffer there takes a huge page over it, the table
-// unhooked, flushed from the paging-structure caches, and only then freed (Linux's vmap_try_huge_pmd).
+// unhooked, flushed from every PCID's paging-structure caches, so the whole TLB, and only then freed (Linux's
+// vmap_try_huge_pmd).
 TEST(aHugePageReplacesATableAFreedBufferLeft) {
     start();
     void *small = allocate(PAGE_SIZE, false);
@@ -255,9 +257,11 @@ TEST(aHugePageReplacesATableAFreedBufferLeft) {
     vmallocFree(&vm, small);
     vmallocAreaPurge(&area);
     unsigned flushesBefore = flushes;
+    flushedBytes = 0;
     uint64_t virtual = addressOf(allocate(PAGE_SIZE_2M, false));
     CHECK_EQUAL(virtual, VMALLOC_FIXED_START);
     checkMapped(virtual, PAGE_SIZE_2M, PAGE_SIZE_2M);
+    CHECK_EQUAL(flushedBytes, UINT64_MAX);
     CHECK_EQUAL(flushes, flushesBefore + 1);
     CHECK_EQUAL(tablesFreedAtFlush, 0u);
     CHECK_EQUAL(fake.freedCount, 1u);

@@ -1,5 +1,6 @@
 #include "arch/trampoline.h"
 
+#include "arch/cpu.h"
 #include "arch/page.h"
 #include "lib/memory.h"
 
@@ -7,7 +8,6 @@ extern const unsigned char trampolineProtected[];
 extern const unsigned char trampolineLong[];
 extern const unsigned char trampolineCodeEnd[];
 
-static constexpr uint64_t CR4_PCID = 1ull << 17;
 static constexpr uint64_t EFER_LONG_MODE_ACTIVE = 1ull << 10;
 
 // Linux's tr_gdt: 32-bit code, 64-bit code, data, each flat 4 GiB.

@@ -18,9 +18,9 @@ void threadTestOverflow(void);
 // spinlock; the timer disarmed once they exit. A panic on anything else.
 void threadTestPreempt(void);
 
-// test-spaces, on 2 CPUs: threads in two address spaces run on CPU 1 in each one's tables (CR3), a kernel thread
-// after each in the one loaded; the first space freed once CPU 1 loaded the second, the second kept by CPU 1. A panic
-// on anything else.
+// test-spaces, on 2 CPUs: a page of one space replaced while CPU 1 runs another is read anew on its return; threads in
+// two address spaces run on CPU 1 in each one's tables (CR3), a kernel thread after each in the one loaded; the first
+// space freed once CPU 1 loaded the second, the second kept by CPU 1. A panic on anything else.
 void threadTestSpaces(const struct AddressSpaceMemory *memory);
 
 // test-wake, on 4 CPUs: threads on CPUs 1 and 2 ping-pong 10000 times on wait queues, every wake across cores; a

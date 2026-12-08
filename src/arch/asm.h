@@ -3,6 +3,9 @@
 // directives only under __ELF__. clang-format reads this as C and would break the macros, so it is off.
 #pragma once
 
+#include "arch/pcid.h"
+#include "arch/syscall.h"
+
 #ifdef __ASSEMBLER__
 // clang-format off
 
@@ -77,43 +80,47 @@
 
 // The entries are assembled twice, for CPUs without page-table isolation and (entry_isolated.S) with it, so the first
 // pay nothing and no branch can be mispredicted past a switch: a global name differs, and these macros are empty
-// without it. CR3's bit 12 picks the second table of a pair, the program's (mm/page_table.h), as Linux's
-// PTI_USER_PGTABLE_BIT; every other table the kernel loads has it clear.
+// without it. CR3's bits for the program's table are arch/pcid.h's; every other table the kernel loads has them clear.
+// The same instructions run with PCID and without, which only changes the words they read, so QEMU's software CPU,
+// which lacks it, tests them all. Linux patches its code for PCID at boot.
 #ifdef ENTRY_ISOLATED
 #define ENTRY_NAME(name) name##Isolated
 #else
 #define ENTRY_NAME(name) name
 #endif
-#define CR3_USER_TABLE_BIT 12
-#define CR3_USER_TABLE (1 << CR3_USER_TABLE_BIT)
 
-// Linux's SWITCH_TO_KERNEL_CR3, on an entry from user mode, before anything outside the doorway is touched.
+// Linux's SWITCH_TO_KERNEL_CR3, on an entry from user mode, before anything outside the doorway is touched, the
+// kernel's GS loaded. RSP1 holds the bit keeping the TLB, 0 without PCID.
 .macro SWITCH_TO_KERNEL_TABLE scratch
 #ifdef ENTRY_ISOLATED
     movq %cr3, \scratch
-    andq $~CR3_USER_TABLE, \scratch
+    andq $~(CR3_USER_TABLE | CR3_USER_NUMBER), \scratch
+    orq %gs:coreTables+CORE_TABLES_RSP1(%rip), \scratch
     movq \scratch, %cr3
 #endif
 .endm
 
-// Linux's SWITCH_TO_USER_CR3, on the entry stack: from here to user mode only the doorway is mapped.
+// Linux's SWITCH_TO_USER_CR3, on the entry stack: from here to user mode only the doorway is mapped. The table and
+// whether its TLB entries are to be flushed, once, are arch/pcid.h's.
 .macro SWITCH_TO_USER_TABLE scratch
 #ifdef ENTRY_ISOLATED
-    movq %cr3, \scratch
-    orq $CR3_USER_TABLE, \scratch
+    movq %gs:pcidCore+PCID_CORE_USER_TABLE(%rip), \scratch
+    xorq %gs:pcidCore+PCID_CORE_USER_FLUSH(%rip), \scratch
+    movq $0, %gs:pcidCore+PCID_CORE_USER_FLUSH(%rip)
     movq \scratch, %cr3
 #endif
 .endm
 
 // Linux's SAVE_AND_SWITCH_TO_KERNEL_CR3, for an entry from the kernel that may come while the program's table is
-// loaded: CR3 kept in r14, which C keeps, and put back after if it was the program's. Clobbers rax.
+// loaded: CR3 kept in r14, which C keeps, and put back after if it was the program's. Clobbers rax. With PCID both
+// writes flush their number, always right and rare: only between an entry or exit's first and last instructions.
 .macro SAVE_AND_SWITCH_TABLE
 #ifdef ENTRY_ISOLATED
     movq %cr3, %r14
     btq $CR3_USER_TABLE_BIT, %r14
     jnc .Lkernel_table\@
     movq %r14, %rax
-    andq $~CR3_USER_TABLE, %rax
+    andq $~(CR3_USER_TABLE | CR3_USER_NUMBER), %rax
     movq %rax, %cr3
 .Lkernel_table\@:
 #endif

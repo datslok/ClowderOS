@@ -1,3 +1,4 @@
+#include "arch/cpu.h"
 #include "arch/page.h"
 #include "arch/trampoline.h"
 #include "test.h"
@@ -12,13 +13,9 @@ static void entry(void *) {}
 static const struct TrampolineCore CORES[2] = {{.apicId = 1}, {.apicId = 2}};
 
 static constexpr uint64_t CODE = 0x9e000;
-static constexpr uint64_t CR4_PCID = 1ull << 17;
 static constexpr uint64_t CR4_PAE = 1ull << 5;
-static constexpr uint64_t CR4_SMEP = 1ull << 20;
-static constexpr uint64_t EFER_SYSCALL = 1ull << 0;
 static constexpr uint64_t EFER_LONG_MODE = 1ull << 8;
 static constexpr uint64_t EFER_LONG_MODE_ACTIVE = 1ull << 10;
-static constexpr uint64_t EFER_NO_EXECUTE = 1ull << 11;
 
 static struct TrampolineState state(void) {
     return (struct TrampolineState){

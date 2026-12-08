@@ -109,7 +109,7 @@ Read Nov 26, 2026, for the slab's stage 5: which empty slabs a cache keeps, and 
   - The direct map of RAM only, as Linux: 1 GiB pages where aligned, then 2 MiB, then 4 KiB; never executable; global.
   - The kernel's code read and execute, read-only data read, data read and write; never both write and execute.
   - Linux's PAT table; the framebuffer mapped write-combining, outside the direct map.
-  - NX, SMEP, SMAP, UMIP and PGE turned on; no page-table isolation, as AMD is not affected; PCID when there are processes (phase 4).
+  - NX, SMEP, SMAP, UMIP and PGE turned on; no page-table isolation, as AMD is not affected; PCID with processes (`docs/architecture/pcid.md`).
   - All 256 top-level kernel entries created at boot, so every process shares them (Managarm, Asterinas): 1 MiB.
 - **The buddy allocator:** orders 0-10, as Linux; one free list per order; per-page data in the virtual array; merging stops at region edges. The first 1 MiB never handed out (Linux). No zones: high memory first, memory below 4 GiB kept for devices that need it, asked for by a flag (Managarm). Limine's reclaimable memory joins once the hand-over is copied and our tables are live.
 - **Always-on checks:** a page's state (free, used) checked on every free, panicking on a double or bad free, as Haiku and Asterinas: one compare [inf].

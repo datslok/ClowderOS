@@ -8,6 +8,7 @@
 #include "arch/per_core.h"
 #include "arch/preempt.h"
 #include "arch/spinlock.h"
+#include "arch/user_access.h"
 #include "init/memory.h"
 #include "lib/errno.h"
 #include "log/log.h"
@@ -623,18 +624,18 @@ static constexpr uint64_t SPACES_USER_PAGE = 0x400000;
 static constexpr uint64_t SPACES_WAIT_NS = 1'000'000'000;
 
 static uint64_t rootSeen;
-static bool rootRead;
+static bool onCore1Done;
 
 static void readRoot(void *) {
     __atomic_store_n(&rootSeen, cpuReadCr3() & PAGE_ADDRESS_MASK, __ATOMIC_RELAXED);
-    __atomic_store_n(&rootRead, true, __ATOMIC_RELEASE);
+    __atomic_store_n(&onCore1Done, true, __ATOMIC_RELEASE);
 }
 
-// The top-level table CR3 named for a thread on CPU 1 in space, or a kernel thread for nullptr; once it ran and its
-// exit is behind it, as the next thread there is either this test's next or the idle one.
-static uint64_t rootOnCore1(struct AddressSpace *space) {
-    __atomic_store_n(&rootRead, false, __ATOMIC_RELAXED);
-    struct Thread *thread = threadCreateOn(1, readRoot, nullptr, "test-spaces");
+// function run by a thread on CPU 1 in space, or a kernel thread for nullptr; once it ran and its exit is behind it, as
+// the next thread there is either this test's next or the idle one.
+static void runOnCore1(ThreadFunction *function, struct AddressSpace *space) {
+    __atomic_store_n(&onCore1Done, false, __ATOMIC_RELAXED);
+    struct Thread *thread = threadCreateOn(1, function, nullptr, "test-spaces");
     if (thread == nullptr) {
         panic("test-spaces: no thread on CPU 1");
     }
@@ -643,12 +644,17 @@ static uint64_t rootOnCore1(struct AddressSpace *space) {
     }
     threadWakeNew(thread);
     uint64_t end = clockNow() + SPACES_WAIT_NS;
-    while (!__atomic_load_n(&rootRead, __ATOMIC_ACQUIRE)) {
+    while (!__atomic_load_n(&onCore1Done, __ATOMIC_ACQUIRE)) {
         if (clockNow() > end) {
             panic("test-spaces: the thread on CPU 1 never ran");
         }
         cpuRelax();
     }
+}
+
+// The top-level table CR3 named there.
+static uint64_t rootOnCore1(struct AddressSpace *space) {
+    runOnCore1(readRoot, space);
     return __atomic_load_n(&rootSeen, __ATOMIC_RELAXED);
 }
 
@@ -675,12 +681,61 @@ static void expectRoot(const char *who, uint64_t seen, uint64_t wanted) {
     }
 }
 
+static uint64_t wordSeen;
+
+// Through the program's own address, so through the TLB.
+static void readWord(void *) {
+    uint64_t word = 0;
+    if (copyFromUser(&word, SPACES_USER_PAGE, sizeof(word)) != 0) {
+        panic("test-spaces: the user page not read on CPU 1");
+    }
+    __atomic_store_n(&wordSeen, word, __ATOMIC_RELAXED);
+    __atomic_store_n(&onCore1Done, true, __ATOMIC_RELEASE);
+}
+
+static void expectWord(struct AddressSpace *space, uint64_t wanted) {
+    runOnCore1(readWord, space);
+    uint64_t seen = __atomic_load_n(&wordSeen, __ATOMIC_RELAXED);
+    if (seen != wanted) {
+        panic("test-spaces: CPU 1 read %llu from the user page, not %llu", (unsigned long long)seen,
+              (unsigned long long)wanted);
+    }
+}
+
+static void putWord(struct AddressSpace *space, uint64_t word) {
+    if (addressSpaceCopyIn(space, SPACES_USER_PAGE, &word, sizeof(word)) != 0) {
+        panic("test-spaces: no word put in the user page");
+    }
+}
+
+// The first's page replaced by this core while CPU 1, which may keep its TLB entries by PCID, runs the second: back in
+// the first it must read the new page. Another page is mapped in between, taking the old one if the allocator hands it
+// out again: the new one must be elsewhere for a stale entry to show.
+static void pageReplacedAside(struct AddressSpace *first, struct AddressSpace *second) {
+    putWord(first, 1);
+    putWord(second, 2);
+    for (unsigned turn = 0; turn < 2; turn++) {
+        expectWord(first, 1);
+        expectWord(second, 2);
+    }
+    if (addressSpaceDropPages(first, SPACES_USER_PAGE, PAGE_SIZE) != 0 ||
+        addressSpaceMapZeroed(first, SPACES_USER_PAGE + PAGE_SIZE, PAGE_SIZE, PAGE_NO_EXECUTE) != 0 ||
+        addressSpaceMapZeroed(first, SPACES_USER_PAGE, PAGE_SIZE, PAGE_NO_EXECUTE) != 0) {
+        panic("test-spaces: the first space's page not replaced");
+    }
+    putWord(first, 3);
+    expectWord(first, 3);
+    expectWord(second, 2);
+    logInfo("test-spaces: a page replaced while CPU 1 ran the other space was read anew");
+}
+
 void threadTestSpaces(const struct AddressSpaceMemory *memory) {
     unsigned aliveBefore = memorySpacesAlive();
     struct AddressSpace *first = spaceWithPage(memory);
     struct AddressSpace *second = spaceWithPage(memory);
     uint64_t firstRoot = first->root;
     uint64_t secondRoot = second->root;
+    pageReplacedAside(first, second);
     expectRoot("the first space's thread", rootOnCore1(first), firstRoot);
     // From here the first is held by CPU 1 alone, its thread gone.
     addressSpacePut(first);

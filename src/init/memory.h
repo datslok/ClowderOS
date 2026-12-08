@@ -27,6 +27,8 @@ struct KernelMemory {
     bool smep;
     bool smap;
     bool umip;
+    // TLB entries kept by address space (arch/pcid.h).
+    bool pcid;
     // Physical memory once the per-page array is up (memoryStartPages), kmalloc's slab on it, and the vmalloc
     // area's addresses, records from kmalloc.
     struct Buddy buddy;
@@ -66,7 +68,7 @@ void memoryProtectAfterInit(const struct BootInfo *info, struct KernelMemory *me
 // The kernel's pages in [start, start + size) lose their write right, the TLB flushed; a panic naming what on failure.
 void memoryWriteProtect(struct KernelMemory *memory, uintptr_t start, uint64_t size, const char *what);
 
-// The CR4 protections the switch turned on (global pages, SMEP, SMAP, UMIP), which every other core turns on too.
+// The CR4 bits the switch turned on (global pages, SMEP, SMAP, UMIP, PCID), which every other core turns on too.
 uint64_t memoryProtections(const struct KernelMemory *memory);
 
 // The loader's reclaimable memory to the buddy, once no core runs in it (smp/wake.h); logged. Nothing reads the

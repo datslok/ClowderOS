@@ -409,7 +409,8 @@ boot-threads-test_RUN := --smp 2 --expect "] smp: Brought up 1 node, 2 CPUs" \
     --expect "] test-preempt: 2 threads never yielding took " --expect " ms of 1400 us slices" \
     --expect "] test-preempt: none while a spinlock was held; the slice's timer disarmed after" \
     --expect "] test-spaces: CPU 1 ran in each space's tables, a kernel thread after each in the one loaded" \
-    --expect "] test-spaces: the first freed once CPU 1 loaded the second"
+    --expect "] test-spaces: the first freed once CPU 1 loaded the second" \
+    --expect "] test-spaces: a page replaced while CPU 1 ran the other space was read anew"
 # A user program on CPU 1 (init/user_tests.h): its unknown calls logged, as Linux does not, so a program's first
 # missing call shows.
 boot-user-test_COMMAND_LINE := test-exit test-user
@@ -480,14 +481,15 @@ boot-entry-debug-pti-test_RUN := $(ENTRY_DEBUG_RUN) --expect "] RIP: 0010:syscal
 # then tests/programs/mremap_check.c, its blocks moved as Linux's, then SIGSEGV where one was before;
 # then tests/programs/limits_check.c, its limits as Linux's, then SIGSEGV past the stack limit it set;
 # then tests/programs/rseq_check.c, preempted in its critical sections, then SIGSEGV with its area unmapped;
-# then tests/programs/arch_prctl_check.c, FS and GS set by call and, as AT_HWCAP2 allows, by itself.
+# then tests/programs/arch_prctl_check.c, FS and GS set by call and, as AT_HWCAP2 allows, by itself;
+# then tests/programs/call_cost.c, timing a system call (its numbers are for real machines).
 # The CPU is tools/qemu_run.py's default with FSGSBASE, which qemu64 lacks.
 # Then tests/programs/startup_check.c, the calls a libc starts with; and tests/programs/hello_libc.c linked with musl
 # (external/musl-hello/) and, on a PC that keeps it, glibc (docs/architecture/external.md), no call of theirs built
 # here left unanswered.
 HELLO_GLIBC_FILE := $(wildcard tests/programs/hello_glibc.local.elf)
 HELLO_GLIBC := $(if $(HELLO_GLIBC_FILE),hello_glibc)
-LIBC_RUN := --expect-before "startup_check: writev, getrandom, set_robust_list and IDs as Linux's" \
+LIBC_RUN := --expect "call_cost: " --expect "] test-elf: call_cost: a system call timed" --expect-before "startup_check: writev, getrandom, set_robust_list and IDs as Linux's" \
     "] test-elf: startup_check: writev, getrandom, set_robust_list and IDs answered as Linux's" \
     --expect-before "hello_musl: hello from libc, 3 arguments, the last world, pi 3.142" \
     "] test-elf: hello_musl: musl's printf, unchanged" \
@@ -502,7 +504,7 @@ LIBC_RUN := --expect-before "startup_check: writev, getrandom, set_robust_list a
 FSGSBASE_CPU := qemu64,+rdrand,+rdseed,+x2apic,+fsgsbase
 boot-elf-test_COMMAND_LINE := test-exit test-elf
 boot-elf-test_MODULES := stack_check stack_check_pie hello lazy_memory mmap_check brk_check mprotect_check \
-    madvise_check mremap_check limits_check rseq_check arch_prctl_check startup_check hello_musl $(HELLO_GLIBC)
+    madvise_check mremap_check limits_check rseq_check arch_prctl_check call_cost startup_check hello_musl $(HELLO_GLIBC)
 boot-elf-test_RUN := --smp 2 --cpu $(FSGSBASE_CPU) $(LIBC_RUN) \
     --expect "] test-elf: stack_check, a static program, found its registers, stack and memory as Linux starts them" \
     --expect "] test-elf: stack_check_pie, a static-pie at 0x" --expect ", the same" \
@@ -529,7 +531,7 @@ boot-elf-test_RUN := --smp 2 --cpu $(FSGSBASE_CPU) $(LIBC_RUN) \
 # that, at the same places each time; the heap right above the bss. And with Linux's nofsgsbase on a CPU with it.
 boot-elf-norandmaps-test_COMMAND_LINE := test-exit test-elf norandmaps nofsgsbase pti=on
 boot-elf-norandmaps-test_MODULES := stack_check stack_check_pie hello lazy_memory mmap_check brk_check mprotect_check \
-    madvise_check mremap_check limits_check rseq_check arch_prctl_check startup_check hello_musl $(HELLO_GLIBC)
+    madvise_check mremap_check limits_check rseq_check arch_prctl_check call_cost startup_check hello_musl $(HELLO_GLIBC)
 boot-elf-norandmaps-test_RUN := --smp 2 --cpu $(FSGSBASE_CPU) $(LIBC_RUN) \
     --expect "] Kernel/User page tables isolation: force enabled on command line." \
     --expect "] page-table isolation: programs run on a table of their own, " \
