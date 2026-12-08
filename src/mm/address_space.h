@@ -32,6 +32,8 @@ enum RegionFlags : uint64_t {
     REGION_RANDOM_READ = 0x10000,
     // Not in a fork's child (VM_DONTCOPY).
     REGION_DONT_COPY = 0x20000,
+    // A special mapping's (VM_DONTEXPAND): never grown, never merged.
+    REGION_DONT_EXPAND = 0x40000,
     // Charged by the overcommit guess when it was mapped or made writable (VM_ACCOUNT); never to be (VM_NORESERVE).
     REGION_ACCOUNT = 0x100000,
     REGION_NO_RESERVE = 0x200000,
@@ -44,6 +46,18 @@ enum RegionFlags : uint64_t {
 
 // Linux's VM_ACCESS_FLAGS: a region without any is PROT_NONE.
 static constexpr enum RegionFlags REGION_ACCESS = REGION_READ | REGION_WRITE | REGION_EXEC;
+
+// Pages of the kernel's image every program shares, Linux's vm_special_mapping: the vDSO and its data
+// (docs/architecture/vdso.md). A program writing to one, where it may, gets a copy of its own.
+struct SpecialMapping {
+    // As /proc's maps will show it.
+    const char *name;
+    uint64_t physical;
+    uint64_t size;
+    // The region's flags to start with, and the access mprotect may ever give it (Linux's VM_MAYREAD and its kin).
+    enum RegionFlags flags;
+    enum RegionFlags mayHave;
+};
 
 // A range of user space that is the program's memory, Linux's vm_area_struct: [start, end), page-aligned, never
 // overlapping another of its space, with what user code may do there. In the space's red-black tree by address
@@ -59,6 +73,9 @@ struct Region {
     uint64_t gap;
     uint64_t largestGap;
     enum RegionFlags flags;
+    // The kernel's pages this region shows, whole and in order, as it is never cut (Linux's special_mapping_split);
+    // nullptr for the program's own memory.
+    const struct SpecialMapping *special;
     // A page of its own was mapped here once, where Linux's region has an anon_vma: mprotect then keeps its charge.
     // Set by faults under the read lock, so written atomically.
     bool written;
@@ -84,6 +101,8 @@ struct AddressSpaceMemory {
     // Linux's empty_zero_page: one zeroed page every space maps read-only where user code read before it wrote. Never
     // written, never freed with a space.
     uint64_t zeroPage;
+    // Where the kernel lies: a page of it in a space is a special mapping's, so never written, never freed either.
+    struct PhysicalRange kernelImage;
     // space's TLB entries on this core, if it has space loaded, after present entries in [start, start + pages pages)
     // changed and the space's tlbGeneration was raised to generation; pages 0 for the whole space, past the ceiling of
     // pages flushed one at a time. Raised first, as Linux's inc_mm_tlb_gen: a thread moved to another core in between
@@ -191,6 +210,10 @@ int addressSpaceAddRegion(struct AddressSpace *space, uint64_t start, uint64_t s
 // only itself, never the bss under startBrk (do_brk_flags expands only vma_prev_limit's region).
 int addressSpaceAddRegionAbove(struct AddressSpace *space, uint64_t start, uint64_t size, enum RegionFlags flags,
                                uint64_t joinFloor);
+// Linux's _install_special_mapping: special's pages as a region at start, mapped on first touch.
+// addressSpaceAddRegion's errors and cost; no limit asked, as Linux. From then on cutting it is -EINVAL in every
+// function here, nothing changed.
+int addressSpaceAddSpecial(struct AddressSpace *space, uint64_t start, const struct SpecialMapping *special);
 // Linux's may_expand_vm: whether pages more in a region with flags stay within RLIMIT_AS, and RLIMIT_DATA for data,
 // counted from counts (the space's, or what an unmap to come will leave). A soft RLIMIT_DATA of 0 counts as its hard
 // one, for Valgrind. The callers of the functions here ask it; only addressSpaceGrowStack asks itself.

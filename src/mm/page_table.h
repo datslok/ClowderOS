@@ -2,6 +2,8 @@
 // same code runs on the early allocator at boot, the buddy later, and a buffer in the Windows tests.
 #pragma once
 
+#include "mm/physical_range.h"
+
 #include <stdint.h>
 
 struct PageTableMemory {
@@ -121,8 +123,9 @@ int pageTableRelease(const struct PageTableMemory *memory, uint64_t root, uint64
 struct PageProtection {
     // PAGE_WRITE and PAGE_NO_EXECUTE as wanted; or PAGE_NONE alone, each page kept but out of reach.
     uint64_t rights;
-    // The page never made writable: the zero page.
+    // The pages never made writable: the zero page, and the kernel's own image (the vDSO's pages).
     uint64_t readOnlyPage;
+    struct PhysicalRange readOnlyRange;
     // Each present entry changed, at virtual, for the caller to flush. One not present is in no TLB.
     void (*changed)(void *context, uint64_t virtual);
     void *context;

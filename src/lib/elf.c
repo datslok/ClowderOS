@@ -303,8 +303,8 @@ static constexpr uint64_t ARG_MAX = 32 * 4096;
 static const char PLATFORM[] = "x86_64";
 // Linux's USER_HZ, AT_CLKTCK: times() counts hundredths of a second, whatever the kernel's own clock.
 static constexpr uint64_t USER_HZ = 100;
-// x86-64's vector: 19 pairs and AT_NULL's, until the vDSO adds AT_SYSINFO_EHDR (ROADMAP.md).
-static constexpr size_t AUXILIARY_PAIRS = 22;
+// x86-64's vector, AT_NULL's pair included; one less without a vDSO.
+static constexpr size_t AUXILIARY_PAIRS = 23;
 
 uint64_t elfArgumentSpace(uint64_t stackLimit) {
     uint64_t space = STACK_LIMIT_DEFAULT / 4 * 3;
@@ -442,7 +442,8 @@ static bool pushTables(struct StackBuild *stack, const struct ElfStackInfo *info
     if (!stackPush(stack, info->random, sizeof info->random)) {
         return false;
     }
-    const uint64_t vector[AUXILIARY_PAIRS][2] = {
+    const uint64_t pairs[AUXILIARY_PAIRS][2] = {
+        {AT_SYSINFO_EHDR, info->vdso},
         {AT_MINSIGSTKSZ, info->signalStackMin},
         {AT_HWCAP, info->hardwareCaps},
         {AT_PAGESZ, ELF_PAGE},
@@ -466,9 +467,11 @@ static bool pushTables(struct StackBuild *stack, const struct ElfStackInfo *info
         {AT_RSEQ_ALIGN, RSEQ_ALIGN},
         {AT_NULL, 0},
     };
+    size_t skipped = info->vdso == 0 ? 1 : 0;
+    uint64_t vectorSize = sizeof pairs - skipped * sizeof pairs[0];
     uint64_t argumentCount = info->argumentCount == 0 ? 1 : info->argumentCount;
     uint64_t words = 1 + argumentCount + 1 + info->environmentCount + 1;
-    if (!stackDrop(stack, words * sizeof(uint64_t) + sizeof vector)) {
+    if (!stackDrop(stack, words * sizeof(uint64_t) + vectorSize)) {
         return false;
     }
     uint8_t *out = bytesAt(stack, stack->at);
@@ -476,7 +479,7 @@ static bool pushTables(struct StackBuild *stack, const struct ElfStackInfo *info
     uint64_t text = stringsAt;
     out = putPointers(stack, out + sizeof(uint64_t), &text, argumentCount);
     out = putPointers(stack, out, &text, info->environmentCount);
-    memcpy(out, vector, sizeof vector);
+    memcpy(out, pairs[skipped], vectorSize);
     return true;
 }
 

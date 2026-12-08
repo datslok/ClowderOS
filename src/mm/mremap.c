@@ -6,11 +6,14 @@
 
 // vma_to_resize for the oldLength bytes at address in region, but for its limits: RLIMIT_AS and RLIMIT_DATA are the
 // callers' (addressSpaceMayExpand), RLIMIT_MEMLOCK comes with mlock.
-static int checkBlock(const struct Region *region, uint64_t address, uint64_t oldLength, uint64_t flags) {
-    if (oldLength == 0 || ((flags & MREMAP_DONTUNMAP) != 0 && (region->flags & REGION_SHARED) != 0)) {
+static int checkBlock(const struct Region *region, uint64_t address, uint64_t oldLength, uint64_t newLength,
+                      uint64_t flags) {
+    if (oldLength == 0 ||
+        ((flags & MREMAP_DONTUNMAP) != 0 && (region->flags & (REGION_SHARED | REGION_DONT_EXPAND)) != 0)) {
         return -EINVAL;
     }
-    return oldLength > region->end - address ? -EFAULT : 0;
+    bool grows = newLength != oldLength && (region->flags & REGION_DONT_EXPAND) != 0;
+    return oldLength > region->end - address || grows ? -EFAULT : 0;
 }
 
 // move_vma's checks, then the move. With the old region kept, the whole new one is charged.
@@ -86,7 +89,7 @@ static int64_t moveTo(struct AddressSpace *space, const struct Region *region, s
     if (shrinks && move->oldSize > MMAP_TASK_SIZE - move->from) {
         return -EINVAL;
     }
-    int error = checkBlock(region, move->from, shrinks ? move->newSize : move->oldSize, flags);
+    int error = checkBlock(region, move->from, shrinks ? move->newSize : move->oldSize, move->newSize, flags);
     if (error == 0 && !mayMoveTo(space, region, move, flags)) {
         error = -ENOMEM;
     }
@@ -99,7 +102,7 @@ static int64_t moveTo(struct AddressSpace *space, const struct Region *region, s
 
 // Grown in place, else moved. The charge is the same either way, so it comes first.
 static int64_t grow(struct AddressSpace *space, const struct Region *region, struct RegionMove *move, uint64_t flags) {
-    int error = checkBlock(region, move->from, move->oldSize, flags);
+    int error = checkBlock(region, move->from, move->oldSize, move->newSize, flags);
     if (error != 0) {
         return error;
     }

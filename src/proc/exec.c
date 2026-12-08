@@ -110,6 +110,8 @@ struct Load {
     uint8_t *stack;
     uint64_t stackSize;
     struct AddressSpace *space;
+    // Where the vDSO's code went, 0 for nowhere.
+    uint64_t vdso;
 };
 
 // The headers checked into load->program (lib/elf.h), against the whole of user space.
@@ -140,6 +142,7 @@ static struct ElfStackInfo stackInfo(const struct Load *load, const struct ExecA
         .entry = load->program->entry + layout->bias,
         .programHeaders = load->program->programHeaders + layout->bias,
         .programHeaderCount = load->program->programHeaderCount,
+        .vdso = load->vdso,
         .hardwareCaps = context->hardwareCaps,
         .hardwareCaps2 = context->hardwareCaps2,
         .signalStackMin = context->signalStackMin,
@@ -154,25 +157,33 @@ static struct ElfStackInfo stackInfo(const struct Load *load, const struct ExecA
     return info;
 }
 
-// The stack built in a buffer of elfStackMeasure's size, before any page is taken, so -E2BIG costs nothing.
-static int buildStack(struct Load *load, const struct ElfStackInfo *info, uint64_t stackTop, uint64_t *stackPointer) {
+// A buffer of elfStackMeasure's size, before any page is taken, so -E2BIG costs nothing.
+static int measureStack(struct Load *load, const struct ElfStackInfo *info) {
     int error = elfStackMeasure(info, &load->stackSize);
     if (error != 0) {
         return error;
     }
     load->stack = load->context->allocate(load->context->context, load->stackSize);
-    if (load->stack == nullptr) {
-        return -ENOMEM;
+    return load->stack == nullptr ? -ENOMEM : 0;
+}
+
+// create_elf_tables, last, as it tells where the rest went: built in the buffer, then copied to the pages mapStack
+// mapped.
+static int fillStack(struct Load *load, const struct ElfStackInfo *info, uint64_t stackTop, uint64_t *stackPointer) {
+    int error = elfBuildStack(info, load->stack, load->stackSize, stackTop, stackPointer);
+    if (error != 0) {
+        return error;
     }
-    return elfBuildStack(info, load->stack, load->stackSize, stackTop, stackPointer);
+    uint64_t bufferStart = stackTop - load->stackSize;
+    return addressSpaceCopyIn(load->space, *stackPointer, load->stack + (*stackPointer - bufferStart),
+                              stackTop - *stackPointer);
 }
 
 // setup_arg_pages: the stack's region, 128 KiB more than the exec used, within the limit; growing down, as Linux's
 // VM_STACK_FLAGS; executable only when PT_GNU_STACK asks. Made before the segments, so one over it is refused. Only
 // the pages its bytes fill are mapped, as Linux's bprm pages; the rest come on first touch, and the stack grows past
 // the region up to the limit (addressSpaceFault).
-static int mapStack(struct Load *load, const struct ExecArguments *arguments, uint64_t stackTop,
-                    uint64_t stackPointer) {
+static int mapStack(struct Load *load, const struct ExecArguments *arguments, uint64_t stackTop) {
     uint64_t used = pageUp(load->stackSize);
     uint64_t size = used + STACK_EXPAND;
     uint64_t limit = pageDown(arguments->stackLimit);
@@ -192,13 +203,7 @@ static int mapStack(struct Load *load, const struct ExecArguments *arguments, ui
     if (error != 0) {
         return error;
     }
-    error = addressSpaceMapZeroed(load->space, stackTop - used, used, PAGE_WRITE | (executable ? 0 : PAGE_NO_EXECUTE));
-    if (error != 0) {
-        return error;
-    }
-    uint64_t bufferStart = stackTop - load->stackSize;
-    return addressSpaceCopyIn(load->space, stackPointer, load->stack + (stackPointer - bufferStart),
-                              stackTop - stackPointer);
+    return addressSpaceMapZeroed(load->space, stackTop - used, used, PAGE_WRITE | (executable ? 0 : PAGE_NO_EXECUTE));
 }
 
 // elf_map and padzero: the pages around the segment's file part come from the file, as Linux maps whole file pages;
@@ -259,6 +264,30 @@ static int mapProgram(struct Load *load, const struct ExecLayout *layout, const 
     return 0;
 }
 
+// Linux's map_vdso, once the program is mapped. Its pages are mapped at once, where Linux waits for the first touch:
+// every libc reads them as it starts, and a fault costs more than an entry.
+static int mapVdso(struct Load *load) {
+    const struct ExecVdso *vdso = load->context->vdso;
+    if (vdso == nullptr) {
+        return 0;
+    }
+    uint64_t size = vdso->data.size + vdso->code.size;
+    uint64_t start = 0;
+    int error = mmapPickAddress(load->space, 0, size, 0, &start);
+    if (error == 0) {
+        error = addressSpaceAddSpecial(load->space, start, &vdso->data);
+    }
+    if (error == 0) {
+        error = addressSpaceAddSpecial(load->space, start + vdso->data.size, &vdso->code);
+    }
+    if (error != 0) {
+        return error;
+    }
+    mmapPopulate(load->space, start, size);
+    load->vdso = start + vdso->data.size;
+    return 0;
+}
+
 // load_elf_binary's start_data and end_data.
 static void setData(struct AddressSpace *space, const struct ElfProgram *program, uint64_t bias) {
     for (size_t index = 0; index < program->segmentCount; index++) {
@@ -267,6 +296,14 @@ static void setData(struct AddressSpace *space, const struct ElfProgram *program
         space->startData = start > space->startData ? start : space->startData;
         space->endData = end > space->endData ? end : space->endData;
     }
+}
+
+static void setLayout(struct AddressSpace *space, const struct ExecLayout *layout, bool randomize) {
+    space->mmapBase = layout->mmapBase;
+    space->mmapLegacyBase = layout->mmapLegacyBase;
+    space->randomize = randomize;
+    space->startBrk = layout->brk;
+    space->brk = layout->brk;
 }
 
 // Gives back the buffers, and on an error the space.
@@ -300,26 +337,30 @@ int execLoad(const struct ExecContext *context, const uint8_t *file, uint64_t fi
         return finish(&load, error);
     }
     struct ElfStackInfo info = stackInfo(&load, arguments, &layout, random);
-    uint64_t stackPointer = 0;
-    error = buildStack(&load, &info, layout.stackTop, &stackPointer);
+    error = measureStack(&load, &info);
     if (error == 0) {
         error = addressSpaceCreate(context->memory, &load.space);
-    }
-    if (error == 0) {
-        error = mapStack(&load, arguments, layout.stackTop, stackPointer);
-    }
-    if (error == 0) {
-        error = mapProgram(&load, &layout, file, fileSize);
     }
     if (error != 0) {
         return finish(&load, error);
     }
-    load.space->mmapBase = layout.mmapBase;
-    load.space->mmapLegacyBase = layout.mmapLegacyBase;
-    load.space->randomize = context->randomize;
-    load.space->startBrk = layout.brk;
-    load.space->brk = layout.brk;
+    setLayout(load.space, &layout, context->randomize);
     setData(load.space, load.program, layout.bias);
+    error = mapStack(&load, arguments, layout.stackTop);
+    if (error == 0) {
+        error = mapProgram(&load, &layout, file, fileSize);
+    }
+    if (error == 0) {
+        error = mapVdso(&load);
+    }
+    uint64_t stackPointer = 0;
+    if (error == 0) {
+        info.vdso = load.vdso;
+        error = fillStack(&load, &info, layout.stackTop, &stackPointer);
+    }
+    if (error != 0) {
+        return finish(&load, error);
+    }
     *image = (struct ExecImage){
         .space = load.space,
         .entry = info.entry,

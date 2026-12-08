@@ -5,8 +5,8 @@
 #define LOG_PREFIX "tsc: "
 #include "log/log.h"
 #include "log/panic.h"
-#include "time/clock.h"
 #include "time/clock_choice.h"
+#include "time/clock_page.h"
 #include "time/counter.h"
 #include "time/kernel_timer.h"
 #include "time/pm_timer.h"
@@ -55,13 +55,14 @@ static uint64_t readPmTimer(void *context) {
     return portReadLong((uint16_t)(uintptr_t)context);
 }
 
-static struct Clock kernelClock;
+struct ClockPage kernelClockPage = {.onTsc = true};
+static struct Clock *const kernelClock = &kernelClockPage.clock;
 static uint64_t bootCycles;
 // The clock's counter: the TSC, read straight by rdtsc (no call through a pointer on the common path), else the HPET
-// or the PM timer, read and stretched to 64 bits. Set once by clockStart, before any other core runs.
+// or the PM timer, read and stretched to 64 bits. Set once by clockStart, before any other core runs, as is
+// kernelClockPage.onTsc.
 static struct ClockCounter tscCounter = {.name = "tsc", .title = "the TSC", .read = readTsc, .mask = UINT64_MAX};
 static const struct ClockCounter *clockCounter = &tscCounter;
-static bool onTsc = true;
 static struct CounterStretch stretch;
 // What CPUID said and where the rate came from, for the timer and the refinement.
 static struct TscCpuid bootCpuid;
@@ -91,11 +92,11 @@ void clockMarkBoot(void) {
 
 // The warp test checks the cores' TSCs agree as a clock; off the TSC there is nothing for it to protect.
 bool clockTscReliable(void) {
-    return tscChoice == TSC_RELIABLE || !onTsc;
+    return tscChoice == TSC_RELIABLE || !kernelClockPage.onTsc;
 }
 
 bool clockOnTsc(void) {
-    return onTsc;
+    return kernelClockPage.onTsc;
 }
 
 const char *clockTitle(void) {
@@ -103,19 +104,19 @@ const char *clockTitle(void) {
 }
 
 uint64_t clockCyclesNow(void) {
-    return onTsc ? cpuReadTsc() : counterRead(&stretch, clockCounter);
+    return kernelClockPage.onTsc ? cpuReadTsc() : counterRead(&stretch, clockCounter);
 }
 
 uint64_t clockNow(void) {
-    return clockRead(&kernelClock, clockCyclesNow());
+    return clockRead(kernelClock, clockCyclesNow());
 }
 
 uint64_t clockCyclesAt(uint64_t ns) {
-    return clockCycles(&kernelClock, ns);
+    return clockCycles(kernelClock, ns);
 }
 
 uint64_t clockHz(void) {
-    return __atomic_load_n(&kernelClock.hz, __ATOMIC_RELAXED);
+    return __atomic_load_n(&kernelClock->hz, __ATOMIC_RELAXED);
 }
 
 const struct TscCpuid *clockCpuid(void) {
@@ -241,7 +242,7 @@ static void startOnTsc(const struct ClockCounter *hpet, const struct ClockCounte
     struct TscRate rate = findRate(hpet, pm, &bootCpuid);
     rateSource = rate.source;
     tscCounter.hz = rate.hz;
-    clockSetRate(&kernelClock, bootCycles, rate.hz);
+    clockSetRate(kernelClock, bootCycles, rate.hz);
     kernelLog.clock_ns = clockNow;
     if (!bootCpuid.invariant) {
         logWarning("not invariant; trusted, as tsc=reliable says");
@@ -251,9 +252,9 @@ static void startOnTsc(const struct ClockCounter *hpet, const struct ClockCounte
 
 // Another counter as the clock: time 0 at its first read, as its count from the kernel's entry is not known.
 static void startOnCounter(const struct ClockCounter *counter) {
-    onTsc = false;
+    kernelClockPage.onTsc = false;
     clockCounter = counter;
-    clockSetRate(&kernelClock, counterRead(&stretch, counter), counter->hz);
+    clockSetRate(kernelClock, counterRead(&stretch, counter), counter->hz);
     kernelLog.clock_ns = clockNow;
 }
 
@@ -337,7 +338,7 @@ static void refine(struct TimerEvent *event, uint64_t nowNs) {
         return;
     }
     tscCounter.hz = hz;
-    clockSetRate(&kernelClock, end.tsc, hz);
+    clockSetRate(kernelClock, end.tsc, hz);
     logInfo("Refined TSC clocksource calibration: %llu.%03llu MHz", (unsigned long long)(hz / 1'000'000),
             (unsigned long long)(hz / 1000 % 1000));
 }
@@ -351,7 +352,7 @@ static void keepStretch(struct TimerEvent *event, uint64_t nowNs) {
 }
 
 void clockStartTimers(void) {
-    if (!onTsc && counterHalfWrap_ns(clockCounter) != 0) {
+    if (!kernelClockPage.onTsc && counterHalfWrap_ns(clockCounter) != 0) {
         stretchEvent = (struct TimerEvent){.expire = keepStretch};
         timerArm(&stretchEvent, clockNow() + counterHalfWrap_ns(clockCounter));
     }

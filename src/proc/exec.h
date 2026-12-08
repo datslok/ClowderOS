@@ -37,6 +37,12 @@ struct ExecLayout {
 int execPickLayout(const struct ElfProgram *program, uint64_t stackLimit, bool randomize,
                    const uint64_t random[EXEC_RANDOM_WORDS], struct ExecLayout *layout);
 
+// The vDSO's mappings (docs/architecture/vdso.md), side by side in a program: its data, then the library.
+struct ExecVdso {
+    struct SpecialMapping data;
+    struct SpecialMapping code;
+};
+
 // What a load needs besides the file: user memory, random words, a buffer, and what the auxiliary vector tells.
 struct ExecContext {
     const struct AddressSpaceMemory *memory;
@@ -50,6 +56,8 @@ struct ExecContext {
     uint64_t hardwareCaps;
     uint64_t hardwareCaps2;
     uint64_t signalStackMin;
+    // nullptr for none (vdso=0).
+    const struct ExecVdso *vdso;
     // The ids the program runs as, until processes have credentials.
     uint32_t uid;
     uint32_t gid;
@@ -76,7 +84,8 @@ struct ExecImage {
 
 // The file of fileSize bytes loaded into a new space, as Linux maps it: the stack's region first, each segment's with
 // its rights (none for a segment with none, so touching it faults); only the pages holding the file's bytes and the
-// stack's are mapped, the bss and the stack's room left to faults; the space's mmap base, break and data set.
+// stack's are mapped, the bss and the stack's room left to faults; the space's mmap base, break and data set; the vDSO
+// where mmap would put it, its pages mapped.
 // 0; the header checks' errors (-ENOEXEC, -EINVAL), -E2BIG for the strings, -EEXIST for a segment over the stack,
 // -ENOMEM; past the running process's RLIMIT_AS or RLIMIT_DATA, -E2BIG for the strings, -EFAULT for the stack's room,
 // -ENOMEM for a segment; then no space is left. Costs the pages holding the file's bytes and the stack's, and the bytes

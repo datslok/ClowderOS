@@ -5,7 +5,8 @@
 #include "proc/exec.h"
 #include "settings/settings.h"
 
-// norandmaps, as Linux's: no address of a program is randomized (randomize_va_space 0).
+// norandmaps, as Linux's: no address of a program is randomized (randomize_va_space 0). vdso=0, as Linux's: programs
+// get no vDSO.
 extern const struct SettingsTable execSettings;
 
 // The context every load uses, on spaces' memory; set once, before the first load.

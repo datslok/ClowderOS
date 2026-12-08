@@ -219,3 +219,14 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 - The loader's 17th module was dropped, so `hello_glibc` went missing from the boot test: `BOOT_MAX_MODULES` is 32 now.
 - Not seen yet: a real battery clock; the laptop's likely keeps local time, as Windows leaves it.
 - Planted bugs: 22 of 22 by the unit tests.
+
+### `vdso`: the vDSO, stage 2, the time without a system call (Dec 8, 2026)
+
+- The kernel's clock moved to a page of its own that every program can read, and the kernel and the library read it by the same inline function. Nothing copies it, so the two cannot disagree.
+- Linux refuses to cut a special mapping at all, so a region needs no offset into it: it is always whole.
+- The kernel's pages are told from a program's by their physical address, inside the kernel's image: one compare a page freed, no count to keep.
+- The stack's tables are built last now, as they tell where the vDSO went; measured first still, so strings too long cost nothing.
+- The library is 2.0 KB, one page. Under QEMU, whose cycles mean little: 294 for the clock by the vDSO, 2,604 by system call.
+- The fallback is tested by moving an existing boot (`boot-elf-norandmaps-test`) to the HPET, so no boot was added.
+- Not seen yet: real hardware, where `call_cost` now times the clock both ways.
+- Planted bugs: 18 of 18 by the unit tests, 12 of 12 by the boots and the link.

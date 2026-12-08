@@ -703,6 +703,13 @@ void userTestElf(const struct BootInfo *info) {
     struct ExecImage clocks = loadModule(info, "clock_check");
     runImage(&clocks, "clock_check");
     logInfo("test-elf: clock_check: the date and every clock told as Linux's");
+    // tests/programs/vdso_check.c: its line before this one, then a write to the clock's page, SIGSEGV. Twice, as the
+    // first leaves its copy of the library changed.
+    for (unsigned run = 0; run < 2; run++) {
+        struct ExecImage vdso = loadModule(info, "vdso_check");
+        runImageTo(&vdso, "vdso_check", SIGNAL_SEGV);
+    }
+    logInfo("test-elf: vdso_check: SIGSEGV on the clock's page, twice; the library never changed");
     // tests/programs/call_cost.c: its line, a system call's cycles, before this one.
     struct ExecImage cost = loadModule(info, "call_cost");
     runImage(&cost, "call_cost");

@@ -163,7 +163,23 @@ const struct Region *addressSpaceFindRegion(const struct AddressSpace *space, ui
 
 static constexpr enum RegionFlags REGION_FLAGS =
     REGION_ACCESS | REGION_SHARED | REGION_GROWS_DOWN | REGION_SEQUENTIAL_READ | REGION_RANDOM_READ | REGION_DONT_COPY |
-    REGION_ACCOUNT | REGION_NO_RESERVE | REGION_WIPE_ON_FORK | REGION_DONT_DUMP | REGION_DROPPABLE;
+    REGION_DONT_EXPAND | REGION_ACCOUNT | REGION_NO_RESERVE | REGION_WIPE_ON_FORK | REGION_DONT_DUMP | REGION_DROPPABLE;
+
+// Whether a range with flags touching region may become part of it.
+static bool mayJoin(const struct Region *region, enum RegionFlags flags) {
+    return region->flags == flags && (flags & REGION_DONT_EXPAND) == 0;
+}
+
+// Whether an edge at address would cut a special mapping, which Linux refuses.
+static bool cutsSpecial(const struct AddressSpace *space, uint64_t address) {
+    const struct Region *region = findRegion(&space->regions, address);
+    return region != nullptr && region->special != nullptr && region->start < address;
+}
+
+// The kernel's pages in a space: shared by all, so neither written nor freed.
+static bool isKernelsPage(const struct AddressSpaceMemory *memory, uint64_t physical) {
+    return physical == memory->zeroPage || physicalRangeHolds(&memory->kernelImage, physical);
+}
 
 // vm_get_page_prot: the leaf bits of a page in a region with flags, one with any access.
 static uint64_t rightsFor(enum RegionFlags flags) {
@@ -345,11 +361,29 @@ static bool accessError(uint64_t errorCode, const struct Region *region) {
     return (region->flags & REGION_ACCESS) == 0;
 }
 
-// A new zeroed page at page: FAULT_HANDLED, or FAULT_OUT_OF_MEMORY with nothing mapped (tables made stay).
-static enum AddressSpaceFault mapNewPage(struct AddressSpace *space, uint64_t page, uint64_t rights) {
+// What a page of region shows until the program writes to it: a special mapping's page, else the zero page.
+static uint64_t sharedPageAt(const struct AddressSpace *space, const struct Region *region, uint64_t page) {
+    return region->special != nullptr ? region->special->physical + (page - region->start) : space->memory->zeroPage;
+}
+
+// A page of the program's own, holding what the shared one shows: zeroed, so only a special mapping's is copied.
+static int allocatePage(const struct AddressSpace *space, const struct Region *region, uint64_t page,
+                        uint64_t *physical) {
+    const struct PageTableMemory *pages = space->memory->pages;
+    int error = pages->allocate(pages->context, physical);
+    if (error == 0 && region->special != nullptr) {
+        memcpy(pages->reach(pages->context, *physical), pages->reach(pages->context, sharedPageAt(space, region, page)),
+               PAGE_SIZE);
+    }
+    return error;
+}
+
+// The program's own page at page: FAULT_HANDLED, or FAULT_OUT_OF_MEMORY with nothing mapped (tables made stay).
+static enum AddressSpaceFault mapNewPage(struct AddressSpace *space, const struct Region *region, uint64_t page,
+                                         uint64_t rights) {
     const struct AddressSpaceMemory *memory = space->memory;
     uint64_t physical = 0;
-    if (memory->pages->allocate(memory->pages->context, &physical) != 0) {
+    if (allocatePage(space, region, page, &physical) != 0) {
         return FAULT_OUT_OF_MEMORY;
     }
     if (pageTableMap(memory->tables, space->root, page, physical, PAGE_SIZE, rights, PAGE_SIZE) != 0) {
@@ -366,12 +400,12 @@ static void flushChanged(struct AddressSpace *space, uint64_t start, uint64_t pa
     memory->flush(memory->context, space, generation, start, pages);
 }
 
-// wp_page_copy from the zero page: a zeroed page, so nothing to copy. The page is had first, so running out leaves
-// the zero page mapped.
-static enum AddressSpaceFault replaceZeroPage(struct AddressSpace *space, uint64_t page, uint64_t rights) {
+// wp_page_copy from the shared page. The new one is had first, so running out leaves the shared one mapped.
+static enum AddressSpaceFault replaceSharedPage(struct AddressSpace *space, const struct Region *region, uint64_t page,
+                                                uint64_t rights) {
     const struct AddressSpaceMemory *memory = space->memory;
     uint64_t physical = 0;
-    if (memory->pages->allocate(memory->pages->context, &physical) != 0) {
+    if (allocatePage(space, region, page, &physical) != 0) {
         return FAULT_OUT_OF_MEMORY;
     }
     // Neither can fail: the page is mapped, 4 KiB, its tables there.
@@ -381,27 +415,29 @@ static enum AddressSpaceFault replaceZeroPage(struct AddressSpace *space, uint64
     return FAULT_HANDLED;
 }
 
-// handle_mm_fault for anonymous memory: do_anonymous_page where nothing is mapped, do_wp_page on the zero page; a
-// page already as the access needs was a stale TLB entry. Rights from the region's flags.
+// handle_mm_fault for anonymous memory and special mappings: do_anonymous_page, do_read_fault or do_cow_fault where
+// nothing is mapped, do_wp_page on the shared page; a page already as the access needs was a stale TLB entry. Rights
+// from the region's flags.
 static enum AddressSpaceFault mapPage(struct AddressSpace *space, struct Region *region, uint64_t address,
                                       uint64_t errorCode) {
     const struct AddressSpaceMemory *memory = space->memory;
     uint64_t page = address & ~(PAGE_SIZE - 1);
     bool write = (errorCode & PAGE_FAULT_WRITE) != 0;
     uint64_t rights = PAGE_USER | rightsFor(region->flags);
+    uint64_t shared = sharedPageAt(space, region, page);
     struct PageTranslation translation = {};
     if (pageTableTranslate(memory->tables, space->root, page, &translation) != 0) {
         if (!write) {
-            int error = pageTableMap(memory->tables, space->root, page, memory->zeroPage, PAGE_SIZE,
-                                     rights & ~PAGE_WRITE, PAGE_SIZE);
+            int error =
+                pageTableMap(memory->tables, space->root, page, shared, PAGE_SIZE, rights & ~PAGE_WRITE, PAGE_SIZE);
             return error == 0 ? FAULT_HANDLED : FAULT_OUT_OF_MEMORY;
         }
         markWritten(region);
-        return mapNewPage(space, page, rights);
+        return mapNewPage(space, region, page, rights);
     }
-    if (write && (translation.flags & PAGE_WRITE) == 0 && translation.physical == memory->zeroPage) {
+    if (write && (translation.flags & PAGE_WRITE) == 0 && translation.physical == shared) {
         markWritten(region);
-        return replaceZeroPage(space, page, rights);
+        return replaceSharedPage(space, region, page, rights);
     }
     return FAULT_HANDLED;
 }
@@ -435,8 +471,8 @@ static int addRegion(struct AddressSpace *space, uint64_t start, uint64_t end, e
     struct Region *above = findRegion(&space->regions, start);
     struct RbNode *belowNode = above != nullptr ? rbPrevious(&above->node) : rbLast(&space->regions);
     struct Region *below = belowNode != nullptr ? regionOf(belowNode) : nullptr;
-    bool joinsBelow = below != nullptr && below->end == start && below->flags == flags && below->start >= joinFloor;
-    bool joinsAbove = above != nullptr && above->start == end && above->flags == flags;
+    bool joinsBelow = below != nullptr && below->end == start && mayJoin(below, flags) && below->start >= joinFloor;
+    bool joinsAbove = above != nullptr && above->start == end && mayJoin(above, flags);
     if ((joinsBelow || joinsAbove) && spare != nullptr) {
         memory->freeRegion(memory->context, spare);
     }
@@ -478,6 +514,14 @@ int addressSpaceAddRegionAbove(struct AddressSpace *space, uint64_t start, uint6
         return -EEXIST;
     }
     return addRegion(space, start, start + size, flags, joinFloor, nullptr);
+}
+
+int addressSpaceAddSpecial(struct AddressSpace *space, uint64_t start, const struct SpecialMapping *special) {
+    int error = addressSpaceAddRegion(space, start, special->size, special->flags | REGION_DONT_EXPAND);
+    if (error == 0) {
+        findRegion(&space->regions, start)->special = special;
+    }
+    return error;
 }
 
 bool addressSpaceRangeIsFree(const struct AddressSpace *space, uint64_t start, uint64_t length) {
@@ -613,11 +657,11 @@ static void gatherEntry(struct Gather *gather, uint64_t entry) {
     gather->entries[gather->count++] = entry;
 }
 
-// The zero page is every space's: its entries go, the page stays.
+// The kernel's pages are every space's: their entries go, the pages stay.
 static void gatherPage(void *context, uint64_t virtual, uint64_t physical, uint64_t size) {
     struct Gather *gather = context;
     gatherAt(gather, virtual, virtual + size - PAGE_SIZE);
-    if (physical != gather->space->memory->zeroPage) {
+    if (!isKernelsPage(gather->space->memory, physical)) {
         gatherEntry(gather, physical);
     }
 }
@@ -709,11 +753,15 @@ int addressSpaceUnmap(struct AddressSpace *space, uint64_t start, uint64_t size)
         return 0;
     }
     struct Region *upper = nullptr;
-    if (cutsInTwo(region, start, end)) {
-        // One region more, refused at the limit as Linux's do_vmi_align_munmap.
-        if (space->regionCount >= memory->maxMapCount) {
-            return -ENOMEM;
-        }
+    bool cuts = cutsInTwo(region, start, end);
+    // One region more, refused at the limit as Linux's do_vmi_align_munmap.
+    if (cuts && space->regionCount >= memory->maxMapCount) {
+        return -ENOMEM;
+    }
+    if (cutsSpecial(space, start) || cutsSpecial(space, end)) {
+        return -EINVAL;
+    }
+    if (cuts) {
         upper = memory->allocateRegion(memory->context);
         if (upper == nullptr) {
             return -ENOMEM;
@@ -729,7 +777,7 @@ int addressSpaceExtend(struct AddressSpace *space, uint64_t end, uint64_t size) 
         return -EINVAL;
     }
     const struct Region *region = findRegion(&space->regions, end - 1);
-    if (region == nullptr || region->end != end) {
+    if (region == nullptr || region->end != end || region->special != nullptr) {
         return -EINVAL;
     }
     const struct Region *above = findRegion(&space->regions, end);
@@ -783,13 +831,16 @@ static void moveRegions(struct AddressSpace *space, const struct RegionMove *mov
     const struct Region *old = findRegion(&space->regions, move->from);
     enum RegionFlags flags = old->flags;
     bool written = old->written;
+    const struct SpecialMapping *special = old->special;
     removeRange(space, move->to, move->to + move->newSize, records->aboveNew);
     if (!move->keepOld && !removeRange(space, move->from, move->from + move->oldSize, records->aboveOld)) {
         // Both ranges in one region, side by side: the first cut was enough.
         freeRecord(space->memory, records->aboveOld);
     }
     addRegion(space, move->to, move->to + move->newSize, flags, 0, records->moved);
-    findRegion(&space->regions, move->to)->written |= written;
+    struct Region *moved = findRegion(&space->regions, move->to);
+    moved->written |= written;
+    moved->special = special;
     if (move->keepOld) {
         // Linux's unlink_anon_vmas: a whole region left empty counts as never written.
         struct Region *left = findRegion(&space->regions, move->from);
@@ -803,6 +854,11 @@ static bool moveIsValid(const struct AddressSpace *space, const struct RegionMov
     if (!userRangeIsValid(move->from, move->oldSize) || !userRangeIsValid(move->to, move->newSize) ||
         (move->from < move->to + move->newSize && move->to < move->from + move->oldSize) ||
         (move->keepOld && move->oldSize != move->newSize)) {
+        return false;
+    }
+    if (cutsSpecial(space, move->to) || cutsSpecial(space, move->to + move->newSize) ||
+        cutsSpecial(space, move->from) || cutsSpecial(space, move->from + size) ||
+        cutsSpecial(space, move->from + move->oldSize)) {
         return false;
     }
     const struct Region *old = findRegion(&space->regions, move->from);
@@ -895,8 +951,8 @@ static int changeFlags(struct AddressSpace *space, struct Region *region, uint64
     struct RbNode *belowNode = rbPrevious(&region->node);
     struct Region *below = belowNode != nullptr ? regionOf(belowNode) : nullptr;
     struct Region *above = nextRegion(region);
-    bool joinsBelow = below != nullptr && below->end == start && below->flags == flags;
-    bool joinsAbove = above != nullptr && above->start == end && above->flags == flags;
+    bool joinsBelow = below != nullptr && below->end == start && mayJoin(below, flags);
+    bool joinsAbove = above != nullptr && above->start == end && mayJoin(above, flags);
     if (region->start == start && region->end == end) {
         countBytes(&space->pageCounts, region->flags, -regionBytes(region));
         countBytes(&space->pageCounts, flags, regionBytes(region));
@@ -934,7 +990,8 @@ int addressSpaceProtect(struct AddressSpace *space, uint64_t start, uint64_t siz
     }
     uint64_t end = start + size;
     struct Region *region = findRegion(&space->regions, start);
-    if (region == nullptr || region->start > start || region->end < end) {
+    if (region == nullptr || region->start > start || region->end < end || cutsSpecial(space, start) ||
+        cutsSpecial(space, end)) {
         return -EINVAL;
     }
     // Read first: the change may free the region's record.
@@ -949,6 +1006,7 @@ int addressSpaceProtect(struct AddressSpace *space, uint64_t start, uint64_t siz
     const struct PageProtection protection = {
         .rights = (flags & REGION_ACCESS) != 0 ? rightsFor(flags) : PAGE_NONE,
         .readOnlyPage = memory->zeroPage,
+        .readOnlyRange = memory->kernelImage,
         .changed = gatherChanged,
         .context = &gather,
     };
@@ -1011,12 +1069,12 @@ void addressSpaceGet(struct AddressSpace *space) {
     }
 }
 
-// Only 4 KiB pages are mapped (addressSpaceMapZeroed, addressSpaceFault), each one page from pages but the zero page,
+// Only 4 KiB pages are mapped (addressSpaceMapZeroed, addressSpaceFault), each one page from pages but the kernel's,
 // every space's.
 static void freeUserPage(void *context, uint64_t physical, uint64_t size) {
     (void)size;
     const struct AddressSpaceMemory *memory = context;
-    if (physical != memory->zeroPage) {
+    if (!isKernelsPage(memory, physical)) {
         memory->pages->free(memory->pages->context, physical);
     }
 }

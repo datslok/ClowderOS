@@ -50,6 +50,12 @@ int64_t sysMunmap(struct InterruptFrame *frame) {
     return result;
 }
 
+// Linux's vdso_fix_landing: a program moving the vDSO by a syscall instruction inside it returns to where that now is.
+static bool returnsIntoSpecial(const struct AddressSpace *space, uint64_t address, uint64_t rip) {
+    const struct Region *region = addressSpaceFindRegion(space, address);
+    return region != nullptr && region->special != nullptr && rip >= region->start && rip < region->end;
+}
+
 // Linux lets the lock go before freeing what a shrink unmapped; here it is held, as munmap's.
 int64_t sysMremap(struct InterruptFrame *frame) {
     struct AddressSpace *space = currentThread()->space;
@@ -61,8 +67,12 @@ int64_t sysMremap(struct InterruptFrame *frame) {
         .newAddress = syscallArgument(frame, 4),
     };
     rwsemWriteLock(&space->mmapLock);
+    bool landing = returnsIntoSpecial(space, request.address, frame->rip);
     int64_t result = mremapChange(space, &request);
     rwsemWriteUnlock(&space->mmapLock);
+    if (landing && result >= 0) {
+        frame->rip += (uint64_t)result - request.address;
+    }
     return result;
 }
 

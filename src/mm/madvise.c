@@ -78,7 +78,7 @@ static int advisedFlags(enum RegionFlags flags, int advice, enum RegionFlags *ad
         return 0;
     case MADV_DODUMP:
         *advised = flags & ~REGION_DONT_DUMP;
-        return droppable ? -EINVAL : 0;
+        return droppable || (flags & REGION_DONT_EXPAND) != 0 ? -EINVAL : 0;
     default:
         return -EINVAL;
     }
@@ -100,7 +100,7 @@ static int advisePiece(struct AddressSpace *space, const struct Region *region, 
         return shared ? 0 : addressSpaceDropPages(space, start, end - start);
     case MADV_FREE:
         // Dropped at once, as madvise(2) allows; lazily, as Linux, once memory is reclaimed.
-        return shared ? -EINVAL : addressSpaceDropPages(space, start, end - start);
+        return shared || region->special != nullptr ? -EINVAL : addressSpaceDropPages(space, start, end - start);
     case MADV_REMOVE:
         return shared ? addressSpaceDropPages(space, start, end - start) : -EINVAL;
     default:
