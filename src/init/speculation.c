@@ -179,6 +179,10 @@ uint32_t speculationPatches(void) {
            (defences.fillReturns ? 0 : 1u << PATCH_SKIP_RETURN_FILL) | (defences.ibrsAtEntry ? 1u << PATCH_IBRS : 0);
 }
 
+enum IndirectForm speculationIndirectForm(void) {
+    return defences.indirectForm;
+}
+
 bool speculationIbrsHeld(void) {
     return !defences.ibrsAtEntry || cpuReadMsr(ibrsRegister) == ibrsCoreValue();
 }
@@ -188,7 +192,7 @@ uint32_t speculationIbrsTestUserValue(void) {
 }
 
 void speculationReport(void) {
-    logInfo("speculation: defences chosen for this CPU; not on yet: retpolines, returns, store bypass");
+    logInfo("speculation: defences chosen for this CPU; not on yet: returns, store bypass");
     speculationLog(&kernelLog, &defences);
     if (cpuIdleClearsBuffers) {
         logInfo("speculation: VERW before a core idles");

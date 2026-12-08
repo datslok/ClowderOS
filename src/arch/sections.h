@@ -33,3 +33,6 @@ extern struct ExceptionTableEntry exceptionTableEnd[];
 // The places in the code the boot may patch (arch/patch.h).
 extern const struct PatchSite patchSitesStart[];
 extern const struct PatchSite patchSitesEnd[];
+// The calls and jumps to the retpoline thunk (arch/retpoline.h).
+extern const int32_t retpolinePlacesStart[];
+extern const int32_t retpolinePlacesEnd[];

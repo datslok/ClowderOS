@@ -37,6 +37,12 @@
 #endif
 .endm
 
+// A call to the function in r11, as Clang makes the C code's: the boot rewrites it for the CPU (arch/retpoline.h).
+.macro CALL_R11
+    cs
+    call __x86_indirect_thunk_r11
+.endm
+
 // The registers in the reverse of struct InterruptFrame's order (arch/idt.h), Linux's pt_regs order, and back. rax
 // is pushed as given: a register, or a system call's -ENOSYS; rdx too, an NMI from user mode having saved it.
 .macro PUSH_REGISTERS rax=%rax rdx=%rdx

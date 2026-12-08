@@ -3,6 +3,7 @@
 #pragma once
 
 #include "arch/cpu_flaws.h"
+#include "arch/retpoline.h"
 #include "log/log.h"
 #include "settings/settings.h"
 
@@ -145,6 +146,8 @@ struct SpeculationDefences {
     bool clearBuffersIdle;
     bool fillReturns;
     bool returnsOnlyFromStack;
+    // What the kernel's calls and jumps by pointer become.
+    enum IndirectForm indirectForm;
     // EFER's Automatic IBRS; IBRS set at each entry and cleared at each exit; IA32_SPEC_CTRL's bits each core sets and
     // clears as it starts, both 0 where the CPU lacks it.
     bool automaticIbrs;
