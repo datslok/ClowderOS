@@ -42,4 +42,4 @@ Linux has reworked `rseq` since (v7.4-rc5: the update in the exit path, a time s
 
 ## Where the libcs come from
 
-**No test may need a download** (the user's choice, Dec 8, 2026: not dependent on others' code that might disappear). So the calls are tested by our own program (`tests/programs/startup_check.c`); musl's finished hello world is committed (22 KB, MIT); glibc's (695 KB) stays on the PC, as the LGPL asks whoever publishes a linked program to offer the library's source too. How they are linked: `docs/architecture/external.md`.
+**Only tests may need a download; what the OS itself needs is hosted in the repo** (the user's rule, Dec 8, 2026: not dependent on others' code that might disappear). So the calls are tested by our own program (`tests/programs/startup_check.c`); musl's finished hello world is committed (22 KB, MIT); glibc's (695 KB) is built on each PC by `tools/fetch_glibc.py` (the user's idea) from Debian's packages, as the LGPL asks whoever publishes a linked program to offer the library's source too. How they are linked: `docs/architecture/external.md`.

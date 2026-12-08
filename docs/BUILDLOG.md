@@ -135,3 +135,9 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 - `getrandom` draws one key with interrupts off, however much is asked for, and runs its own stream with them on.
 - glibc's two `clock_gettime` calls went away with `getrandom`: they were `malloc`'s fallback.
 - Planted bugs: 25 of 25 caught by the unit tests, one after a check was added; 4 of 4 needing a missing page by `boot-elf-test`.
+
+### `glibc-fetch`: glibc's hello world built by anyone (Dec 8, 2026)
+
+- The user asked that others could run the same tests. Committing the program would mean hosting glibc's source too (21 MB, LGPL); the user's idea, a script each developer runs once, shares nothing of glibc's.
+- The user's rule from it: only tests may need a download, what the OS needs is hosted in the repo (`CLAUDE.md` rule 11).
+- A boot folder's `limine.conf` was written before the program existed, so the first test after the script would have missed the module: the program is now its prerequisite.
