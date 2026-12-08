@@ -16,7 +16,7 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
 - Cost grows with what is used, not with what exists; idle costs nothing, so games get the machine.
 - Measure before optimising.
 
-**Order of work:** as the phases sit in this file. In phase 4, the first user program comes before the scheduler's later refinements, so they are measured against real programs and built on user mode's paths (the user's choice, Dec 5, 2026).
+**Order of work:** as the phases and their steps sit in this file. In phase 4, the first user program comes before the scheduler's later refinements, so they are measured against real programs and built on user mode's paths (the user's choice, Dec 5, 2026).
 
 **Status:** phase 3 done, checked by the user on the test laptop (Dec 4, 2026); now phase 4. The dev PC boots when the user wants.
 
@@ -120,7 +120,6 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
   - [x] 3. The user's script: GPT, one 1 GiB FAT32 partition, `build/boot/` copied and read back (`usb-stick-write`)
   - [x] 4. The laptop, by the user: its disk expendable, BitLocker off; Secure Boot off (Dec 1 2026)
 - [x] The first real boot: the test laptop (Intel Kaby Lake, no serial port: the screen only), from the stick (`first-real-boot`)
-- [ ] Later, when the user wants (Dec 1 2026): the dev PC from the stick; BitLocker's key checked before Secure Boot goes off
 - [x] Exceptions and the interrupt table, with the panic screen on faults ([plan](docs/research/INTERRUPTS.md))
   - [x] 1. Our GDT in Linux's layout and a TSS, loaded first in the boot, CS reloaded (`gdt-tss`)
   - [x] 2. The `.S` rule, 256 entry stubs, the IDT of interrupt gates, one C entry; every vector panics (`idt-stubs`)
@@ -196,10 +195,15 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
   - [x] 1. A base generator and its generation, each core rekeyed from it on use; reseeded on Linux's schedule (`random-reseed`)
   - [x] 2. COM1's receive interrupt, lines, the command table and its setting; the runner's `--serial-when`, a boot test (`serial-commands`)
 
+**Waiting for the user's word,** outside the order:
+- [ ] Later, when the user wants (Dec 1 2026): the dev PC from the stick; BitLocker's key checked before Secure Boot goes off
+
 **Milestone:** a clock and a counter per core, every thread running, in QEMU, on the test laptop (4); on the dev PC (16) when the user wants. ✔ (every core on its own clock and timer in QEMU, 4 cores booted on the test laptop on both the APIC deadline timer and the HPET shared timer, checked by the user Dec 4 2026 from photos; the dev PC waits for the user)
 
 ## Phase 4: Processes and system calls ← current
 
+- [x] A hook blocks `make`'s output cut short or searched for `error` without its colon (`docs/MISTAKES.md`) (`make-output-hook`)
+- [x] A hook blocks any heredoc writing or feeding Python, not only one holding a backslash (`docs/MISTAKES.md`, at 3) (`heredoc-hook`)
 - [x] Threads, context switches, the scheduler: Linux's EEVDF, no tick, full preemption ([plan](docs/research/SCHEDULER.md))
   - [x] 1. Threads and the switch: guarded stacks, a new thread's frame, `current`, an idle thread a core, yields (`sched-threads`)
   - [x] 2. EEVDF's queue, pure: weights, V, eligibility, the augmented tree, placement, delayed dequeue (`sched-eevdf`)
@@ -217,14 +221,8 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
   - [x] 6. The base slice a setting; a stress test of threads sleeping and waking on every core
     - [x] 1. `sched_base_slice_ns=`, as Linux's debugfs `base_slice_ns`: used as given, 100 us to 100 ms (`sched-stress`)
     - [x] 2. Linux's hackbench (`perf bench sched messaging`): senders and receivers through mailboxes (`sched-stress`)
-- [x] A hook blocks `make`'s output cut short or searched for `error` without its colon (`docs/MISTAKES.md`) (`make-output-hook`)
-- [x] A hook blocks any heredoc writing or feeding Python, not only one holding a backslash (`docs/MISTAKES.md`, at 3) (`heredoc-hook`)
 - [x] The heredoc hook's pattern sees a heredoc with an empty body, or none closed (`docs/MISTAKES.md`) (`heredoc-empty`)
-- [x] A hook blocks Python left waiting at its prompt, and `sed -i` by line number (`hooks-python-sed`)
-- [x] A hook blocks `cat` without a file, which waits for typing (`docs/MISTAKES_FIXED.md`, at 3) (`cat-hook`)
-- [x] A hook asks the user before a boot while Overwatch runs (`docs/MISTAKES_FIXED.md`, at 3) (`overwatch-hook`)
 - [x] The plant script in `tools/`: unused names as warnings, restores retried and checked (`docs/MISTAKES.md`, at 37) (`plant-tool`)
-- [x] Mistakes split in two, as Caracal's: those that can still happen, and those something automatic stops (`mremap`)
 - [x] The visible runner pinned to all cores but 2, so the user's own programs (a call) always have cores free (`suite-pinned`)
 - [x] Linux's PELT load averages: the balance weighs them (stages below) (`docs/research/PELT.md`)
   - [x] 1. PELT's arithmetic, pure: the decay, the sums and averages over time, a queue's averages read as of now (`pelt-math`)
@@ -251,11 +249,22 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
   - [x] 2. `mmap` and `munmap`: Linux's flags, the top-down search and its fallback, `MAP_FIXED`, the overcommit guess; a boot test (`mmap`)
   - [x] 3. `brk`: grown and shrunk as Linux's, the guard gap kept; a boot test (`brk`)
   - [x] 4. `arch_prctl`: FS and GS bases a thread, kept over switches; FSGSBASE and `AT_HWCAP2`'s bit; a boot test (`arch-prctl`)
+- [x] `mprotect`, `madvise` (`MADV_DONTNEED`, `MADV_FREE`), `mremap`: what memory allocators call ([plan](docs/research/MPROTECT.md))
+  - [x] 1. `mprotect`: regions cut and merged, `PROT_NONE` pages kept as Linux's inverted entries; a boot test (`mprotect`)
+  - [x] 2. `madvise`: pages dropped, populated, the advice kept as region flags; a boot test (`madvise`)
+  - [x] 3. `mremap`: shrunk, grown in place or moved by page-table entries, whole tables where aligned; a boot test (`mremap`)
+- [x] Mistakes split in two, as Caracal's: those that can still happen, and those something automatic stops (`mremap`)
+- [x] What musl and glibc call as they start, so ordinary static programs run unchanged ([plan](docs/research/LIBC_START.md))
+  - [x] 1. `writev`, `getrandom`, `set_robust_list`; a musl and a glibc hello world run unchanged; a boot test (`libc-hello`)
+    - [x] glibc's hello world built by anyone: a script fetches Debian's glibc and links it (`glibc-fetch`)
+  - [x] 2. Processes and IDs: `struct Process`, the ID tree; `getpid`, `gettid`, `set_tid_address` ([plan](docs/research/PROCESSES.md), `processes`)
+  - [x] 3. Limits: `prlimit64`, `getrlimit`, `setrlimit`; `RLIMIT_AS`, `RLIMIT_DATA` and `RLIMIT_STACK` enforced (`limits`)
+  - [x] 4. `rseq`: the CPU's number in user memory, a critical section restarted when preempted ([plan](docs/research/RSEQ.md), `rseq`)
+- [x] A hook blocks Python left waiting at its prompt, and `sed -i` by line number (`hooks-python-sed`)
 - [x] KPTI on CPUs with Meltdown (the test laptop's): a user page table a process ([plan](docs/research/KPTI.md))
   - [x] 1. The second table: the CPU check, `pti=`, each core's entry area (Linux's trampoline stack), not used yet (`kpti-tables`)
   - [x] 2. The switch on every entry and exit, the NMI's and IST's too; no-execute on the kernel's table's user half (`kpti-switch`)
   - [x] 3. PCID per address space, so a switch keeps the TLB ([how](docs/architecture/pcid.md)) (`kpti-pcid`)
-- [ ] On the laptop: PCID's first real run, a call timed with and without it, then with global entry code (`call_cost`)
 - [x] Speculation defences chosen per CPU, as Linux's defaults ([plan](docs/research/SPECULATION.md))
   - [x] 1. The choice: the CPU's flaws, Linux's lists and settings, a defence for each ([how](docs/architecture/speculation.md), `speculation-choice`)
   - [x] 2. Code patched at boot: first the swapgs LFENCE, CLAC, STAC ([how](docs/architecture/code-patching.md), `code-patching`)
@@ -270,34 +279,22 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
     - [x] Safe RET on Zen 3 and 4, the interrupt fix-up ([how](docs/architecture/safe-return.md), `safe-ret`)
     - [x] Zen 1 and 2: their safe RET, Retbleed's untraining, IBPB at entry, STIBP always on (`zen2-returns`)
   - [x] 6. Between programs: IBPB, STIBP and store bypass, by `prctl` ([how](docs/architecture/between-programs.md), `between-programs`)
-- [ ] CPU microcode loaded at boot, as Linux's early loader; the files are Intel's and AMD's, so the user's go first
+- [x] A hook blocks `cat` without a file, which waits for typing (`docs/MISTAKES_FIXED.md`, at 3) (`cat-hook`)
 - [x] The vDSO and `AT_SYSINFO_EHDR`: the clock read without a system call ([plan](docs/research/VDSO.md))
   - [x] 1. The clocks by system call, the date from the battery clock ([how](docs/architecture/clock-calls.md), `clock-calls`)
   - [x] 2. The vDSO: the library, its pages in every program, the clock's functions ([how](docs/architecture/vdso.md), `vdso`)
   - [x] 3. `getcpu` and `getrandom` in it; `getcpu` by system call (`vdso-random`)
+- [x] A hook asks the user before a boot while Overwatch runs (`docs/MISTAKES_FIXED.md`, at 3) (`overwatch-hook`)
 - [x] User and system time counted apart, as Linux's `utime` and `stime`, measured at each way into the kernel and out
   - [x] 1. The split, `times`, the other two CPU clocks ([how](docs/architecture/clock-calls.md), `cpu-time`)
   - [x] 2. `getrusage`: page faults, thread switches and peak memory counted ([how](docs/architecture/clock-calls.md), `getrusage`)
 - [ ] No boot test fails on a busy PC: `test-wake`'s 50 ms, `test-balance`'s 100 ms, waits of 1 s, the runner's 10 s a boot
-- [ ] With `clone`, `fork` and `wait4`: `getrusage` and `times` sum a process's threads, and its children's once waited for
-- [ ] With credentials: the clock set (`clock_settime`, `settimeofday`, `adjtimex`), time zone and TAI offset with it
 - [ ] A space's pages freed at its last thread's exit, lazy cores flushed: Linux's `mm_users`, `mm_count`, `mm_cpumask`
 - [ ] With `mm_cpumask`: lazy cores flushed before an unmap frees tables, as Linux's `freed_tables`, not only by generation
-- [ ] With `mlock`: `RLIMIT_MEMLOCK` enforced; with the real-time classes: `RLIMIT_NICE`, `RLIMIT_RTPRIO`, `RLIMIT_RTTIME`
 - [ ] `mlock`, `munlock`: `VM_LOCKED` regions and `locked_vm`, `MAP_LOCKED` marking its region ([mmap](docs/architecture/mmap.md))
 - [ ] Transparent huge pages: anonymous mappings of 2 MiB multiples aligned to 2 MiB and given 2 MiB pages, as Linux 6.12
 - [ ] The huge page pool (`vm.nr_hugepages`) for `MAP_HUGETLB`; 1 GiB pages where the CPU has them
 - [ ] `vm.overcommit_memory`'s modes 1 and 2, the committed pages counted (Linux's `vm_committed_as`, `Committed_AS`)
-- [x] `mprotect`, `madvise` (`MADV_DONTNEED`, `MADV_FREE`), `mremap`: what memory allocators call ([plan](docs/research/MPROTECT.md))
-  - [x] 1. `mprotect`: regions cut and merged, `PROT_NONE` pages kept as Linux's inverted entries; a boot test (`mprotect`)
-  - [x] 2. `madvise`: pages dropped, populated, the advice kept as region flags; a boot test (`madvise`)
-  - [x] 3. `mremap`: shrunk, grown in place or moved by page-table entries, whole tables where aligned; a boot test (`mremap`)
-- [x] What musl and glibc call as they start, so ordinary static programs run unchanged ([plan](docs/research/LIBC_START.md))
-  - [x] 1. `writev`, `getrandom`, `set_robust_list`; a musl and a glibc hello world run unchanged; a boot test (`libc-hello`)
-    - [x] glibc's hello world built by anyone: a script fetches Debian's glibc and links it (`glibc-fetch`)
-  - [x] 2. Processes and IDs: `struct Process`, the ID tree; `getpid`, `gettid`, `set_tid_address` ([plan](docs/research/PROCESSES.md), `processes`)
-  - [x] 3. Limits: `prlimit64`, `getrlimit`, `setrlimit`; `RLIMIT_AS`, `RLIMIT_DATA` and `RLIMIT_STACK` enforced (`limits`)
-  - [x] 4. `rseq`: the CPU's number in user memory, a critical section restarted when preempted ([plan](docs/research/RSEQ.md), `rseq`)
 - [ ] `arch_prctl`'s other options: `ARCH_GET_CPUID`, `ARCH_SET_CPUID` by CPUID faulting, `ARCH_GET_XCOMP_SUPP`
 - [ ] Linux's OOM killer, its victim chosen by `oom_score`; a fault out of memory kills its own thread until then
 - [ ] Protection keys (PKRU in XCR0, `pkey_alloc`, `pkey_mprotect`); AMX's `arch_prctl` permission, XFD, where a CPU has it
@@ -311,10 +308,15 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
 - [ ] Kernel worker threads, as Linux's workqueues: the random reseed (~70 us of RDSEED) leaves the timer's interrupt
 - [ ] FRED's entry where the CPU has it, kernel and user halves (no nested-NMI frames); tested in Bochs 3.1, not QEMU
 - [ ] Linux's real-time classes (FIFO, RR), `sched_setscheduler` and `sched_setattr`, the fair server ([plan](docs/research/SCHEDULER.md))
+- [ ] With `mlock`: `RLIMIT_MEMLOCK` enforced; with the real-time classes: `RLIMIT_NICE`, `RLIMIT_RTPRIO`, `RLIMIT_RTTIME`
 - [ ] Separate slab caches for sizes user space picks ([plan](docs/research/MEMORY.md))
 - [ ] Machine checks in user code and in copies from it: Linux's SIGBUS, the page taken off (`kill_me_maybe`, `copy_mc`)
 - [ ] MSR reads that may fault, by the exception table (`rdmsr_safe`): AMD's pre-Zen threshold blocks past MISC0, SYSCFG
 - [ ] CR4's SMEP, SMAP and UMIP pinned, as Linux's `cr4_pinned_bits`, once user code could reach a write to CR4
+
+**Waiting for the user's word,** outside the order:
+- [ ] On the laptop: PCID's first real run, a call timed with and without it, then with global entry code (`call_cost`)
+- [ ] CPU microcode loaded at boot, as Linux's early loader; the files are Intel's and AMD's, so the user's go first
 
 **Milestone:** a static Linux "hello world" runs unchanged, and one in Caracal ([apps](docs/research/APPS.md)).
 
@@ -363,6 +365,7 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
 
 ## Phase 8: Linux programs
 
+- [ ] `mmap` of files, `futex`, threads by `clone`, full signals; `AT_MINSIGSTKSZ` from the signal frame's size
 - [ ] With `clone` and `fork`: `rseq` reset for a thread sharing its space, inherited by `fork`; `mm_cid`; `membarrier`
 - [ ] With `clone`: `rseq`'s time slice extension, 5 us more for a lock's holder; `rseq_slice_yield`, its `prctl`
 - [ ] With signals and `execve`: a signal inside an `rseq` section aborts it; a new program starts unregistered
@@ -372,7 +375,7 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
 - [ ] With `futex`: the robust list walked at a thread's exit, its locks marked `FUTEX_OWNER_DIED`
 - [ ] With `futex`: the vDSO's `__vdso_futex_robust_list64_try_unlock`, the kernel finishing one it interrupts
 - [ ] With `clone`: a process's CPU time the sum of its threads', the exited ones' kept
-- [ ] `mmap` of files, `futex`, threads by `clone`, full signals; `AT_MINSIGSTKSZ` from the signal frame's size
+- [ ] With `clone`, `fork` and `wait4`: `getrusage` and `times` sum a process's threads, and its children's once waited for
 - [ ] With `clone`: a fault's changed entry flushed on the other cores running the space (`flush_tlb_mm_range`)
 - [ ] With `clone`: two faults on one page under the read lock, the entry checked again under Linux's page-table lock
 - [ ] With `clone`: that page-table lock around `madvise`'s drop too, which clears entries under the read lock
@@ -381,6 +384,7 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
 - [ ] With per-region locks: a space's `heldPages` a counter a core, as Linux's `rss_stat`
 - [ ] Credentials: users, groups and capabilities, `setuid` and its kin; every program is root until then
 - [ ] With credentials: capabilities, `CAP_SYS_RAWIO` mapping below `mmap_min_addr`, `CAP_IPC_LOCK` past `RLIMIT_MEMLOCK`
+- [ ] With credentials: the clock set (`clock_settime`, `settimeofday`, `adjtimex`), time zone and TAI offset with it
 - [ ] The limits left (CPU time, core dumps, pending signals, message queues), each enforced with what it limits
 - [ ] glibc's dynamic loader and a distribution's packages
 - [ ] With it: `PT_INTERP`'s loader loaded at Linux's base, `AT_BASE`
