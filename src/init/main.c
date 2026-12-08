@@ -136,6 +136,7 @@ static bool testSpaces;
 // test-user, test-elf: init/user_tests.h.
 static bool testUser;
 static bool testEntryDebug;
+static bool testIbrs;
 static bool testElf;
 static bool testWake;
 static bool testBalance;
@@ -180,6 +181,7 @@ static const struct Setting TEST_SETTINGS[] = {
     {.name = "test-preempt", .type = SETTING_BOOL, .variable = &testPreempt},
     {.name = "test-spaces", .type = SETTING_BOOL, .variable = &testSpaces},
     {.name = "test-user", .type = SETTING_BOOL, .variable = &testUser},
+    {.name = "test-ibrs", .type = SETTING_BOOL, .variable = &testIbrs},
     {.name = "test-entry-debug", .type = SETTING_BOOL, .variable = &testEntryDebug},
     {.name = "test-elf", .type = SETTING_BOOL, .variable = &testElf},
     {.name = "test-wake", .type = SETTING_BOOL, .variable = &testWake},
@@ -1157,7 +1159,7 @@ static bool screenStarted;
     kernelRandomStart();
     const struct CpuIdentity cpu = speculationReadCpu();
     isolationDecide(&kernelMemory, &cpu);
-    speculationDecide(&cpu, kernelMemory.isolated);
+    speculationDecide(&cpu, kernelMemory.isolated, testIbrs);
     memoryStart(&bootInfo, &kernelMemory);
     cpuSwitchStack(kernelMemory.bootStackTop, kernelMainOnOwnStack);
 }

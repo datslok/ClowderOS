@@ -1,5 +1,6 @@
 #include "arch/syscall.h"
 
+#include "arch/cpu_flaws.h"
 #include "arch/pcid.h"
 #include "arch/per_core.h"
 #include "arch/sections.h"
@@ -9,8 +10,20 @@
 // scratch, the TSS's sp2).
 PER_CORE uintptr_t syscallStackTop;
 PER_CORE uint64_t syscallUserStack;
+PER_CORE uint64_t ibrsValue;
 // This core's TSS, whose RSP0 interrupts from user mode switch to.
 PER_CORE static struct Tss *coreTss;
+
+static_assert(IBRS_ON == SPEC_CTRL_IBRS);
+RO_AFTER_INIT uint32_t ibrsRegister = MSR_SPEC_CTRL;
+
+void ibrsSetCoreValue(uint64_t value) {
+    THIS_CORE(ibrsValue) = value;
+}
+
+uint64_t ibrsCoreValue(void) {
+    return THIS_CORE(ibrsValue);
+}
 
 bool entryIstGs;
 RO_AFTER_INIT bool entryIsolated;

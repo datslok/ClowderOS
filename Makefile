@@ -88,7 +88,8 @@ BOOT_TESTS := boot-test boot-panic-test boot-nested-panic-test boot-panic-screen
     boot-noapictimer-pit-test boot-threads-test boot-thread-panic-test boot-thread-overflow-test boot-wake-test \
     boot-balance-test boot-slice-test boot-wake-stress-test boot-user-test boot-user-max-test boot-elf-test \
     boot-elf-norandmaps-test boot-user-pti-test boot-entry-debug-test boot-entry-debug-pti-test boot-speculation-test \
-    boot-mitigations-off-test boot-patch-all-test boot-write-direct-map-test boot-no-avx-test
+    boot-mitigations-off-test boot-patch-all-test boot-write-direct-map-test boot-no-avx-test \
+    boot-ibrs-test boot-ibrs-pti-test
 # QEMU's fullest CPU as a Kaby Lake, which has most of Intel's speculation flaws.
 KABY_LAKE := max,vendor=GenuineIntel,family=6,model=142,stepping=9
 boot-test_COMMAND_LINE := test-exit test-idle
@@ -250,7 +251,7 @@ boot-cpu-max-test_RUN := --cpu max --expect ", pages up to 1 GiB" --expect " pla
 # any, so safe RET is chosen whole, while its microcode revision is too old for TSA (docs/architecture/speculation.md).
 boot-speculation-test_COMMAND_LINE := test-exit spec_store_bypass_disable=off
 boot-speculation-test_RUN := --cpu max,family=25,model=97,stepping=2,-hypervisor \
-    --expect "] speculation: defences chosen for this CPU; not on yet: IBRS at entry, retpolines, returns, store bypass" \
+    --expect "] speculation: defences chosen for this CPU; not on yet: retpolines, returns, store bypass" \
     --reject "VERW before" \
     --expect " places in the code: CLAC and STAC, LFENCE where swapgs is skipped" --reject "LFENCE after swapgs" \
     --expect "] Speculative Return Stack Overflow: Mitigation: Safe RET" \
@@ -272,7 +273,17 @@ boot-no-avx-test_RUN := --smp 2 --cpu $(KABY_LAKE),-hypervisor \
 # count is whole, so a way to user mode losing its VERW shows.
 boot-patch-all-test_COMMAND_LINE := test-exit test-user pti=off spectre_v2=retpoline,lfence
 boot-patch-all-test_RUN := --smp 2 --cpu $(KABY_LAKE) --expect "] speculation: VERW before a core idles" \
-    --expect "] patch: 25 of 26 places in the code: CLAC and STAC, LFENCE after swapgs, LFENCE where swapgs is skipped, VERW before user mode, branch history cleared"
+    --expect "] patch: 25 of 44 places in the code: CLAC and STAC, LFENCE after swapgs, LFENCE where swapgs is skipped, VERW before user mode, branch history cleared"
+# IBRS at entry and exit, both sets of entries, on a register QEMU stores and programs can read: on in the kernel
+# however it was entered, off in user mode (docs/architecture/speculation.md). The count is whole: an entry or exit
+# losing its place shows.
+IBRS_RUN = --smp 2 --cpu $(KABY_LAKE) --expect ", IBRS at entry and exit" --reject " kept SPEC_CTRL at " \
+    --expect "] test-user: IBRS on in system calls, interrupts and NMIs, off in user mode, on a stand-in register"
+boot-ibrs-test_COMMAND_LINE := test-exit test-user test-ibrs pti=off spectre_v2=retpoline,lfence
+boot-ibrs-test_RUN = $(IBRS_RUN) --expect "] patch: 43 of 44 places in the code: "
+boot-ibrs-pti-test_COMMAND_LINE := test-exit test-user test-ibrs pti=on
+boot-ibrs-pti-test_RUN = $(IBRS_RUN) \
+    --expect "] test-user: NMIs at a program making calls: enough at the entry's start and the exit's end, on its own table; "
 # The screen read back from QEMU's picture: lines at three levels, each in its colour; yellow's red and blue differ,
 # so swapped channels fail too. The kernel waits, so the runner takes the picture and closes QEMU. Memory's stats,
 # phase 2's milestone, are on it: the boot line's start and end, and the low pool's line. The test runs right after
@@ -499,7 +510,7 @@ ENTRY_DEBUG_RUN := --smp 2 --want panicked --expect "] Oops: debug: 0000 [\#1]" 
     --expect "] Kernel panic - not syncing: Fatal exception" --reject "test-entry-debug: FAIL"
 boot-entry-debug-test_COMMAND_LINE := test-exit test-entry-debug
 boot-entry-debug-test_RUN := $(ENTRY_DEBUG_RUN) --expect "] RIP: 0010:syscallEntry+0x0/"
-boot-entry-debug-pti-test_COMMAND_LINE := test-exit test-entry-debug pti=on
+boot-entry-debug-pti-test_COMMAND_LINE := test-exit test-entry-debug test-ibrs pti=on
 boot-entry-debug-pti-test_RUN := $(ENTRY_DEBUG_RUN) --expect "] RIP: 0010:syscallEntryIsolated+0x0/"
 # A Linux program built by Clang (tests/programs/stack_check.c), handed over by Limine, loaded by the kernel and run on
 # CPU 1 (init/user_tests.h): as a static program, then twice as a static-pie, each checking how it was started;

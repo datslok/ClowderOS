@@ -19,7 +19,7 @@ FUNCTION archSwitchStacks
     // measured fastest; the LFENCE stops the loop's end being guessed early. Where not needed the boot writes a jump
     // over it, as a flag's test could itself be guessed wrong ({disp32}: of a length known at once, for its NOP). r12
     // is popped below.
-    PATCH_IN PATCH_SKIP_RETURN_FILL, "{disp32} jmp switchReturnsFilled", 1
+    PATCH_IN PATCH_SKIP_RETURN_FILL, "{disp32} jmp switchReturnsFilled", 1, switchReturnsFilled
     movl $16, %r12d
 1:
     call 2f

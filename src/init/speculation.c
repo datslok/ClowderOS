@@ -7,6 +7,7 @@
 #include "arch/patch.h"
 #include "arch/per_core.h"
 #include "arch/sections.h"
+#include "arch/syscall.h"
 #include "log/log.h"
 #include "speculation/speculation.h"
 
@@ -130,8 +131,17 @@ struct CpuIdentity speculationReadCpu(void) {
     return cpu;
 }
 
-void speculationDecide(const struct CpuIdentity *cpu, bool isolated) {
+// test-ibrs's stand-in for IA32_SPEC_CTRL, and bits beside IBRS's, in both halves, so one lost shows too.
+static constexpr uint32_t MSR_TSC_AUX = 0xc0000103;
+static constexpr uint64_t IBRS_TEST_BITS = 1ull << 33 | SPEC_CTRL_STIBP;
+
+void speculationDecide(const struct CpuIdentity *cpu, bool isolated, bool testIbrs) {
     defences = speculationChoose(cpu, &speculationAsked, isolated);
+    if (testIbrs && !defences.ibrsAtEntry && (cpu->features & CPU_SAYS_HYPERVISOR) != 0) {
+        ibrsRegister = MSR_TSC_AUX;
+        defences.ibrsAtEntry = true;
+        defences.branchesSet = IBRS_TEST_BITS | SPEC_CTRL_IBRS;
+    }
     cpuIdleClearsBuffers = defences.clearBuffersIdle;
     if (defences.gds == BUFFERS_FORCED) {
         fpuStartBoot(false);
@@ -139,10 +149,11 @@ void speculationDecide(const struct CpuIdentity *cpu, bool isolated) {
     speculationStartCore();
 }
 
-// Read back, as Linux: a core the firmware locked while the boot core's was not ignores the write.
-static void setSwitches(const char *name, uint32_t msr, uint64_t set, uint64_t clear) {
+// The value written, 0 for none. Read back, as Linux: a core the firmware locked while the boot core's was not ignores
+// the write.
+static uint64_t setSwitches(const char *name, uint32_t msr, uint64_t set, uint64_t clear) {
     if ((set | clear) == 0) {
-        return;
+        return 0;
     }
     uint64_t wanted = (cpuReadMsr(msr) & ~clear) | set;
     cpuWriteMsr(msr, wanted);
@@ -151,11 +162,12 @@ static void setSwitches(const char *name, uint32_t msr, uint64_t set, uint64_t c
         logWarning("speculation: core %u kept %s at %#llx, %#llx written", thisCoreNumber(), name,
                    (unsigned long long)now, (unsigned long long)wanted);
     }
+    return wanted;
 }
 
 void speculationStartCore(void) {
     setSwitches("EFER", MSR_EFER, defences.automaticIbrs ? EFER_AUTOMATIC_IBRS : 0, 0);
-    setSwitches("SPEC_CTRL", MSR_SPEC_CTRL, defences.branchesSet, defences.branchesClear);
+    ibrsSetCoreValue(setSwitches("SPEC_CTRL", ibrsRegister, defences.branchesSet, defences.branchesClear));
     setSwitches("MCU_OPT_CTRL", MSR_MCU_OPT_CTRL, defences.microcodeSet, defences.microcodeClear);
 }
 
@@ -164,11 +176,19 @@ uint32_t speculationPatches(void) {
            (defences.fenceSwapgsKernel ? 1u << PATCH_FENCE_SWAPGS_KERNEL : 0) |
            (defences.clearBuffers ? 1u << PATCH_VERW : 0) |
            (defences.bhi == BHI_LOOP ? 1u << PATCH_BRANCH_HISTORY : 0) |
-           (defences.fillReturns ? 0 : 1u << PATCH_SKIP_RETURN_FILL);
+           (defences.fillReturns ? 0 : 1u << PATCH_SKIP_RETURN_FILL) | (defences.ibrsAtEntry ? 1u << PATCH_IBRS : 0);
+}
+
+bool speculationIbrsHeld(void) {
+    return !defences.ibrsAtEntry || cpuReadMsr(ibrsRegister) == ibrsCoreValue();
+}
+
+uint32_t speculationIbrsTestUserValue(void) {
+    return ibrsRegister == MSR_TSC_AUX ? (uint32_t)IBRS_TEST_BITS : 0;
 }
 
 void speculationReport(void) {
-    logInfo("speculation: defences chosen for this CPU; not on yet: IBRS at entry, retpolines, returns, store bypass");
+    logInfo("speculation: defences chosen for this CPU; not on yet: retpolines, returns, store bypass");
     speculationLog(&kernelLog, &defences);
     if (cpuIdleClearsBuffers) {
         logInfo("speculation: VERW before a core idles");

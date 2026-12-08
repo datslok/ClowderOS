@@ -49,6 +49,7 @@ interruptCommon:
     SWITCH_TO_KERNEL_TABLE %rax
     CLAC_IF_SMAP
     CLEAR_REGISTERS
+    IBRS_ENTER
     movq %gs:syscallStackTop(%rip), %rdi
     subq $FRAME_SIZE, %rdi
     cmpq %rdi, %rsp
@@ -91,8 +92,10 @@ interruptCommon:
     SAVE_AND_SWITCH_TABLE
     CLAC_IF_SMAP
     SAVE_AND_SET_GS_BASE FRAME_GS_SLOT
+    IBRS_SAVE_AND_ENTER
     movq %rsp, %rdi
     call interruptDispatch
+    IBRS_RESTORE
     RESTORE_GS_BASE
     RESTORE_TABLE
 .LkernelExit:
@@ -183,8 +186,10 @@ nmiRepeatEnd:
     SAVE_AND_SWITCH_TABLE
     CLAC_IF_SMAP
     SAVE_AND_SET_GS_BASE (272 + IST_TOP_RESERVE - IST_GS_BASE_SLOT)
+    IBRS_SAVE_AND_ENTER
     movq %rsp, %rdi
     call nmiDispatch
+    IBRS_RESTORE
     RESTORE_GS_BASE
     RESTORE_TABLE
     POP_REGISTERS
@@ -221,6 +226,7 @@ nmiFromUser:
     pushq $2
     PUSH_REGISTERS rdx=(%rdx)
     CLEAR_REGISTERS
+    IBRS_ENTER
     movq %rsp, %rdi
     call nmiDispatch
     movq %rsp, %rdi

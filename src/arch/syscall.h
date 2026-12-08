@@ -12,6 +12,8 @@
 #define SYSCALL_KERNEL_DATA 0x18
 #define SYSCALL_FRAME_VECTOR 0xffffffffffffffff
 #define SYSCALL_ENOSYS 38
+// IA32_SPEC_CTRL's IBRS bit, SPEC_CTRL_IBRS in C.
+#define IBRS_ON 1
 // The TSS's RSP0, RSP1 and RSP2 in a core's tables (arch/gdt.h). No code runs in ring 1 or 2, so RSP1 and RSP2 are
 // the isolated entries' words in the doorway: CR3_KEEP_TLB where the CPU has PCID, and the user's stack pointer.
 #define CORE_TABLES_RSP0 132
@@ -93,6 +95,13 @@ bool syscallDispatch(struct InterruptFrame *frame, int64_t number);
 // Linux's exit_to_user_mode_loop, the work before any return to user mode, by a call or an interrupt: interrupts off
 // on entry and return. Defined by syscall/ too.
 void syscallExitToUser(struct InterruptFrame *frame);
+
+// IBRS at entry and exit, read by the entries' assembly where it is patched in (arch/asm.h's IBRS_ENTER): the register
+// written, IA32_SPEC_CTRL, or on QEMU, which lacks it, test-ibrs's stand-in; and this core's value of it in the kernel,
+// Linux's x86_spec_ctrl_current, its IBRS bit cleared for user mode.
+extern uint32_t ibrsRegister;
+void ibrsSetCoreValue(uint64_t value);
+uint64_t ibrsCoreValue(void);
 
 // Read by the entries' assembly: every core's IST stacks hold its GS base (IST_GS_BASE_SLOT), so an NMI, #DB, #MC or
 // #DF from the kernel saves GS's base, sets the core's and puts it back after, as Linux's paranoid_entry: it may come

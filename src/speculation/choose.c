@@ -393,16 +393,18 @@ static bool wantsSmtOff(const struct Choice *choice) {
 }
 
 // What Linux's spectre_v2_apply_mitigation and bhi_apply_mitigation leave on for good. The rest of its bits are
-// cleared: the firmware or a kernel before may have left them. SPECTRE_V2_IBRS sets its bit at each entry instead.
+// cleared: the firmware or a kernel before may have left them. With IBRS at entry its bit is the kernel's too, off only
+// in user mode.
 static void chooseBranchSwitches(struct Choice *choice) {
     struct SpeculationDefences *defences = &choice->defences;
     bool ibrs = defences->spectreV2 == SPECTRE_V2_EIBRS || defences->spectreV2 == SPECTRE_V2_EIBRS_LFENCE ||
                 defences->spectreV2 == SPECTRE_V2_EIBRS_RETPOLINE;
     defences->automaticIbrs = ibrs && says(choice, CPU_SAYS_AUTO_IBRS);
+    defences->ibrsAtEntry = defences->spectreV2 == SPECTRE_V2_IBRS;
     if (!says(choice, CPU_SAYS_SPEC_CTRL | CPU_SAYS_AMD_IBRS | CPU_SAYS_AMD_STIBP | CPU_SAYS_AMD_SSBD)) {
         return;
     }
-    defences->branchesSet = (ibrs && !defences->automaticIbrs ? SPEC_CTRL_IBRS : 0) |
+    defences->branchesSet = ((ibrs && !defences->automaticIbrs) || defences->ibrsAtEntry ? SPEC_CTRL_IBRS : 0) |
                             (defences->returnsOnlyFromStack ? SPEC_CTRL_RETURNS_FROM_STACK : 0) |
                             (defences->bhi == BHI_HARDWARE ? SPEC_CTRL_HISTORY_OFF : 0);
     defences->branchesClear = SPEC_CTRL_DEFENCES & ~defences->branchesSet;

@@ -6,6 +6,7 @@
 #include "arch/segments.h"
 #include "arch/syscall.h"
 #include "arch/user_access.h"
+#include "init/speculation.h"
 #include "irq/apic.h"
 #include "irq/nmi.h"
 #include "irq/user_fault.h"
@@ -155,11 +156,19 @@ static void syscallsKept(const struct AddressSpaceMemory *memory) {
     logInfo("test-user: unknown calls and -1 were -ENOSYS, sched_yield 0, every register kept; exit(0)");
 }
 
+// In whatever context the core came into the kernel by: a thread switched to runs with what that entry left.
+static void checkIbrs(const char *where) {
+    if (!speculationIbrsHeld()) {
+        panic("test-user: IBRS off in the kernel, %s", where);
+    }
+}
+
 static unsigned char *spinFlag;
 static bool releaserRan;
 
 // On the spinner's core: it can only run if the spinner was preempted in user mode.
 static void releaseSpinner(void *) {
+    checkIbrs("after an interrupt from user mode");
     __atomic_store_n(&releaserRan, true, __ATOMIC_RELAXED);
     __atomic_store_n((uint64_t *)spinFlag, 1, __ATOMIC_RELEASE);
 }
@@ -168,7 +177,8 @@ static void releaseSpinner(void *) {
 // releaser; NMIs reach it in user mode meanwhile. With FSGSBASE its GS base is a kernel address, which no entry may
 // take for the kernel's own.
 static void preemptedInUserMode(const struct AddressSpaceMemory *memory) {
-    struct ProgramArguments arguments = {.rdi = segmentsFsGsBase ? (uintptr_t)&kernelWord : 0};
+    struct ProgramArguments arguments = {.rdi = segmentsFsGsBase ? (uintptr_t)&kernelWord : 0,
+                                         .rsi = speculationIbrsTestUserValue()};
     struct Program spinner = startProgram(memory, userProgramSpin, userProgramSpinEnd, arguments);
     spinFlag = spinner.code + (userProgramSpinFlag - userProgramSpin);
     // Long enough to be in its loop, so the backtrace's NMI finds it in user mode.
@@ -207,6 +217,7 @@ static int takeEntryNmi(enum NmiType, struct InterruptFrame *frame) {
     if (thisCoreNumber() != USER_CORE || !__atomic_load_n(&entryNmisWanted, __ATOMIC_ACQUIRE)) {
         return NMI_DONE;
     }
+    checkIbrs("in an NMI");
     bool first = frame->rip == (uintptr_t)(entryIsolated ? syscallEntryIsolated : syscallEntry);
     bool last = frame->rip >= (uintptr_t)syscallExitSwitched && frame->rip < (uintptr_t)syscallExitSwitchedEnd;
     __atomic_add_fetch(&entryNmisFirst, first, __ATOMIC_RELAXED);
@@ -226,11 +237,13 @@ static bool entryNmisEnough(void) {
 static void nmisInTheEntries(const struct AddressSpaceMemory *memory) {
     static struct NmiAction action = {.handler = takeEntryNmi, .name = "test-user"};
     nmiRegister(&nmiHandlers, NMI_LOCAL, &action, false);
-    struct Program caller = startProgram(memory, userProgramCalls, userProgramCallsEnd, (struct ProgramArguments){});
+    struct Program caller = startProgram(memory, userProgramCalls, userProgramCallsEnd,
+                                         (struct ProgramArguments){.rsi = speculationIbrsTestUserValue()});
     __atomic_store_n(&entryNmisWanted, true, __ATOMIC_RELEASE);
     uint64_t deadline = clockNow() + ENTRY_NMIS_WAIT_NS;
     unsigned sent = 0;
-    while (!entryNmisEnough()) {
+    // A program that ended early, its exit code saying why, makes no more calls to wait for.
+    while (!entryNmisEnough() && __atomic_load_n(&caller.thread->state, __ATOMIC_ACQUIRE) != THREAD_DEAD) {
         uint64_t next = clockNow() + ENTRY_NMIS_GAP_NS + sent % 16 * 1000;
         while (clockNow() < next) {
             cpuRelax();
@@ -249,10 +262,47 @@ static void nmisInTheEntries(const struct AddressSpaceMemory *memory) {
     __atomic_store_n((uint64_t *)(caller.code + (userProgramCallsFlag - userProgramCalls)), 1, __ATOMIC_RELEASE);
     int exitCode = waitForExit(caller);
     if (exitCode != 0) {
-        panic("test-user: a call interrupted by an NMI went wrong (exit code 0x%x)", (unsigned)exitCode);
+        panic("test-user: a call among NMIs went wrong (exit code 0x%x)", (unsigned)exitCode);
     }
     logInfo("test-user: NMIs at a program making calls: enough at the entry's start%s; %u sent, %u and %u there",
             entryIsolated ? " and the exit's end, on its own table" : "", sent, entryNmisFirst, entryNmisLast);
+}
+
+static constexpr unsigned IBRS_YIELDS = 1000;
+static bool ibrsYieldsDone;
+
+static void checkIbrsOverYields(void *) {
+    for (unsigned turn = 0; turn < IBRS_YIELDS; turn++) {
+        checkIbrs("in a system call");
+        threadYield();
+    }
+    __atomic_store_n(&ibrsYieldsDone, true, __ATOMIC_RELEASE);
+}
+
+// A kernel thread sharing the core with a program that only yields: it runs inside the program's system calls.
+static void ibrsInSystemCalls(const struct AddressSpaceMemory *memory) {
+    uint32_t userValue = speculationIbrsTestUserValue();
+    struct Program caller =
+        startProgram(memory, userProgramCalls, userProgramCallsEnd, (struct ProgramArguments){.rsi = userValue});
+    struct Thread *checker = threadCreateOn(USER_CORE, checkIbrsOverYields, nullptr, "test-ibrs");
+    if (checker == nullptr) {
+        panic("test-user: no thread on CPU %u", USER_CORE);
+    }
+    threadWakeNew(checker);
+    uint64_t deadline = clockNow() + ENTRY_NMIS_WAIT_NS;
+    while (!__atomic_load_n(&ibrsYieldsDone, __ATOMIC_ACQUIRE)) {
+        if (clockNow() > deadline) {
+            panic("test-user: the thread checking IBRS never finished");
+        }
+        cpuRelax();
+    }
+    __atomic_store_n((uint64_t *)(caller.code + (userProgramCallsFlag - userProgramCalls)), 1, __ATOMIC_RELEASE);
+    int exitCode = waitForExit(caller);
+    if (exitCode != 0) {
+        panic("test-user: IBRS on in user mode after a call (exit code 0x%x)", (unsigned)exitCode);
+    }
+    logInfo("test-user: IBRS on in system calls, interrupts and NMIs%s",
+            userValue != 0 ? ", off in user mode, on a stand-in register" : "");
 }
 
 // DR7's bit for DR0 on for every thread (G0); the rest zero: at an instruction, before it runs.
@@ -659,6 +709,7 @@ void userTestPrograms(const struct AddressSpaceMemory *memory) {
     segmentsKept(memory);
     preemptedInUserMode(memory);
     nmisInTheEntries(memory);
+    ibrsInSystemCalls(memory);
     faultsEndTheThread(memory);
     copiesFromUser(memory);
 }

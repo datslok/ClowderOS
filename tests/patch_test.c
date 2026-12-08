@@ -29,6 +29,7 @@ static void point(struct PatchSite *site, size_t place, const uint8_t *bytes, ui
     site->length = length;
     site->feature = feature;
     site->displacement = 0;
+    site->target = 0;
 }
 
 // A 3-byte place at 5, another at 30, an 8-byte one ending the code.
@@ -92,6 +93,7 @@ TEST(anInstructionReachingMemoryByRipStillReachesItFromItsPlace) {
     memcpy(&verw[3], &distance, sizeof(distance));
     point(&sites[1], 41, verw, sizeof(verw), PATCH_VERW);
     sites[1].displacement = 3;
+    sites[1].target = (int32_t)((intptr_t)&word - (intptr_t)&sites[1].target);
     CHECK_EQUAL(patchApply(&patch), 1);
     CHECK_EQUAL(memcmp(&view[41], verw, 3), 0);
     memcpy(&distance, &view[44], sizeof(distance));
@@ -100,11 +102,13 @@ TEST(anInstructionReachingMemoryByRipStillReachesItFromItsPlace) {
     CHECK(!patchHolds(&patch));
     memcpy(code, view, sizeof(code));
     CHECK(patchHolds(&patch));
-    CHECK_EQUAL(patchTarget(&sites[1]), (uintptr_t)&word);
+    // The bytes as written, but a byte off what the row says they reach.
+    sites[1].target++;
+    CHECK(!patchHolds(&patch));
+    sites[1].target--;
     // The distance left as it was assembled.
     memcpy(&code[41], verw, sizeof(verw));
     CHECK(!patchHolds(&patch));
-    CHECK(patchTarget(&sites[1]) != (uintptr_t)&word);
 }
 
 static void checkRefused(const struct PatchCode *patch) {

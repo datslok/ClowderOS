@@ -261,7 +261,7 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
   - [x] 3. VERW on the ways to user mode and before idling (MDS, MMIO Stale Data, TSA); SRBDS's and GDS's MSR switch (`verw`)
   - [ ] 4. Spectre v2 in the kernel, in four parts, a branch each
     - [x] Automatic and enhanced IBRS, BHI's bit and loop, the return predictor filled at a switch (`branch-switches`)
-    - [ ] IBRS at every entry and exit, NMIs and the IST's too: Intel before enhanced IBRS
+    - [x] IBRS at every entry and exit, NMIs and the IST's too: Intel before enhanced IBRS (`ibrs-entry`)
     - [ ] Retpolines: the compiler's thunks, their 716 places listed from the linker's relocations, patched at boot
     - [ ] ITS: indirect jumps and returns kept out of a cache line's first half; the returns' places listed for stage 5
   - [ ] 5. Returns: safe RET against SRSO on Zen 1 to 4, Retbleed on Zen 1 and 2, the interrupt fix-up
@@ -329,6 +329,7 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
 - [ ] uACPI in full, pinned in `external/`, boxed in `src/acpi/`: AML, `_PIC`, the SCI; moved here from phase 3 ([plan](docs/research/ACPI.md))
 - [ ] With uACPI: each core's frequency chosen from PELT's averages ([plan](docs/research/PELT.md))
 - [ ] Idle in MWAIT and deeper C-states (`_CST`, Intel's tables); wakes without an IPI ([plan](docs/research/SCHEDULER.md))
+- [ ] With deeper C-states: IBRS at entry turned off while a core sleeps in C6 or deeper, as Linux's `intel_idle_ibrs`
 - [ ] PCI enumeration (ECAM), MSI-X
 - [ ] PS/2 keyboard in QEMU
 - [ ] xHCI, USB enumeration, HID keyboard and mouse

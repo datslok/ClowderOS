@@ -46,6 +46,7 @@ FUNCTION ENTRY_NAME(syscallEntry)
     movq %rsp, %rdi
     // Linux reads the number as an int: its upper half is ignored, sign-extended.
     movslq %eax, %rsi
+    IBRS_ENTER
     xorl %eax, %eax
     CLEAR_BRANCH_HISTORY
     call syscallDispatch
@@ -53,6 +54,7 @@ FUNCTION ENTRY_NAME(syscallEntry)
     jz syscallExitIret
     // sysret, the checks passed: RCX and R11 come back as RIP and RFLAGS. The user's stack last, then GS. With
     // isolation what is still to be loaded goes to the entry stack first, as the thread's is gone after the switch.
+    IBRS_EXIT
     POP_REGISTERS_BUT_RDI
 #ifdef ENTRY_ISOLATED
     movq %rsp, %rdi
@@ -84,6 +86,7 @@ END ENTRY_NAME(syscallEntry)
 FUNCTION ENTRY_NAME(entryReturnToUser)
     movq %rdi, %rsp
 syscallExitIret:
+    IBRS_EXIT
     POP_REGISTERS_BUT_RDI
     testb $3, LEFT_CS(%rsp)
     jz 1f

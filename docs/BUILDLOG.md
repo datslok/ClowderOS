@@ -143,3 +143,14 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 - Retpolines tried on a scratch build first: the linker lists their 716 places, 1.8% more code.
 - Not seen working: the switches, which QEMU's CPU does not name.
 - Planted bugs: 10 of 10 by the unit tests, 7 of 7 by boots once the jump was changed.
+
+### `ibrs-entry`: speculation defences, stage 4, IBRS at entry and exit (Dec 8, 2026)
+
+- Followed Linux master's `IBRS_ENTER` and `IBRS_EXIT` and their places in its entries, read in source (Dec 7, 2026).
+- The code is out of line, reached by a patched jump, so CPUs without it run 5-byte NOPs, not Linux's taken jumps. It also keeps a `wrmsr` from running before the patching, on a CPU that may lack the register.
+- Each place jumps to its own piece, so one target a feature no longer fitted: a row now names its target, checked with the bytes.
+- QEMU drops writes to `IA32_SPEC_CTRL`, so a test on it would show nothing. `TSC_AUX` stands in: user mode can read it too, so "off in user mode" is seen, not assumed.
+- A kernel thread yielding against a program that only yields runs inside its system calls: a check there without a hook in the dispatch.
+- `test-user`'s NMI loop hung when its program ended early; it now stops and gives the exit code.
+- Not seen working: the real register, and its cost, which wait for the laptop, if its microcode has IBRS.
+- Planted bugs: 4 of 4 by the unit tests, 13 of 13 by boots.
