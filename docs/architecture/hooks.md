@@ -17,7 +17,7 @@ The event is read as UTF-8 with an optional byte-order mark, which a PowerShell 
 
 | Check | Event | Does |
 |---|---|---|
-| `commands` | PreToolUse, Bash and PowerShell | Blocks forbidden flags in a build, disk writes, QEMU started shown or unnamed, a heredoc with a backslash, feeding an interpreter or writing a file, Python left at its prompt, `sed` changing a file by line number, `make`'s output cut short or searched for `error` without its colon, breaks of the branch flow, and a commit on a feature branch changing code but not `ROADMAP.md`; asks before slow runs; reminds of the docs before a commit |
+| `commands` | PreToolUse, Bash and PowerShell | Blocks forbidden flags in a build, disk writes, QEMU started shown or unnamed, a heredoc with a backslash, feeding an interpreter or writing a file, Python left at its prompt, `cat` without a file, `sed` changing a file by line number, `make`'s output cut short or searched for `error` without its colon, breaks of the branch flow, and a commit on a feature branch changing code but not `ROADMAP.md`; asks before slow runs; reminds of the docs before a commit |
 | `build-files` | PreToolUse, Edit and Write | Blocks a forbidden flag written into the `Makefile` (or a `.mk` file) outside a `#` comment |
 | `format` | PostToolUse, Edit and Write | Formats the C file just written with `.clang-format`; tells Claude when it split a string literal |
 | `qemu` | Stop | Keeps the turn going while one of Claude's QEMUs runs |
@@ -38,6 +38,8 @@ It guards against Claude's mistakes; it is not a sandbox. A script Claude wrote 
 **Heredocs** (`docs/MISTAKES_FIXED.md`): a heredoc whose body holds a backslash is blocked. The Bash tool turns an escaped line break in one into a real one (14 times in Caracal, whose hook this is); the refusal says to write the script with Write, or change the file with Edit. One is also blocked, backslash or not, when its text reaches an interpreter (Python, Perl, Node, Ruby: the program holding the `<<`, or one reading it through a pipe after) or when that chain writes a file (`>`, `>>`, `&>`, `tee`; not `2>&1` or `/dev/null`): docs were edited so three times around Edit and Write. Text fed to a program writing nothing (`git commit -F -`) passes. A body may be empty, and one without its closing word runs to the command's end, as bash reads it; `<<<` (a here-string) is no heredoc.
 
 **Python's prompt** (`docs/MISTAKES_FIXED.md`, at 4): Python with no script, or `-`, is blocked unless a pipe or a file feeds it: it would wait at its prompt until stopped. `/dev/null` is no file here, as Windows takes it for a console. `-c`, `-m`, `--version` and the like pass.
+
+**`cat` without a file** (`docs/MISTAKES_FIXED.md`, at 3): `cat` with no file, or `-`, is blocked unless a pipe, `<` or a heredoc feeds it: it would wait for typing until stopped.
 
 **`sed` by line number** (`docs/MISTAKES_FIXED.md`, at 3): `sed -i` whose script starts at a line number, or at a range ending in one, is blocked: the number is easily the wrong line. Edit changes a file by its text. Only each script's first address is read; reading by number (`sed -n 1,20p`) and changing by text pass.
 

@@ -237,6 +237,21 @@ class PythonPrompt(unittest.TestCase):
             self.assertIsNone(claude_hooks.python_prompt(line), line)
 
 
+class CatWaits(unittest.TestCase):
+    # cat with nothing to read waits for typing until stopped: three times (docs/MISTAKES_FIXED.md).
+    def test_no_file_is_blocked(self):
+        for line in ["cat > /dev/null", "cat >/dev/null; ls", "cat", "ls; cat > /dev/null; cp a b", "cat -", "cat -n",
+                     "ls && cat 2>&1", "cat >> a.txt", "cat a.c\ncat > /dev/null", "ls || cat"]:
+            self.assertIn("no file", claude_hooks.cat_waits(line) or "", line)
+
+    # A file, a pipe (its line ended after it too), a heredoc, a here-string and redirected input pass.
+    def test_others_pass(self):
+        for line in ["cat a.c", "cat -n a.c > /dev/null", "cat > b.txt a.txt", "cat \"a b.c\"", "ls | cat",
+                     "ls |\n  cat -n", "cat < a.c", "cat </dev/null", "cat <<EOF\nx\nEOF", "cat <<'EOF' 2>&1\nx\nEOF",
+                     "cat <<< hello", "cat $file", "cat --version", "echo 'cat'", "git commit -m \"x; cat\""]:
+            self.assertIsNone(claude_hooks.cat_waits(line), line)
+
+
 class SedByLine(unittest.TestCase):
     # A file changed in place by line number, the number wrong or the lines not looked at: three times
     # (docs/MISTAKES_FIXED.md).
@@ -489,9 +504,10 @@ class EndToEnd(unittest.TestCase):
         self.assertEqual(result.returncode, 2)
         self.assertIn("heredoc", result.stderr)
 
-    # Python's prompt and sed by line number are blocked through the commands check.
-    def test_python_prompt_and_sed_block(self):
-        for line, reason in [("python - x < /dev/null", "prompt"), ("sed -i 5d a.c", "line number")]:
+    # Python's prompt, cat without a file and sed by line number are blocked through the commands check.
+    def test_python_prompt_cat_and_sed_block(self):
+        for line, reason in [("python - x < /dev/null", "prompt"), ("cat > /dev/null", "no file"),
+                             ("sed -i 5d a.c", "line number")]:
             result = run_hook("commands", {"tool_name": "Bash", "tool_input": {"command": line}})
             self.assertEqual(result.returncode, 2)
             self.assertIn(reason, result.stderr)
