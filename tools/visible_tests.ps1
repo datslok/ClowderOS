@@ -1,7 +1,7 @@
 # Runs the whole suite (make test), pinned to all cores but $freeCores, in a window of its own, so the run shows on
 # the screen while someone else starts it (an AI's shell has no visible console): builds tests.exe, runs the suite in
 # a new window that draws the progress bar and closes when it ends, then prints what it wrote and exits with its code. On a failure the window shows what
-# failed and stays open until closed or a minute passes (never forever: a run started by an AI would hang).
+# failed and stays open until closed or 10 seconds pass (never forever: a run started by an AI would hang).
 #   powershell -File tools/visible_tests.ps1 [-Arguments "--times name ..."]
 # -InWindow and -Log are this script's own, for the part that runs inside the window.
 param(
@@ -36,7 +36,7 @@ function Set-SuiteAffinity {
 
 # How long the window stays open on a failure. No key closes it: the window takes the keyboard when it opens, so
 # someone typing elsewhere would close it by accident. Its close button ends it early.
-$failureSeconds = 60
+$failureSeconds = 10
 
 if ($InWindow) {
     $host.UI.RawUI.WindowTitle = "ClowderOS tests"

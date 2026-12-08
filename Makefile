@@ -26,12 +26,12 @@ VERSION := 0.1.0
 # Frame pointers kept, leaf functions' too, so a panic can walk its call stack (src/arch/frames.h); about 3% more code,
 # by Linux's measure (docs/research/LOGGING.md). Position-independent, so the loader can slide it (KASLR): 0.35% more
 # code, every symbol reached directly, never through a GOT (docs/research/KASLR.md).
-# Every call and jump by pointer goes to a thunk of ours by a 6-byte branch, rewritten at boot for the CPU
-# (docs/architecture/retpolines.md): 2.1% more code.
+# Every call and jump by pointer, and every return, goes to a thunk of ours by a 6-byte branch, rewritten at boot for
+# the CPU (docs/architecture/retpolines.md): 2.1% and 1.8% more code.
 KERNEL_CFLAGS := -target x86_64-unknown-none-elf -std=c23 $(WARNINGS) -O2 -g \
     -ffreestanding -nostdlibinc -fno-stack-protector -fno-stack-check -fPIE -fdirect-access-external-data -fno-builtin \
     -ffunction-sections -fdata-sections -fno-omit-frame-pointer -mno-omit-leaf-frame-pointer \
-    -mretpoline-external-thunk -mindirect-branch-cs-prefix \
+    -mretpoline-external-thunk -mindirect-branch-cs-prefix -mfunction-return=thunk-extern \
     -mno-red-zone -mno-80387 -mno-mmx -mno-sse -mno-sse2 \
     -Isrc -isystem external/limine-protocol/include -DKERNEL_VIRTUAL_BASE=$(KERNEL_VIRTUAL_BASE) -MMD -MP
 KERNEL_LDFLAGS := -m elf_x86_64 -nostdlib -pie --no-dynamic-linker -z text -z pack-relative-relocs \
@@ -73,8 +73,8 @@ TEST_ASSEMBLY := $(call findFiles,src/arch,*.S)
 TEST_OBJECTS := $(TEST_SOURCES:%.c=$(BUILD)/tests/%.o) $(TEST_ASSEMBLY:%.S=$(BUILD)/tests/%.o)
 
 KERNEL := $(BUILD)/whisker.elf
-RETPOLINE_PLACES := $(BUILD)/generated/arch/retpoline_places.S
-RETPOLINE_PLACES_OBJECT := $(RETPOLINE_PLACES:%.S=$(BUILD)/kernel/%.o)
+THUNK_PLACES := $(BUILD)/generated/arch/thunk_places.S
+THUNK_PLACES_OBJECT := $(THUNK_PLACES:%.S=$(BUILD)/kernel/%.o)
 # The boot folder: what a UEFI disk holds, Limine at the path firmware looks for (docs/architecture/external.md).
 BOOT_FOLDER := $(BUILD)/boot
 BOOT_FILES := $(BOOT_FOLDER)/EFI/BOOT/BOOTX64.EFI $(BOOT_FOLDER)/limine.conf $(BOOT_FOLDER)/whisker.elf
@@ -118,7 +118,8 @@ boot-test_RUN := --expect "[    0.000000] ClowderOS, kernel Whisker $(VERSION) (
     --expect "] boot: NMI: Linux's nested-NMI entry; an NMI let in by an IRET in the handler runs after it" \
     --expect "] mce: CPU 0: 10 banks, polled every 300 s" --reject "Machine Check" --reject "isolation" \
     --expect "] boot: read-only after init: 16 KiB write-protected, and " --expect " KiB of the kernel in the direct map" \
-    --expect "] patch: " --expect " calls and jumps by pointer: retpolines" --reject "CLAC and STAC" \
+    --expect "] patch: " --expect " calls and jumps by pointer: retpolines" --expect " returns: plain" \
+    --reject "CLAC and STAC" --reject "ITS's reach" \
     --expect "] ACPI: RSDP 0x" --expect " (v02 BOCHS )" --expect "] ACPI: XSDT 0x" --expect "] ACPI: FACP 0x" \
     --expect "] ACPI: DSDT 0x" --expect "] ACPI: FACS 0x" --expect "] ACPI: APIC 0x" \
     --expect "] ACPI: PM-Timer IO Port: 0x608" --reject "ACPI BIOS Warning" --reject "] ACPI: no " \
@@ -256,7 +257,7 @@ boot-cpu-max-test_RUN := --cpu max --expect ", pages up to 1 GiB" --expect " pla
 # any, so safe RET is chosen whole, while its microcode revision is too old for TSA (docs/architecture/speculation.md).
 boot-speculation-test_COMMAND_LINE := test-exit spec_store_bypass_disable=off
 boot-speculation-test_RUN := --cpu max,family=25,model=97,stepping=2,-hypervisor \
-    --expect "] speculation: defences chosen for this CPU; not on yet: returns, store bypass" \
+    --expect "] speculation: defences chosen for this CPU; not on yet: AMD's returns, store bypass" \
     --reject "VERW before" \
     --expect " places in the code: CLAC and STAC, LFENCE where swapgs is skipped" --reject "LFENCE after swapgs" \
     --expect "] Speculative Return Stack Overflow: Mitigation: Safe RET" \
@@ -287,8 +288,10 @@ IBRS_RUN = --smp 2 --cpu $(KABY_LAKE) --expect ", IBRS at entry and exit" --reje
     --expect "] test-user: IBRS on in system calls, interrupts and NMIs, off in user mode, on a stand-in register"
 boot-ibrs-test_COMMAND_LINE := test-exit test-user test-ibrs pti=off spectre_v2=retpoline,lfence
 boot-ibrs-test_RUN = $(IBRS_RUN) --expect "] patch: 43 of 44 places in the code: "
-boot-ibrs-pti-test_COMMAND_LINE := test-exit test-user test-ibrs pti=on
-boot-ibrs-pti-test_RUN = $(IBRS_RUN) \
+# And ITS's defence, which no CPU of QEMU's has: calls by pointer, plain as IBRS is there, and returns moved.
+boot-ibrs-pti-test_COMMAND_LINE := test-exit test-user test-ibrs pti=on indirect_target_selection=force
+boot-ibrs-pti-test_RUN = $(IBRS_RUN) --expect "] ITS: Mitigation: Aligned branch/return thunks" \
+    --expect " by pointer: plain, " --expect " returns: plain, " --expect " moved out of ITS's reach" \
     --expect "] test-user: NMIs at a program making calls: enough at the entry's start and the exit's end, on its own table; "
 # The screen read back from QEMU's picture: lines at three levels, each in its colour; yellow's red and blue differ,
 # so swapped channels fail too. The kernel waits, so the runner takes the picture and closes QEMU. Memory's stats,
@@ -816,16 +819,16 @@ test: $(TESTS) $(ALL_BOOT_TEST_FILES)
 clean:
 	rm -rf $(BUILD) $(COMPILE_COMMANDS)
 
-# Linked twice: first without the list of calls and jumps to the retpoline thunk, which is made from that link's record
-# of them, then with it. The code lies first, so the list moves none of it.
+# Linked twice: first without the lists of branches to the thunks and the jumps against ITS, which are made from that
+# link's record, then with them. The code lies first, so they move none of it.
 $(BUILD)/whisker-unlisted.elf: $(KERNEL_OBJECTS) src/arch/kernel.ld
 	$(LD) $(KERNEL_LDFLAGS) --strip-debug --emit-relocs -o $@ $(KERNEL_OBJECTS)
 
-$(RETPOLINE_PLACES): $(BUILD)/whisker-unlisted.elf tools/retpoline_places.py
-	python -I tools/retpoline_places.py $< $@
+$(THUNK_PLACES): $(BUILD)/whisker-unlisted.elf tools/thunk_places.py
+	python -I tools/thunk_places.py $< $@
 
-$(KERNEL): $(KERNEL_OBJECTS) $(RETPOLINE_PLACES_OBJECT) src/arch/kernel.ld
-	$(LD) $(KERNEL_LDFLAGS) -o $@ $(KERNEL_OBJECTS) $(RETPOLINE_PLACES_OBJECT)
+$(KERNEL): $(KERNEL_OBJECTS) $(THUNK_PLACES_OBJECT) src/arch/kernel.ld
+	$(LD) $(KERNEL_LDFLAGS) -o $@ $(KERNEL_OBJECTS) $(THUNK_PLACES_OBJECT)
 
 $(BOOT_FOLDER)/EFI/BOOT/BOOTX64.EFI: external/limine/BOOTX64.EFI
 	$(copyFile)

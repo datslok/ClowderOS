@@ -41,7 +41,7 @@ switchReturnsFilled:
     popq %rbx
     popq %rbp
     movq %rdx, %rax
-    ret
+    RETURN
 END archSwitchStacks
 
 // A new thread's first code, reached by archSwitchStacks's ret: start(from, argument), from in rax. The frame pointer

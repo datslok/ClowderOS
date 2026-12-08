@@ -30,6 +30,12 @@ SECTIONS {
         cpuidleTextStart = .;
         *(.cpuidle.text)
         cpuidleTextEnd = .;
+        /* The jumps for calls by pointer ITS would reach (arch/retpoline.h), whole cache lines. Empty in the first
+           link, which they and the lists below are made from: last, so they move no code. */
+        . = ALIGN(64);
+        itsJumpsStart = .;
+        KEEP(*(.its_jumps))
+        itsJumpsEnd = .;
         kernelCodeEnd = .;
     } :text
 
@@ -47,10 +53,13 @@ SECTIONS {
         patchSitesStart = .;
         KEEP(*(.patch_sites))
         patchSitesEnd = .;
-        /* Empty in the first link, which the list is made from (arch/retpoline.h); the code lies before it, unmoved. */
+        /* The branches to the thunks (arch/thunk_places.h). */
         retpolinePlacesStart = .;
         KEEP(*(.retpoline_places))
         retpolinePlacesEnd = .;
+        returnPlacesStart = .;
+        KEEP(*(.return_places))
+        returnPlacesEnd = .;
         KEEP(*(.patch_code))
     } :rodata
 

@@ -141,6 +141,9 @@ void speculationDecide(const struct CpuIdentity *cpu, bool isolated, bool testIb
         ibrsRegister = MSR_TSC_AUX;
         defences.ibrsAtEntry = true;
         defences.branchesSet = IBRS_TEST_BITS | SPEC_CTRL_IBRS;
+        if (defences.indirectForm == INDIRECT_RETPOLINE) {
+            defences.indirectForm = INDIRECT_PLAIN;
+        }
     }
     cpuIdleClearsBuffers = defences.clearBuffersIdle;
     if (defences.gds == BUFFERS_FORCED) {
@@ -183,6 +186,10 @@ enum IndirectForm speculationIndirectForm(void) {
     return defences.indirectForm;
 }
 
+bool speculationAvoidsFirstHalf(void) {
+    return defences.its;
+}
+
 bool speculationIbrsHeld(void) {
     return !defences.ibrsAtEntry || cpuReadMsr(ibrsRegister) == ibrsCoreValue();
 }
@@ -192,7 +199,7 @@ uint32_t speculationIbrsTestUserValue(void) {
 }
 
 void speculationReport(void) {
-    logInfo("speculation: defences chosen for this CPU; not on yet: returns, store bypass");
+    logInfo("speculation: defences chosen for this CPU; not on yet: AMD's returns, store bypass");
     speculationLog(&kernelLog, &defences);
     if (cpuIdleClearsBuffers) {
         logInfo("speculation: VERW before a core idles");

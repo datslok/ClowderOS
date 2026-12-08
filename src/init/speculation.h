@@ -11,7 +11,7 @@ struct CpuIdentity speculationReadCpu(void);
 
 // Chosen once page-table isolation is decided, before any thread's vector registers have an area; what is not patched
 // in is turned on, on this core. testIbrs: on a hypervisor's CPU without IBRS at entry, it is patched in all the same,
-// on TSC_AUX: QEMU stores it, and a program reads it by RDTSCP.
+// on TSC_AUX: QEMU stores it, and a program reads it by RDTSCP. As with the real one, no retpolines then.
 void speculationDecide(const struct CpuIdentity *cpu, bool isolated, bool testIbrs);
 
 // Each other core as it starts: the switches of the branches' defences and of those microcode makes itself.
@@ -22,6 +22,9 @@ uint32_t speculationPatches(void);
 
 // What the kernel's calls and jumps by pointer become.
 enum IndirectForm speculationIndirectForm(void);
+
+// Whether calls by pointer and returns are kept out of cache lines' first halves (ITS).
+bool speculationAvoidsFirstHalf(void);
 
 // Whether this core's IBRS register holds the kernel's value; true where IBRS is not set at entry. Preemption or
 // interrupts off.

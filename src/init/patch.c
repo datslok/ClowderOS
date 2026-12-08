@@ -1,6 +1,7 @@
 #include "init/patch.h"
 
 #include "arch/cpu.h"
+#include "arch/returns.h"
 #include "arch/sections.h"
 #include "lib/format.h"
 #define LOG_PREFIX "patch: "
@@ -27,8 +28,22 @@ static const char *const FORM_NAMES[] = {
 static enum IndirectForm indirectForm;
 static uint32_t patchedFeatures;
 static int patchedPlaces;
+static int movedBranches;
+static int movedReturns;
 
-void patchKernelCode(const struct BootInfo *info, uint32_t features, enum IndirectForm form) {
+static struct ThunkPlaces thunkPlaces(const struct PatchCode *code, const int32_t *start, const int32_t *end,
+                                      const char *thunk) {
+    return (struct ThunkPlaces){
+        .rows = start,
+        .count = (size_t)(end - start),
+        .start = code->start,
+        .end = code->end,
+        .toWritable = code->toWritable,
+        .thunk = (uintptr_t)thunk,
+    };
+}
+
+void patchKernelCode(const struct BootInfo *info, uint32_t features, enum IndirectForm form, bool avoidFirstHalf) {
     const struct PatchCode code = {
         .sites = patchSitesStart,
         .count = (size_t)(patchSitesEnd - patchSitesStart),
@@ -38,26 +53,40 @@ void patchKernelCode(const struct BootInfo *info, uint32_t features, enum Indire
         .features = features,
     };
     const struct RetpolineCode retpolines = {
-        .places = retpolinePlacesStart,
-        .count = (size_t)(retpolinePlacesEnd - retpolinePlacesStart),
-        .start = code.start,
-        .end = code.end,
-        .toWritable = code.toWritable,
-        .thunk = (uintptr_t)__x86_indirect_thunk_r11,
+        .places = thunkPlaces(&code, retpolinePlacesStart, retpolinePlacesEnd, __x86_indirect_thunk_r11),
         .form = form,
+        .avoidFirstHalf = avoidFirstHalf,
+        .itsJumps = (uintptr_t)itsJumpsStart,
+        .itsLines = (size_t)(itsJumpsEnd - itsJumpsStart) / 64,
+    };
+    const struct ReturnCode returns = {
+        .places = thunkPlaces(&code, returnPlacesStart, returnPlacesEnd, __x86_return_thunk),
+        .avoidFirstHalf = avoidFirstHalf,
     };
     indirectForm = form;
     patchedFeatures = features;
     patchedPlaces = patchApply(&code);
-    int rewritten = retpolineApply(&retpolines);
+    movedBranches = retpolineApply(&retpolines);
+    movedReturns = returnsApply(&returns);
     // Serializing: written through another address, the old instructions may already be fetched.
     cpuid(0, 0);
     if (patchedPlaces < 0 || !patchHolds(&code)) {
         panic("the kernel's code not patched for this CPU (error %d)", patchedPlaces);
     }
-    if (rewritten < 0 || !retpolineHolds(&retpolines)) {
-        panic("the kernel's calls by pointer not patched for this CPU (error %d)", rewritten);
+    if (movedBranches < 0 || !retpolineHolds(&retpolines)) {
+        panic("the kernel's calls by pointer not patched for this CPU (error %d)", movedBranches);
     }
+    if (movedReturns < 0 || !returnsHold(&returns)) {
+        panic("the kernel's returns not patched for this CPU (error %d)", movedReturns);
+    }
+}
+
+static void reportPlaces(const int32_t *start, const int32_t *end, const char *what, const char *form, int moved) {
+    char movedText[48] = "";
+    if (moved != 0) {
+        formatText(movedText, sizeof(movedText), ", %d moved out of ITS's reach", moved);
+    }
+    logInfo("%zu %s: %s%s", (size_t)(end - start), what, form, movedText);
 }
 
 void patchReport(void) {
@@ -70,6 +99,7 @@ void patchReport(void) {
         }
     }
     logInfo("%d of %zu places in the code%s", patchedPlaces, (size_t)(patchSitesEnd - patchSitesStart), names);
-    logInfo("%zu calls and jumps by pointer: %s", (size_t)(retpolinePlacesEnd - retpolinePlacesStart),
-            FORM_NAMES[indirectForm]);
+    reportPlaces(retpolinePlacesStart, retpolinePlacesEnd, "calls and jumps by pointer", FORM_NAMES[indirectForm],
+                 movedBranches);
+    reportPlaces(returnPlacesStart, returnPlacesEnd, "returns", "plain", movedReturns);
 }

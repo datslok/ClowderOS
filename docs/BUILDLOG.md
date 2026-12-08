@@ -165,3 +165,14 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 - 2.1% more code, read-only data 572 bytes smaller with the list in it.
 - Not seen working: the defence itself and its cost, as QEMU does not guess. Neither of the two real machines needs retpolines by default, unless the laptop's microcode lacks IBRS.
 - Planted bugs: 14 of 14 by the unit tests, 10 of 10 by the tool's, 6 of 6 by the build and boots.
+
+### `its`: speculation defences, stage 4, Indirect Target Selection (Dec 8, 2026)
+
+- Neither of the two real machines has the flaw. Built for the CPUs that do, and because safe RET, which the dev PC's Zen 4 needs, rewrites the same returns.
+- Linux's way (`its_select_mitigation`, `patch_retpoline`, `patch_return`, read in source), but the jumps for moved calls are made by the build, not in pages allocated at boot.
+- Linux judges a padded call by byte 2 of its place, though it ends at byte 5. Counted on our code before building: 34 of 717 places would stay in reach, 25 move for nothing. Read in the source, not tried on a CPU.
+- The shared return lies in a second half, so one thunk serves the code before the patching and ITS after it.
+- `test-ibrs` now turns retpolines plain, as real IBRS would: the one way to see moved calls run in QEMU, without another switch or boot test.
+- 1.8% more code for the returns' longer places, 2.9 KB of jumps, a 4 KB list.
+- Not seen working: the defence itself and its cost, as QEMU does not guess.
+- Planted bugs: 22 of 22 by the unit tests, one after a test was added; 13 of 13 by the tool's, 9 of 9 by the build and boots.
