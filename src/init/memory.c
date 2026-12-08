@@ -22,6 +22,7 @@
 #include "mm/memory_stats.h"
 #include "mm/page_array.h"
 #include "mm/tlb.h"
+#include "proc/process.h"
 #include "random/kernel_random.h"
 #include "smp/cores.h"
 #include "smp/kernel_call.h"
@@ -756,6 +757,20 @@ static void spaceReferenceBroken(void *, struct AddressSpace *space, const char 
     }
 }
 
+static struct ResourceLimit runningLimit(void *, enum LimitedResource resource) {
+    return processLimit(resource);
+}
+
+// Linux's words, once a boot, from may_expand_vm.
+static void dataLimitPassed(void *, uint64_t dataBytes, uint64_t limit) {
+    static bool warned;
+    if (!__atomic_exchange_n(&warned, true, __ATOMIC_RELAXED)) {
+        logWarning("%s (%u): VmData %llu exceed data ulimit %llu. Update limits%s.", currentThread()->name,
+                   currentThread()->id, (unsigned long long)dataBytes, (unsigned long long)limit,
+                   addressSpaceIgnoreDataLimit() ? "" : " or use boot option ignore_rlimit_data");
+    }
+}
+
 unsigned memorySpacesAlive(void) {
     return __atomic_load_n(&spacesAlive, __ATOMIC_RELAXED);
 }
@@ -1067,6 +1082,9 @@ void memoryStartPages(const struct BootInfo *info, struct KernelMemory *memory) 
         .maxMapCount = addressSpaceMaxMapCount(),
         .totalPages = totalUserPages,
         .random = randomWord,
+        .limit = runningLimit,
+        .dataLimitPassed = dataLimitPassed,
+        .ignoreDataLimit = addressSpaceIgnoreDataLimit(),
         .context = &memory->buddy,
     };
 }

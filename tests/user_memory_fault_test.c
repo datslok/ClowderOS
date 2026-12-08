@@ -19,7 +19,6 @@ static struct AddressSpace *spaceWith(uint64_t start, uint64_t size, enum Region
     fakeCoreStart(&core, 2'100'000, 1'000'000'000);
     fakeSpacesStart(FAKE_PHYSICAL_PAGES);
     struct AddressSpace *space = fakeSpaceCreate();
-    space->stackLimit = STACK_LIMIT;
     REQUIRE_EQUAL(addressSpaceAddRegion(space, start, size, flags), 0);
     return space;
 }

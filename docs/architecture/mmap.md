@@ -27,7 +27,7 @@ How a program asks for memory and gives it back: `brk(2)` (12, below) for its he
 
 ## Populate and munmap
 
-- **`MAP_POPULATE`** without `MAP_NONBLOCK`, and `MAP_LOCKED`, fault every page in after the mapping: a write fault in a writable region, a read one (the zero page) in another; a `PROT_NONE` region's first fault is refused, which skips it, and running out of memory skips the rest of a region, as Linux ignores populate's errors. O(pages log n). `MAP_LOCKED`'s `VM_LOCKED` and its `RLIMIT_MEMLOCK` come with `mlock` and `setrlimit`; nothing is ever swapped out meanwhile.
+- **`MAP_POPULATE`** without `MAP_NONBLOCK`, and `MAP_LOCKED`, fault every page in after the mapping: a write fault in a writable region, a read one (the zero page) in another; a `PROT_NONE` region's first fault is refused, which skips it, and running out of memory skips the rest of a region, as Linux ignores populate's errors. O(pages log n). `MAP_LOCKED`'s `VM_LOCKED` and its `RLIMIT_MEMLOCK` come with `mlock`; nothing is ever swapped out meanwhile.
 - **`munmap`** page-aligns the length and calls `addressSpaceUnmap`, whose `-EINVAL` is Linux's: an address off a page, a range past `TASK_SIZE`, a length of 0 or wrapping.
 
 ## mprotect
@@ -77,7 +77,14 @@ The heap: one region from the loader's `startBrk` (`exec.md`) up to the break, a
 
 ## Not yet
 
-On `ROADMAP.md`: transparent huge pages (Linux aligns anonymous mappings of 2 MiB multiples to 2 MiB), the huge page pool, `vm.overcommit_memory`'s other modes, `RLIMIT_AS`, `RLIMIT_DATA` (`brk`'s `check_data_rlimit` too) and `RLIMIT_MEMLOCK`, the legacy layout an unlimited stack picks, and files. `brk`'s wait for the lock becomes killable with signals, and a locked heap (`mlockall`'s `VM_LOCKED`) populated with `mlock`.
+**`RLIMIT_AS` and `RLIMIT_DATA`** (`address-spaces.md`) refuse with `-ENOMEM`, as Linux:
+
+- **`mmap`:** what it adds over what `MAP_FIXED` replaces.
+- **`mremap`:** the growth, or the second block of `MREMAP_DONTUNMAP`, counted after what `MREMAP_FIXED` replaces is gone. A move adding nothing is never refused.
+- **`mprotect`:** pages made writable, unless they could not be added as they were either (`RLIMIT_AS` already passed).
+- **`brk`:** the pages added; and before anything else, a shrink too, the heap plus the program's own data in bytes against `RLIMIT_DATA` (`check_data_rlimit`).
+
+On `ROADMAP.md`: transparent huge pages (Linux aligns anonymous mappings of 2 MiB multiples to 2 MiB), the huge page pool, `vm.overcommit_memory`'s other modes, `RLIMIT_MEMLOCK`, and files. `brk`'s wait for the lock becomes killable with signals, and a locked heap (`mlockall`'s `VM_LOCKED`) populated with `mlock`.
 
 ## Tests
 

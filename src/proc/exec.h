@@ -76,8 +76,10 @@ struct ExecImage {
 
 // The file of fileSize bytes loaded into a new space, as Linux maps it: the stack's region first, each segment's with
 // its rights (none for a segment with none, so touching it faults); only the pages holding the file's bytes and the
-// stack's are mapped, the bss and the stack's room left to faults; the space's mmap base, break and stack limit set.
+// stack's are mapped, the bss and the stack's room left to faults; the space's mmap base, break and data set.
 // 0; the header checks' errors (-ENOEXEC, -EINVAL), -E2BIG for the strings, -EEXIST for a segment over the stack,
-// -ENOMEM; then no space is left. Costs the pages holding the file's bytes and the stack's, and the bytes copied.
+// -ENOMEM; past the running process's RLIMIT_AS or RLIMIT_DATA, -E2BIG for the strings, -EFAULT for the stack's room,
+// -ENOMEM for a segment; then no space is left. Costs the pages holding the file's bytes and the stack's, and the bytes
+// copied.
 int execLoad(const struct ExecContext *context, const uint8_t *file, uint64_t fileSize,
              const struct ExecArguments *arguments, struct ExecImage *image);

@@ -12,6 +12,7 @@
 #include "log/panic.h"
 #include "mm/layout.h"
 #include "proc/kernel_exec.h"
+#include "proc/process.h"
 #include "sched/kernel_sched.h"
 #include "smp/kernel_backtrace.h"
 #include "syscall/kernel_syscall.h"
@@ -396,7 +397,7 @@ static struct ExecImage loadModule(const struct BootInfo *info, const char *name
         .environment = ELF_ENVIRONMENT,
         .environmentCount = sizeof ELF_ENVIRONMENT / sizeof ELF_ENVIRONMENT[0],
         .fileName = name,
-        .stackLimit = ELF_STACK_LIMIT_DEFAULT,
+        .stackLimit = processLimit(RLIMIT_STACK).soft,
     };
     struct ExecImage image = {};
     int error = execLoad(execKernelContext(), directMapAddress(module->physical), module->size, &execArguments, &image);
@@ -518,6 +519,10 @@ void userTestElf(const struct BootInfo *info) {
     struct ExecImage moves = loadModule(info, "mremap_check");
     runImageTo(&moves, "mremap_check", SIGNAL_SEGV);
     logInfo("test-elf: mremap_check: SIGSEGV where its block was before it moved");
+    // tests/programs/limits_check.c: its line before this one; then more stack than the limit it lowered, SIGSEGV.
+    struct ExecImage limits = loadModule(info, "limits_check");
+    runImageTo(&limits, "limits_check", SIGNAL_SEGV);
+    logInfo("test-elf: limits_check: SIGSEGV past the stack limit it set");
     // tests/programs/arch_prctl_check.c: its line, with what AT_HWCAP2 told it, before this one.
     struct ExecImage segments = loadModule(info, "arch_prctl_check");
     runImage(&segments, "arch_prctl_check");

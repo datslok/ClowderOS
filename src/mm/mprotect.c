@@ -4,6 +4,14 @@
 #include "lib/errno.h"
 #include "mm/mmap.h"
 
+// The limits' check when pages become data: refused only if they could have been added as they were, so RLIMIT_AS
+// already reached does not refuse it.
+static bool mayBecome(const struct AddressSpace *space, enum RegionFlags before, enum RegionFlags flags,
+                      uint64_t pages) {
+    return addressSpaceMayExpand(space, space->pageCounts, flags, pages) ||
+           !addressSpaceMayExpand(space, space->pageCounts, before, pages);
+}
+
 // mprotect_fixup for [start, end) of region. A region made writable is charged unless it was before (VM_ACCOUNT); one
 // made read-only before anything was written is no longer (Linux's test is a missing anon_vma).
 static int protectPiece(struct AddressSpace *space, const struct Region *region, uint64_t start, uint64_t end,
@@ -13,6 +21,9 @@ static int protectPiece(struct AddressSpace *space, const struct Region *region,
         return 0;
     }
     if ((flags & REGION_WRITE) != 0) {
+        if (!mayBecome(space, region->flags, flags, (end - start) / PAGE_SIZE)) {
+            return -ENOMEM;
+        }
         if ((region->flags & (REGION_ACCOUNT | REGION_WRITE | REGION_SHARED | REGION_NO_RESERVE)) == 0) {
             if (!mmapEnoughMemory(space, end - start)) {
                 return -ENOMEM;

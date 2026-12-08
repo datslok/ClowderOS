@@ -188,6 +188,10 @@ int64_t mmapMap(struct AddressSpace *space, const struct MmapRequest *request, u
     if (error != 0) {
         return error;
     }
+    uint64_t replaced = addressSpaceCountRange(space, address, address + length).mapped;
+    if (!addressSpaceMayExpand(space, space->pageCounts, region, length / PAGE_SIZE - replaced)) {
+        return -ENOMEM;
+    }
     // Linux charges only the pages a MAP_FIXED adds over charged ones it replaces; the difference shows only for a
     // mapping larger than RAM.
     if (charged && !mmapEnoughMemory(space, length)) {

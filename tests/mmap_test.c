@@ -23,7 +23,6 @@ static struct AddressSpace *mmapSpace(void) {
     struct AddressSpace *space = fakeSpaceCreate();
     space->mmapBase = BASE;
     space->mmapLegacyBase = LEGACY_BASE;
-    space->stackLimit = 8 * 1024 * 1024;
     return space;
 }
 

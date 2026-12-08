@@ -2,6 +2,7 @@
 
 #include "lib/bytes.h"
 #include "lib/errno.h"
+#include "lib/resource_limit.h"
 
 // The ELF-64 format's numbers and offsets, as include/uapi/linux/elf.h names them.
 static constexpr uint8_t ELFCLASS64 = 2;
@@ -305,7 +306,7 @@ static constexpr uint64_t USER_HZ = 100;
 static constexpr size_t AUXILIARY_PAIRS = 20;
 
 uint64_t elfArgumentSpace(uint64_t stackLimit) {
-    uint64_t space = ELF_STACK_LIMIT_DEFAULT / 4 * 3;
+    uint64_t space = STACK_LIMIT_DEFAULT / 4 * 3;
     if (stackLimit / 4 < space) {
         space = stackLimit / 4;
     }

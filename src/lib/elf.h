@@ -96,8 +96,6 @@ static constexpr uint64_t AT_MINSIGSTKSZ = 51;
 static constexpr size_t ELF_STRING_MAX = 32 * 4096;
 // Linux's MAX_ARG_STRINGS: arguments, and environment strings, each at most this many.
 static constexpr size_t ELF_STRINGS_MAX = 0x7fffffff;
-// Linux's _STK_LIM: RLIMIT_STACK's default soft limit, 8 MiB.
-static constexpr uint64_t ELF_STACK_LIMIT_DEFAULT = 8 * 1024 * 1024;
 // arch_align_stack's random shift is below this.
 static constexpr uint32_t ELF_STACK_SHIFT_MAX = 8192;
 

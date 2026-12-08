@@ -267,7 +267,6 @@ TEST(madvisePopulateStopsAtTheFirstRefusal) {
     CHECK_EQUAL(advise(space, 3, 1, MADV_POPULATE_READ), -EINVAL);
     CHECK_EQUAL(advise(space, 2, 1, MADV_POPULATE_WRITE), 0);
     CHECK_EQUAL(advise(space, 4, 1, MADV_POPULATE_READ), -ENOMEM);
-    space->stackLimit = 1024 * PAGE_SIZE;
     REQUIRE_EQUAL(addressSpaceAddRegion(space, page(600), PAGE_SIZE, RW | REGION_GROWS_DOWN), 0);
     CHECK_EQUAL(advise(space, 599, 2, MADV_POPULATE_WRITE), -ENOMEM);
     CHECK(!isMapped(space, 600));

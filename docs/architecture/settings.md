@@ -74,6 +74,7 @@ settingsApply(line, tables, tableCount, &report, &unknown);
 | `addressSpaceSettings` (`src/mm/address_space.c`) | `stack_guard_gap=` | Linux's, in pages, 256 (1 MiB) by default: how far a growing stack stays above the region below it (`docs/architecture/address-spaces.md`) |
 | | `sysctl.vm.mmap_min_addr=` | Linux's sysctl by the command line's `sysctl.` form (Linux 5.8 on), a size, 64 KiB by default: the lowest address a stack grows to or a gap search returns |
 | | `sysctl.vm.max_map_count=` | Linux's sysctl, the same way, 65530 by default: the most regions a space holds |
+| | `ignore_rlimit_data` | Linux's: a program past `RLIMIT_DATA` is only warned about, not refused |
 | `acpiSettings` (`src/acpi/acpi.c`) | `acpi=` | Linux's `force` (the default: there is no list of machines to keep from), `off` (no tables read), `rsdt` (the RSDT, not the XSDT) (`docs/architecture/acpi.md`) |
 | `apicSettings` (`src/irq/apic.c`) | `nox2apic` | The xAPIC's page, not x2APIC's MSRs, unless firmware locked x2APIC on (`docs/architecture/apic.md`) |
 | `clockSettings` (`src/time/kernel_clock.c`) | `tsc=` | `auto` (the default: the TSC must say it is invariant to be the clock), or Linux's `reliable` (trusted without it, as QEMU's software CPU needs) or `unstable` (never the clock) (`docs/architecture/time.md`) |

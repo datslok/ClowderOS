@@ -370,6 +370,9 @@ void threadGet(struct Thread *thread) {
 void threadPut(struct Thread *thread) {
     enum RefcountResult result = refcountPut(&thread->references);
     if (result == REFCOUNT_LAST) {
+        if (thread->process != nullptr) {
+            processPut(thread->process);
+        }
         thread->queue->hooks.freeThread(thread->queue->hooks.context, thread);
     } else if (result != REFCOUNT_HELD) {
         reportReference(thread, result);

@@ -150,3 +150,13 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 - `set_tid_address`'s write at exit waits for `clone`: until then no program's thread shares its space.
 - musl's hello world now lacks only `ioctl`; glibc's `rseq`, `prlimit64`, `readlinkat` and `fstat`.
 - Planted bugs: 25 of 25 caught by the unit tests, two after a check was added (without the full marks the tree's answers are the same, only slower); 3 of 3 by `boot-elf-test`.
+
+### `limits`: what a libc calls, stage 3, a process's limits (Dec 8, 2026)
+
+- `prlimit64` looks into another process, which may be exiting. `processExit` used to let go of the process at once, so a lookup could have met a freed one. Now a thread keeps its process until its own struct is freed, as Linux's `signal_struct`: no new lock.
+- The page counts change where a region's edges or flags do, four small functions, not in each call as Linux's `vm_stat_account`: no way to change a space can forget them. The tests' check of a space compares them with a count of every region.
+- The plan was wrong on one point: an unlimited stack does not pick the legacy layout on x86, whose own `mmap_is_legacy` looks only at the personality and the sysctl.
+- An unlimited stack can now be asked for, so its growth got Linux's overcommit guess too: one fault cannot grow it by more than RAM.
+- `limits_check` failed twice on its own account: a program without writable data may map exactly its limit, and Clang had cut a 14 MiB array down to the byte used.
+- glibc's hello world now lacks `rseq`, `readlinkat` and `fstat`.
+- Planted bugs: 32 of 32 caught by the unit tests.

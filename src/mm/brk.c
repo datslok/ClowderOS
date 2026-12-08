@@ -17,6 +17,12 @@ static bool shrink(struct AddressSpace *space, uint64_t newEnd, uint64_t oldEnd)
     return addressSpaceUnmap(space, newEnd, oldEnd - newEnd) == 0;
 }
 
+// check_data_rlimit: the heap up to address and the program's own data, in bytes.
+static bool withinDataLimit(const struct AddressSpace *space, uint64_t address) {
+    uint64_t limit = space->memory->limit(space->memory->context, RLIMIT_DATA).soft;
+    return limit == RLIM_INFINITY || address - space->startBrk + (space->endData - space->startData) <= limit;
+}
+
 // check_brk_limits; then a page kept free below the next region, its guard gap below a stack (vm_start_gap); then
 // do_brk_flags' checks and its region. A newEnd wrapped to 0 makes a length past MMAP_TASK_SIZE.
 static bool grow(struct AddressSpace *space, uint64_t oldEnd, uint64_t newEnd) {
@@ -24,7 +30,9 @@ static bool grow(struct AddressSpace *space, uint64_t oldEnd, uint64_t newEnd) {
     if (mmapCheckAddress(space, oldEnd, length) != 0) {
         return false;
     }
-    if (!addressSpaceRangeIsFree(space, oldEnd, length + PAGE_SIZE) || !mmapEnoughMemory(space, length)) {
+    if (!addressSpaceRangeIsFree(space, oldEnd, length + PAGE_SIZE) ||
+        !addressSpaceMayExpand(space, space->pageCounts, HEAP_FLAGS, length / PAGE_SIZE) ||
+        !mmapEnoughMemory(space, length)) {
         return false;
     }
     return addressSpaceAddRegionAbove(space, oldEnd, length, HEAP_FLAGS, space->startBrk) == 0;
@@ -34,7 +42,7 @@ static bool grow(struct AddressSpace *space, uint64_t oldEnd, uint64_t newEnd) {
 // says off is safe after 2000, and the loader randomizes the break as off does (CONFIG_COMPAT_BRK's
 // randomize_va_space 2 lowers the floor only for programs whose break was not randomized).
 uint64_t brkChange(struct AddressSpace *space, uint64_t address) {
-    if (address < space->startBrk) {
+    if (address < space->startBrk || !withinDataLimit(space, address)) {
         return space->brk;
     }
     uint64_t newEnd = pageUp(address);

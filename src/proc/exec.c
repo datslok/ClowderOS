@@ -179,13 +179,19 @@ static int mapStack(struct Load *load, const struct ExecArguments *arguments, ui
     size = size > limit ? limit : size;
     size = size < used ? used : size;
     bool executable = load->program->executableStack;
-    int error = addressSpaceAddRegion(load->space, stackTop - size, size,
-                                      REGION_READ | REGION_WRITE | REGION_GROWS_DOWN | REGION_ACCOUNT |
-                                          (executable ? REGION_EXEC : 0));
+    enum RegionFlags flags =
+        REGION_READ | REGION_WRITE | REGION_GROWS_DOWN | REGION_ACCOUNT | (executable ? REGION_EXEC : 0);
+    // get_arg_page's growth for the strings, then setup_arg_pages' for the room.
+    if (!addressSpaceMayExpand(load->space, load->space->pageCounts, flags, used / PAGE_SIZE)) {
+        return -E2BIG;
+    }
+    if (!addressSpaceMayExpand(load->space, load->space->pageCounts, flags, size / PAGE_SIZE)) {
+        return -EFAULT;
+    }
+    int error = addressSpaceAddRegion(load->space, stackTop - size, size, flags);
     if (error != 0) {
         return error;
     }
-    load->space->stackLimit = arguments->stackLimit;
     error = addressSpaceMapZeroed(load->space, stackTop - used, used, PAGE_WRITE | (executable ? 0 : PAGE_NO_EXECUTE));
     if (error != 0) {
         return error;
@@ -223,8 +229,15 @@ static int mapSegment(struct AddressSpace *space, const struct ElfSegment *segme
                              ((segment->flags & PF_W) != 0 ? REGION_WRITE | REGION_ACCOUNT : 0) |
                              ((segment->flags & PF_X) != 0 ? REGION_EXEC : 0);
     int error = addressSpaceAddRegion(space, start, size, flags);
-    if (error != 0 || flags == 0 || segment->fileSize == 0) {
+    if (error != 0) {
         return error;
+    }
+    // Asked once it is added, as Linux's -EEXIST comes first; a refusal drops the whole space.
+    if (!addressSpaceMayExpand(space, space->pageCounts, flags, 0)) {
+        return -ENOMEM;
+    }
+    if (flags == 0 || segment->fileSize == 0) {
+        return 0;
     }
     uint64_t rights =
         ((segment->flags & PF_W) != 0 ? PAGE_WRITE : 0) | ((segment->flags & PF_X) != 0 ? 0 : PAGE_NO_EXECUTE);
@@ -244,6 +257,16 @@ static int mapProgram(struct Load *load, const struct ExecLayout *layout, const 
         }
     }
     return 0;
+}
+
+// load_elf_binary's start_data and end_data.
+static void setData(struct AddressSpace *space, const struct ElfProgram *program, uint64_t bias) {
+    for (size_t index = 0; index < program->segmentCount; index++) {
+        uint64_t start = program->segments[index].address + bias;
+        uint64_t end = start + program->segments[index].fileSize;
+        space->startData = start > space->startData ? start : space->startData;
+        space->endData = end > space->endData ? end : space->endData;
+    }
 }
 
 // Gives back the buffers, and on an error the space.
@@ -296,6 +319,7 @@ int execLoad(const struct ExecContext *context, const uint8_t *file, uint64_t fi
     load.space->randomize = context->randomize;
     load.space->startBrk = layout.brk;
     load.space->brk = layout.brk;
+    setData(load.space, load.program, layout.bias);
     *image = (struct ExecImage){
         .space = load.space,
         .entry = info.entry,

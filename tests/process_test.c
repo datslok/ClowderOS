@@ -201,7 +201,8 @@ static void ask(void *argument) {
     processExit(11);
 }
 
-// A second thread, as clone will make one: its own ID, the process's shared, freed by the last to exit.
+// A second thread, as clone will make one: its own ID, the process's shared, kept while a thread's struct is held
+// though it exited, freed with the last.
 TEST(aProcessIsItsFirstThreadsId) {
     fakeCoreStart(&core, 2'100'000, 1'000'000'000);
     freedCount = 0;
@@ -227,10 +228,11 @@ TEST(aProcessIsItsFirstThreadsId) {
         CHECK_EQUAL(answers[index].setTid, 70 + (int64_t)index);
         CHECK_EQUAL(threads[index]->clearChildTid, 0xffff800000000000);
         CHECK_EQUAL(threads[index]->exitCode, 11);
-        CHECK_EQUAL(threads[index]->process, nullptr);
-        CHECK_EQUAL(freedCount, index);
+        CHECK_EQUAL(threads[index]->process, &process);
+        CHECK_EQUAL(freedCount, 0u);
         threadPut(threads[index]);
     }
+    CHECK_EQUAL(freedCount, 1u);
     CHECK_EQUAL(freedLast, &process);
     CHECK_EQUAL(brokenProblem, (const char *)nullptr);
 }
