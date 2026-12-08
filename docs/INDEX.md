@@ -30,7 +30,7 @@ Every doc, one line each.
 | `docs/architecture/build.md` | The toolchain and its versions, the makefile's two rules, the kernel's flags and why, the banner, the linker script |
 | `docs/architecture/docs-check.md` | The docs check: budgets, paths, index, coverage, layers, vendored headers, repeats; the report |
 | `docs/OS_GUIDE.md` | Learning the OS: a chapter per phase, in prose, for a reader with a physics background |
-| `docs/architecture/external.md` | Others' code in `external/`: Limine, pinned and hash-checked; the fetch script; the boot folder |
+| `docs/architecture/external.md` | Others' code in `external/`: Limine and musl's hello world, pinned and hash-checked; how the libc hello worlds are linked; the fetch script; the boot folder |
 | `docs/architecture/format-check.md` | The check that every C file matches `.clang-format` |
 | `docs/architecture/plant.md` | The plant tool: bugs planted on purpose from a plain-text list, the unused-name rebuild, the backup, the restore and its check |
 | `docs/architecture/personal-check.md` | The git hooks refusing a commit with personal details: home folders, emails, the private list |
@@ -101,6 +101,7 @@ Every doc, one line each.
 | `docs/research/USER_MODE.md` | User mode: the `syscall` entry and its `sysret`/`iret` returns, interrupts from user mode and GS, address spaces sharing the kernel half, the vector registers, from Linux and FreeBSD; the plan |
 | `docs/research/FAULTS.md` | Page faults in user memory: Linux's regions, maple tree, per-region locks, zero page and stack growth; FreeBSD, Haiku, Asterinas, Managarm; the plan |
 | `docs/research/MPROTECT.md` | `mprotect`, `madvise` and `mremap`: who calls them, Linux's `PROT_NONE` entries and moved page tables, FreeBSD's; the plan |
+| `docs/research/LIBC_START.md` | What musl and glibc call as a program starts, measured on Whisker; Linux's answers; the plan; where the tests' libcs come from |
 | `docs/research/ELF.md` | Loading ELF programs: Linux's checks, mapping, initial stack, auxiliary vector, registers and randomization; FreeBSD, Managarm, Asterinas and Haiku; the plan |
 | `docs/research/APPS.md` | Apps in Caracal, the user's language: why it fits, Wayland spoken directly, calling C for the GPU |
 | `docs/research/STEAM.md` | What Steam, Proton and Overwatch's anti-cheat need from the kernel |

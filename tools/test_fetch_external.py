@@ -128,11 +128,26 @@ class Checking(unittest.TestCase):
         self.assertEqual(len(problems), 1, problems)
         self.assertIn("pkg/extra.txt", problems[0])
 
+    # A committed file no archive holds is pinned too; edited or missing, git has it, not fetch.
+    def test_a_committed_file_is_checked(self):
+        committed = [fetch_external.Vendored("own/program", sha256(b"ELF"))]
+        (self.external / "own").mkdir()
+        (self.external / "own/program").write_bytes(b"ELF")
+        self.assertEqual(fetch_external.check(pins(), self.external, committed), [])
+        (self.external / "own/program").write_bytes(b"ELF2")
+        edited = fetch_external.check(pins(), self.external, committed)
+        (self.external / "own/program").unlink()
+        missing = fetch_external.check(pins(), self.external, committed)
+        for problems in (edited, missing):
+            self.assertEqual(len(problems), 1, problems)
+            self.assertIn("own/program", problems[0])
+            self.assertIn("restore it from git", problems[0])
+
 
 class TheRepo(unittest.TestCase):
     # The committed files match the real pins: what make test checks.
     def test_external_matches_its_pins(self):
-        self.assertEqual(fetch_external.check(fetch_external.ARCHIVES, REPO_ROOT / "external"), [])
+        self.assertEqual(fetch_external.check(fetch_external.ARCHIVES, REPO_ROOT / "external", fetch_external.COMMITTED), [])
 
     # Each pinned path is unique, so no two archives write the same file.
     def test_pinned_paths_are_unique(self):

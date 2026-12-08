@@ -5,6 +5,9 @@
 #include "syscall/syscall.h"
 
 int64_t sysWrite(struct InterruptFrame *frame);
+int64_t sysWritev(struct InterruptFrame *frame);
+int64_t sysGetrandom(struct InterruptFrame *frame);
+int64_t sysSetRobustList(struct InterruptFrame *frame);
 int64_t sysMmap(struct InterruptFrame *frame);
 int64_t sysMprotect(struct InterruptFrame *frame);
 int64_t sysMunmap(struct InterruptFrame *frame);

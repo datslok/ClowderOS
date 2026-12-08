@@ -59,6 +59,13 @@ ARCHIVES = [
             }),
 ]
 
+# Files no address gives, committed once and only checked: tests/programs/hello_libc.c linked with musl 1.2.6, and
+# musl's licence (docs/architecture/external.md says how it was linked). The user's wish: no test needs a download.
+COMMITTED = [
+    Vendored("musl-hello/hello_musl", "6357a59906ca29a5439f9888e59c6585f278ffc730879fdd26fb1a90543393a0"),
+    Vendored("musl-hello/COPYRIGHT", "b870108ec5e7790e9f9919064f1b9421d62d5f9b0e6c230c6adf7ea2da62e97b"),
+]
+
 
 def sha256(data):
     return hashlib.sha256(data).hexdigest()
@@ -110,16 +117,17 @@ def fetch(archives, external, get=download):
 
 
 # Each pinned file is in external/ with its pinned hash, and external/ holds nothing else.
-def check(archives, external):
-    pinned = {vendored.path: vendored.sha256 for archive in archives for vendored in archive.files.values()}
+def check(archives, external, committed=()):
+    fetched = {vendored.path: vendored.sha256 for archive in archives for vendored in archive.files.values()}
+    pinned = fetched | {vendored.path: vendored.sha256 for vendored in committed}
     problems = []
     for path, expected in pinned.items():
         file = external / path
+        cure = "run python -I tools/fetch_external.py fetch" if path in fetched else "restore it from git"
         if not file.is_file():
-            problems.append(f"external/{path}: missing; run python -I tools/fetch_external.py fetch")
+            problems.append(f"external/{path}: missing; {cure}")
         elif sha256(file.read_bytes()) != expected:
-            problems.append(f"external/{path}: not the pinned file (edited?); run python -I tools/fetch_external.py "
-                            f"fetch")
+            problems.append(f"external/{path}: not the pinned file (edited?); {cure}")
     present = [file.relative_to(external).as_posix() for file in external.rglob("*") if file.is_file()]
     problems += [f"external/{path}: no pin names it; remove it or pin it in tools/fetch_external.py"
                  for path in sorted(present) if path not in pinned]
@@ -131,7 +139,7 @@ def main(arguments):
     if arguments == ["fetch"]:
         problems = fetch(ARCHIVES, external)
     elif arguments == ["check"]:
-        problems = check(ARCHIVES, external)
+        problems = check(ARCHIVES, external, COMMITTED)
     else:
         print("usage: fetch_external.py fetch | check")
         return 2
