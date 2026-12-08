@@ -465,6 +465,107 @@ int pageTableProtect(const struct PageTableMemory *memory, uint64_t root, uint64
     return 0;
 }
 
+// The entry for virtual at level; nullptr when there is nothing below it or a missing table above it, *reach then the
+// bytes from virtual to the end of what is missing. A 4 KiB entry is returned used or not.
+static uint64_t *findEntry(const struct PageTableMemory *memory, uint64_t root, uint64_t virtual, unsigned level,
+                           uint64_t *reach) {
+    uint64_t table = root;
+    for (unsigned above = 0;; above++) {
+        uint64_t *slot = &tableAt(memory, table)[indexAt(virtual, above)];
+        if (above == LEVEL_4K) {
+            return slot;
+        }
+        if (!leafIsUsed(*slot)) {
+            *reach = pageSizeAt(above) - virtual % pageSizeAt(above);
+            return nullptr;
+        }
+        if (above == level) {
+            return slot;
+        }
+        table = *slot & PAGE_ADDRESS_MASK;
+    }
+}
+
+// The bytes from both addresses that stay within one table of 4 KiB entries each, at most left (Linux's get_extent).
+static uint64_t runWithinTables(uint64_t from, uint64_t to, uint64_t left) {
+    uint64_t offset = from % PAGE_SIZE_2M > to % PAGE_SIZE_2M ? from % PAGE_SIZE_2M : to % PAGE_SIZE_2M;
+    return PAGE_SIZE_2M - offset < left ? PAGE_SIZE_2M - offset : left;
+}
+
+struct PageMove {
+    uint64_t from;
+    uint64_t to;
+    uint64_t size;
+    // nullptr to make the tables only.
+    void (*moved)(void *context, uint64_t first, uint64_t last);
+    void *context;
+};
+
+static void moveLeaves(const struct PageMove *move, uint64_t *source, uint64_t *target, uint64_t from, uint64_t size) {
+    for (size_t index = 0; index < size / PAGE_SIZE; index++) {
+        uint64_t entry = source[index];
+        if (!leafIsUsed(entry)) {
+            continue;
+        }
+        source[index] = 0;
+        target[index] = entry;
+        if ((entry & PAGE_PRESENT) != 0) {
+            move->moved(move->context, from + index * PAGE_SIZE, from + index * PAGE_SIZE);
+        }
+    }
+}
+
+// Piece by piece, each the largest both alignments and the size left allow. User code has no huge pages yet.
+static int walkMove(const struct PageTableMemory *memory, uint64_t root, const struct PageMove *move) {
+    uint64_t step = 0;
+    for (uint64_t done = 0; done < move->size; done += step) {
+        uint64_t from = move->from + done;
+        uint64_t to = move->to + done;
+        unsigned level = leafLevelFor(from, to, move->size - done, PAGE_SIZE_1G);
+        uint64_t *source = findEntry(memory, root, from, level, &step);
+        if (source == nullptr) {
+            continue;
+        }
+        step = level == LEVEL_4K ? runWithinTables(from, to, move->size - done) : pageSizeAt(level);
+        uint64_t *target = nullptr;
+        int error = entryFor(memory, root, to, level, &target);
+        if (error != 0) {
+            return error;
+        }
+        if (move->moved == nullptr) {
+            continue;
+        }
+        if (level == LEVEL_4K) {
+            moveLeaves(move, source, target, from, step);
+            continue;
+        }
+        uint64_t left = *target;
+        *target = *source;
+        *source = left;
+        move->moved(move->context, from, from + step - PAGE_SIZE);
+    }
+    return 0;
+}
+
+static bool isUserRange(uint64_t start, uint64_t size) {
+    return (start | size) % PAGE_SIZE == 0 && size != 0 && size <= USER_HALF_END && start <= USER_HALF_END - size;
+}
+
+int pageTablePrepareMove(const struct PageTableMemory *memory, uint64_t root, uint64_t from, uint64_t to,
+                         uint64_t size) {
+    if (!isUserRange(from, size) || !isUserRange(to, size) || (from < to + size && to < from + size)) {
+        return -EINVAL;
+    }
+    const struct PageMove move = {.from = from, .to = to, .size = size};
+    return walkMove(memory, root, &move);
+}
+
+void pageTableMove(const struct PageTableMemory *memory, uint64_t root, uint64_t from, uint64_t to, uint64_t size,
+                   void (*moved)(void *context, uint64_t first, uint64_t last), void *context) {
+    const struct PageMove move = {.from = from, .to = to, .size = size, .moved = moved, .context = context};
+    walkMove(memory, root, &move);
+}
+
 // pageTableFreeUserHalf's caller and the tables' memory, for its release.
 struct HalfFree {
     const struct PageTableMemory *memory;

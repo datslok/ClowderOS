@@ -116,3 +116,12 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 - Dropping pages is the unmap's gather with every table kept; the flag advice is `addressSpaceProtect`, which now skips the page walk when the access stays the same.
 - `mprotect`'s test helpers moved to `tests/region_pages_helpers.h`, shared with `madvise`'s.
 - Planted bugs: 34 of 35 caught by the unit tests at first, then the last (a hole below a region without the right must be `-ENOMEM`, not `-EINVAL`); 4 of 4 by `boot-elf-test`.
+
+### `mremap`: mprotect, madvise and mremap stage 3, `mremap` (Dec 8, 2026)
+
+- Followed Linux v6.12's `sys_mremap`, `mremap_to`, `vma_to_resize`, `move_vma` and `move_page_tables`, read in source.
+- Linux's search rarely gives an address where tables can move whole, so a large block's is picked for it: 512 times fewer entries. Transparent huge pages will need the same, or be split by a move.
+- The tables are made before anything moves, so a replaced range must keep its own until the move is done: freed first, they would have to be had again, and that could fail. An empty table in the way changes places with the moved one.
+- The old range leaves the regions before the new one joins: side by side they would merge, and the cut would need one record more.
+- The plan had missed `MREMAP_DONTUNMAP` of shared memory: the old region must still show the pages, which waits for `fork` as duplicating does.
+- Planted bugs: 46 of 47 caught by the unit tests, five after tests were sharpened; the last drops a guard whose work `pageTableRelease` also does. 5 of 5 by `boot-elf-test`.

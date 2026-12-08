@@ -600,42 +600,185 @@ int addressSpaceDropPages(struct AddressSpace *space, uint64_t start, uint64_t s
     return 0;
 }
 
+// Whether taking [start, end) out of the regions cuts region, the lowest ending above start, in two.
+static bool cutsInTwo(const struct Region *region, uint64_t start, uint64_t end) {
+    return region != nullptr && region->start < start && end < region->end;
+}
+
+// [start, end) taken out of every region, its pages left in the tables. One cut in two puts its upper half in the
+// record spare; returns whether it did.
+static bool removeRange(struct AddressSpace *space, uint64_t start, uint64_t end, struct Region *spare) {
+    struct Region *region = findRegion(&space->regions, start);
+    if (cutsInTwo(region, start, end)) {
+        *spare = (struct Region){.start = end, .end = region->end, .flags = region->flags, .written = region->written};
+        setEnd(space, region, start);
+        insertRegion(space, spare);
+        return true;
+    }
+    while (region != nullptr && region->start < end) {
+        struct Region *next = nextRegion(region);
+        if (region->start < start) {
+            setEnd(space, region, start);
+        } else if (region->end > end) {
+            setStart(space, region, end);
+        } else {
+            eraseRegion(space, region);
+        }
+        region = next;
+    }
+    return false;
+}
+
 int addressSpaceUnmap(struct AddressSpace *space, uint64_t start, uint64_t size) {
     if (!userRangeIsValid(start, size)) {
         return -EINVAL;
     }
     const struct AddressSpaceMemory *memory = space->memory;
     uint64_t end = start + size;
-    struct Region *region = findRegion(&space->regions, start);
+    const struct Region *region = findRegion(&space->regions, start);
     if (region == nullptr || region->start >= end) {
         return 0;
     }
-    if (region->start < start && end < region->end) {
-        // Cut in two: one region more, refused at the limit as Linux's do_vmi_align_munmap.
+    struct Region *upper = nullptr;
+    if (cutsInTwo(region, start, end)) {
+        // One region more, refused at the limit as Linux's do_vmi_align_munmap.
         if (space->regionCount >= memory->maxMapCount) {
             return -ENOMEM;
         }
-        struct Region *upper = memory->allocateRegion(memory->context);
+        upper = memory->allocateRegion(memory->context);
         if (upper == nullptr) {
             return -ENOMEM;
         }
-        *upper = (struct Region){.start = end, .end = region->end, .flags = region->flags, .written = region->written};
-        setEnd(space, region, start);
-        insertRegion(space, upper);
-    } else {
-        while (region != nullptr && region->start < end) {
-            struct Region *next = nextRegion(region);
-            if (region->start < start) {
-                setEnd(space, region, start);
-            } else if (region->end > end) {
-                setStart(space, region, end);
-            } else {
-                eraseRegion(space, region);
-            }
-            region = next;
+    }
+    removeRange(space, start, end, upper);
+    releaseRange(space, start, end);
+    return 0;
+}
+
+int addressSpaceExtend(struct AddressSpace *space, uint64_t end, uint64_t size) {
+    if (!userRangeIsValid(end, size) || end == 0) {
+        return -EINVAL;
+    }
+    const struct Region *region = findRegion(&space->regions, end - 1);
+    if (region == nullptr || region->end != end) {
+        return -EINVAL;
+    }
+    const struct Region *above = findRegion(&space->regions, end);
+    if (above != nullptr && above->start < end + size) {
+        return -EEXIST;
+    }
+    // Cannot fail: it joins region.
+    return addRegion(space, end, end + size, region->flags, 0, nullptr);
+}
+
+// The records a move may need, had before anything changes.
+struct MoveRecords {
+    struct Region *moved;
+    // The upper halves of a region cut in two at the new range and at the old one, nullptr where none is.
+    struct Region *aboveNew;
+    struct Region *aboveOld;
+};
+
+static void freeRecord(const struct AddressSpaceMemory *memory, struct Region *record) {
+    if (record != nullptr) {
+        memory->freeRegion(memory->context, record);
+    }
+}
+
+static void freeMoveRecords(const struct AddressSpaceMemory *memory, const struct MoveRecords *records) {
+    freeRecord(memory, records->moved);
+    freeRecord(memory, records->aboveNew);
+    freeRecord(memory, records->aboveOld);
+}
+
+static int allocateMoveRecords(const struct AddressSpace *space, const struct RegionMove *move,
+                               struct MoveRecords *records) {
+    const struct AddressSpaceMemory *memory = space->memory;
+    const struct RbTree *regions = &space->regions;
+    bool cutsNew = cutsInTwo(findRegion(regions, move->to), move->to, move->to + move->newSize);
+    bool cutsOld = !move->keepOld && cutsInTwo(findRegion(regions, move->from), move->from, move->from + move->oldSize);
+    *records = (struct MoveRecords){.moved = memory->allocateRegion(memory->context)};
+    records->aboveNew = cutsNew ? memory->allocateRegion(memory->context) : nullptr;
+    records->aboveOld = cutsOld ? memory->allocateRegion(memory->context) : nullptr;
+    if (records->moved == nullptr || (cutsNew && records->aboveNew == nullptr) ||
+        (cutsOld && records->aboveOld == nullptr)) {
+        freeMoveRecords(memory, records);
+        return -ENOMEM;
+    }
+    return 0;
+}
+
+// The regions as the move leaves them. The old range goes before the new region comes: merged with the old one, the
+// new would make a cut no record was had for.
+static void moveRegions(struct AddressSpace *space, const struct RegionMove *move, const struct MoveRecords *records) {
+    const struct Region *old = findRegion(&space->regions, move->from);
+    enum RegionFlags flags = old->flags;
+    bool written = old->written;
+    removeRange(space, move->to, move->to + move->newSize, records->aboveNew);
+    if (!move->keepOld && !removeRange(space, move->from, move->from + move->oldSize, records->aboveOld)) {
+        // Both ranges in one region, side by side: the first cut was enough.
+        freeRecord(space->memory, records->aboveOld);
+    }
+    addRegion(space, move->to, move->to + move->newSize, flags, 0, records->moved);
+    findRegion(&space->regions, move->to)->written |= written;
+    if (move->keepOld) {
+        // Linux's unlink_anon_vmas: a whole region left empty counts as never written.
+        struct Region *left = findRegion(&space->regions, move->from);
+        if (left->start == move->from && left->end == move->from + move->oldSize) {
+            left->written = false;
         }
     }
-    releaseRange(space, start, end);
+}
+
+static bool moveIsValid(const struct AddressSpace *space, const struct RegionMove *move, uint64_t size) {
+    if (!userRangeIsValid(move->from, move->oldSize) || !userRangeIsValid(move->to, move->newSize) ||
+        (move->from < move->to + move->newSize && move->to < move->from + move->oldSize) ||
+        (move->keepOld && move->oldSize != move->newSize)) {
+        return false;
+    }
+    const struct Region *old = findRegion(&space->regions, move->from);
+    return old != nullptr && old->start <= move->from && move->from + size <= old->end;
+}
+
+static void gatherMoved(void *context, uint64_t first, uint64_t last) {
+    gatherAt(context, first, last);
+}
+
+int addressSpaceMove(struct AddressSpace *space, const struct RegionMove *move) {
+    uint64_t size = move->oldSize < move->newSize ? move->oldSize : move->newSize;
+    if (!moveIsValid(space, move, size)) {
+        return -EINVAL;
+    }
+    struct MoveRecords records = {};
+    int error = allocateMoveRecords(space, move, &records);
+    if (error != 0) {
+        return error;
+    }
+    const struct AddressSpaceMemory *memory = space->memory;
+    uint64_t newEnd = move->to + move->newSize;
+    const struct Region *there = findRegion(&space->regions, move->to);
+    bool replaces = there != nullptr && there->start < newEnd;
+    error = pageTablePrepareMove(memory->tables, space->root, move->from, move->to, size);
+    if (error != 0) {
+        freeMoveRecords(memory, &records);
+        // Where a region lies, the tables made stay for its next touch.
+        if (!replaces) {
+            releaseRange(space, move->to, newEnd);
+        }
+        return error;
+    }
+    if (replaces) {
+        // Its tables stay: the move was prepared with them.
+        releasePages(space, move->to, newEnd, move->to, newEnd, nullptr);
+    }
+    moveRegions(space, move, &records);
+    // Flushed before releaseRange frees a table that changed places.
+    struct Gather gather = {.space = space};
+    pageTableMove(memory->tables, space->root, move->from, move->to, size, gatherMoved, &gather);
+    flushGather(&gather);
+    if (!move->keepOld) {
+        releaseRange(space, move->from, move->from + move->oldSize);
+    }
     return 0;
 }
 

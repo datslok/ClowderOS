@@ -89,6 +89,11 @@ int64_t mmapMap(struct AddressSpace *space, const struct MmapRequest *request, u
 // MMAP_TASK_SIZE, -EINVAL for an address off a page, -EPERM below mmap_min_addr.
 int mmapCheckAddress(const struct AddressSpace *space, uint64_t address, uint64_t length);
 
+// Linux's get_unmapped_area: where length bytes, page-aligned, go by mmapMap's rules for flags, then mmapCheckAddress.
+// 0 and the address, or -ENOMEM when there is no room.
+int mmapPickAddress(const struct AddressSpace *space, uint64_t hint, uint64_t length, uint64_t flags,
+                    uint64_t *address);
+
 // Linux's calc_vm_prot_bits: the region flags of PROT_READ, PROT_WRITE and PROT_EXEC, other bits ignored.
 enum RegionFlags mmapAccess(uint64_t prot);
 

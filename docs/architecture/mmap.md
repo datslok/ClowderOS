@@ -1,6 +1,6 @@
-# mmap, mprotect, madvise, munmap and brk
+# mmap, mprotect, madvise, mremap, munmap and brk
 
-Covers: `src/mm/mmap.c`, `src/mm/mmap.h`, `src/syscall/mmap.c`, `src/mm/mprotect.c`, `src/mm/mprotect.h`, `src/mm/madvise.c`, `src/mm/madvise.h`, `src/mm/brk.c`, `src/mm/brk.h`, `src/syscall/brk.c`
+Covers: `src/mm/mmap.c`, `src/mm/mmap.h`, `src/syscall/mmap.c`, `src/mm/mprotect.c`, `src/mm/mprotect.h`, `src/mm/madvise.c`, `src/mm/madvise.h`, `src/mm/mremap.c`, `src/mm/mremap.h`, `src/mm/brk.c`, `src/mm/brk.h`, `src/syscall/brk.c`
 
 How a program asks for memory and gives it back: `brk(2)` (12, below) for its heap, and `mmap(2)` (9) and `munmap(2)` (11) for anonymous memory, as Linux v6.12's `ksys_mmap_pgoff`, `do_mmap`, `mmap_region` and `do_vmi_munmap`, with x86-64's address search (`arch_get_unmapped_area_topdown`). The regions underneath are `address-spaces.md`'s. No page is mapped here but `MAP_POPULATE`'s: the fault maps the rest on first touch.
 
@@ -51,6 +51,19 @@ What a program tells the kernel about its memory: `madvise(2)` (28), Linux v6.12
 - **Nothing to do:** `MADV_WILLNEED`, `MADV_COLD` and `MADV_PAGEOUT` are about swap, and answer 0. **Refused,** as by a Linux built without them: huge pages', KSM's and the memory failure tests' advice.
 - **Cost:** O(k log n) for k regions touched of n, and the page entries in the range where pages are dropped, a missing table one step; populating, O(pages log n).
 
+## mremap
+
+A block of memory given another length or place, its pages kept: `mremap(2)` (25), what `realloc` calls for a large block. Linux v6.12's `sys_mremap`, `mremap_to`, `vma_to_resize` and `move_vma`. `mm/mremap.c`'s `mremapChange` holds the call without a lock; `syscall/mmap.c` takes `mmapLock` for writing.
+
+- **The checks, in Linux's order,** are listed in `mm/mremap.h`. A block reaching past its region is `-EFAULT`; the same length is done without a look at the range, as Linux.
+- **Shrinking** unmaps the tail. **Growing in place** needs the block to end with its region and nothing above in the way; no guard gap is kept below a stack and no region limit applies, as Linux. Else it moves with `MREMAP_MAYMOVE`, or is `-ENOMEM`.
+- **A move** (`addressSpaceMove`, `address-spaces.md`) moves page-table entries, never bytes. `MREMAP_FIXED` replaces what is at the new address; `MREMAP_DONTUNMAP` leaves the old region, empty.
+- **Where to:** a block holding a whole 2 MiB table goes as far into its 2 MiB as it was, so its tables move whole: 1 GiB is about 512 entries instead of 262144. The search asks for 2 MiB more, as Linux's `thp_get_unmapped_area`, and takes the highest such address; without that room, `mmap`'s own search. The price is up to 2 MiB of addresses, no memory. Linux has this alignment only by luck.
+- **A failure changes nothing.** Linux 6.12 moves the entries back when tables run out, and by then has unmapped the new range.
+- **The charge** (the overcommit guess) is the growth, or the whole new block when the old region stays. A move needs 4 regions below `max_map_count`, the two flags 6, Linux's margins.
+- **Shared memory** moves and grows. Its pages at two addresses, for an old length of 0 (a duplicate) or `MREMAP_DONTUNMAP`, come with `fork`; until then both are `-EINVAL`. Its growth reads zeros, where Linux sends `SIGBUS` past the end of the memory's file.
+- **Cost:** O(k log n) for k regions touched of n, an entry a whole table, at most 1022 at the edges; where the alignments differ, every entry of the tables there.
+
 ## brk
 
 The heap: one region from the loader's `startBrk` (`exec.md`) up to the break, as Linux v6.12's `sys_brk`, `check_brk_limits` and `do_brk_flags`. `mm/brk.c`'s `brkChange` holds the call without a lock; `syscall/brk.c` takes `mmapLock` for writing around it.
@@ -68,4 +81,4 @@ On `ROADMAP.md`: transparent huge pages (Linux aligns anonymous mappings of 2 Mi
 
 ## Tests
 
-`tests/mmap_test.c`: every refusal and its code, the hint taken or not, the guard gap, the bottom-up fallback, `MAP_ABOVE4G`, `MAP_32BIT` with and without randomization, `MAP_FIXED` replacing and merging, a `MAP_FIXED` that cannot be done changing nothing, `MAP_FIXED_NOREPLACE`, the types, the rights, the overcommit guess, populate. `tests/brk_test.c`: the floor, growing apart from the bss, a move within a page, shrinking freeing pages, each refusal changing nothing. `tests/mprotect_test.c`: the refusals, regions cut and joined, the limits, pages kept out of reach and freed, the zero page, the charge, the flushes. `tests/madvise_test.c`: the refusals, pages dropped with the tables kept, holes, shared and droppable memory, each flag, populate's answers. In QEMU, `boot-elf-test` and `boot-elf-norandmaps-test` run `tests/programs/mmap_check.c`, `brk_check.c`, `mprotect_check.c` and `madvise_check.c` (`exec.md`).
+`tests/mmap_test.c`: every refusal and its code, the hint taken or not, the guard gap, the bottom-up fallback, `MAP_ABOVE4G`, `MAP_32BIT` with and without randomization, `MAP_FIXED` replacing and merging, a `MAP_FIXED` that cannot be done changing nothing, `MAP_FIXED_NOREPLACE`, the types, the rights, the overcommit guess, populate. `tests/brk_test.c`: the floor, growing apart from the bss, a move within a page, shrinking freeing pages, each refusal changing nothing. `tests/mprotect_test.c`: the refusals, regions cut and joined, the limits, pages kept out of reach and freed, the zero page, the charge, the flushes. `tests/madvise_test.c`: the refusals, pages dropped with the tables kept, holes, shared and droppable memory, each flag, populate's answers. `tests/mremap_test.c`: the refusals, growing in place, pages, whole tables and a whole GiB moved, the address picked, ranges replaced, within one region too, the old region kept, the limits and the charge, records and tables running out at each step. In QEMU, `boot-elf-test` and `boot-elf-norandmaps-test` run `tests/programs/mmap_check.c`, `brk_check.c`, `mprotect_check.c`, `madvise_check.c` and `mremap_check.c` (`exec.md`).

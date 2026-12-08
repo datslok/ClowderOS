@@ -8,6 +8,7 @@ int64_t sysWrite(struct InterruptFrame *frame);
 int64_t sysMmap(struct InterruptFrame *frame);
 int64_t sysMprotect(struct InterruptFrame *frame);
 int64_t sysMunmap(struct InterruptFrame *frame);
+int64_t sysMremap(struct InterruptFrame *frame);
 int64_t sysMadvise(struct InterruptFrame *frame);
 int64_t sysBrk(struct InterruptFrame *frame);
 int64_t sysArchPrctl(struct InterruptFrame *frame);

@@ -210,6 +210,32 @@ int addressSpaceDropPages(struct AddressSpace *space, uint64_t start, uint64_t s
 // record. O(log n), and the range's entries when the access changes.
 int addressSpaceProtect(struct AddressSpace *space, uint64_t start, uint64_t size, enum RegionFlags flags);
 
+// Linux's vma_merge_extend, mmapLock held for writing: the region ending at end grown up by size, joining one it then
+// touches that has the same flags. No guard gap kept below a stack, nor maxMapCount looked at, as Linux's. 0, or
+// nothing changed: -EINVAL for a range as addressSpaceAddRegion refuses or no region ending there; -EEXIST when a
+// region is in the way. O(log n).
+int addressSpaceExtend(struct AddressSpace *space, uint64_t end, uint64_t size);
+
+// A range of a region to be somewhere else, at another size.
+struct RegionMove {
+    uint64_t from;
+    uint64_t oldSize;
+    uint64_t to;
+    uint64_t newSize;
+    // The old region stays, its pages gone (MREMAP_DONTUNMAP); the sizes are then the same.
+    bool keepOld;
+};
+
+// Linux's move_vma, with mremap_to's unmaps, mmapLock held for writing: whatever lies in the new range unmapped; a
+// region there with the old one's flags, merged as addressSpaceAddRegion's; the pages both sizes hold moved to it by
+// their page-table entries (pageTableMove), this core's TLB flushed and tlbGeneration raised; the old range unmapped,
+// with any pages past the new size. 0; -EINVAL for a range as addressSpaceAddRegion refuses, ranges overlapping, what
+// moves not inside one region, or keepOld with two sizes; -ENOMEM for no record or table. Both are had first, so a
+// failure changes nothing, where Linux 6.12 moves the pages back and has unmapped the new range. maxMapCount is the
+// caller's to check: at most two regions more. O(k log n) for k regions touched, the entries or whole tables moved,
+// and the pages and tables freed.
+int addressSpaceMove(struct AddressSpace *space, const struct RegionMove *move);
+
 // Linux's do_user_addr_fault after its oops checks, mmapLock held for reading, for a fault at address with the page
 // fault's error code (arch/paging.h): the region holding it (FAULT_GROW_STACK below a stack region), the access
 // checked as access_error, then do_anonymous_page: a read maps the zero page read-only, a write a new zeroed page; a
