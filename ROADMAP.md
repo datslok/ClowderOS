@@ -269,7 +269,12 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
     - [x] Zen 1 and 2: their safe RET, Retbleed's untraining, IBPB at entry, STIBP always on (`zen2-returns`)
   - [x] 6. Between programs: IBPB, STIBP and store bypass, by `prctl` ([how](docs/architecture/between-programs.md), `between-programs`)
 - [ ] CPU microcode loaded at boot, as Linux's early loader; the files are Intel's and AMD's, so the user's go first
-- [ ] The vDSO and `AT_SYSINFO_EHDR`: the clock read without a system call
+- [ ] The vDSO and `AT_SYSINFO_EHDR`: the clock read without a system call ([plan](docs/research/VDSO.md))
+  - [x] 1. The clocks by system call, the date from the battery clock ([how](docs/architecture/clock-calls.md), `clock-calls`)
+  - [ ] 2. The vDSO: the library, its pages in every program, `AT_SYSINFO_EHDR`, the clock's functions
+  - [ ] 3. `getcpu` and `getrandom` in it; `getcpu` by system call
+- [ ] User and system time counted apart, as Linux's `utime` and `stime`: `times`, `getrusage`, the other two CPU clocks
+- [ ] With credentials: the clock set (`clock_settime`, `settimeofday`, `adjtimex`), time zone and TAI offset with it
 - [ ] A space's pages freed at its last thread's exit, lazy cores flushed: Linux's `mm_users`, `mm_count`, `mm_cpumask`
 - [ ] With `mm_cpumask`: lazy cores flushed before an unmap frees tables, as Linux's `freed_tables`, not only by generation
 - [ ] With `mlock`: `RLIMIT_MEMLOCK` enforced; with the real-time classes: `RLIMIT_NICE`, `RLIMIT_RTPRIO`, `RLIMIT_RTTIME`
@@ -359,6 +364,8 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
 - [ ] With seccomp: speculation wishes forced on under `spectre_v2_user=seccomp`, `spec_store_bypass_disable=seccomp`
 - [ ] With `clone` and `futex`: `set_tid_address`'s word zeroed at exit, a waiter woken, if others use the space
 - [ ] With `futex`: the robust list walked at a thread's exit, its locks marked `FUTEX_OWNER_DIED`
+- [ ] With `futex`: the vDSO's `__vdso_futex_robust_list64_try_unlock`, the kernel finishing one it interrupts
+- [ ] With `clone`: a process's CPU time the sum of its threads', the exited ones' kept
 - [ ] `mmap` of files, `futex`, threads by `clone`, full signals; `AT_MINSIGSTKSZ` from the signal frame's size
 - [ ] With `clone`: a fault's changed entry flushed on the other cores running the space (`flush_tlb_mm_range`)
 - [ ] With `clone`: two faults on one page under the read lock, the entry checked again under Linux's page-table lock

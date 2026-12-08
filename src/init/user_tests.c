@@ -699,6 +699,10 @@ void userTestElf(const struct BootInfo *info) {
     struct ExecImage segments = loadModule(info, "arch_prctl_check");
     runImage(&segments, "arch_prctl_check");
     logInfo("test-elf: arch_prctl_check: thread-local data reached through FS and GS");
+    // tests/programs/clock_check.c: its line before this one.
+    struct ExecImage clocks = loadModule(info, "clock_check");
+    runImage(&clocks, "clock_check");
+    logInfo("test-elf: clock_check: the date and every clock told as Linux's");
     // tests/programs/call_cost.c: its line, a system call's cycles, before this one.
     struct ExecImage cost = loadModule(info, "call_cost");
     runImage(&cost, "call_cost");

@@ -318,6 +318,9 @@ bool threadWakeUp(struct Thread *thread, unsigned states);
 // again. Interrupts off across the switch, as they were found after.
 void threadYield(void);
 
+// How long thread has run, in nanoseconds, up to now if it is running, on any core: Linux's task_sched_runtime.
+uint64_t threadRuntime(struct Thread *thread);
+
 // The running thread ends, as a thread function returning does: its state set dead under its wake lock, as Linux's
 // set_special_state, so a waker that read an older sleep state cannot overwrite it; the next thread, or the idle one,
 // gives back its stack and lets go of its own reference.

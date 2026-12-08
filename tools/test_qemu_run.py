@@ -106,6 +106,16 @@ class Command(unittest.TestCase):
         line = " ".join(qemu_run.qemu_arguments("pit", Path("b"), Path("b.log"), 4444, Path("fw.fd"), no_hpet=True))
         self.assertIn("-machine q35,hpet=off ", line)
 
+    # The PC's own date unless --date sets one; nothing but a date reaches QEMU's command line.
+    def test_the_date_only_when_given(self):
+        self.assertNotIn("-rtc", self.line)
+        arguments = ("rtc", Path("b"), Path("b.log"), 4444, Path("fw.fd"))
+        line = " ".join(qemu_run.qemu_arguments(*arguments, date="2028-02-29T23:59:50"))
+        self.assertIn("-rtc base=2028-02-29T23:59:50 ", line)
+        for date in ["", "now", "2028-02-29", "2028-02-29T23:59:50,clock=vm"]:
+            with self.assertRaises(ValueError):
+                qemu_run.qemu_arguments(*arguments, date=date)
+
     # Only counts and key=count pairs reach QEMU's command line.
     def test_a_bad_smp_is_refused(self):
         for smp in ["", "four", "4;quit", "4,maxcpus=8,", "4,-x=1"]:

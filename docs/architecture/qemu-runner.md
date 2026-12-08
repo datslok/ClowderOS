@@ -11,6 +11,7 @@ One script boots the kernel in QEMU the way CLAUDE.md rule 2 asks: hidden, named
 | `... --timeout <seconds>` | The time limit, 10 s by default (`TIMEOUT_S`), 300 s with `--visible` (`VISIBLE_TIMEOUT_S`) |
 | `... --smp <count>` | QEMU's CPUs (`-smp`), a count and `key=count` pairs only, as `4,maxcpus=8` (4 CPUs, 4 hotplug slots the MADT lists disabled); one without it |
 | `... --no-hpet` | q35 without its HPET (`-machine q35,hpet=off`), so the shared timer runs on the PIT (`docs/architecture/time.md`) |
+| `... --date <YYYY-MM-DDThh:mm:ss>` | The battery clock's date at power-on (`-rtc base=`), else the PC's own (`docs/architecture/clock-calls.md`) |
 | `... --cpu <model>` | QEMU's CPU model (`-cpu`); without it QEMU's default with RDRAND and RDSEED (`qemu64,+rdrand,+rdseed,+x2apic`), which the kernel needs to seed its random numbers (`docs/architecture/random.md`), and x2APIC, which every real machine we aim at has (`docs/architecture/apic.md`); `max` has what the default lacks (1 GiB pages, SMEP, SMAP, UMIP) |
 | `... --screen <W>x<H>` | The screen's size, 1280x800 by default (`SCREEN`); past 2048x2048 QEMU's VGA needs more than its 16 MiB of video memory |
 | `... --visible` | Only when the user asks: QEMU in its own window (titled `claude-<name>`), the run waiting until they close it, `window closed`, or the time limit |

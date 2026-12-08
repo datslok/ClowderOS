@@ -572,6 +572,7 @@ boot-entry-debug-pti-test_RUN := $(ENTRY_DEBUG_RUN) --expect "] RIP: 0010:syscal
 # then tests/programs/limits_check.c, its limits as Linux's, then SIGSEGV past the stack limit it set;
 # then tests/programs/rseq_check.c, preempted in its critical sections, then SIGSEGV with its area unmapped;
 # then tests/programs/arch_prctl_check.c, FS and GS set by call and, as AT_HWCAP2 allows, by itself;
+# then tests/programs/clock_check.c, the date and the clocks by system call;
 # then tests/programs/call_cost.c, timing a system call (its numbers are for real machines).
 # The CPU is tools/qemu_run.py's default with FSGSBASE, which qemu64 lacks.
 # Then tests/programs/startup_check.c, the calls a libc starts with; and tests/programs/hello_libc.c linked with musl
@@ -579,7 +580,11 @@ boot-entry-debug-pti-test_RUN := $(ENTRY_DEBUG_RUN) --expect "] RIP: 0010:syscal
 # here left unanswered.
 HELLO_GLIBC_FILE := $(wildcard tests/programs/hello_glibc.local.elf)
 HELLO_GLIBC := $(if $(HELLO_GLIBC_FILE),hello_glibc)
-LIBC_RUN := --expect "call_cost: " --expect "] test-elf: call_cost: a system call timed" --expect-before "startup_check: writev, getrandom, set_robust_list and IDs as Linux's" \
+# The machine powered on at a leap day's end, the battery clock up to 10 minutes on by the time it is read.
+DATE_RUN := --date 2028-02-29T23:30:00 --expect "] rtc: setting system clock to 2028-02-29T23:3" \
+    --expect-before "clock_check: the date, the clocks and the CPU time as Linux's" \
+    "] test-elf: clock_check: the date and every clock told as Linux's"
+LIBC_RUN := $(DATE_RUN) --expect "call_cost: " --expect "] test-elf: call_cost: a system call timed" --expect-before "startup_check: writev, getrandom, set_robust_list and IDs as Linux's" \
     "] test-elf: startup_check: writev, getrandom, set_robust_list and IDs answered as Linux's" \
     --expect-before "hello_musl: hello from libc, 3 arguments, the last world, pi 3.142" \
     "] test-elf: hello_musl: musl's printf, unchanged" \
@@ -594,7 +599,7 @@ LIBC_RUN := --expect "call_cost: " --expect "] test-elf: call_cost: a system cal
 FSGSBASE_CPU := qemu64,+rdrand,+rdseed,+x2apic,+fsgsbase
 boot-elf-test_COMMAND_LINE := test-exit test-elf
 boot-elf-test_MODULES := stack_check stack_check_pie hello lazy_memory mmap_check brk_check mprotect_check \
-    madvise_check mremap_check limits_check rseq_check arch_prctl_check call_cost startup_check hello_musl $(HELLO_GLIBC)
+    madvise_check mremap_check limits_check rseq_check arch_prctl_check clock_check call_cost startup_check hello_musl $(HELLO_GLIBC)
 boot-elf-test_RUN := --smp 2 --cpu $(FSGSBASE_CPU) $(LIBC_RUN) \
     --expect "] test-elf: stack_check, a static program, found its registers, stack and memory as Linux starts them" \
     --expect "] test-elf: stack_check_pie, a static-pie at 0x" --expect ", the same" \
@@ -621,7 +626,7 @@ boot-elf-test_RUN := --smp 2 --cpu $(FSGSBASE_CPU) $(LIBC_RUN) \
 # that, at the same places each time; the heap right above the bss. And with Linux's nofsgsbase on a CPU with it.
 boot-elf-norandmaps-test_COMMAND_LINE := test-exit test-elf norandmaps nofsgsbase pti=on
 boot-elf-norandmaps-test_MODULES := stack_check stack_check_pie hello lazy_memory mmap_check brk_check mprotect_check \
-    madvise_check mremap_check limits_check rseq_check arch_prctl_check call_cost startup_check hello_musl $(HELLO_GLIBC)
+    madvise_check mremap_check limits_check rseq_check arch_prctl_check clock_check call_cost startup_check hello_musl $(HELLO_GLIBC)
 boot-elf-norandmaps-test_RUN := --smp 2 --cpu $(FSGSBASE_CPU) $(LIBC_RUN) \
     --expect "] Kernel/User page tables isolation: force enabled on command line." \
     --expect "] page-table isolation: programs run on a table of their own, " \
