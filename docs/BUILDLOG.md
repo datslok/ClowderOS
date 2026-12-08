@@ -241,3 +241,9 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 - A state wiped in the middle of a draw is tested by drawing onto the state's own generation.
 - Under QEMU, whose cycles mean little: 4 random bytes 311 cycles by the vDSO, 3,221 by system call. Not seen yet: real hardware.
 - Planted bugs: 11 of 11 by the unit tests, 23 of 23 by the boots, one after it was moved to a boot where it matters.
+
+### `overwatch-hook`: a hook asks before a boot during a game (Dec 8, 2026)
+
+- It asks the user instead of refusing: their rule is "ask first", and a refusal would still stand after their yes.
+- Only a command that boots looks at the process list, so other commands cost nothing more.
+- Planted bugs: 11 of 11 by its tests.

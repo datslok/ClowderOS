@@ -124,6 +124,39 @@ class SlowRuns(unittest.TestCase):
             self.assertIsNone(claude_hooks.slow_run(line), line)
 
 
+class BootsDuringAGame(unittest.TestCase):
+    # The suite, a boot test, the runner, QEMU itself and the scratchpad's scripts: each asks while Overwatch runs.
+    def test_boots_ask(self):
+        for line in ["make test", "make -j12 boot-elf-test", "make boot-test", "powershell -File tools/visible_tests.ps1",
+                     "ls; python -I tools/qemu_run.py boot-test", "qemu-system-x86_64 -display none -name claude",
+                     '$s="x"; & "$s\\boots.ps1" -Tests a', 'python -I "$s\\bootplants2.py"',
+                     "& x/build.ps1 -Targets boot-ibrs-test", "python vdsoplants.py"]:
+            self.assertIn("Overwatch", claude_hooks.game_question(line, lambda: True) or "", line)
+            self.assertIsNone(claude_hooks.game_question(line, lambda: False), line)
+
+    # Builds, unit tests, reading a boot's log and text about boots pass, the game not even looked for.
+    def test_others_pass_without_a_look(self):
+        for line in ["make", "make tests", "make build/boot-test.log", "build/tests.exe boot", "cat build/boot-test.log",
+                     "python -I tools/test_qemu_run.py", "python -I tools/plant.py plants.txt", "& x/build.ps1 -Targets all",
+                     'python x.py build/boot-elf-test.log', 'git commit -m "make test; boot-test"',
+                     "grep -n boot-elf-test Makefile"]:
+            self.assertIsNone(claude_hooks.game_question(line, self.fail), line)
+
+    def test_the_commands_check_asks(self):
+        event = {"tool_input": {"command": "make boot-test"}}
+        with unittest.mock.patch.object(claude_hooks, "overwatch_runs", lambda: True), \
+                unittest.mock.patch.object(claude_hooks, "ask") as ask:
+            claude_hooks.check_commands(event)
+        ask.assert_called_once()
+
+    # The real process list, whatever runs; and what it looks for in a made-up one.
+    def test_the_process_list_is_read(self):
+        self.assertIsInstance(claude_hooks.overwatch_runs(), bool)
+        for listed, runs in [('"Overwatch.exe","123","Console","1","9 K"', True), ("INFO: No tasks are running", False)]:
+            with unittest.mock.patch.object(claude_hooks.subprocess, "run", return_value=unittest.mock.Mock(stdout=listed)):
+                self.assertEqual(claude_hooks.overwatch_runs(), runs)
+
+
 class MainBranch(unittest.TestCase):
     # Every commit straight onto main skips the branch flow, docs-only ones too (CLAUDE.md rule 12).
     def test_commit_on_main_is_blocked(self):

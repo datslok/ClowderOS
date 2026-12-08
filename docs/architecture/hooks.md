@@ -17,7 +17,7 @@ The event is read as UTF-8 with an optional byte-order mark, which a PowerShell 
 
 | Check | Event | Does |
 |---|---|---|
-| `commands` | PreToolUse, Bash and PowerShell | Blocks forbidden flags in a build, disk writes, QEMU started shown or unnamed, a heredoc with a backslash, feeding an interpreter or writing a file, Python left at its prompt, `cat` without a file, `sed` changing a file by line number, `make`'s output cut short or searched for `error` without its colon, breaks of the branch flow, and a commit on a feature branch changing code but not `ROADMAP.md`; asks before slow runs; reminds of the docs before a commit |
+| `commands` | PreToolUse, Bash and PowerShell | Blocks forbidden flags in a build, disk writes, QEMU started shown or unnamed, a heredoc with a backslash, feeding an interpreter or writing a file, Python left at its prompt, `cat` without a file, `sed` changing a file by line number, `make`'s output cut short or searched for `error` without its colon, breaks of the branch flow, and a commit on a feature branch changing code but not `ROADMAP.md`; asks before slow runs, and before a boot while Overwatch runs; reminds of the docs before a commit |
 | `build-files` | PreToolUse, Edit and Write | Blocks a forbidden flag written into the `Makefile` (or a `.mk` file) outside a `#` comment |
 | `format` | PostToolUse, Edit and Write | Formats the C file just written with `.clang-format`; tells Claude when it split a string literal |
 | `qemu` | Stop | Keeps the turn going while one of Claude's QEMUs runs |
@@ -48,6 +48,8 @@ It guards against Claude's mistakes; it is not a sandbox. A script Claude wrote 
 **The roadmap line** (rule 4, and Docs in `CLAUDE.md`): on a feature branch, a commit changing code (`src/`, `tests/`, `tools/`, the root build files) must change `ROADMAP.md` too, ticking or rewriting its step's line, or listing the stage it finishes. Docs-only commits and merge commits pass. It cannot see a split only announced in chat: the stages go on the roadmap before their code.
 
 **Slow runs:** a build command (`BUILDERS`: make, Clang, the linkers) naming the `ltp`, `kselftest` or `gvisor` target (Linux's test suites in QEMU, planned in `docs/research/OS_PLAN.md`) asks the user. The names are matched whole, so `build/ltp-notes` passes.
+
+**Boots during a game** (`docs/MISTAKES_FIXED.md`, at 3): a command that boots QEMU (`make test`, a boot test, the runner, the visible suite, QEMU itself, a scratchpad script named `boots`, `bootplants` or the like) asks the user while Overwatch runs. Only such a command looks at the process list. A game started later, during the run, is not seen.
 
 **QEMU by hand** (rule 2): a `qemu-system-*` command is blocked unless it has `-display none` and is named as Claude's: `-name claude` or `-name claude-<what>` (also `-name guest=claude,...`). The QEMU runner names its copies the same way.
 

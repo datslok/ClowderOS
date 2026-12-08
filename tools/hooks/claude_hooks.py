@@ -374,6 +374,40 @@ def slow_run(command_line):
     return None
 
 
+# A script that boots QEMU, the scratchpad's too (boots.ps1, bootplants.py), or a boot test named to a script; not its
+# log, nor the runner's own tests (test_qemu_run.py), which start none.
+BOOTS = re.compile(r"(?<![\w-])((boots?|qemu_run|visible_tests|\w*plants)\d*\.(ps1|py)|boot-([\w-]+-)?test(?![\w.-]))")
+
+
+# The command of a line that boots QEMU or runs the suite, or None.
+def boot_command(command_line):
+    for command in commands_run(command_line):
+        if command.program == "make":
+            boots = any(word == "test" or BOOTS.fullmatch(word) for word in command.words[1:])
+        elif command.program in LAUNCHERS or command.program.endswith((".ps1", ".py")):
+            boots = BOOTS.search(command.text)
+        else:
+            boots = QEMU_PROGRAM.fullmatch(command.program)
+        if boots:
+            return command.text
+    return None
+
+
+def overwatch_runs():
+    listed = subprocess.run(["tasklist", "/FI", "IMAGENAME eq Overwatch*", "/NH", "/FO", "CSV"], capture_output=True,
+                            text=True).stdout
+    return '"overwatch' in listed.lower()
+
+
+# Why the user is asked before a boot, or None: it would take the machine from their game. Claude looked for the game in
+# the same step as the boots three times (docs/MISTAKES_FIXED.md). runs is called only for a boot.
+def game_question(command_line, runs):
+    command = boot_command(command_line)
+    if command is None or not runs():
+        return None
+    return f"Overwatch is running, and '{command}' boots QEMU: run it now?"
+
+
 # Why a QEMU started by hand breaks rule 2, or None: it must run hidden, and be named as Claude's so the end-of-turn
 # check finds it if it is left running.
 def qemu_problem(command_line):
@@ -665,7 +699,7 @@ def check_qemu(event):
 # The commands check (PreToolUse, Bash and PowerShell): blocks forbidden flags, disk writes, QEMU shown or unnamed, a
 # heredoc with a backslash, feeding an interpreter or writing a file, Python left at its prompt, cat without a file, sed
 # by line number, make's output cut short, breaks of the branch flow and code committed without the roadmap; asks before
-# slow runs; reminds of the docs before a commit.
+# slow runs, and before a boot while Overwatch runs; reminds of the docs before a commit.
 def check_commands(event):
     command_line = event.get("tool_input", {}).get("command", "")
     problem = (forbidden_flags(command_line) or disk_write(command_line) or qemu_problem(command_line)
@@ -680,7 +714,7 @@ def check_commands(event):
             problem = roadmap_problem(changed_paths(), commit_branch(command_line, branch), merging)
     if problem is not None:
         block(problem)
-    question = slow_run(command_line)
+    question = slow_run(command_line) or game_question(command_line, overwatch_runs)
     if question is not None:
         ask(question)
     elif "commit" in subcommands:
