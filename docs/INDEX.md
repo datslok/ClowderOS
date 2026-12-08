@@ -56,6 +56,7 @@ Every doc, one line each.
 | `docs/architecture/sched-pelt.md` | Load tracking: Linux's PELT averages of how busy each thread and core has been, kept at each event of the fair queue, read as of now without the lock |
 | `docs/architecture/pcid.md` | PCID in `src/arch/`: TLB entries kept by number over address space switches and page-table isolation's, six slots a core, what each flush reaches, the pretend TLB of its tests |
 | `docs/architecture/pti.md` | Page-table isolation against Meltdown in `src/mm/`: which CPUs, `pti=`, a program's second table, the entry area, the switch at every entry and exit |
+| `docs/architecture/speculation.md` | Speculation defences in `src/speculation/`: this CPU's flaws by Linux's lists, a defence chosen for each, `mitigations=` and the flaws' own settings |
 | `docs/architecture/address-spaces.md` | Address spaces in `src/mm/`: a root sharing the kernel half, zeroed user pages, regions, freed at the last reference; the page fault (zero page, pages on first touch, the stack grown); a core loading one only when it changes or its entries did, kernel threads borrowing it |
 | `docs/architecture/mmap.md` | `mmap` and `munmap` for anonymous memory in `src/mm/mmap.c` and `src/syscall/mmap.c`: Linux's checks and codes, where a mapping goes (hint, top-down, bottom-up fallback, `MAP_32BIT`, `MAP_FIXED`), the overcommit guess, populate; `brk` (`src/mm/brk.c`, `src/syscall/brk.c`): the heap grown and shrunk, its gaps and refusals; `mprotect`'s checks and charge; `madvise` (`src/mm/madvise.c`): pages dropped or mapped ahead, advice kept as flags; `mremap` (`src/mm/mremap.c`): blocks resized and moved, where to, what waits for `fork` |
 | `docs/architecture/syscalls.md` | System calls and user mode in `src/arch/` and `src/syscall/`: each core's MSRs, the `syscall` entry and its frame, `sysret` or `iret`, Linux's numbers, the dispatch, unknown calls logged, user threads |
@@ -108,6 +109,7 @@ Every doc, one line each.
 | `docs/research/PROCESSES.md` | Processes, their IDs and limits: what Linux does, the struct, the ID tree, which limits are enforced; the stages |
 | `docs/research/LIBC_START.md` | What musl and glibc call as a program starts, measured on Whisker; Linux's answers; the plan; where the tests' libcs come from |
 | `docs/research/RSEQ.md` | Restartable sequences: what they are for, Linux v7.4's two behaviours, its checks and slice extension; the design; what waits for `clone` and signals |
+| `docs/research/SPECULATION.md` | Spectre v2, SRSO, MDS, TSA: what Linux does on Kaby Lake and Zen 4, its boot-time patching, the cost; the plan and stages |
 | `docs/research/KPTI.md` | Page-table isolation against Meltdown: Linux's two tables, entry area, CR3 switches and PCID; the design and stages; what QEMU cannot test |
 | `docs/research/ELF.md` | Loading ELF programs: Linux's checks, mapping, initial stack, auxiliary vector, registers and randomization; FreeBSD, Managarm, Asterinas and Haiku; the plan |
 | `docs/research/APPS.md` | Apps in Caracal, the user's language: why it fits, Wayland spoken directly, calling C for the GPU |

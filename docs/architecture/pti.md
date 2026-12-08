@@ -8,8 +8,8 @@ On a CPU with Meltdown a program can read whatever its page tables map, the kern
 
 ## When
 
-- **`ptiCpuHasMeltdown`,** Linux's list: every CPU but AMD's and Hygon's, five early Intel Atoms that do not speculate, and those whose `IA32_ARCH_CAPABILITIES` says `RDCL_NO`.
-- **`pti=auto`** (the default) isolates there; `pti=on` everywhere; `pti=off` and `nopti` nowhere. Linux's line is logged when the setting goes against the CPU's need.
+- **A CPU with Meltdown** (`cpuFlaws`, `speculation.md`), Linux's list: every CPU but AMD's and Hygon's, five early Intel Atoms that do not speculate, and those whose `IA32_ARCH_CAPABILITIES` says `RDCL_NO`.
+- **`pti=auto`** (the default) isolates there; `pti=on` everywhere; `pti=off` and `nopti` nowhere; `mitigations=off` makes auto off. Linux's line is logged when the setting goes against the CPU's need.
 - **Decided before the kernel's own tables are built** (`isolationDecide`), as they then have no global pages.
 - **Elsewhere nothing below exists:** one null check where a user table is walked to or freed, one at each thread switch, and a page a core for its tables.
 
@@ -53,7 +53,7 @@ Bit 12 of CR3 picks the pair's second page. On the way in the bit is cleared, wi
 
 ## Tests
 
-- **`tests/pti_test.c`:** the CPUs, the settings and their lines; the pair kept in step, its no-execute side, filled by a later walk, cleared by a release, freed whole; a single table's neighbour left alone; the global bit left out; each page of an area, its rights and guards, in both tables; random places; a failure leaving nothing mapped.
+- **`tests/pti_test.c`:** the settings and their lines; the pair kept in step, its no-execute side, filled by a later walk, cleared by a release, freed whole; a single table's neighbour left alone; the global bit left out; each page of an area, its rights and guards, in both tables; random places; a failure leaving nothing mapped.
 - **Each isolating boot** counts every kernel page a new space's user table maps (`isolationCheck`): the doorway's and not one more, and a page from each of the kernel's mappers must not be global, or it panics.
 - **`boot-user-pti-test`:** calls, faults, preemption, and NMIs sent at a program making calls until 5 have come at the `syscall` entry's first instruction and 5 after the exit's switch, the kernel's code on the program's table.
 - **`boot-entry-debug-pti-test`:** a hardware breakpoint on the `syscall` entry's first instruction, so a #DB comes with the program's table loaded; it must be reported as any kernel fault. `boot-entry-debug-test` is the same without isolation.

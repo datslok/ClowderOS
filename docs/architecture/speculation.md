@@ -1,0 +1,49 @@
+# Speculation defences
+
+Covers: `src/speculation/`, `src/arch/cpu_flaws.c`, `src/arch/cpu_flaws.h`, `src/init/speculation.c`, `src/init/speculation.h`, `tests/cpu_flaws_test.c`, `tests/speculation_test.c`
+
+A CPU running ahead on guesses can leak the kernel's data to a program. Which flaws a CPU has differs from model to model, so at boot the kernel works out this CPU's and chooses a defence for each, as Linux does. What the flaws are, and the stages: `docs/research/SPECULATION.md`.
+
+**Only the choice exists so far.** Page-table isolation (`pti.md`) and the LFENCEs at `swapgs` and before user copies run already, the LFENCEs on every CPU; the rest is chosen, logged and not turned on.
+
+## From CPU to defence
+
+| Step | Where | Gives |
+|---|---|---|
+| Read | `speculationReadCpu` in `src/init/` | `struct CpuIdentity`: vendor, family, model, stepping, microcode, `IA32_ARCH_CAPABILITIES`, a bit for each feature |
+| Correct | `cpuFeaturesCorrected` | The features, with what Linux knows better than the CPU |
+| Judge | `cpuFlaws` | A set of `CPU_FLAW_*`, Linux's `cpu_set_bug_bits` |
+| Choose | `speculationChoose` | `struct SpeculationDefences`, Linux's `cpu_select_mitigations` |
+
+All but the first are pure: a made-up CPU in, the answer out, so CPUs nobody here owns are tested too.
+
+- **Two lists of models,** Linux's: one names what a model is free of, everything else taken as flawed (Meltdown, MDS); the other names what a model has, everything else taken as free (Retbleed, SRSO). New flaws found mean new rows: compare with Linux now and then.
+- **Corrected:** Zen 3 came before the bit saying it has no Retbleed; TSA's VERW works from a microcode revision for each model; Intel's withdrawn microcode of early 2018 is not trusted. A hypervisor's words stand as they are.
+- **SRSO's microcode on Zen 3 and 4 has no CPUID bit.** Linux tries the new command (`PRED_CMD`'s SBPB): taken, the microcode is there; a #GP, sent on by the exception table, means it is not.
+- **The choices lean on one another,** so their order is Linux's. On Intel, IBRS at entry is chosen over retpolines because it stops Retbleed too; one VERW clears for MDS, TAA, MMIO Stale Data and RFDS, so turning off one alone does nothing.
+
+**Cost:** once at boot, a few dozen CPUID reads and two short tables.
+
+## Settings
+
+Linux's names and words: `mitigations=`, `spectre_v2=`, `spectre_v2_user=`, `retbleed=`, `spec_rstack_overflow=`, `spec_store_bypass_disable=`, `mds=`, `tsx_async_abort=`, `mmio_stale_data=`, `reg_file_data_sampling=`, `srbds=`, `gather_data_sampling=`, `indirect_target_selection=`, `spectre_bhi=`, `tsa=`, and `nospectre_v1`, `nospectre_v2`, `nospec_store_bypass_disable`.
+
+- **`mitigations=off`** chooses no defence and, unless `pti=on`, turns page-table isolation off.
+- **A flaw's own setting wins** over `mitigations=`.
+- **`nosmt`** in any of them is kept as a wish (`smtOff`); nothing turns a core's second thread off yet.
+
+**Where we differ from Linux:**
+
+- Flaws and words only a virtual machine's guests give meaning are left out (`vm`, `vmexit`, `ibpb-vmexit`), as are call depth tracking (`stuff`) and `l1tf=`. Entries not present are always inverted, which is all L1TF needs without guests.
+- A value with an unknown word is refused whole, so a typo never turns off half the defences.
+- Zhaoxin's CPUs are defended as unknown ones; Linux frees them of some flaws.
+
+## The log
+
+`speculationReport` logs Linux's line for each flaw the CPU has, the words its `/sys/devices/system/cpu/vulnerabilities/` shows. It comes after the cores are woken, not with the choice: `boot-screen-large-test`'s 45 rows have no room for more early lines.
+
+## Tests
+
+- **`tests/cpu_flaws_test.c`:** Kaby Lake's and Zen 4's whole sets, the Atoms, steppings, each bit that frees a CPU, hypervisors, the microcode revisions.
+- **`tests/speculation_test.c`:** what Kaby Lake (new and old microcode), Alder Lake, Zen 4 and Zen 2 get, each setting, the defences that share, `mitigations=off` leaving none.
+- **`boot-speculation-test`:** a Zen 4 not saying it is QEMU's, so the probe runs: safe RET chosen, TSA without its microcode. QEMU takes any command, so the #GP path was seen once by hand, pointed at a register that faults.

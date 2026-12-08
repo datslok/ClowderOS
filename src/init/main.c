@@ -22,6 +22,7 @@
 #include "init/commands.h"
 #include "init/isolation.h"
 #include "init/memory.h"
+#include "init/speculation.h"
 #include "init/thread_tests.h"
 #include "init/user_tests.h"
 #include "init/version.h"
@@ -57,6 +58,7 @@
 #include "smp/kernel_stop.h"
 #include "smp/kernel_trampoline.h"
 #include "smp/wake.h"
+#include "speculation/speculation.h"
 #include "syscall/kernel_syscall.h"
 #include "time/kernel_clock.h"
 #include "time/kernel_hpet.h"
@@ -249,7 +251,7 @@ static void reportSettingNotice(void *context, const char *format, va_list argum
 static const struct SettingsReport settingsReport = {.error = reportSettingError, .notice = reportSettingNotice};
 
 // Every system's settings, filled by applySettings, kept for the serial command `settings`.
-static struct SettingsTable allSettings[21];
+static struct SettingsTable allSettings[22];
 static size_t allSettingsCount;
 
 // Every system's settings, each table named once (docs/architecture/settings.md). Before the screen console starts,
@@ -259,13 +261,17 @@ static int applySettings(const struct BootInfo *info) {
         logWarning("command line cut at %zu bytes, Linux's limit", COMMAND_LINE_SIZE - 1);
     }
     const struct SettingsTable tables[] = {
-        logSettings,   panicInfoSettings,    fontSettings,
-        buddySettings, addressSpaceSettings, layoutSettings,
-        ptiSettings,   acpiSettings,         apicSettings,
-        clockSettings, hpetSettings,         nmiSettings,
-        mceSettings,   smpSettings,          smpBacktraceSettings,
-        mtrrSettings,  schedSettings,        commandSettings,
-        execSettings,  tlbSettings,          SETTINGS_TABLE(TEST_SETTINGS),
+        logSettings,          panicInfoSettings,
+        fontSettings,         buddySettings,
+        addressSpaceSettings, layoutSettings,
+        ptiSettings,          acpiSettings,
+        apicSettings,         clockSettings,
+        hpetSettings,         nmiSettings,
+        mceSettings,          smpSettings,
+        smpBacktraceSettings, mtrrSettings,
+        schedSettings,        commandSettings,
+        execSettings,         tlbSettings,
+        speculationSettings,  SETTINGS_TABLE(TEST_SETTINGS),
     };
     static_assert(sizeof(tables) == sizeof(allSettings));
     allSettingsCount = sizeof(tables) / sizeof(tables[0]);
@@ -1038,6 +1044,7 @@ static bool screenStarted;
     }
     wakeCores();
     isolationCheck(&kernelMemory);
+    speculationReport();
     startTimers();
     mceStartPolling();
     panicSettings.stopOtherCores = smpStopOtherCores;
@@ -1137,7 +1144,9 @@ static bool screenStarted;
     logInfo("per-core: %zu B a core; the boot core's copy reached through GS, checked", perCoreSize());
     // Random numbers before memory: KASLR places memory's regions with them.
     kernelRandomStart();
-    isolationDecide(&kernelMemory);
+    const struct CpuIdentity cpu = speculationReadCpu();
+    isolationDecide(&kernelMemory, &cpu);
+    speculationDecide(&cpu, kernelMemory.isolated);
     memoryStart(&bootInfo, &kernelMemory);
     cpuSwitchStack(kernelMemory.bootStackTop, kernelMainOnOwnStack);
 }

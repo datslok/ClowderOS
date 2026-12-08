@@ -53,14 +53,14 @@ KERNEL_SOURCES := $(call findFiles,src,*.c) $(GENERATED_SOURCES)
 # Assembly, preprocessed by Clang (.S), for what C cannot say: the interrupt entry stubs.
 KERNEL_ASSEMBLY := $(call findFiles,src,*.S)
 KERNEL_OBJECTS := $(KERNEL_SOURCES:%.c=$(BUILD)/kernel/%.o) $(KERNEL_ASSEMBLY:%.S=$(BUILD)/kernel/%.o)
-# The tests build the kernel's lib/, arch/, boot/, settings/, log/, mm/, irq/, acpi/, time/, smp/, mce/ and sched/ too:
+# The tests build the kernel's lib/, arch/, boot/, settings/, log/, mm/, speculation/, irq/, acpi/, time/, smp/, mce/ and sched/ too:
 # their C needs no hardware, or reaches it through the fake ports (tests/fake), so it is tested on Windows. arch/'s
 # assembly too: the tests read the stubs' bytes and run the switch between stacks. Not boot/limine.c: it holds the
 # requests a real Limine answers; nor arch/per_core.c: it reads the linker script's per-core section and writes GS,
 # which Windows keeps its thread data in (tests/fake); nor arch/idle.c: it reads the idle section's bounds. Not the
 # kernel glue of mce/, smp/, sched/, syscall/ and proc/: it drives the real cores. Nor tests/programs/: Linux programs.
 TEST_SOURCES := $(filter-out tests/programs/%,$(call findFiles,tests,*.c)) $(call findFiles,src/lib,*.c)    $(filter-out src/arch/per_core.c src/arch/idle.c,$(call findFiles,src/arch,*.c)) \
-    $(call findFiles,src/settings,*.c) $(call findFiles,src/log,*.c) $(call findFiles,src/mm,*.c) \
+    $(call findFiles,src/settings,*.c) $(call findFiles,src/log,*.c) $(call findFiles,src/mm,*.c) $(call findFiles,src/speculation,*.c) \
     $(call findFiles,src/irq,*.c) $(call findFiles,src/acpi,*.c) $(call findFiles,src/time,*.c) \
     $(filter-out src/mce/kernel_mce.c,$(call findFiles,src/mce,*.c)) $(filter-out src/smp/wake.c src/smp/kernel_trampoline.c src/smp/kernel_stop.c src/smp/kernel_backtrace.c src/smp/kernel_call.c,$(call findFiles,src/smp,*.c)) $(GENERATED_SOURCES) \
     $(filter-out src/boot/limine.c,$(call findFiles,src/boot,*.c)) \
@@ -87,7 +87,7 @@ BOOT_TESTS := boot-test boot-panic-test boot-nested-panic-test boot-panic-screen
     boot-mce-broadcast-panic-test boot-commands-test boot-noapictimer-test boot-noapictimer-smp-test \
     boot-noapictimer-pit-test boot-threads-test boot-thread-panic-test boot-thread-overflow-test boot-wake-test \
     boot-balance-test boot-slice-test boot-wake-stress-test boot-user-test boot-user-max-test boot-elf-test \
-    boot-elf-norandmaps-test boot-user-pti-test boot-entry-debug-test boot-entry-debug-pti-test
+    boot-elf-norandmaps-test boot-user-pti-test boot-entry-debug-test boot-entry-debug-pti-test boot-speculation-test
 boot-test_COMMAND_LINE := test-exit test-idle
 boot-test_RUN := --expect "[    0.000000] ClowderOS, kernel Whisker $(VERSION) (clang " --expect "] Hello!" \
     --expect "[    0.000000] boot: serial console on COM1 at 115200 baud" \
@@ -242,6 +242,14 @@ boot-nosmp-test_RUN := --smp 2 --expect "] setup_percpu: NR_CPUS:8192 nr_cpumask
 boot-cpu-max-test_COMMAND_LINE := test-exit
 boot-cpu-max-test_RUN := --cpu max --expect ", pages up to 1 GiB" \
     --expect "] boot: page tables: switched; no-execute, write protection, global pages, SMEP, SMAP, UMIP on"
+# A Zen 4 that does not say it is QEMU's, so the kernel tries the MSR command that tells SRSO's microcode: QEMU takes
+# any, so safe RET is chosen whole, while its microcode revision is too old for TSA (docs/architecture/speculation.md).
+boot-speculation-test_COMMAND_LINE := test-exit spec_store_bypass_disable=off
+boot-speculation-test_RUN := --cpu max,family=25,model=97,stepping=2,-hypervisor \
+    --expect "] speculation: the defences chosen for this CPU, none of them turned on yet:" \
+    --expect "] Speculative Return Stack Overflow: Mitigation: Safe RET" \
+    --expect "] Speculative Store Bypass: Vulnerable" \
+    --expect "] Transient Scheduler Attacks: Vulnerable: No microcode" --reject "] MDS: " --reject "] RETBleed: "
 # The screen read back from QEMU's picture: lines at three levels, each in its colour; yellow's red and blue differ,
 # so swapped channels fail too. The kernel waits, so the runner takes the picture and closes QEMU. Memory's stats,
 # phase 2's milestone, are on it: the boot line's start and end, and the low pool's line. The test runs right after

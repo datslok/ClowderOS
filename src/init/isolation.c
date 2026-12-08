@@ -1,7 +1,5 @@
 #include "init/isolation.h"
 
-#include "arch/apic.h"
-#include "arch/cpu.h"
 #include "arch/paging.h"
 #include "arch/sections.h"
 #include "log/log.h"
@@ -11,6 +9,7 @@
 #include "mm/pti.h"
 #include "random/kernel_random.h"
 #include "smp/cores.h"
+#include "speculation/speculation.h"
 
 // Where the check maps its user page: any address a program could have.
 static constexpr uint64_t CHECK_PAGE = 0x400000;
@@ -23,22 +22,13 @@ static uint32_t pickPlace(void *, uint32_t bound) {
     return randomBelow(kernelRandom(), bound);
 }
 
-static struct PtiCpu thisCpu(void) {
-    return (struct PtiCpu){
-        .vendor = cpuVendorOf(cpuid(0, 0)),
-        .family = cpuFamily(),
-        .model = cpuModel(),
-        .archCapabilities = cpuHas(CPU_ARCH_CAPABILITIES) ? cpuReadMsr(MSR_ARCH_CAPABILITIES) : 0,
-    };
-}
-
 static uint64_t entryTextSize(void) {
     return (uint64_t)(entryTextEnd - entryTextStart);
 }
 
-void isolationDecide(struct KernelMemory *memory) {
-    const struct PtiCpu cpu = thisCpu();
-    memory->isolated = ptiWanted(&kernelLog, &cpu);
+void isolationDecide(struct KernelMemory *memory, const struct CpuIdentity *cpu) {
+    bool meltdown = (cpuFlaws(cpu) & CPU_FLAW_MELTDOWN) != 0;
+    memory->isolated = ptiWanted(&kernelLog, meltdown, !speculationAsked.noUserKernel);
 }
 
 void isolationStart(struct KernelMemory *memory) {

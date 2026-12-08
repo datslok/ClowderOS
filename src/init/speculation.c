@@ -1,0 +1,131 @@
+#include "init/speculation.h"
+
+#include "arch/apic.h"
+#include "arch/cpu.h"
+#include "log/log.h"
+#include "speculation/speculation.h"
+
+#include <stddef.h>
+
+static struct SpeculationDefences defences;
+
+static constexpr struct CpuidResult NO_LEAF = {};
+
+static const struct {
+    uint64_t says;
+    struct CpuFeature feature;
+} FEATURES[] = {
+    {.says = CPU_SAYS_HYPERVISOR, .feature = CPU_HYPERVISOR},
+    {.says = CPU_SAYS_SMAP, .feature = CPU_SMAP},
+    {.says = CPU_SAYS_FSGSBASE, .feature = CPU_FSGSBASE},
+    {.says = CPU_SAYS_AVX, .feature = {.leaf = 1, .reg = CPUID_ECX, .bit = 28}},
+    {.says = CPU_SAYS_RTM, .feature = {.leaf = 7, .reg = CPUID_EBX, .bit = 11}},
+    {.says = CPU_SAYS_RDRAND, .feature = CPU_RDRAND},
+    {.says = CPU_SAYS_RDSEED, .feature = CPU_RDSEED},
+    {.says = CPU_SAYS_SRBDS_CTRL, .feature = {.leaf = 7, .reg = CPUID_EDX, .bit = 9}},
+    {.says = CPU_SAYS_MD_CLEAR, .feature = {.leaf = 7, .reg = CPUID_EDX, .bit = 10}},
+    {.says = CPU_SAYS_HYBRID, .feature = {.leaf = 7, .reg = CPUID_EDX, .bit = 15}},
+    {.says = CPU_SAYS_SPEC_CTRL, .feature = {.leaf = 7, .reg = CPUID_EDX, .bit = 26}},
+    {.says = CPU_SAYS_INTEL_STIBP, .feature = {.leaf = 7, .reg = CPUID_EDX, .bit = 27}},
+    {.says = CPU_SAYS_FLUSH_L1D, .feature = {.leaf = 7, .reg = CPUID_EDX, .bit = 28}},
+    {.says = CPU_SAYS_INTEL_SSBD, .feature = {.leaf = 7, .reg = CPUID_EDX, .bit = 31}},
+    {.says = CPU_SAYS_AMD_IBPB, .feature = {.leaf = 0x80000008, .reg = CPUID_EBX, .bit = 12}},
+    {.says = CPU_SAYS_AMD_IBRS, .feature = {.leaf = 0x80000008, .reg = CPUID_EBX, .bit = 14}},
+    {.says = CPU_SAYS_AMD_STIBP, .feature = {.leaf = 0x80000008, .reg = CPUID_EBX, .bit = 15}},
+    {.says = CPU_SAYS_STIBP_ALWAYS_ON, .feature = {.leaf = 0x80000008, .reg = CPUID_EBX, .bit = 17}},
+    {.says = CPU_SAYS_AMD_SSBD, .feature = {.leaf = 0x80000008, .reg = CPUID_EBX, .bit = 24}},
+    {.says = CPU_SAYS_VIRT_SSBD, .feature = {.leaf = 0x80000008, .reg = CPUID_EBX, .bit = 25}},
+    {.says = CPU_SAYS_SSB_NO, .feature = {.leaf = 0x80000008, .reg = CPUID_EBX, .bit = 26}},
+    {.says = CPU_SAYS_BTC_NO, .feature = {.leaf = 0x80000008, .reg = CPUID_EBX, .bit = 29}},
+    {.says = CPU_SAYS_VERW_CLEAR, .feature = {.leaf = 0x80000021, .reg = CPUID_EAX, .bit = 5}},
+    {.says = CPU_SAYS_AUTO_IBRS, .feature = {.leaf = 0x80000021, .reg = CPUID_EAX, .bit = 8}},
+    {.says = CPU_SAYS_SBPB, .feature = {.leaf = 0x80000021, .reg = CPUID_EAX, .bit = 27}},
+    {.says = CPU_SAYS_IBPB_BRTYPE, .feature = {.leaf = 0x80000021, .reg = CPUID_EAX, .bit = 28}},
+    {.says = CPU_SAYS_SRSO_NO, .feature = {.leaf = 0x80000021, .reg = CPUID_EAX, .bit = 29}},
+    {.says = CPU_SAYS_SRSO_USER_KERNEL_NO, .feature = {.leaf = 0x80000021, .reg = CPUID_EAX, .bit = 30}},
+    {.says = CPU_SAYS_TSA_SQ_NO, .feature = {.leaf = 0x80000021, .reg = CPUID_ECX, .bit = 1}},
+    {.says = CPU_SAYS_TSA_L1_NO, .feature = {.leaf = 0x80000021, .reg = CPUID_ECX, .bit = 2}},
+    {.says = CPU_SAYS_TSA_FILL_NO, .feature = {.leaf = 0x80000021, .reg = CPUID_ECX, .bit = 7}},
+    {.says = CPU_SAYS_BTB_CTX_ISOLATION, .feature = {.leaf = 0x80000021, .reg = CPUID_ECX, .bit = 8}},
+};
+
+static constexpr uint32_t MSR_PRED_CMD = 0x49;
+static constexpr uint64_t PRED_CMD_SBPB = 1ull << 7;
+
+// Linux's wrmsrq_safe: false where the CPU refuses the write with a #GP, which the exception table sends to 2.
+static bool tryWriteMsr(uint32_t msr, uint64_t value) {
+    bool written = false;
+    // clang-format off
+    __asm__ volatile("1: wrmsr\n\t"
+                     "movb $1, %0\n"
+                     "2:\n\t"
+                     ".pushsection __ex_table, \"a\"\n\t"
+                     ".balign 4\n\t"
+                     ".long 1b - .\n\t"
+                     ".long 2b - .\n\t"
+                     ".popsection"
+                     : "+q"(written)
+                     : "c"(msr), "a"((uint32_t)value), "d"((uint32_t)(value >> 32))
+                     : "memory");
+    // clang-format on
+    return written;
+}
+
+static struct CpuidResult leafOrNone(uint32_t leaf, uint32_t subleaf) {
+    return leaf <= cpuid(0, 0).eax ? cpuid(leaf, subleaf) : NO_LEAF;
+}
+
+// Leaf 7's third page, the threads a core (one only where leaf 0xb says so), the boot core's kind.
+static uint64_t readOtherLeaves(void) {
+    uint64_t features = 0;
+    if (leafOrNone(7, 0).eax >= 2) {
+        uint32_t controls = cpuid(7, 2).edx;
+        features |= (controls >> 2 & 1) != 0 ? CPU_SAYS_RRSBA_CTRL : 0;
+        features |= (controls >> 4 & 1) != 0 ? CPU_SAYS_BHI_CTRL : 0;
+    }
+    features |= (leafOrNone(0xb, 0).ebx & 0xffff) != 1 ? CPU_SAYS_SMT : 0;
+    features |= cpuIsIntel() && leafOrNone(0x1a, 0).eax >> 24 == 0x20 ? CPU_SAYS_ATOM_CORE : 0;
+    return features;
+}
+
+static uint64_t readFeatures(void) {
+    uint64_t features = readOtherLeaves();
+    for (size_t index = 0; index < sizeof(FEATURES) / sizeof(FEATURES[0]); index++) {
+        features |= cpuHas(FEATURES[index].feature) ? FEATURES[index].says : 0;
+    }
+    return features;
+}
+
+struct CpuIdentity speculationReadCpu(void) {
+    struct CpuIdentity cpu = {
+        .vendor = cpuVendorOf(cpuid(0, 0)),
+        .family = cpuFamily(),
+        .model = cpuModel(),
+        .stepping = cpuStepping(),
+        .archCapabilities = cpuHas(CPU_ARCH_CAPABILITIES) ? cpuReadMsr(MSR_ARCH_CAPABILITIES) : 0,
+        .features = readFeatures(),
+    };
+    // A hypervisor's revision is not looked at, and its MSR may be missing.
+    bool real = (cpu.features & CPU_SAYS_HYPERVISOR) == 0;
+    if (real && cpu.vendor == CPU_VENDOR_INTEL) {
+        cpu.microcode = cpuIntelMicrocode();
+    } else if (real && cpu.vendor == CPU_VENDOR_AMD) {
+        cpu.microcode = cpuAmdMicrocode();
+        // Zen 3 and 4 got SRSO's microcode without a CPUID bit: it is there if it takes the new command.
+        if (cpu.family >= 0x19 && (cpu.features & CPU_SAYS_IBPB_BRTYPE) == 0 &&
+            tryWriteMsr(MSR_PRED_CMD, PRED_CMD_SBPB)) {
+            cpu.features |= CPU_SAYS_IBPB_BRTYPE | CPU_SAYS_SBPB;
+        }
+    }
+    cpu.features = cpuFeaturesCorrected(&cpu);
+    return cpu;
+}
+
+void speculationDecide(const struct CpuIdentity *cpu, bool isolated) {
+    defences = speculationChoose(cpu, &speculationAsked, isolated);
+}
+
+void speculationReport(void) {
+    logInfo("speculation: the defences chosen for this CPU, none of them turned on yet:");
+    speculationLog(&kernelLog, &defences);
+}

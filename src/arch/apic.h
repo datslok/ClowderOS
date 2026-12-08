@@ -15,8 +15,6 @@ static constexpr uint64_t APIC_BASE_ADDRESS = ~0xfffull;
 // IA32_ARCH_CAPABILITIES bit 21 says MSR 0xbd exists; its bit 0 says firmware locked the APIC in x2APIC mode.
 static constexpr uint32_t MSR_ARCH_CAPABILITIES = 0x10a;
 static constexpr uint64_t ARCH_CAPABILITIES_XAPIC_DISABLE = 1ull << 21;
-// Its bit 0: the CPU has no Meltdown (rogue data cache load; mm/pti.h).
-static constexpr uint64_t ARCH_CAPABILITIES_RDCL_NO = 1ull << 0;
 static constexpr uint32_t MSR_XAPIC_DISABLE_STATUS = 0xbd;
 static constexpr uint64_t XAPIC_DISABLE_STATUS_LEGACY_DISABLED = 1ull << 0;
 
