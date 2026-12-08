@@ -24,17 +24,17 @@ void threadTestPreempt(void);
 void threadTestSpaces(const struct AddressSpaceMemory *memory);
 
 // test-wake, on 4 CPUs: threads on CPUs 1 and 2 ping-pong 10000 times on wait queues, every wake across cores; a
-// thread with a short slice, woken from CPU 0, preempts CPU 3's long-sliced spinner within 50 ms, by the kick alone;
+// thread with a short slice, woken from CPU 0, preempts CPU 3's long-sliced spinner before its slice can have ended;
 // each core's wakes logged. A panic on anything else.
 void threadTestWake(void);
 
-// test-balance, on 4 CPUs: four spinning threads made on CPU 0, the other CPUs idle, end on four CPUs within 100 ms:
+// test-balance, on 4 CPUs: four spinning threads made on CPU 0, the other CPUs idle, spin until they are on four CPUs:
 // only CPU 0's kicks to an idle core move them (sched/nohz.h), as no core goes idle meanwhile to pull. A panic on
 // anything else.
 void threadTestBalance(void);
 
 // test-wake-stress, on 4 CPUs: Linux's hackbench (sched/stress.h), 64 threads made on CPU 0 passing 51200 messages
 // through mailboxes, sleeping and waking each other; every message once and in order, the threads on every CPU,
-// each dead and let go by its reference once all ended, within 20 s; each core's wakes logged. A panic on anything
+// each dead and let go by its reference once all ended; each core's wakes logged. A panic on anything
 // else.
 void threadTestWakeStress(void);

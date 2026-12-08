@@ -33,7 +33,7 @@ struct SmpStopResult smpStopOthers(struct SmpStop *stop, unsigned self) {
         stop->ops->sendStop(stop->apicIds[core]);
     }
     struct SmpStopResult result = {.first = true};
-    if (waitStopped(stop, SMP_STOP_WAIT_NS) || stop->noNmi) {
+    if (waitStopped(stop, SMP_STOP_WAIT_NS + stop->testWait_ns) || stop->noNmi) {
         result.left = countPending(stop);
         return result;
     }

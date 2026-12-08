@@ -8,7 +8,7 @@ One script boots the kernel in QEMU the way CLAUDE.md rule 2 asks: hidden, named
 |---|---|
 | `python -I tools/qemu_run.py <name>` | Boots `build/boot/` (`make boot` first) as QEMU named `claude-<name>`; the serial log in `build/<name>.log` |
 | `... --boot <folder>` | Boots another boot folder: `build/<name>/` for a boot test |
-| `... --timeout <seconds>` | The time limit, 10 s by default (`TIMEOUT_S`), 300 s with `--visible` (`VISIBLE_TIMEOUT_S`) |
+| `... --timeout <seconds>` | The time limit, 10 s by default (`TIMEOUT_S`), 60 s for a boot test (the Makefile's `BOOT_TEST_TIMEOUT`), 300 s with `--visible` (`VISIBLE_TIMEOUT_S`) |
 | `... --smp <count>` | QEMU's CPUs (`-smp`), a count and `key=count` pairs only, as `4,maxcpus=8` (4 CPUs, 4 hotplug slots the MADT lists disabled); one without it |
 | `... --no-hpet` | q35 without its HPET (`-machine q35,hpet=off`), so the shared timer runs on the PIT (`docs/architecture/time.md`) |
 | `... --date <YYYY-MM-DDThh:mm:ss>` | The battery clock's date at power-on (`-rtc base=`), else the PC's own (`docs/architecture/clock-calls.md`) |

@@ -1,6 +1,6 @@
 # The boot tests
 
-Covers: `src/arch/io.h`, `src/arch/qemu.h`
+Covers: `src/arch/io.h`, `src/arch/qemu.h`, `src/init/test_wait.h`
 
 How a boot of the kernel in a hidden QEMU becomes a test: the switch that ends QEMU with a pass code, and each boot test's command line and the lines it wants. The hand-over they check: `docs/architecture/boot.md`.
 
@@ -51,6 +51,8 @@ Each boot test in the Makefile's `BOOT_TESTS` has its own folder, `build/<name>/
 | `boot-no-avx-test` | `test-exit test-user gather_data_sampling=force` | On a Kaby Lake not saying it is QEMU's, 2 cores: AVX off for GDS, `xstate features 0x3`, and user code runs |
 
 **Several at once:** `make boot-tests` runs them as make targets under `-j$(BOOT_TEST_JOBS) -O`, 4 by default (the user's choice, Dec 3, 2026), each test's output kept whole; a failure starts no more. They share nothing but the read-only firmware and boot folders' sources: each has its own folder, serial log and QMP port. Timings by count: `docs/buildlog/phase-3-part-4.md`. At 8 every hardware thread was near full, though most tests have one virtual core: a QEMU busies more than a thread a core; at 4 most stay free for other work. Running them at once found the APIC timer's measurement giving up under a busy host (`docs/architecture/time.md`).
+
+**On a busy PC** QEMU's clock goes on while the host runs something else, so no test asks how fast something went. Waits end only a hang: 30 s (`src/init/test_wait.h`), below the runner's 60 s, so the kernel says what hung. Where only time tells right from wrong (`test-wake`, `test-idle`), a late try is tried again: a bug is late every time.
 
 - **`test-exit`:** `kernelMain` ends QEMU through its `isa-debug-exit` (`src/arch/qemu.h`): the pass code `0x10`, which QEMU turns into its exit status `0x21`, once the serial and screen consoles started (`docs/architecture/log.md`), so the hand-over passed its checks and kept its screen (QEMU always has both, so a lost one there is a check refusing a good one); a panic, `0x30`. Without it, nothing is written: on a real PC, port `0x501` may belong to another device. Only the boot tests' folders have it (`docs/architecture/external.md`).
 - **`test-panic`** panics from a function of its own, kept out of line, so the call trace must show two frames; **`test-panic-in-panic`** first adds a console that panics on any panic line; **`test-double-free`** frees a page from the buddy twice; **`test-double-kfree`** a block from `kmalloc`, a second one keeping its slab; **`test-bad-vfree`** a buffer from `vmalloc`; **`test-stress`** runs `mm/memory_stress.h`, panicking with what it found. **`test-idle`** ends the boot in the idle loop, halted with interrupts on, and exits once a timer event 1.5 s on wakes it: past the clock's refinement at 1 s, and proof the timer wakes a halted core.
