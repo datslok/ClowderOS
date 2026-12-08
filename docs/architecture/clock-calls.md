@@ -1,0 +1,32 @@
+# The date and the clock calls
+
+Covers: `src/time/rtc.c`, `src/time/rtc.h`, `src/time/kernel_real_time.c`, `src/time/kernel_real_time.h`, `src/syscall/clock.c`, `src/syscall/clock.h`
+
+How the kernel knows the date, and how a program asks for the time. The clock underneath: `time.md`; why, with Linux's source: `docs/research/VDSO.md`. Tests: `tests/rtc_test.c`, `tests/clock_calls_test.c`, `tests/programs/clock_check.c` in `boot-elf-test`, whose QEMU is powered on at 2028-02-29T23:30:00 (`--date`).
+
+## The date
+
+- **One number:** nanoseconds from 1970 to when the clock read 0. `realTimeNow` adds `clockNow` to it; nothing keeps it up to date, so idle costs nothing.
+- **Read once at boot** (`realTimeStart`), right after the clock starts, from the battery clock in the CMOS, ports 0x70 and 0x71: `rtc: setting system clock to 2028-02-29T23:30:02 UTC (1835479802)`. Taken as UTC, as Linux's kernel does; a PC that runs Windows keeps local time there, so it is off by the time zone. Half a second is added, Linux's `rtc_hctosys`, as the battery clock tells whole seconds.
+- **A safe read** (`rtcRead`, Linux's `mc146818_avoid_UIP`): the registers change while they are read, so the seconds come first, then the updating bit, the date, the bit again, the seconds again. The bit set waits 100 µs; a changed second starts over at once. 10,000 tries, a second, then `-EIO`.
+- **The formats:** BCD or binary, 24 or 12 hours (Linux's kernel takes 24 for granted). The century comes from the register the FADT names, when it says 20 or more; else years to 69 are the 2000s, as Linux.
+- **Without a date** (a broken clock, a day that does not exist, a year past 2261): `rtc: no date from the battery clock (error -5): counting from 1970`. Not read at all when the FADT says there is none.
+
+## The calls
+
+`clock_gettime` (228), `clock_getres` (229), `gettimeofday` (96) and `time` (201), in `syscall/clock.c`. The clock's ID is checked before the address.
+
+| Clock | Answer |
+|---|---|
+| `CLOCK_REALTIME`, `_COARSE`, `CLOCK_TAI` | The date; atomic time's offset starts at 0, as Linux's |
+| `CLOCK_MONOTONIC`, `_RAW`, `_COARSE`, `CLOCK_BOOTTIME` | Since boot; one clock, as nothing slews it or suspends the machine |
+| `CLOCK_PROCESS_CPUTIME_ID`, `CLOCK_THREAD_CPUTIME_ID` | How long the caller has run |
+| Negative: a process's or a thread's CPU time by ID | Any process's, a thread's only of the caller's process (`pid_for_clock`); of Linux's three times only the scheduler's, which the libcs use |
+| The alarm clocks (8, 9), 10, the auxiliary ones (16 to 23) | `-EINVAL`, as Linux without an RTC that can wake the machine, and by default |
+
+- **Coarse clocks are exact,** where Linux's are the last tick's time: there is no tick.
+- **The resolution is 1 ns for every clock,** where Linux's coarse ones say a tick. Wine uses the coarse date only at 1 ms or finer.
+- **CPU time** (`threadRuntime`, Linux's `task_sched_runtime`): the thread's queue locked, a running thread counted up to now, on any core. A process's is its one thread's until `clone`.
+- **The time zone** `gettimeofday` gives is 0, as Linux's until someone sets it.
+
+**Cost:** a system call and the clock's read; for CPU time, the run queue's lock.

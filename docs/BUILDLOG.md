@@ -209,3 +209,13 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 - The suite caught a write to `RO_AFTER_INIT` data once sealed, on the `LS_CFG` path alone: `boot-untrain-test` is the one boot that takes it.
 - Not seen working: the defences themselves and their cost, as QEMU does not guess; `LS_CFG`, which needs a Zen 1 or older.
 - Planted bugs: 19 of 19 by the unit tests, 6 of 6 by the boots.
+
+### `clock-calls`: the vDSO, stage 1, the clocks by system call (Dec 8, 2026)
+
+- Research first (`docs/research/VDSO.md`), from Linux's master of the same day. Found there: no clock call existed, and the kernel did not know the date, so the vDSO had nothing to fall back to.
+- Linux rewrites the vDSO's data at each tick, as its 64-bit multiply overflows. Ours is 128 bits wide, so the coming page changes only with the rate or the date.
+- Coarse clocks are exact and say 1 ns: there is no tick to be coarse by, and Wine takes the coarse date only at 1 ms or finer.
+- 12-hour battery clocks are read too, which Linux's kernel does not do.
+- The loader's 17th module was dropped, so `hello_glibc` went missing from the boot test: `BOOT_MAX_MODULES` is 32 now.
+- Not seen yet: a real battery clock; the laptop's likely keeps local time, as Windows leaves it.
+- Planted bugs: 22 of 22 by the unit tests.

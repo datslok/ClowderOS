@@ -15,6 +15,7 @@ static constexpr size_t DSDT = 40;
 static constexpr size_t SCI_INT = 46;
 static constexpr size_t PM_TMR_BLK = 76;
 static constexpr size_t PM_TMR_LEN = 91;
+static constexpr size_t CENTURY = 108;
 static constexpr size_t IAPC_BOOT_ARCH = 109;
 static constexpr size_t FLAGS = 112;
 static constexpr size_t RESET_REG = 116;
@@ -28,7 +29,7 @@ static constexpr size_t X_PM_TMR_BLK = 208;
 static constexpr size_t FADT_V2_SIZE = 132;
 // The longest FADT ACPICA knows (ACPI 6.1's, its ACPI_FADT_CONFORMANCE): a longer one is read up to it.
 static constexpr size_t FADT_SIZE = 276;
-// x86 Linux's FADT2_REVISION_ID: from this revision it reads the PM timer's X field and the 8042 bit.
+// x86 Linux's FADT2_REVISION_ID: from this revision it reads the PM timer's X field, the century and the 8042 bit.
 static constexpr uint8_t FADT_REVISION_X = 3;
 // ACPICA's ACPI_PM_TIMER_WIDTH, the width a PM timer block has.
 static constexpr uint8_t PM_TIMER_BITS = 32;
@@ -123,6 +124,7 @@ void fadtRead(struct Fadt *fadt, const uint8_t *bytes, size_t length) {
         .xFacs = load64(copy + X_FIRMWARE_CTRL),
         .sciInterrupt = load16(copy + SCI_INT),
         .bootFlags = length <= FADT_V2_SIZE ? 0 : load16(copy + IAPC_BOOT_ARCH),
+        .centuryRegister = copy[8] >= FADT_REVISION_X ? copy[CENTURY] : 0,
         .flags = load32(copy + FLAGS),
         .resetRegister = acpiAddressAt(copy + RESET_REG),
         .resetValue = copy[RESET_VALUE],

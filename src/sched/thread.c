@@ -549,12 +549,10 @@ void threadPreemptIrq(void) {
     scheduleWhileWanted(true);
 }
 
-// Linux's ttwu_runnable: a thread still queued (delayed, or preempted before it slept) is only marked running, a
-// delayed one taking its place again; false when it had left the queue after all. Interrupts off. Its queue is
-// locked as Linux's __task_rq_lock: a pull (sched/balance.h) may move a queued thread meanwhile, writing its queue
-// under both locks, so the queue read is checked again under the lock, and read again until it holds. Only a pull
-// racing the wake shows it, no single-threaded test.
-static bool wakeQueued(struct Thread *thread) {
+// A thread's queue, locked as Linux's __task_rq_lock, interrupts off: a pull (sched/balance.h) may move a queued
+// thread meanwhile, writing its queue under both locks, so the queue read is checked again under the lock, and read
+// again until it holds. Only a pull racing it shows it, no single-threaded test.
+static struct RunQueue *lockQueueOf(const struct Thread *thread) {
     struct RunQueue *queue = __atomic_load_n(&thread->queue, __ATOMIC_RELAXED);
     spinLock(&queue->lock);
     while (__atomic_load_n(&thread->queue, __ATOMIC_RELAXED) != queue) {
@@ -562,6 +560,26 @@ static bool wakeQueued(struct Thread *thread) {
         queue = __atomic_load_n(&thread->queue, __ATOMIC_RELAXED);
         spinLock(&queue->lock);
     }
+    return queue;
+}
+
+// The switch a used-up slice asks for is left to the slice's timer, set for that moment.
+uint64_t threadRuntime(struct Thread *thread) {
+    uint64_t flags = cpuInterruptsSave();
+    struct RunQueue *queue = lockQueueOf(thread);
+    if (queue->fair.current == &thread->fair) {
+        fairUpdateCurrent(&queue->fair, timeNow(queue));
+    }
+    uint64_t runtime = thread->fair.sumExecRuntime;
+    spinUnlock(&queue->lock);
+    cpuInterruptsRestore(flags);
+    return runtime;
+}
+
+// Linux's ttwu_runnable: a thread still queued (delayed, or preempted before it slept) is only marked running, a
+// delayed one taking its place again; false when it had left the queue after all. Interrupts off.
+static bool wakeQueued(struct Thread *thread) {
+    struct RunQueue *queue = lockQueueOf(thread);
     bool queued = thread->fair.onQueue;
     if (queued) {
         countWake(queue == runQueueThisCore() ? &queue->wakes.local : &queue->wakes.remote);

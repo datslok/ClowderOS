@@ -52,6 +52,7 @@ Every doc, one line each.
 | `docs/architecture/interrupts.md` | Exceptions in `src/arch/`: the GDT in Linux's layout and the TSS, loaded first in the boot; the interrupt table, its stubs and the fault report as they land |
 | `docs/architecture/apic.md` | The local APIC in `src/irq/`: x2APIC or xAPIC chosen as FreeBSD, the bring-up in Linux's order, LINT pins from the MADT, vectors 32-255, their handlers and maps, the self-IPI check; the IOAPICs registered and cleared as Linux, the ISA table, routed lines, the COM1 check; the 8259s silenced; the DMAR's opt-out |
 | `docs/architecture/time.md` | The clock in `src/time/`: cycles to ns by one multiply behind a sequence counter, the TSC's rate from CPUID or the PM timer by Linux's rules and its refinement, the invariant bit and `tsc=reliable`, `wideDivide`; the timers: a queue a core, the TSC deadline or the APIC timer one-shot, idle without a tick |
+| `docs/architecture/clock-calls.md` | The date from the PC's battery clock and how it is read safely; `clock_gettime`, `clock_getres`, `gettimeofday`, `time`: which clock answers what, CPU time |
 | `docs/architecture/sched-cores.md` | Threads across cores: which cores share a core and a last-level cache, built once all are up; placement on wake; a thread's lifetime; the stress test |
 | `docs/architecture/sched-balance.md` | Balancing: the pull before idling and the kick to an idle core, weighing PELT's load, util and runnable within Linux's margins |
 | `docs/architecture/sched-pelt.md` | Load tracking: Linux's PELT averages of how busy each thread and core has been, kept at each event of the fair queue, read as of now without the lock |
@@ -114,6 +115,7 @@ Every doc, one line each.
 | `docs/research/PROCESSES.md` | Processes, their IDs and limits: what Linux does, the struct, the ID tree, which limits are enforced; the stages |
 | `docs/research/LIBC_START.md` | What musl and glibc call as a program starts, measured on Whisker; Linux's answers; the plan; where the tests' libcs come from |
 | `docs/research/RSEQ.md` | Restartable sequences: what they are for, Linux v7.4's two behaviours, its checks and slice extension; the design; what waits for `clone` and signals |
+| `docs/research/VDSO.md` | The vDSO and the clocks: what musl and glibc look for, Linux's data page and mappings, `getcpu` and `getrandom` in it; the design without a tick, the stages |
 | `docs/research/SPECULATION.md` | Spectre v2, SRSO, MDS, TSA: what Linux does on Kaby Lake and Zen 4, its boot-time patching, the cost; the plan and stages |
 | `docs/research/KPTI.md` | Page-table isolation against Meltdown: Linux's two tables, entry area, CR3 switches and PCID; the design and stages; what QEMU cannot test |
 | `docs/research/ELF.md` | Loading ELF programs: Linux's checks, mapping, initial stack, auxiliary vector, registers and randomization; FreeBSD, Managarm, Asterinas and Haiku; the plan |

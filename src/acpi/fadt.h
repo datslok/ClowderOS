@@ -51,6 +51,8 @@ struct Fadt {
     uint16_t sciInterrupt;
     // 0 in a FADT of ACPI 2.0's length or shorter, as ACPICA clears ACPI 1.0's reserved bytes.
     uint16_t bootFlags;
+    // The battery clock's register holding the century, 0 for none; from revision 3, as Linux.
+    uint8_t centuryRegister;
     uint32_t flags;
     // The PM timer's I/O port by x86 Linux's rule, 0 for none.
     uint32_t pmTimerPort;

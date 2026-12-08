@@ -229,6 +229,17 @@ TEST(aHardwareReducedFadtsTimerIsNotConverted) {
     CHECK_EQUAL(fadt.pmTimerPort, 0u);
 }
 
+// Linux's mc146818_get_time, which reads it from revision 3 on.
+TEST(theCenturyRegisterIsReadFromRevision3) {
+    qemuFadt();
+    table[108] = 0x32;
+    readFadt();
+    CHECK_EQUAL(fadt.centuryRegister, 0x32);
+    table[8] = 2;
+    readFadt();
+    CHECK_EQUAL(fadt.centuryRegister, 0);
+}
+
 // Linux's acpi_support_online_capable reads the version from the revision and the minor version.
 TEST(theVersionIsTheRevisionAndTheMinorVersion) {
     startFadt(276, 6);

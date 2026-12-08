@@ -42,7 +42,7 @@ enum BootPixels : uint8_t {
 };
 
 // The most modules kept (Limine's module_path lines): the boot tests' programs now, an initramfs later.
-static constexpr size_t BOOT_MAX_MODULES = 16;
+static constexpr size_t BOOT_MAX_MODULES = 32;
 static constexpr size_t BOOT_MODULE_NAME_SIZE = 64;
 
 // A file the loader put in memory beside the kernel, in memory never handed out (BOOT_MEMORY_KERNEL_AND_MODULES),

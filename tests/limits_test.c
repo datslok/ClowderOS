@@ -2,9 +2,9 @@
 // INIT_RLIMITS (include/asm-generic/resource.h) and fork_init. What the memory limits refuse:
 // tests/memory_limits_test.c.
 #include "fake_core.h"
+#include "find_thread_helpers.h"
 #include "lib/errno.h"
 #include "proc/process.h"
-#include "sched/kernel_sched.h"
 #include "syscall/handlers.h"
 #include "test.h"
 
@@ -18,20 +18,12 @@ static struct Process process;
 static struct Process otherProcess;
 static struct Thread other;
 
-// The kernel's lookup, stood in for: one other thread.
-struct Thread *threadFind(uint32_t id) {
-    if (id != OTHER_ID) {
-        return nullptr;
-    }
-    threadGet(&other);
-    return &other;
-}
-
 static void setUp(void) {
     fakeCoreStart(&core, 2'100'000, 1'000'000'000);
     limitsSetDefaults(RAM_PAGES);
     other = (struct Thread){.id = OTHER_ID};
     refcountInit(&other.references, 1);
+    findableThread = &other;
     processStart(&otherProcess, &other);
     processStart(&process, currentThread());
 }

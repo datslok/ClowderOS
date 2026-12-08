@@ -65,6 +65,7 @@
 #include "syscall/kernel_syscall.h"
 #include "time/kernel_clock.h"
 #include "time/kernel_hpet.h"
+#include "time/kernel_real_time.h"
 #include "time/kernel_timer.h"
 
 // The boot tests' switches (the Makefile's BOOT_TESTS), as settings. test-exit ends QEMU with a code the runner reads
@@ -650,6 +651,10 @@ static void startClock(void) {
     }
     startup.hpet = hpetKernelStart(&(struct HpetMapping){.map = memoryMapRegisters, .unmap = memoryUnmap});
     clockStart(&startup);
+    // A machine without the battery clock says so; reading for it would wait a second in vain.
+    if (fadt == nullptr || (fadt->bootFlags & FADT_NO_CMOS_RTC) == 0) {
+        realTimeStart(fadt != nullptr ? fadt->centuryRegister : 0);
+    }
 }
 
 static void writeProtectKernel(uintptr_t start, uint64_t size, const char *what) {
