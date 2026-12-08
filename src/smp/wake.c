@@ -41,9 +41,6 @@ static constexpr uint64_t CORE_TIMEOUT_NS = 10'000'000'000;
 static uint64_t kernelPageTable;
 static uint64_t kernelCr4;
 
-// A core's GDT and TSS, in its own per-core copy, as Linux's gdt_page and cpu_tss_rw.
-PER_CORE static struct CpuTables coreTables;
-
 // Each core's systems, set before any go: the boot core's order (init/main.c), from a layer above.
 static void (*startSystems)(void);
 static void (*idleWork)(void);
@@ -170,7 +167,7 @@ static int prepare(struct SmpCoreStart *start) {
     start->perCoreOffset = perCoreMake(copy, start->number);
     start->tables = perCoreIn(start->perCoreOffset, &coreTables);
     cpuTablesInit(start->tables);
-    if (exceptionsMakeStacks(start->tables, start->perCoreOffset) != 0) {
+    if (exceptionsMakeStacks(start->tables, start->perCoreOffset, start->number) != 0) {
         kfree(copy);
         vfree(stack);
         return -ENOMEM;

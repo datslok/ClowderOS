@@ -36,7 +36,21 @@ static uint64_t leafPage(uint64_t entry) {
 }
 
 int pageTableCreate(const struct PageTableMemory *memory, uint64_t *root) {
-    return memory->allocate(memory->context, root);
+    return memory->allocatePair != nullptr ? memory->allocatePair(memory->context, root)
+                                           : memory->allocate(memory->context, root);
+}
+
+void pageTableDestroy(const struct PageTableMemory *memory, uint64_t root) {
+    if (memory->freePair != nullptr) {
+        memory->freePair(memory->context, root);
+    } else {
+        memory->free(memory->context, root);
+    }
+}
+
+// The same entry in the pair's second page, the user's: Linux's kernel_to_user_pgdp.
+static uint64_t *userTwin(uint64_t *topSlot) {
+    return topSlot + PAGE_TABLE_ENTRIES;
 }
 
 // A table entry's bits for virtual: present and writable, so the leaf alone decides; in the user half also the user
@@ -68,6 +82,18 @@ static int hookTable(const struct PageTableMemory *memory, uint64_t *slot, uint6
     return 0;
 }
 
+// A user-half top-level entry, as read, put in the user's table too. By every walk that finds it missing there, not
+// only the one that hooked the table: that core may be slow to come here, and a program on this one would fault until
+// it did. They all store the same table; an accessed bit lost is only set again.
+static void mirrorTop(const struct PageTableMemory *memory, uint64_t *slot, uint64_t virtual, uint64_t value) {
+    if (memory->allocatePair == nullptr || !pageIsUserHalf(virtual)) {
+        return;
+    }
+    if ((__atomic_load_n(userTwin(slot), __ATOMIC_RELAXED) & PAGE_PRESENT) == 0) {
+        __atomic_store_n(userTwin(slot), value, __ATOMIC_RELEASE);
+    }
+}
+
 // The entry at level leafLevel for virtual, making the tables above it as needed; -EEXIST when a huge page already
 // covers it. Cores may map at once: their ranges differ, but the tables above them may be shared (hookTable).
 static int entryFor(const struct PageTableMemory *memory, uint64_t root, uint64_t virtual, unsigned leafLevel,
@@ -84,6 +110,9 @@ static int entryFor(const struct PageTableMemory *memory, uint64_t root, uint64_
         }
         if ((value & PAGE_HUGE) != 0) {
             return -EEXIST;
+        }
+        if (level == 0) {
+            mirrorTop(memory, slot, virtual, value);
         }
         table = value & PAGE_ADDRESS_MASK;
     }
@@ -365,6 +394,32 @@ void pageTableCopyKernelHalf(const struct PageTableMemory *memory, uint64_t from
     }
 }
 
+void pageTableShareTop(const struct PageTableMemory *memory, uint64_t from, uint64_t to, uint64_t virtual) {
+    tableAt(memory, to)[indexAt(virtual, 0)] = tableAt(memory, from)[indexAt(virtual, 0)];
+}
+
+uint64_t pageTableMapped(const struct PageTableMemory *memory, uint64_t root, uint64_t virtual, uint64_t size) {
+    if (!rangeIsValid(virtual, 0, size, 0, PAGE_SIZE)) {
+        return UINT64_MAX;
+    }
+    uint64_t mapped = 0;
+    while (true) {
+        uint64_t *leaf = nullptr;
+        unsigned level = 0;
+        if (leafAt(memory, root, virtual, &leaf, &level) != 0) {
+            return UINT64_MAX;
+        }
+        uint64_t step = pageSizeAt(level) - (virtual & (pageSizeAt(level) - 1));
+        step = step < size ? step : size;
+        mapped += leaf != nullptr ? step : 0;
+        if (step == size) {
+            return mapped;
+        }
+        virtual += step;
+        size -= step;
+    }
+}
+
 // Where a release walks and where its tables may go: pageTableRelease's arguments.
 struct ReleaseBounds {
     uint64_t floor;
@@ -403,6 +458,9 @@ static void releaseEntries(const struct PageTableMemory *memory, uint64_t table,
         }
         releaseEntries(memory, below, level + 1, reachStart, reachStart, reachEnd, bounds);
         entries[index] = 0;
+        if (level == 0 && memory->allocatePair != nullptr) {
+            *userTwin(&entries[index]) = 0;
+        }
         release->table(release->context, from, below);
     }
 }

@@ -14,6 +14,7 @@
 #include "lib/symbols.h"
 #include "log/log.h"
 #include "log/panic.h"
+#include "mm/entry_area.h"
 #include "mm/vmalloc.h"
 
 // Linux's words (do_error_trap's and die's strings); 7, 18, 20, 21 and 28-30 the SDM's and APM's, as the Linux files
@@ -247,17 +248,55 @@ static const struct {
 };
 static constexpr size_t IST_STACK_COUNT = sizeof(IST_STACKS) / sizeof(IST_STACKS[0]);
 
-int exceptionsMakeStacks(struct CpuTables *tables, uintptr_t gsBase) {
+// With page-table isolation, the core's part of the doorway (mm/entry_area.h), its entry stack made for it. 0, or an
+// error with nothing kept.
+static int addEntryArea(const struct CpuTables *tables, unsigned number, void *const stacks[IST_STACK_COUNT]) {
+    static_assert(IST_STACK_COUNT == ENTRY_AREA_IST_STACKS);
+    static_assert(EXCEPTION_STACK_SIZE == ENTRY_AREA_IST_PAGES * PAGE_SIZE);
+    struct EntryAreas *areas = entryAreasKernel();
+    if (areas == nullptr) {
+        return 0;
+    }
+    void *entryStack = vzalloc(PAGE_SIZE);
+    if (entryStack == nullptr) {
+        return -ENOMEM;
+    }
+    struct EntryAreaCore core = {
+        .number = number,
+        .tables = (uintptr_t)tables,
+        .entryStack = (uintptr_t)entryStack,
+    };
+    for (size_t index = 0; index < IST_STACK_COUNT; index++) {
+        core.istStacks[index] = (uintptr_t)stacks[index];
+    }
+    uint64_t start = 0;
+    int error = entryAreasAddCore(areas, &core, &start);
+    if (error != 0) {
+        vfree(entryStack);
+    }
+    return error;
+}
+
+static void freeStacks(void *const stacks[IST_STACK_COUNT]) {
+    for (size_t index = 0; index < IST_STACK_COUNT; index++) {
+        vfree(stacks[index]);
+    }
+}
+
+int exceptionsMakeStacks(struct CpuTables *tables, uintptr_t gsBase, unsigned number) {
     void *stacks[IST_STACK_COUNT] = {};
     for (size_t index = 0; index < IST_STACK_COUNT; index++) {
         // Zeroed: the NMI's entry keeps a flag on its stack that must start clear.
         stacks[index] = vzalloc(EXCEPTION_STACK_SIZE);
         if (stacks[index] == nullptr) {
-            for (size_t freed = 0; freed < index; freed++) {
-                vfree(stacks[freed]);
-            }
+            freeStacks(stacks);
             return -ENOMEM;
         }
+    }
+    int error = addEntryArea(tables, number, stacks);
+    if (error != 0) {
+        freeStacks(stacks);
+        return error;
     }
     for (size_t index = 0; index < IST_STACK_COUNT; index++) {
         uintptr_t top = (uintptr_t)stacks[index] + EXCEPTION_STACK_SIZE;
@@ -275,7 +314,10 @@ void exceptionsWatchStacks(const struct CpuTables *tables) {
 }
 
 int exceptionsStartStacks(struct CpuTables *tables, uintptr_t gsBase) {
-    int error = exceptionsMakeStacks(tables, gsBase);
+    int error = exceptionsMakeStacks(tables, gsBase, 0);
+    if (error == 0 && entryAreasKernel() != nullptr) {
+        error = entryAreasAddIdt(entryAreasKernel(), (uintptr_t)idt);
+    }
     if (error != 0) {
         return error;
     }

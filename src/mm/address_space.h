@@ -68,6 +68,9 @@ struct AddressSpaceMemory {
     // The space's own tables; the kernel's top-level table, whose upper half each space copies.
     const struct PageTableMemory *tables;
     uint64_t kernelRoot;
+    // With page-table isolation, tables making pairs: the table whose kernel half each space's user table copies
+    // (mm/entry_area.h). 0 without.
+    uint64_t userRoot;
     // User memory, a zeroed 4 KiB page at a time, as tables are: user code never sees what a page held before.
     const struct PageTableMemory *pages;
     // A zeroed struct, nullptr when memory runs out; given back once the space is freed.
@@ -112,7 +115,7 @@ struct PageCounts {
 };
 
 struct AddressSpace {
-    // The top-level table's physical address, what CR3 takes.
+    // The top-level table's physical address, what CR3 takes; with page-table isolation the user's lies a page above.
     uint64_t root;
     // Linux's mm_count: each thread in it and each core with it loaded.
     struct Refcount references;

@@ -11,6 +11,9 @@
 
 extern const char kernelCodeStart[];
 extern const char kernelCodeEnd[];
+// The entries' code within it, page-aligned.
+extern const char entryTextStart[];
+extern const char entryTextEnd[];
 extern const char kernelRodataStart[];
 extern const char kernelRodataEnd[];
 extern const char kernelDataStart[];

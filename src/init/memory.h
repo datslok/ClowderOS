@@ -37,8 +37,10 @@ struct KernelMemory {
     struct VmallocArea vmallocArea;
     // vmalloc over the area, the tables and the buddy.
     struct Vmalloc vmalloc;
-    // User memory's zeroed pages, and address spaces over them and the tables, each sharing the kernel half.
+    // User memory's zeroed pages, and address spaces over them and the tables, each sharing the kernel half; their
+    // tables come from spaceTables, which with page-table isolation makes pairs.
     struct PageTableMemory userPages;
+    struct PageTableMemory spaceTables;
     struct AddressSpaceMemory spaces;
 };
 
@@ -102,6 +104,10 @@ int memoryMapRegisters(uint64_t physical, uint64_t size, void **address);
 // (mm/tlb.h), checked by a page remapped; vmalloc (mm/vmalloc.h), checked with a huge page and a small one;
 // and ioUnmap (mm/io_map.h), checked with a second mapping of the screen's first page.
 void memoryStartPages(const struct BootInfo *info, struct KernelMemory *memory);
+
+// Page-table isolation (init/isolation.h): every address space from now on a pair of top-level tables, the user's
+// copying userRoot's kernel half. Before the first space.
+void memoryIsolateSpaces(struct KernelMemory *memory, uint64_t userRoot);
 
 // Once every core runs, with interrupts on: each other core fills its own magazines, asked by the call-function
 // interrupt; then this core's slabDrain asks each to empty them, and none may be left. Panics when a core cannot be

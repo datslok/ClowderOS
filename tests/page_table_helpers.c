@@ -60,6 +60,34 @@ struct PageTableMemory fakePhysicalMemory(struct FakePhysical *fake) {
     return (struct PageTableMemory){.allocate = allocate, .reach = reach, .free = freePage, .context = fake};
 }
 
+// Two new pages, the first at an even place, so aligned to 8 KiB; one skipped for that counts as freed.
+static int allocatePair(void *context, uint64_t *physical) {
+    struct FakePhysical *fake = context;
+    size_t index = fake->used + fake->used % 2;
+    if (index + 2 > fake->most) {
+        return -ENOMEM;
+    }
+    if (index != fake->used) {
+        fake->freed[fake->used] = true;
+    }
+    fake->used = index + 2;
+    memset(fake->pages[index], 0, 2 * PAGE_SIZE);
+    *physical = fake->base + index * PAGE_SIZE;
+    return 0;
+}
+
+static void freePair(void *context, uint64_t physical) {
+    freePage(context, physical);
+    freePage(context, physical + PAGE_SIZE);
+}
+
+struct PageTableMemory fakePhysicalPairs(struct FakePhysical *fake) {
+    struct PageTableMemory memory = fakePhysicalMemory(fake);
+    memory.allocatePair = allocatePair;
+    memory.freePair = freePair;
+    return memory;
+}
+
 size_t fakePhysicalHeld(const struct FakePhysical *fake) {
     size_t held = 0;
     for (size_t index = 0; index < fake->used; index++) {

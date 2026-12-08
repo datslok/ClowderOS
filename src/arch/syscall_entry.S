@@ -5,7 +5,7 @@
 #include "arch/asm.h"
 #include "arch/syscall.h"
 
-    .text
+    ENTRY_TEXT
 
 // The CPU has put RIP in RCX and RFLAGS in R11, masked the flags (interrupts off) and left the user's stack. GS first,
 // then the stack; the frame as an interrupt's, the number where the error code goes, the call's result starting at

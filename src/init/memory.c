@@ -704,6 +704,24 @@ static void freeTablePage(void *context, uint64_t physical) {
     }
 }
 
+// Two pages, aligned to their size as every block of the buddy's.
+static int allocateTablePair(void *context, uint64_t *physical) {
+    int error = buddyAllocate(context, 1, BUDDY_ZERO, physical);
+    __atomic_add_fetch(&tablePagesHeld, error == 0 ? 2 : 0, __ATOMIC_RELAXED);
+    return error;
+}
+
+static void freeTablePair(void *context, uint64_t physical) {
+    buddyFree(context, physical, 1);
+    __atomic_sub_fetch(&tablePagesHeld, 2, __ATOMIC_RELAXED);
+}
+
+void memoryIsolateSpaces(struct KernelMemory *memory, uint64_t userRoot) {
+    memory->spaceTables.allocatePair = allocateTablePair;
+    memory->spaceTables.freePair = freeTablePair;
+    memory->spaces.userRoot = userRoot;
+}
+
 // User memory: a zeroed page from the buddy, not a table.
 static int allocateUserPage(void *context, uint64_t *physical) {
     return buddyAllocate(context, 0, BUDDY_ZERO, physical);
@@ -1065,8 +1083,9 @@ void memoryStartPages(const struct BootInfo *info, struct KernelMemory *memory) 
     if (buddyAllocate(&memory->buddy, 0, BUDDY_ZERO, &zeroPage) != 0) {
         panic("no zero page for user memory");
     }
+    memory->spaceTables = memory->tables;
     memory->spaces = (struct AddressSpaceMemory){
-        .tables = &memory->tables,
+        .tables = &memory->spaceTables,
         .kernelRoot = memory->pageTable,
         .pages = &memory->userPages,
         .allocate = allocateSpace,

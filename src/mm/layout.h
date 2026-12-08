@@ -25,10 +25,10 @@ static constexpr uint64_t DIRECT_MAP_FIXED_START = 0xffff800000000000;
 static constexpr uint64_t VMALLOC_FIXED_START = 0xffffc00000000000;
 static constexpr uint64_t PAGE_ARRAY_FIXED_START = 0xffffe00000000000;
 
-// The space KASLR moves them in: from the kernel half's start to the top-level slot of the kernel's image, which
-// they never share. Linux's ends at its CPU entry area.
+// The space KASLR moves them in: from the kernel half's start to the entry area's top-level slot (mm/entry_area.h), as
+// Linux's; the kernel's image has the one above, the last.
 static constexpr uint64_t LAYOUT_SPACE_START = 0xffff800000000000;
-static constexpr uint64_t LAYOUT_SPACE_END = 0xffffff8000000000;
+static constexpr uint64_t LAYOUT_SPACE_END = 0xffffff0000000000;
 // Each region starts on a 1 GiB step, at least one step past the one before: Linux's PUD_SIZE.
 static constexpr uint64_t LAYOUT_STEP = 1ull << 30;
 

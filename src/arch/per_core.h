@@ -50,10 +50,9 @@ static inline void *perCoreIn(uintptr_t offset, void *variable) {
     return (char *)variable + offset;
 }
 
-// The boot core's copy made from the template in .bss and GS pointed at it; IA32_KERNEL_GS_BASE zeroed, as FreeBSD,
-// for swapgs later. First thing on the boot core, once its GDT is loaded: loading GS's null selector clears GS's base
-// on Intel.
-void perCoreStartBoot(void);
+// The boot core's copy made from the template in .bss: its offset, for perCoreUse once the GDT in the copy is loaded.
+// First thing on the boot core.
+uintptr_t perCoreMakeBoot(void);
 
 // The boot's check that THIS_CORE and THIS_CORE_POINTER reach the boot core's copy, never the template: 0, or
 // -EFAULT.

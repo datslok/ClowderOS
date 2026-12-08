@@ -2,6 +2,8 @@
 
 #include <stddef.h>
 
+PER_CORE struct CpuTables coreTables;
+
 // Linux's descriptor flags (arch/x86/include/asm/desc_defs.h): the access byte in the low 8 bits, the granularity,
 // size and long-mode bits at 12-15. Segments are marked accessed already, so the CPU never writes to the GDT.
 enum : uint16_t {
