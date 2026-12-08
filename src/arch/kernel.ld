@@ -23,6 +23,7 @@ SECTIONS {
         /* The entries' code (arch/asm.h's ENTRY_TEXT), whole pages with nothing else in them. */
         entryTextStart = .;
         *(.entry.text)
+        *(.entry.text.*)
         . = ALIGN(CONSTANT(MAXPAGESIZE));
         entryTextEnd = .;
         *(.text .text.*)
@@ -46,6 +47,8 @@ SECTIONS {
        own page tables make them so, and nothing writes them after. */
     .rodata : {
         kernelRodataStart = .;
+        /* A whole page, mapped again as code where the CPU needs it (arch/safe_return.h). */
+        KEEP(*(.safe_return))
         *(.rodata .rodata.*)
         *(.data.rel.ro .data.rel.ro.*)
         /* The places the boot may patch and the instructions for them (arch/patch.h). */

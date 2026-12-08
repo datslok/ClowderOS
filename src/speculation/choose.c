@@ -436,6 +436,8 @@ struct SpeculationDefences speculationChoose(const struct CpuIdentity *cpu, cons
     defences->returnsOnlyFromStack = (hasRetpolines(spectreV2) || spectreV2 == SPECTRE_V2_EIBRS_LFENCE) &&
                                      capable(&choice, ARCH_CAPABILITIES_RRSBA) && says(&choice, CPU_SAYS_RRSBA_CTRL);
     defences->indirectForm = indirectFormFor(spectreV2);
+    defences->safeReturn =
+        (defences->srso == SRSO_SAFE_RET || defences->srso == SRSO_SAFE_RET_UCODE_NEEDED) && cpu->family == 0x19;
     chooseBranchSwitches(&choice);
     defences->smtOff = wantsSmtOff(&choice);
     return choice.defences;

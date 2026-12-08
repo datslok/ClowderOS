@@ -24,15 +24,19 @@ static uintptr_t placeOf(const struct PatchSite *site) {
 
 static constexpr size_t DISPLACEMENT_SIZE = sizeof(uint32_t);
 
+static uintptr_t targetMoved(const struct PatchCode *code, const struct PatchSite *site) {
+    return site->inSafeReturn != 0 ? (uintptr_t)code->safeReturnMoved : 0;
+}
+
 // The instruction as it must be at its place, in bytes of at least its length: the distance from RIP grows by what the
-// instruction moved, wrapping in 32 bits as the CPU's sum does within the kernel's 2 GiB.
-static void instructionFor(const struct PatchSite *site, void *bytes) {
+// instruction and its target moved, wrapping in 32 bits as the CPU's sum does within the kernel's 2 GiB.
+static void instructionFor(const struct PatchCode *code, const struct PatchSite *site, void *bytes) {
     uintptr_t copy = (uintptr_t)&site->code + (uintptr_t)(intptr_t)site->code;
     memcpy(bytes, (const void *)copy, site->length);
     if (site->displacement != 0) {
         uint32_t distance;
         memcpy(&distance, (const char *)bytes + site->displacement, sizeof(distance));
-        distance += (uint32_t)(copy - placeOf(site));
+        distance += (uint32_t)(copy - placeOf(site) + targetMoved(code, site));
         memcpy((char *)bytes + site->displacement, &distance, sizeof(distance));
     }
 }
@@ -66,7 +70,7 @@ int patchApply(const struct PatchCode *code) {
     for (size_t index = 0; index < code->count; index++) {
         if (wanted(code, &code->sites[index])) {
             uint8_t instruction[PATCH_LENGTH_MAX];
-            instructionFor(&code->sites[index], instruction);
+            instructionFor(code, &code->sites[index], instruction);
             patchWrite(placeOf(&code->sites[index]), code->toWritable, instruction, code->sites[index].length);
             written++;
         }
@@ -75,21 +79,21 @@ int patchApply(const struct PatchCode *code) {
 }
 
 // Read as the CPU would, apart from instructionFor, so a distance corrected wrong shows.
-static bool reachesTarget(const struct PatchSite *site) {
+static bool reachesTarget(const struct PatchCode *code, const struct PatchSite *site) {
     int32_t distance;
     memcpy(&distance, (const char *)placeOf(site) + site->displacement, sizeof(distance));
     return placeOf(site) + site->length + (uintptr_t)(intptr_t)distance ==
-           (uintptr_t)&site->target + (uintptr_t)(intptr_t)site->target;
+           (uintptr_t)&site->target + (uintptr_t)(intptr_t)site->target + targetMoved(code, site);
 }
 
 bool patchHolds(const struct PatchCode *code) {
     for (size_t index = 0; index < code->count; index++) {
         const struct PatchSite *site = &code->sites[index];
         uint8_t instruction[PATCH_LENGTH_MAX];
-        instructionFor(site, instruction);
+        instructionFor(code, site, instruction);
         const uint8_t *expected = wanted(code, site) ? instruction : NOPS[site->length];
         if (memcmp((const void *)placeOf(site), expected, site->length) != 0 ||
-            (wanted(code, site) && site->target != 0 && !reachesTarget(site))) {
+            (wanted(code, site) && site->target != 0 && !reachesTarget(code, site))) {
             return false;
         }
     }

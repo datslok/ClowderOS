@@ -4,7 +4,7 @@ Covers: `src/speculation/`, `src/arch/branch_history.S`, `src/arch/cpu_flaws.c`,
 
 A CPU running ahead on guesses can leak the kernel's data to a program. Which flaws a CPU has differs from model to model, so at boot the kernel works out this CPU's and chooses a defence for each, as Linux does. What the flaws are, and the stages: `docs/research/SPECULATION.md`.
 
-**Turned on so far:** page-table isolation (`pti.md`), the LFENCEs at `swapgs`, patched into the code where chosen (`code-patching.md`), the LFENCE before user copies, on every CPU, and the buffers' and branches' defences below, retpolines and ITS's among them (`retpolines.md`). The rest (SRSO's and Retbleed's returns on AMD, store bypass, between programs) is chosen, logged and not turned on.
+**Turned on so far:** page-table isolation (`pti.md`), the LFENCEs at `swapgs`, patched into the code where chosen (`code-patching.md`), the LFENCE before user copies, on every CPU, and the buffers' and branches' defences below, retpolines and ITS's among them (`retpolines.md`), and safe RET on Zen 3 and 4 (`safe-return.md`). The rest (Zen 1 and 2's returns, store bypass, between programs) is chosen, logged and not turned on.
 
 ## From CPU to defence
 
@@ -22,7 +22,7 @@ All but the first are pure: a made-up CPU in, the answer out, so CPUs nobody her
 - **SRSO's microcode on Zen 3 and 4 has no CPUID bit.** Linux tries the new command (`PRED_CMD`'s SBPB): taken, the microcode is there; a #GP, sent on by the exception table, means it is not.
 - **The choices lean on one another,** so their order is Linux's. On Intel, IBRS at entry is chosen over retpolines because it stops Retbleed too; one VERW clears for MDS, TAA, MMIO Stale Data and RFDS, so turning off one alone does nothing.
 
-**Cost:** once at boot, a few dozen CPUID reads and two short tables. On the CPUs that need them, not yet measured: VERW at each return to user mode and each halt, 32 calls at each thread switch, the history's loop at each system call, IBRS's two register writes on each trip into the kernel. A Zen 4 needs only the first.
+**Cost:** once at boot, a few dozen CPUID reads and two short tables. On the CPUs that need them, not yet measured: VERW at each return to user mode and each halt, 32 calls at each thread switch, the history's loop at each system call, IBRS's two register writes on each trip into the kernel. A Zen 4 needs only the first, and safe RET's (`safe-return.md`).
 
 ## The buffers
 

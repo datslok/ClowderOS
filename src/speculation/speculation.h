@@ -146,8 +146,9 @@ struct SpeculationDefences {
     bool clearBuffersIdle;
     bool fillReturns;
     bool returnsOnlyFromStack;
-    // What the kernel's calls and jumps by pointer become.
+    // What the kernel's calls and jumps by pointer become; its returns made safe in Zen 3 and 4's way.
     enum IndirectForm indirectForm;
+    bool safeReturn;
     // EFER's Automatic IBRS; IBRS set at each entry and cleared at each exit; IA32_SPEC_CTRL's bits each core sets and
     // clears as it starts, both 0 where the CPU lacks it.
     bool automaticIbrs;

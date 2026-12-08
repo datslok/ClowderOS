@@ -96,6 +96,22 @@ TEST(pastTheRoomSymbolsAreCounted) {
     CHECK_EQUAL(table.count, 1u);
 }
 
+// Code mapped a second time gets its name there; the symbol before it keeps its size.
+TEST(aSymbolAddedLaterIsFoundAndChangesNoOther) {
+    start();
+    add(0x1000, 0x20, SYMBOL_FUNCTION, "a");
+    add(0x2000, 0, SYMBOL_DATA, "last");
+    symbolsFinish(&table);
+    symbolsAddLate(&table, 0x3000, 0x10, SYMBOL_FUNCTION, "after", 5);
+    symbolsAddLate(&table, 0x800, 0x10, SYMBOL_FUNCTION, "before", 6);
+    CHECK_EQUAL(nameAt(0x300f), "after");
+    CHECK_EQUAL(nameAt(0x3010), "none");
+    CHECK_EQUAL(nameAt(0x800), "before");
+    CHECK_EQUAL(nameAt(0x101f), "a");
+    CHECK_EQUAL(nameAt(0x2000), "last");
+    CHECK_EQUAL(nameAt(0x2001), "none");
+}
+
 TEST(anEmptyTableHoldsNothing) {
     start();
     symbolsFinish(&table);

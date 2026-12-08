@@ -50,13 +50,6 @@ static bool jumpsSuffice(const struct RetpolineCode *code) {
     return code->itsJumps % 64 == 0 && needed <= code->itsLines * ITS_JUMPS_A_LINE;
 }
 
-static void writeBranch(const struct RetpolineCode *code, uintptr_t place, uintptr_t target) {
-    uint8_t bytes[THUNK_BRANCH_LENGTH] = {CS_PREFIX, ((const uint8_t *)place)[1]};
-    int32_t distance = (int32_t)(target - (place + THUNK_BRANCH_LENGTH));
-    memcpy(bytes + 2, &distance, sizeof(distance));
-    patchWrite(place, code->places.toWritable, bytes, sizeof(bytes));
-}
-
 int retpolineApply(const struct RetpolineCode *code) {
     if (!thunkPlacesAreValid(&code->places) || !jumpsSuffice(code)) {
         return -EINVAL;
@@ -69,7 +62,7 @@ int retpolineApply(const struct RetpolineCode *code) {
         uintptr_t place = thunkPlaceAt(&code->places, index);
         bool isCall = isCompiledCall(place);
         if (movesFirstHalf(code) && itsReachesPlain(place, isCall)) {
-            writeBranch(code, place, itsJumpAt(code, (size_t)moved));
+            thunkPlaceRedirect(&code->places, place, itsJumpAt(code, (size_t)moved));
             moved++;
         } else {
             patchWrite(place, code->places.toWritable, isCall ? CALLS[code->form] : JUMPS[code->form],

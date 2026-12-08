@@ -6,7 +6,7 @@
 
 // The retpoline (arch/retpoline.h): a jump to r11 made as a return. The CPU guesses a return from the calls it
 // remembers, the last being the one here, so a wrong guess runs into int3, never where a program trained it to go.
-// Linux's RETPOLINE macro.
+// Linux's RETPOLINE macro: its return is rewritten with all the others, as Zen 3 needs a safe one here too.
     // Linux's RETPOLINE_THUNK_SIZE: the thunk within one cache line.
     .balign 32
 FUNCTION __x86_indirect_thunk_r11
@@ -14,9 +14,7 @@ FUNCTION __x86_indirect_thunk_r11
     int3
 1:
     movq %r11, (%rsp)
-    ret
-    // A CPU running straight on past the return stops here.
-    int3
+    RETURN
 END __x86_indirect_thunk_r11
 
 // The return all others jump to until the boot rewrites them, and after it those ITS would reach (arch/returns.h): in

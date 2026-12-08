@@ -16,6 +16,7 @@
 #include "arch/page.h"
 #include "arch/per_core.h"
 #include "arch/qemu.h"
+#include "arch/safe_return.h"
 #include "arch/sections.h"
 #include "arch/syscall.h"
 #include "boot/boot.h"
@@ -23,6 +24,7 @@
 #include "init/isolation.h"
 #include "init/memory.h"
 #include "init/patch.h"
+#include "init/safe_return_test.h"
 #include "init/speculation.h"
 #include "init/thread_tests.h"
 #include "init/user_tests.h"
@@ -137,6 +139,8 @@ static bool testSpaces;
 static bool testUser;
 static bool testEntryDebug;
 static bool testIbrs;
+// test-safe-return: init/safe_return_test.h.
+static bool testSafeReturn;
 static bool testElf;
 static bool testWake;
 static bool testBalance;
@@ -182,6 +186,7 @@ static const struct Setting TEST_SETTINGS[] = {
     {.name = "test-spaces", .type = SETTING_BOOL, .variable = &testSpaces},
     {.name = "test-user", .type = SETTING_BOOL, .variable = &testUser},
     {.name = "test-ibrs", .type = SETTING_BOOL, .variable = &testIbrs},
+    {.name = "test-safe-return", .type = SETTING_BOOL, .variable = &testSafeReturn},
     {.name = "test-entry-debug", .type = SETTING_BOOL, .variable = &testEntryDebug},
     {.name = "test-elf", .type = SETTING_BOOL, .variable = &testElf},
     {.name = "test-wake", .type = SETTING_BOOL, .variable = &testWake},
@@ -1030,8 +1035,12 @@ static bool screenStarted;
     }
     memoryLogSwitch(&kernelMemory);
     // Only here can the code be written: the direct map is the kernel's own, and not yet read-only over the code.
-    patchKernelCode(&bootInfo, (kernelMemory.smap ? 1u << PATCH_SMAP : 0) | speculationPatches(),
-                    speculationIndirectForm(), speculationAvoidsFirstHalf());
+    patchKernelCode(&bootInfo, &(struct KernelPatches){
+                                   .features = (kernelMemory.smap ? 1u << PATCH_SMAP : 0) | speculationPatches(),
+                                   .form = speculationIndirectForm(),
+                                   .avoidFirstHalf = speculationAvoidsFirstHalf(),
+                                   .safeReturn = kernelMemory.safeReturn,
+                               });
     startAcpi();
     memoryStartPages(&bootInfo, &kernelMemory);
     isolationStart(&kernelMemory);
@@ -1081,6 +1090,9 @@ static bool screenStarted;
     runMceWaitTest();
     runMceTwiceTest();
     runNestedNmiTest();
+    if (testSafeReturn) {
+        safeReturnTest(kernelMemory.safeReturn);
+    }
     waitStopDeaf();
     runBacktraceTest();
     runStopTest();
@@ -1102,6 +1114,15 @@ static bool screenStarted;
         qemuPass();
     }
     idleForever(passed && !listening);
+}
+
+// Where a trace may find a core: its page's symbols are the image's, not those of where it runs.
+static void nameSafeReturn(void) {
+    static const char NAME[] = "safeReturn";
+    if (kernelMemory.safeReturn != 0) {
+        symbolsAddLate(&bootInfo.symbols, kernelMemory.safeReturn, SAFE_RETURN_SECOND_PAGE + PAGE_SIZE, SYMBOL_FUNCTION,
+                       NAME, sizeof(NAME) - 1);
+    }
 }
 
 // The boot's first half, on the loader's stack: the log, the hand-over, the settings, the consoles and the kernel's
@@ -1161,6 +1182,8 @@ static bool screenStarted;
     const struct CpuIdentity cpu = speculationReadCpu();
     isolationDecide(&kernelMemory, &cpu);
     speculationDecide(&cpu, kernelMemory.isolated, testIbrs);
+    kernelMemory.wantsSafeReturn = speculationSafeReturn();
     memoryStart(&bootInfo, &kernelMemory);
+    nameSafeReturn();
     cpuSwitchStack(kernelMemory.bootStackTop, kernelMainOnOwnStack);
 }

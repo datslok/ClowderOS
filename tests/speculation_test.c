@@ -121,6 +121,19 @@ TEST(callsByPointerFollowTheSpectreV2Defence) {
     CHECK_EQUAL((int)with(ZEN_2, "mitigations=off").indirectForm, (int)INDIRECT_PLAIN);
 }
 
+// Linux's srso_apply_mitigation: family 19h's form with the microcode or without. Zen 2's is another.
+TEST(zen3And4GetTheSafeReturn) {
+    CHECK(with(ZEN_4, "").safeReturn);
+    CHECK(with(without(ZEN_4, CPU_SAYS_IBPB_BRTYPE), "").safeReturn);
+    CHECK(!with(ZEN_4, "spec_rstack_overflow=off").safeReturn);
+    CHECK(!with(ZEN_4, "spec_rstack_overflow=ibpb").safeReturn);
+    CHECK(!with(ZEN_4, "spec_rstack_overflow=microcode").safeReturn);
+    CHECK(!with(ZEN_4, "mitigations=off").safeReturn);
+    CHECK(!with(saying(ZEN_4, CPU_SAYS_SRSO_USER_KERNEL_NO), "").safeReturn);
+    CHECK(!with(ZEN_2, "").safeReturn);
+    CHECK(!with(KABY_LAKE, "").safeReturn);
+}
+
 TEST(aZen4sDefences) {
     struct SpeculationDefences defences = with(ZEN_4, "");
     CHECK_EQUAL((int)defences.spectreV2, (int)SPECTRE_V2_EIBRS);

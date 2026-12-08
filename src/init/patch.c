@@ -2,6 +2,7 @@
 
 #include "arch/cpu.h"
 #include "arch/returns.h"
+#include "arch/safe_return.h"
 #include "arch/sections.h"
 #include "lib/format.h"
 #define LOG_PREFIX "patch: "
@@ -17,6 +18,7 @@ static const char *const FEATURE_NAMES[PATCH_FEATURES] = {
     [PATCH_BRANCH_HISTORY] = "branch history cleared",
     [PATCH_SKIP_RETURN_FILL] = "return fill skipped",
     [PATCH_IBRS] = "IBRS at entry and exit",
+    [PATCH_SAFE_RETURN] = "returns untrained",
 };
 
 static const char *const FORM_NAMES[] = {
@@ -26,6 +28,7 @@ static const char *const FORM_NAMES[] = {
 };
 
 static enum IndirectForm indirectForm;
+static bool returnsAreSafe;
 static uint32_t patchedFeatures;
 static int patchedPlaces;
 static int movedBranches;
@@ -43,28 +46,33 @@ static struct ThunkPlaces thunkPlaces(const struct PatchCode *code, const int32_
     };
 }
 
-void patchKernelCode(const struct BootInfo *info, uint32_t features, enum IndirectForm form, bool avoidFirstHalf) {
+void patchKernelCode(const struct BootInfo *info, const struct KernelPatches *patches) {
+    returnsAreSafe = patches->safeReturn != 0;
+    const ptrdiff_t safeReturnMoved = (ptrdiff_t)(patches->safeReturn - (uintptr_t)safeReturnPage);
     const struct PatchCode code = {
         .sites = patchSitesStart,
         .count = (size_t)(patchSitesEnd - patchSitesStart),
         .start = (uintptr_t)kernelCodeStart,
         .end = (uintptr_t)kernelCodeEnd,
         .toWritable = (ptrdiff_t)((uintptr_t)directMapAddress(info->kernelPhysicalBase) - info->kernelVirtualBase),
-        .features = features,
+        .safeReturnMoved = safeReturnMoved,
+        .features = patches->features | (returnsAreSafe ? 1u << PATCH_SAFE_RETURN : 0),
     };
     const struct RetpolineCode retpolines = {
         .places = thunkPlaces(&code, retpolinePlacesStart, retpolinePlacesEnd, __x86_indirect_thunk_r11),
-        .form = form,
-        .avoidFirstHalf = avoidFirstHalf,
+        .form = patches->form,
+        .avoidFirstHalf = patches->avoidFirstHalf,
         .itsJumps = (uintptr_t)itsJumpsStart,
         .itsLines = (size_t)(itsJumpsEnd - itsJumpsStart) / 64,
     };
     const struct ReturnCode returns = {
         .places = thunkPlaces(&code, returnPlacesStart, returnPlacesEnd, __x86_return_thunk),
-        .avoidFirstHalf = avoidFirstHalf,
+        .avoidFirstHalf = patches->avoidFirstHalf,
+        .safeReturn =
+            returnsAreSafe ? (uintptr_t)safeReturnThunk + SAFE_RETURN_SECOND_PAGE + (uintptr_t)safeReturnMoved : 0,
     };
-    indirectForm = form;
-    patchedFeatures = features;
+    indirectForm = patches->form;
+    patchedFeatures = code.features;
     patchedPlaces = patchApply(&code);
     movedBranches = retpolineApply(&retpolines);
     movedReturns = returnsApply(&returns);
@@ -101,5 +109,5 @@ void patchReport(void) {
     logInfo("%d of %zu places in the code%s", patchedPlaces, (size_t)(patchSitesEnd - patchSitesStart), names);
     reportPlaces(retpolinePlacesStart, retpolinePlacesEnd, "calls and jumps by pointer", FORM_NAMES[indirectForm],
                  movedBranches);
-    reportPlaces(returnPlacesStart, returnPlacesEnd, "returns", "plain", movedReturns);
+    reportPlaces(returnPlacesStart, returnPlacesEnd, "returns", returnsAreSafe ? "safe RET" : "plain", movedReturns);
 }

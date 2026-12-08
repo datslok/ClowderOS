@@ -58,6 +58,7 @@ Every doc, one line each.
 | `docs/architecture/pcid.md` | PCID in `src/arch/`: TLB entries kept by number over address space switches and page-table isolation's, six slots a core, what each flush reaches, the pretend TLB of its tests |
 | `docs/architecture/pti.md` | Page-table isolation against Meltdown in `src/mm/`: which CPUs, `pti=`, a program's second table, the entry area, the switch at every entry and exit |
 | `docs/architecture/retpolines.md` | The kernel's calls and jumps by pointer and its returns, in `src/arch/`: the thunks, the forms the boot picks from, ITS, the lists the build makes |
+| `docs/architecture/safe-return.md` | Safe RET, AMD's defence for returns on Zen 3 and 4, in `src/arch/`: the safe return and its partner, where they are mapped, an interrupt between its instructions |
 | `docs/architecture/code-patching.md` | The kernel's code patched once at boot to fit the CPU, in `src/arch/` and `src/init/`: NOPs replaced by CLAC, STAC, the `swapgs` LFENCEs, VERW and the branches' defences where wanted |
 | `docs/architecture/speculation.md` | Speculation defences in `src/speculation/`: this CPU's flaws by Linux's lists, a defence chosen for each, `mitigations=` and the flaws' own settings |
 | `docs/architecture/address-spaces.md` | Address spaces in `src/mm/`: a root sharing the kernel half, zeroed user pages, regions, freed at the last reference; the page fault (zero page, pages on first touch, the stack grown); a core loading one only when it changes or its entries did, kernel threads borrowing it |

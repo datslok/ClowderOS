@@ -47,6 +47,12 @@ static void sortByAddress(struct SymbolTable *table) {
     }
 }
 
+void symbolsAddLate(struct SymbolTable *table, uint64_t address, uint64_t size, enum SymbolKind kind, const char *name,
+                    size_t length) {
+    symbolsAdd(table, address, size, kind, name, length);
+    sortByAddress(table);
+}
+
 void symbolsSlide(struct SymbolTable *table, uint64_t slide) {
     for (size_t index = 0; index < table->count; index++) {
         table->symbols[index].address += slide;
