@@ -64,6 +64,19 @@ struct RunQueue;
 struct SchedCores;
 struct Process;
 
+// What a thread registered with rseq(2), Linux's struct rseq_data (syscall/rseq.h).
+struct RseqState {
+    // The area's user address, 0 for none; its size and the signature before each abort address.
+    uint64_t area;
+    uint32_t size;
+    uint32_t signature;
+    // The core last written there.
+    uint32_t core;
+    // Switched out since it was last in user mode: set by the switch, looked at on the way back, where user memory may
+    // be touched. Its own core's alone, with interrupts off.
+    bool switchedOut;
+};
+
 struct Thread {
     // Where the switch left the stack, while the thread is not running.
     uintptr_t stackPointer;
@@ -112,6 +125,7 @@ struct Thread {
     struct UserSegments segments;
     // The user address of its list of robust futexes, Linux's robust_list: set by set_robust_list(2), 0 for none.
     uint64_t robustList;
+    struct RseqState rseq;
     // How it ended, Linux's exit_code: exit's status in bits 8-15, as wait4 reports it; a signal's number when one
     // killed it.
     int exitCode;

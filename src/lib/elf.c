@@ -3,6 +3,7 @@
 #include "lib/bytes.h"
 #include "lib/errno.h"
 #include "lib/resource_limit.h"
+#include "lib/rseq.h"
 
 // The ELF-64 format's numbers and offsets, as include/uapi/linux/elf.h names them.
 static constexpr uint8_t ELFCLASS64 = 2;
@@ -303,7 +304,7 @@ static const char PLATFORM[] = "x86_64";
 // Linux's USER_HZ, AT_CLKTCK: times() counts hundredths of a second, whatever the kernel's own clock.
 static constexpr uint64_t USER_HZ = 100;
 // x86-64's vector: 19 pairs and AT_NULL's, until the vDSO adds AT_SYSINFO_EHDR (ROADMAP.md).
-static constexpr size_t AUXILIARY_PAIRS = 20;
+static constexpr size_t AUXILIARY_PAIRS = 22;
 
 uint64_t elfArgumentSpace(uint64_t stackLimit) {
     uint64_t space = STACK_LIMIT_DEFAULT / 4 * 3;
@@ -461,6 +462,8 @@ static bool pushTables(struct StackBuild *stack, const struct ElfStackInfo *info
         {AT_HWCAP2, info->hardwareCaps2},
         {AT_EXECFN, fileNameAt},
         {AT_PLATFORM, platformAt},
+        {AT_RSEQ_FEATURE_SIZE, RSEQ_FEATURE_SIZE},
+        {AT_RSEQ_ALIGN, RSEQ_ALIGN},
         {AT_NULL, 0},
     };
     uint64_t argumentCount = info->argumentCount == 0 ? 1 : info->argumentCount;

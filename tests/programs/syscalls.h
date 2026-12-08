@@ -22,6 +22,7 @@ static constexpr long SYS_set_tid_address = 218;
 static constexpr long SYS_set_robust_list = 273;
 static constexpr long SYS_prlimit64 = 302;
 static constexpr long SYS_getrandom = 318;
+static constexpr long SYS_rseq = 334;
 
 static inline long linuxCall3(long number, uint64_t first, uint64_t second, uint64_t third) {
     long result;

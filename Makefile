@@ -457,6 +457,7 @@ boot-user-max-test_RUN := --smp 2 --cpu max \
 # then tests/programs/madvise_check.c, its pages dropped and mapped ahead as Linux's, its line before the kernel's;
 # then tests/programs/mremap_check.c, its blocks moved as Linux's, then SIGSEGV where one was before;
 # then tests/programs/limits_check.c, its limits as Linux's, then SIGSEGV past the stack limit it set;
+# then tests/programs/rseq_check.c, preempted in its critical sections, then SIGSEGV with its area unmapped;
 # then tests/programs/arch_prctl_check.c, FS and GS set by call and, as AT_HWCAP2 allows, by itself.
 # The CPU is tools/qemu_run.py's default with FSGSBASE, which qemu64 lacks.
 # Then tests/programs/startup_check.c, the calls a libc starts with; and tests/programs/hello_libc.c linked with musl
@@ -471,12 +472,15 @@ LIBC_RUN := --expect-before "startup_check: writev, getrandom, set_robust_list a
     --reject "(writev) not implemented" --reject "(getrandom) not implemented" \
     --reject "(set_robust_list) not implemented" --reject "(set_tid_address) not implemented" \
     --reject "(clock_gettime) not implemented" --reject "(prlimit64) not implemented" \
+    --reject "(rseq) not implemented" \
+    --expect-before "rseq_check: started over when preempted, its core's number kept" \
+    "] test-elf: rseq_check: SIGSEGV once preempted without its area" \
     $(if $(HELLO_GLIBC),--expect-before "hello_glibc: hello from libc$(COMMA) 3 arguments$(COMMA) the last world$(COMMA) pi 3.142" \
     "] test-elf: hello_glibc: glibc's printf$(COMMA) unchanged",--expect "] test-elf: hello_glibc skipped: not on this PC")
 FSGSBASE_CPU := qemu64,+rdrand,+rdseed,+x2apic,+fsgsbase
 boot-elf-test_COMMAND_LINE := test-exit test-elf
 boot-elf-test_MODULES := stack_check stack_check_pie hello lazy_memory mmap_check brk_check mprotect_check \
-    madvise_check mremap_check limits_check arch_prctl_check startup_check hello_musl $(HELLO_GLIBC)
+    madvise_check mremap_check limits_check rseq_check arch_prctl_check startup_check hello_musl $(HELLO_GLIBC)
 boot-elf-test_RUN := --smp 2 --cpu $(FSGSBASE_CPU) $(LIBC_RUN) \
     --expect "] test-elf: stack_check, a static program, found its registers, stack and memory as Linux starts them" \
     --expect "] test-elf: stack_check_pie, a static-pie at 0x" --expect ", the same" \
@@ -503,7 +507,7 @@ boot-elf-test_RUN := --smp 2 --cpu $(FSGSBASE_CPU) $(LIBC_RUN) \
 # that, at the same places each time; the heap right above the bss. And with Linux's nofsgsbase on a CPU with it.
 boot-elf-norandmaps-test_COMMAND_LINE := test-exit test-elf norandmaps nofsgsbase
 boot-elf-norandmaps-test_MODULES := stack_check stack_check_pie hello lazy_memory mmap_check brk_check mprotect_check \
-    madvise_check mremap_check limits_check arch_prctl_check startup_check hello_musl $(HELLO_GLIBC)
+    madvise_check mremap_check limits_check rseq_check arch_prctl_check startup_check hello_musl $(HELLO_GLIBC)
 boot-elf-norandmaps-test_RUN := --smp 2 --cpu $(FSGSBASE_CPU) $(LIBC_RUN) \
     --expect "] test-elf: stack_check, a static program, found its registers, stack and memory as Linux starts them" \
     --expect "] test-elf: stack_check_pie, a static-pie at 0x7ffff7ff" \

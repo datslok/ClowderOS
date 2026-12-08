@@ -73,6 +73,7 @@ Every doc, one line each.
 | `docs/architecture/elf.md` | ELF programs: the header and program headers checked as untrusted input into a plan of segments, Linux's errors and ours |
 | `docs/architecture/exec.md` | Loading programs in `src/proc/`: a space made from a checked file, segments and stack mapped as Linux maps them, Linux's random layout, `norandmaps`; the boot test's Linux programs |
 | `docs/architecture/processes.md` | Processes in `src/proc/`: what threads share, the exit, the limits (`prlimit64`); every thread's ID in `src/sched/`, the ID tree in `src/lib/`, `getpid` and its kin |
+| `docs/architecture/rseq.md` | Restartable sequences in `src/syscall/`: the `rseq` call, a thread's core number kept in its memory, a critical section started over after a switch |
 | `docs/architecture/symbols.md` | Naming addresses: the kernel ELF's symbol table read as untrusted input, the sorted table and its search, names in the panic's call stack |
 | `docs/architecture/tests.md` | The unit test framework: checks, how values print, registration, `REQUIRE`'s stop; the progress bar and the visible run |
 | `docs/research/OS_PLAN.md` | How the OS is designed and why: boot, toolchain and testing, memory, the scheduler, speaking Linux, files, drivers, the phase plan |
@@ -104,6 +105,7 @@ Every doc, one line each.
 | `docs/research/MPROTECT.md` | `mprotect`, `madvise` and `mremap`: who calls them, Linux's `PROT_NONE` entries and moved page tables, FreeBSD's; the plan |
 | `docs/research/PROCESSES.md` | Processes, their IDs and limits: what Linux does, the struct, the ID tree, which limits are enforced; the stages |
 | `docs/research/LIBC_START.md` | What musl and glibc call as a program starts, measured on Whisker; Linux's answers; the plan; where the tests' libcs come from |
+| `docs/research/RSEQ.md` | Restartable sequences: what they are for, Linux v7.4's two behaviours, its checks and slice extension; the design; what waits for `clone` and signals |
 | `docs/research/ELF.md` | Loading ELF programs: Linux's checks, mapping, initial stack, auxiliary vector, registers and randomization; FreeBSD, Managarm, Asterinas and Haiku; the plan |
 | `docs/research/APPS.md` | Apps in Caracal, the user's language: why it fits, Wayland spoken directly, calling C for the GPU |
 | `docs/research/STEAM.md` | What Steam, Proton and Overwatch's anti-cheat need from the kernel |

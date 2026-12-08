@@ -76,9 +76,9 @@ TEST(aStacksLayoutIsLinuxs) {
     makeInfo();
     REQUIRE_EQUAL(build(4096), 0);
     // Strings at T - 33 up: "prog", "-v", "HOME=/", "/bin/prog", 8 zeroes. T - 33 - 0x123 rounded down to 16 is
-    // T - 0x150; "x86_64" at T - 0x157, the random bytes at T - 0x167; 20 auxiliary pairs (0x140 bytes) and 6
-    // words below them, rounded down to 16: T - 0x2e0.
-    CHECK_EQUAL(stackPointer, TOP - 0x2e0);
+    // T - 0x150; "x86_64" at T - 0x157, the random bytes at T - 0x167; 22 auxiliary pairs (0x160 bytes) and 6
+    // words below them, rounded down to 16: T - 0x300.
+    CHECK_EQUAL(stackPointer, TOP - 0x300);
     CHECK(memcmp(at(TOP - 33), "prog\0-v\0HOME=/\0/bin/prog\0\0\0\0\0\0\0\0\0", 33) == 0);
     CHECK(zeroes(TOP - 0x150, TOP - 33));
     CHECK(memcmp(at(TOP - 0x157), "x86_64", 7) == 0);
@@ -87,7 +87,7 @@ TEST(aStacksLayoutIsLinuxs) {
 
     const uint64_t words[] = {2, TOP - 33, TOP - 28, 0, TOP - 25, 0};
     for (size_t index = 0; index < 6; index++) {
-        CHECK_EQUAL(word(TOP - 0x2e0 + 8 * index), words[index]);
+        CHECK_EQUAL(word(TOP - 0x300 + 8 * index), words[index]);
     }
     const uint64_t pairs[][2] = {
         {AT_MINSIGSTKSZ, 0xd30},
@@ -109,31 +109,33 @@ TEST(aStacksLayoutIsLinuxs) {
         {AT_HWCAP2, 2},
         {AT_EXECFN, TOP - 18},
         {AT_PLATFORM, TOP - 0x157},
+        {AT_RSEQ_FEATURE_SIZE, 33},
+        {AT_RSEQ_ALIGN, 64},
         {AT_NULL, 0},
     };
-    for (size_t index = 0; index < 20; index++) {
-        CHECK_EQUAL(word(TOP - 0x2b0 + 16 * index), pairs[index][0]);
-        CHECK_EQUAL(word(TOP - 0x2a8 + 16 * index), pairs[index][1]);
+    for (size_t index = 0; index < 22; index++) {
+        CHECK_EQUAL(word(TOP - 0x2d0 + 16 * index), pairs[index][0]);
+        CHECK_EQUAL(word(TOP - 0x2c8 + 16 * index), pairs[index][1]);
     }
 }
 
 // The most it can take: 8 + 25 bytes of strings + the shift 0x123 + 15 to align + 7 + 16 + 15 to align + 6 words
-// + 320 bytes of vector = 745, of which 0x2e0 (736) are used; a buffer of the measure is enough.
+// + 352 bytes of vector = 777, of which 0x300 (768) are used; a buffer of the measure is enough.
 TEST(theMeasureBoundsTheStack) {
     makeInfo();
     uint64_t size = 0;
     REQUIRE_EQUAL(elfStackMeasure(&info, &size), 0);
-    CHECK_EQUAL(size, 745u);
+    CHECK_EQUAL(size, 777u);
     CHECK_EQUAL(build(size), 0);
-    CHECK_EQUAL(stackPointer, TOP - 0x2e0);
+    CHECK_EQUAL(stackPointer, TOP - 0x300);
 }
 
 TEST(aSecureProgramIsTold) {
     makeInfo();
     info.secure = true;
     REQUIRE_EQUAL(build(4096), 0);
-    CHECK_EQUAL(word(TOP - 0x2b0 + 16 * 14), AT_SECURE);
-    CHECK_EQUAL(word(TOP - 0x2a8 + 16 * 14), 1u);
+    CHECK_EQUAL(word(TOP - 0x2d0 + 16 * 14), AT_SECURE);
+    CHECK_EQUAL(word(TOP - 0x2c8 + 16 * 14), 1u);
 }
 
 TEST(noArgumentsGiveAnEmptyArgv0) {
@@ -142,15 +144,15 @@ TEST(noArgumentsGiveAnEmptyArgv0) {
     info.argumentCount = 0;
     REQUIRE_EQUAL(build(4096), 0);
     // "" at T - 26 (0x1a) below "HOME=/"; T - 0x13d after the shift, rounded to T - 0x140; "x86_64" and the random
-    // bytes to T - 0x157, the vector to T - 0x297, 5 words to T - 0x2bf, rounded to T - 0x2c0.
-    CHECK_EQUAL(stackPointer, TOP - 0x2c0);
-    CHECK_EQUAL(word(TOP - 0x2c0), 1u);
-    CHECK_EQUAL(word(TOP - 0x2b8), TOP - 26);
+    // bytes to T - 0x157, the vector to T - 0x2b7, 5 words to T - 0x2df, rounded to T - 0x2e0.
+    CHECK_EQUAL(stackPointer, TOP - 0x2e0);
+    CHECK_EQUAL(word(TOP - 0x2e0), 1u);
+    CHECK_EQUAL(word(TOP - 0x2d8), TOP - 26);
     CHECK_EQUAL(*at(TOP - 26), 0u);
-    CHECK_EQUAL(word(TOP - 0x2b0), 0u);
-    CHECK_EQUAL(word(TOP - 0x2a8), TOP - 25);
-    CHECK_EQUAL(word(TOP - 0x2a0), 0u);
-    CHECK_EQUAL(word(TOP - 0x298), AT_MINSIGSTKSZ);
+    CHECK_EQUAL(word(TOP - 0x2d0), 0u);
+    CHECK_EQUAL(word(TOP - 0x2c8), TOP - 25);
+    CHECK_EQUAL(word(TOP - 0x2c0), 0u);
+    CHECK_EQUAL(word(TOP - 0x2b8), AT_MINSIGSTKSZ);
 }
 
 // argc, argv and envp read back as a program's start-up code reads them.
@@ -170,7 +172,7 @@ static void checkStrings(size_t argumentCount, size_t environmentCount) {
     CHECK_EQUAL(word(next + 8), AT_MINSIGSTKSZ);
     CHECK_EQUAL(word(next + 8 + 16 * 15), AT_RANDOM);
     CHECK(memcmp(at(word(next + 16 + 16 * 15)), info.random, 16) == 0);
-    CHECK_EQUAL(word(next + 8 + 16 * 19), AT_NULL);
+    CHECK_EQUAL(word(next + 8 + 16 * 21), AT_NULL);
 }
 
 TEST(theStackIsAlignedForEveryCountAndShift) {
@@ -282,9 +284,9 @@ TEST(tooManyStringsAreTooBigBeforeAnyIsRead) {
 
 TEST(aStackOnlyFitsAWholeBuffer) {
     makeInfo();
-    for (size_t size = 0; size < 0x2e0; size++) {
+    for (size_t size = 0; size < 0x300; size++) {
         CHECK_EQUAL(build(size), -E2BIG);
     }
-    CHECK_EQUAL(build(0x2e0), 0);
-    CHECK_EQUAL(stackPointer, TOP - 0x2e0);
+    CHECK_EQUAL(build(0x300), 0);
+    CHECK_EQUAL(stackPointer, TOP - 0x300);
 }

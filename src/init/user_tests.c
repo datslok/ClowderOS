@@ -433,6 +433,27 @@ static void runImageTo(const struct ExecImage *image, const char *name, int expe
     }
 }
 
+static bool coreWanted;
+
+// Takes turns with the program on its core, a slice each, until told to stop.
+static void takeTurns(void *) {
+    while (__atomic_load_n(&coreWanted, __ATOMIC_RELAXED)) {
+        cpuRelax();
+    }
+}
+
+// The same with the program preempted over and over, which takes a second thread wanting its core.
+static void runImagePreempted(const struct ExecImage *image, const char *name, int expected) {
+    __atomic_store_n(&coreWanted, true, __ATOMIC_RELAXED);
+    struct Thread *rival = threadCreateOn(USER_CORE, takeTurns, nullptr, "test-rival");
+    if (rival == nullptr) {
+        panic("test-elf: no thread on CPU %u", USER_CORE);
+    }
+    threadWakeNew(rival);
+    runImageTo(image, name, expected);
+    __atomic_store_n(&coreWanted, false, __ATOMIC_RELAXED);
+}
+
 // A program whose check passing ends it by exit_group(0).
 static void runImage(const struct ExecImage *image, const char *name) {
     runImageTo(image, name, 0);
@@ -523,6 +544,10 @@ void userTestElf(const struct BootInfo *info) {
     struct ExecImage limits = loadModule(info, "limits_check");
     runImageTo(&limits, "limits_check", SIGNAL_SEGV);
     logInfo("test-elf: limits_check: SIGSEGV past the stack limit it set");
+    // tests/programs/rseq_check.c: its line before this one; then preempted with its rseq area unmapped, SIGSEGV.
+    struct ExecImage restartable = loadModule(info, "rseq_check");
+    runImagePreempted(&restartable, "rseq_check", SIGNAL_SEGV);
+    logInfo("test-elf: rseq_check: SIGSEGV once preempted without its area");
     // tests/programs/arch_prctl_check.c: its line, with what AT_HWCAP2 told it, before this one.
     struct ExecImage segments = loadModule(info, "arch_prctl_check");
     runImage(&segments, "arch_prctl_check");
