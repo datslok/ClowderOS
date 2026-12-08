@@ -127,3 +127,56 @@ unsigned char *fakeSpaceByte(const struct AddressSpace *space, uint64_t virtual)
                                                     translation.physical & ~(PAGE_SIZE - 1)) +
            virtual % PAGE_SIZE;
 }
+
+static const struct Region *regionOf(const struct RbNode *node) {
+    return RB_ENTRY(node, const struct Region, node);
+}
+
+// The free room before a region, as Linux's vma_compute_gap: from the end of the one below to the start, less a
+// stack's guard gap.
+uint64_t fakeSpaceGapBefore(const struct Region *region) {
+    uint64_t start = region->start;
+    if ((region->flags & REGION_GROWS_DOWN) != 0) {
+        start = start > FAKE_SPACE_GUARD_GAP ? start - FAKE_SPACE_GUARD_GAP : 0;
+    }
+    return start > region->previousEnd ? start - region->previousEnd : 0;
+}
+
+static uint64_t checkSubtree(const struct RbNode *node) {
+    if (node == nullptr) {
+        return 0;
+    }
+    uint64_t largest = fakeSpaceGapBefore(regionOf(node));
+    uint64_t left = checkSubtree(node->left);
+    uint64_t right = checkSubtree(node->right);
+    largest = left > largest ? left : largest;
+    largest = right > largest ? right : largest;
+    CHECK_EQUAL(regionOf(node)->largestGap, largest);
+    return largest;
+}
+
+// Every region above the last, knowing where the one below ends; each node's largest gap its subtree's; the count
+// right. Returns the count.
+size_t fakeSpaceCheckRegions(const struct AddressSpace *space) {
+    uint64_t end = 0;
+    size_t count = 0;
+    for (const struct RbNode *node = rbFirst(&space->regions); node != nullptr; node = rbNext(node)) {
+        const struct Region *region = regionOf(node);
+        CHECK(region->start >= end && region->end > region->start);
+        CHECK_EQUAL(region->previousEnd, end);
+        end = region->end;
+        count++;
+    }
+    CHECK_EQUAL(space->regionCount, (uint64_t)count);
+    checkSubtree(space->regions.root);
+    return count;
+}
+
+void fakeSpaceCheckRegion(const struct AddressSpace *space, uint64_t address, uint64_t start, uint64_t end,
+                          enum RegionFlags flags) {
+    const struct Region *region = addressSpaceFindRegion(space, address);
+    REQUIRE(region != nullptr);
+    CHECK_EQUAL(region->start, start);
+    CHECK_EQUAL(region->end, end);
+    CHECK_EQUAL((unsigned)region->flags, (unsigned)flags);
+}

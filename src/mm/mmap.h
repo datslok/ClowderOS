@@ -11,9 +11,15 @@
 
 // Linux's values (include/uapi/asm-generic/mman-common.h, mman.h, linux/mman.h, arch/x86/include/uapi/asm/mman.h).
 enum : uint64_t {
+    PROT_NONE = 0x0,
     PROT_READ = 0x1,
     PROT_WRITE = 0x2,
     PROT_EXEC = 0x4,
+    // For mprotect alone: atomic operations allowed, which x86 always does; the range reaching to the end of a region
+    // growing down or up.
+    PROT_SEM = 0x8,
+    PROT_GROWSDOWN = 0x01000000,
+    PROT_GROWSUP = 0x02000000,
 };
 
 enum : uint64_t {
@@ -82,6 +88,9 @@ int64_t mmapMap(struct AddressSpace *space, const struct MmapRequest *request, u
 // __get_unmapped_area's checks on a chosen address, and security_mmap_addr's: 0; -ENOMEM for a range past
 // MMAP_TASK_SIZE, -EINVAL for an address off a page, -EPERM below mmap_min_addr.
 int mmapCheckAddress(const struct AddressSpace *space, uint64_t address, uint64_t length);
+
+// Linux's calc_vm_prot_bits: the region flags of PROT_READ, PROT_WRITE and PROT_EXEC, other bits ignored.
+enum RegionFlags mmapAccess(uint64_t prot);
 
 // Linux's OVERCOMMIT_GUESS (__vm_enough_memory) with no swap: whether length bytes charged fit in RAM.
 bool mmapEnoughMemory(const struct AddressSpace *space, uint64_t length);

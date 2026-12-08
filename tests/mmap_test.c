@@ -14,7 +14,8 @@ static constexpr uint64_t HINT = 0x10000000;
 static constexpr uint64_t FOUR_GIB = 1ull << 32;
 static constexpr uint64_t READ_WRITE = PROT_READ | PROT_WRITE;
 static constexpr uint64_t PRIVATE = MAP_PRIVATE | MAP_ANONYMOUS;
-static constexpr enum RegionFlags RW = REGION_READ | REGION_WRITE;
+// A private writable mapping, charged.
+static constexpr enum RegionFlags RW = REGION_READ | REGION_WRITE | REGION_ACCOUNT;
 static constexpr uint64_t WRITE_FAULT = PAGE_FAULT_WRITE | PAGE_FAULT_USER;
 
 static struct AddressSpace *mmapSpace(void) {
@@ -44,15 +45,6 @@ static int64_t mapAt(struct AddressSpace *space, uint64_t address, uint64_t leng
     return mapFull(space, address, length, prot, flags, 0, &populate);
 }
 
-static void checkRegion(const struct AddressSpace *space, uint64_t address, uint64_t start, uint64_t end,
-                        enum RegionFlags flags) {
-    const struct Region *region = addressSpaceFindRegion(space, address);
-    REQUIRE(region != nullptr);
-    CHECK_EQUAL(region->start, start);
-    CHECK_EQUAL(region->end, end);
-    CHECK_EQUAL((unsigned)region->flags, (unsigned)flags);
-}
-
 static bool isMapped(const struct AddressSpace *space, uint64_t virtual) {
     struct PageTranslation translation = {};
     return pageTableTranslate(&fakeSpaces.tables, space->root, virtual, &translation) == 0;
@@ -66,7 +58,7 @@ TEST(mmapSearchesDownFromTheBaseAndMergesLikeNeighbours) {
     // One byte takes a page, just below, merged with the first.
     CHECK_EQUAL(mapAt(space, 0, 1, READ_WRITE, PRIVATE), (int64_t)(BASE - 3 * PAGE_SIZE));
     CHECK_EQUAL(space->regionCount, 1);
-    checkRegion(space, BASE - 1, BASE - 3 * PAGE_SIZE, BASE, RW);
+    fakeSpaceCheckRegion(space, BASE - 1, BASE - 3 * PAGE_SIZE, BASE, RW);
     // Nothing is mapped until touched.
     CHECK(!isMapped(space, BASE - PAGE_SIZE));
     addressSpacePut(space);
@@ -159,16 +151,16 @@ TEST(mmapFixedReplacesWhatWasThere) {
     REQUIRE_EQUAL(addressSpaceFault(space, HINT + PAGE_SIZE, WRITE_FAULT), FAULT_HANDLED);
     CHECK_EQUAL(mapAt(space, HINT + PAGE_SIZE, PAGE_SIZE, PROT_READ, PRIVATE | MAP_FIXED), (int64_t)(HINT + PAGE_SIZE));
     CHECK_EQUAL(space->regionCount, 3);
-    checkRegion(space, HINT, HINT, HINT + PAGE_SIZE, RW);
-    checkRegion(space, HINT + PAGE_SIZE, HINT + PAGE_SIZE, HINT + 2 * PAGE_SIZE, REGION_READ);
-    checkRegion(space, HINT + 2 * PAGE_SIZE, HINT + 2 * PAGE_SIZE, HINT + 4 * PAGE_SIZE, RW);
+    fakeSpaceCheckRegion(space, HINT, HINT, HINT + PAGE_SIZE, RW);
+    fakeSpaceCheckRegion(space, HINT + PAGE_SIZE, HINT + PAGE_SIZE, HINT + 2 * PAGE_SIZE, REGION_READ);
+    fakeSpaceCheckRegion(space, HINT + 2 * PAGE_SIZE, HINT + 2 * PAGE_SIZE, HINT + 4 * PAGE_SIZE, RW);
     // The old page went with the old mapping: the new one starts zeroed.
     CHECK(!isMapped(space, HINT + PAGE_SIZE));
     // The same rights again: the three join.
     CHECK_EQUAL(mapAt(space, HINT + PAGE_SIZE, PAGE_SIZE, READ_WRITE, PRIVATE | MAP_FIXED),
                 (int64_t)(HINT + PAGE_SIZE));
     CHECK_EQUAL(space->regionCount, 1);
-    checkRegion(space, HINT, HINT, HINT + 4 * PAGE_SIZE, RW);
+    fakeSpaceCheckRegion(space, HINT, HINT, HINT + 4 * PAGE_SIZE, RW);
     // The record had for the new region went back when it merged.
     CHECK_EQUAL(fakeSpaces.regionsMade - fakeSpaces.regionsFreed, 1);
     addressSpacePut(space);
@@ -187,7 +179,7 @@ TEST(mmapFixedThatCannotCutChangesNothing) {
     // Over the whole region no cut is needed, but the new one has no record: the old one stays.
     CHECK_EQUAL(mapAt(space, HINT, 4 * PAGE_SIZE, PROT_READ, PRIVATE | MAP_FIXED), -ENOMEM);
     CHECK_EQUAL(space->regionCount, 1);
-    checkRegion(space, HINT, HINT, HINT + 4 * PAGE_SIZE, RW);
+    fakeSpaceCheckRegion(space, HINT, HINT, HINT + 4 * PAGE_SIZE, RW);
     CHECK(isMapped(space, HINT + PAGE_SIZE));
     CHECK_EQUAL(fakeSpaces.regionsMade - fakeSpaces.regionsFreed, 1);
     addressSpacePut(space);
@@ -220,9 +212,9 @@ TEST(mmapFixedNoReplaceRefusesARegion) {
     CHECK_EQUAL(mapAt(space, HINT + PAGE_SIZE, PAGE_SIZE, PROT_READ, flags), -EEXIST);
     // A region starting inside the range.
     CHECK_EQUAL(mapAt(space, HINT - PAGE_SIZE, 2 * PAGE_SIZE, PROT_READ, flags), -EEXIST);
-    checkRegion(space, HINT, HINT, HINT + 2 * PAGE_SIZE, RW);
+    fakeSpaceCheckRegion(space, HINT, HINT, HINT + 2 * PAGE_SIZE, RW);
     CHECK_EQUAL(mapAt(space, HINT + 2 * PAGE_SIZE, PAGE_SIZE, READ_WRITE, flags), (int64_t)(HINT + 2 * PAGE_SIZE));
-    checkRegion(space, HINT, HINT, HINT + 3 * PAGE_SIZE, RW);
+    fakeSpaceCheckRegion(space, HINT, HINT, HINT + 3 * PAGE_SIZE, RW);
     addressSpacePut(space);
 }
 
@@ -274,14 +266,14 @@ TEST(mmapRefusesUnknownMappingTypes) {
 TEST(mmapGivesRegionsTheRightsAsked) {
     struct AddressSpace *space = mmapSpace();
     CHECK_EQUAL(mapAt(space, HINT, PAGE_SIZE, 0, PRIVATE), (int64_t)HINT);
-    checkRegion(space, HINT, HINT, HINT + PAGE_SIZE, 0);
+    fakeSpaceCheckRegion(space, HINT, HINT, HINT + PAGE_SIZE, 0);
     // PROT_SEM (8) is ignored, as calc_vm_prot_bits ignores it.
     CHECK_EQUAL(mapAt(space, 2 * HINT, PAGE_SIZE, PROT_READ | PROT_EXEC | 0x8, PRIVATE), (int64_t)(2 * HINT));
-    checkRegion(space, 2 * HINT, 2 * HINT, 2 * HINT + PAGE_SIZE, REGION_READ | REGION_EXEC);
+    fakeSpaceCheckRegion(space, 2 * HINT, 2 * HINT, 2 * HINT + PAGE_SIZE, REGION_READ | REGION_EXEC);
     CHECK_EQUAL(mapAt(space, 3 * HINT, PAGE_SIZE, PROT_WRITE, PRIVATE), (int64_t)(3 * HINT));
-    checkRegion(space, 3 * HINT, 3 * HINT, 3 * HINT + PAGE_SIZE, REGION_WRITE);
+    fakeSpaceCheckRegion(space, 3 * HINT, 3 * HINT, 3 * HINT + PAGE_SIZE, REGION_WRITE | REGION_ACCOUNT);
     CHECK_EQUAL(mapAt(space, 4 * HINT, PAGE_SIZE, READ_WRITE, PRIVATE | MAP_GROWSDOWN), (int64_t)(4 * HINT));
-    checkRegion(space, 4 * HINT, 4 * HINT, 4 * HINT + PAGE_SIZE, RW | REGION_GROWS_DOWN);
+    fakeSpaceCheckRegion(space, 4 * HINT, 4 * HINT, 4 * HINT + PAGE_SIZE, RW | REGION_GROWS_DOWN);
     addressSpacePut(space);
 }
 
@@ -354,10 +346,10 @@ TEST(munmapChecksItsRangeThenUnmapsWholePages) {
     CHECK_EQUAL(mmapUnmap(space, MMAP_TASK_SIZE - PAGE_SIZE, 2 * PAGE_SIZE), -EINVAL);
     CHECK_EQUAL(mmapUnmap(space, MMAP_TASK_SIZE + PAGE_SIZE, PAGE_SIZE), -EINVAL);
     CHECK_EQUAL(mmapUnmap(space, MMAP_TASK_SIZE, 0), -EINVAL);
-    checkRegion(space, HINT, HINT, HINT + 4 * PAGE_SIZE, RW);
+    fakeSpaceCheckRegion(space, HINT, HINT, HINT + 4 * PAGE_SIZE, RW);
     // One byte unmaps its whole page; nothing there is no error.
     CHECK_EQUAL(mmapUnmap(space, HINT, 1), 0);
-    checkRegion(space, HINT, HINT + PAGE_SIZE, HINT + 4 * PAGE_SIZE, RW);
+    fakeSpaceCheckRegion(space, HINT, HINT + PAGE_SIZE, HINT + 4 * PAGE_SIZE, RW);
     CHECK_EQUAL(mmapUnmap(space, 2 * HINT, PAGE_SIZE), 0);
     CHECK_EQUAL(space->regionCount, 1);
     addressSpacePut(space);

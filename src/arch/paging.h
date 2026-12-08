@@ -25,6 +25,10 @@ static constexpr uint64_t PAGE_GLOBAL = 1ull << 8;
 // Bit 9, which the CPU leaves to software: the table this entry points to is shared by other entries
 // (mm/page_table.h's pageTableMapRepeated), so freeing tables must keep it.
 static constexpr uint64_t PAGE_SHARED_TABLE = 1ull << 9;
+// In a 4 KiB leaf that is not present: a user page kept for a PROT_NONE region, Linux's _PAGE_PROTNONE, the global bit
+// when present. Its address bits are stored flipped, as Linux's pgtable-invert.h: a CPU with L1TF reads its cache
+// through the address even in an entry not present, and flipped it lies past any RAM.
+static constexpr uint64_t PAGE_NONE = 1ull << 8;
 static constexpr uint64_t PAGE_NO_EXECUTE = 1ull << 63;
 // Bits 12-51: the physical address of the page or table (52 bits, the most x86-64 allows).
 static constexpr uint64_t PAGE_ADDRESS_MASK = 0x000ffffffffff000;

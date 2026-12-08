@@ -8,7 +8,7 @@
 
 // The break's start, just above the program's bss.
 static constexpr uint64_t START = 0x600000;
-static constexpr enum RegionFlags RW = REGION_READ | REGION_WRITE;
+static constexpr enum RegionFlags RW = REGION_READ | REGION_WRITE | REGION_ACCOUNT;
 static constexpr uint64_t WRITE_FAULT = PAGE_FAULT_WRITE | PAGE_FAULT_USER;
 
 static struct AddressSpace *brkSpace(void) {
@@ -21,11 +21,7 @@ static struct AddressSpace *brkSpace(void) {
 }
 
 static void checkRegion(const struct AddressSpace *space, uint64_t address, uint64_t start, uint64_t end) {
-    const struct Region *region = addressSpaceFindRegion(space, address);
-    REQUIRE(region != nullptr);
-    CHECK_EQUAL(region->start, start);
-    CHECK_EQUAL(region->end, end);
-    CHECK_EQUAL((unsigned)region->flags, (unsigned)RW);
+    fakeSpaceCheckRegion(space, address, start, end, RW);
 }
 
 static bool isMapped(const struct AddressSpace *space, uint64_t virtual) {

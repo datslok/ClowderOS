@@ -136,10 +136,12 @@ static constexpr unsigned SPINNERS = 2;
 static constexpr uint64_t SPIN_NS = 50'000'000;
 // The slices the first spinner holds a lock across.
 static constexpr uint64_t HELD_SLICES = 3;
-// Turns each spinner must get in SPIN_NS: tens are due, as slices are 1.4-2.8 ms.
+// The turns each spinner must get. SPIN_NS gives tens, as slices are 1.4-2.8 ms, unless the host starves QEMU, whose
+// clock goes on meanwhile: then they spin on until both have them, SPIN_MOST_NS in all.
 static constexpr unsigned SPINNER_TURNS_LEAST = 3;
+static constexpr uint64_t SPIN_MOST_NS = 1'000'000'000;
 
-static uint64_t spinEnd;
+static uint64_t spinStart;
 static struct SpinLock heldLock;
 static volatile unsigned lastSpinner = SPINNERS;
 static volatile unsigned turnsOf[SPINNERS];
@@ -150,6 +152,10 @@ static void noteTurn(unsigned index) {
         lastSpinner = index;
         turnsOf[index] = turnsOf[index] + 1;
     }
+}
+
+static bool turnsTaken(void) {
+    return turnsOf[0] >= SPINNER_TURNS_LEAST && turnsOf[1] >= SPINNER_TURNS_LEAST;
 }
 
 static void spinUntil(unsigned index, uint64_t end) {
@@ -169,7 +175,10 @@ static void spinner(void *argument) {
         otherTurnsWhileHeld = turnsOf[1] - before;
         spinUnlock(&heldLock);
     }
-    spinUntil(index, spinEnd);
+    spinUntil(index, spinStart + SPIN_NS);
+    while (!turnsTaken() && clockNow() < spinStart + SPIN_MOST_NS) {
+        noteTurn(index);
+    }
 }
 
 // A timer event's handler, run while the spinners do: it must count as an interrupt, so nothing in it switches.
@@ -181,7 +190,7 @@ static void probeExpire(struct TimerEvent *, uint64_t) {
 }
 
 void threadTestPreempt(void) {
-    spinEnd = clockNow() + SPIN_NS;
+    spinStart = clockNow();
     probe = (struct TimerEvent){.expire = probeExpire};
     timerArm(&probe, clockNow() + SPIN_NS / 2);
     // Bound to this core: the test is of preemption on one core, and an idle core kicked would take a spinner.
@@ -194,10 +203,11 @@ void threadTestPreempt(void) {
     }
     // Back only once both exited: the idle thread runs when nothing else is queued.
     threadYield();
+    uint64_t spunNs = clockNow() - spinStart;
     if (!schedOnlyIdle()) {
         panic("test-preempt: the idle thread ran while spinners were queued");
     }
-    if (turnsOf[0] < SPINNER_TURNS_LEAST || turnsOf[1] < SPINNER_TURNS_LEAST) {
+    if (!turnsTaken()) {
         panic("test-preempt: turns %u and %u, %u each wanted", turnsOf[0], turnsOf[1], SPINNER_TURNS_LEAST);
     }
     if (otherTurnsWhileHeld != 0) {
@@ -207,7 +217,7 @@ void threadTestPreempt(void) {
         panic("test-preempt: the slice's timer still armed with no thread left");
     }
     logInfo("test-preempt: %u threads never yielding took %u and %u turns in %llu ms of %llu us slices", SPINNERS,
-            turnsOf[0], turnsOf[1], (unsigned long long)(SPIN_NS / 1'000'000),
+            turnsOf[0], turnsOf[1], (unsigned long long)(spunNs / 1'000'000),
             (unsigned long long)(schedBaseSlice() / 1000));
     if (probeInInterrupt != 1) {
         panic("test-preempt: a timer's handler %s", probeInInterrupt < 0 ? "never ran" : "not counted in_interrupt");

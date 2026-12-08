@@ -637,3 +637,106 @@ TEST(badReleasesAreEinval) {
     CHECK_EQUAL(releaseRange(USER_VIRTUAL, USER_VIRTUAL + PAGE_SIZE, 0, USER_HALF_END + PAGE_SIZE), -EINVAL);
     CHECK_EQUAL(releaseRange(VIRTUAL, VIRTUAL + PAGE_SIZE, VIRTUAL, VIRTUAL + PAGE_SIZE), -EINVAL);
 }
+
+static uint64_t changedAt[4];
+static size_t changedCount;
+
+static void noteChanged(void *context, uint64_t virtual) {
+    (void)context;
+    REQUIRE(changedCount < sizeof(changedAt) / sizeof(changedAt[0]));
+    changedAt[changedCount++] = virtual;
+}
+
+static int protectRange(const struct PageTableMemory *memory, uint64_t root, uint64_t start, uint64_t end,
+                        uint64_t rights) {
+    changedCount = 0;
+    const struct PageProtection protection = {.rights = rights, .readOnlyPage = 0x7000, .changed = noteChanged};
+    return pageTableProtect(memory, root, start, end, &protection);
+}
+
+// The raw leaf for virtual, whatever it holds.
+static uint64_t rawLeaf(struct FakePhysical *fake, uint64_t root, uint64_t virtual) {
+    uint64_t table = root;
+    for (unsigned level = 0; level < PAGE_LEVELS - 1; level++) {
+        table = fakeEntry(fake, table, virtual >> PAGE_LEVEL_SHIFTS[level] & 511) & PAGE_ADDRESS_MASK;
+    }
+    return fakeEntry(fake, table, virtual >> PAGE_LEVEL_SHIFTS[PAGE_LEVELS - 1] & 511);
+}
+
+// Two pages either side of a 2 MiB line, so in two tables, and one past the range.
+TEST(protectingKeepsAPageOutOfReachWithItsAddressFlipped) {
+    static struct FakePhysical fake;
+    fakePhysicalInit(&fake, FAKE_PHYSICAL_PAGES);
+    struct PageTableMemory memory = fakePhysicalMemory(&fake);
+    uint64_t root = 0;
+    REQUIRE_EQUAL(pageTableCreate(&memory, &root), 0);
+    uint64_t start = 0x40000000 + PAGE_SIZE_2M - PAGE_SIZE;
+    uint64_t flags = PAGE_USER | PAGE_WRITE | PAGE_WRITE_THROUGH;
+    REQUIRE_EQUAL(pageTableMap(&memory, root, start, 0x123456000, 3 * PAGE_SIZE, flags, PAGE_SIZE), 0);
+    CHECK_EQUAL(protectRange(&memory, root, start, start + 2 * PAGE_SIZE, PAGE_NONE), 0);
+    REQUIRE_EQUAL(changedCount, (size_t)2);
+    CHECK_EQUAL(changedAt[0], start);
+    CHECK_EQUAL(changedAt[1], start + PAGE_SIZE);
+    // Not present, marked, every address bit the other way; nothing of the real address left for L1TF.
+    uint64_t leaf = rawLeaf(&fake, root, start);
+    CHECK_EQUAL(leaf & (PAGE_PRESENT | PAGE_NONE), PAGE_NONE);
+    CHECK_EQUAL(leaf & PAGE_ADDRESS_MASK, 0x123456000 ^ PAGE_ADDRESS_MASK);
+    struct PageTranslation translation = {};
+    CHECK_EQUAL(pageTableTranslate(&memory, root, start, &translation), -EFAULT);
+    CHECK_EQUAL(pageTableTranslate(&memory, root, start + 2 * PAGE_SIZE, &translation), 0);
+    // Its place is taken, and its table not empty.
+    CHECK_EQUAL(pageTableMap(&memory, root, start, 0x9000, PAGE_SIZE, flags, PAGE_SIZE), -EEXIST);
+    uint64_t table = 0;
+    CHECK_EQUAL(pageTableUnhookEmptyTable(&memory, root, 0x40000000, &table), -EEXIST);
+    // Protected so again, nothing changes; back with other rights, its memory type kept, nothing to flush.
+    CHECK_EQUAL(protectRange(&memory, root, start, start + 2 * PAGE_SIZE, PAGE_NONE), 0);
+    CHECK_EQUAL(rawLeaf(&fake, root, start), leaf);
+    CHECK_EQUAL(protectRange(&memory, root, start, start + 2 * PAGE_SIZE, PAGE_NO_EXECUTE), 0);
+    CHECK_EQUAL(changedCount, (size_t)0);
+    REQUIRE_EQUAL(pageTableTranslate(&memory, root, start + PAGE_SIZE, &translation), 0);
+    CHECK_EQUAL(translation.physical, 0x123457000ull);
+    CHECK_EQUAL(translation.flags,
+                PAGE_PRESENT | PAGE_USER | PAGE_WRITE_THROUGH | PAGE_ACCESSED | PAGE_DIRTY | PAGE_NO_EXECUTE);
+}
+
+TEST(releasingHandsOverAPageOutOfReachByItsRealAddress) {
+    static struct FakePhysical fake;
+    fakePhysicalInit(&fake, FAKE_PHYSICAL_PAGES);
+    struct PageTableMemory memory = fakePhysicalMemory(&fake);
+    uint64_t root = 0;
+    REQUIRE_EQUAL(pageTableCreate(&memory, &root), 0);
+    REQUIRE_EQUAL(pageTableMap(&memory, root, 0x400000, 0x123456000, PAGE_SIZE, PAGE_USER, PAGE_SIZE), 0);
+    REQUIRE_EQUAL(protectRange(&memory, root, 0x400000, 0x401000, PAGE_NONE), 0);
+    leafCount = 0;
+    pageTableFreeUserHalf(&memory, root, freeLeaf, nullptr);
+    REQUIRE_EQUAL(leafCount, (size_t)1);
+    CHECK_EQUAL(leaves[0], 0x123456000ull);
+}
+
+TEST(protectingMakesTheReadOnlyPageNeverWritable) {
+    static struct FakePhysical fake;
+    fakePhysicalInit(&fake, FAKE_PHYSICAL_PAGES);
+    struct PageTableMemory memory = fakePhysicalMemory(&fake);
+    uint64_t root = 0;
+    REQUIRE_EQUAL(pageTableCreate(&memory, &root), 0);
+    REQUIRE_EQUAL(pageTableMap(&memory, root, 0x400000, 0x6000, 2 * PAGE_SIZE, PAGE_USER, PAGE_SIZE), 0);
+    CHECK_EQUAL(protectRange(&memory, root, 0x400000, 0x402000, PAGE_WRITE), 0);
+    // Only the first changed.
+    CHECK_EQUAL(changedCount, (size_t)1);
+    CHECK_EQUAL(rawLeaf(&fake, root, 0x400000) & PAGE_WRITE, PAGE_WRITE);
+    CHECK_EQUAL(rawLeaf(&fake, root, 0x401000) & PAGE_WRITE, 0ull);
+}
+
+TEST(badProtectionsAreEinval) {
+    static struct FakePhysical fake;
+    fakePhysicalInit(&fake, FAKE_PHYSICAL_PAGES);
+    struct PageTableMemory memory = fakePhysicalMemory(&fake);
+    uint64_t root = 0;
+    REQUIRE_EQUAL(pageTableCreate(&memory, &root), 0);
+    CHECK_EQUAL(protectRange(&memory, root, 0x1000, 0x1000, 0), -EINVAL);
+    CHECK_EQUAL(protectRange(&memory, root, 0x1001, 0x3000, 0), -EINVAL);
+    CHECK_EQUAL(protectRange(&memory, root, 0x1000, USER_HALF_END + PAGE_SIZE, 0), -EINVAL);
+    CHECK_EQUAL(protectRange(&memory, root, 0x1000, 0x2000, PAGE_USER), -EINVAL);
+    CHECK_EQUAL(protectRange(&memory, root, 0x1000, 0x2000, PAGE_NONE | PAGE_WRITE), -EINVAL);
+    CHECK_EQUAL(protectRange(&memory, root, 0, USER_HALF_END, PAGE_NONE), 0);
+}

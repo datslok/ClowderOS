@@ -473,6 +473,10 @@ void userTestElf(const struct BootInfo *info) {
     struct ExecImage heap = loadModule(info, "brk_check");
     runImageTo(&heap, "brk_check", SIGNAL_SEGV);
     logInfo("test-elf: brk_check: SIGSEGV on a heap page it gave back");
+    // tests/programs/mprotect_check.c: its line before this one; then a write to a page it made read-only, SIGSEGV.
+    struct ExecImage rights = loadModule(info, "mprotect_check");
+    runImageTo(&rights, "mprotect_check", SIGNAL_SEGV);
+    logInfo("test-elf: mprotect_check: SIGSEGV on a page it made read-only");
     // tests/programs/arch_prctl_check.c: its line, with what AT_HWCAP2 told it, before this one.
     struct ExecImage segments = loadModule(info, "arch_prctl_check");
     runImage(&segments, "arch_prctl_check");

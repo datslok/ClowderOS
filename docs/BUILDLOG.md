@@ -186,3 +186,12 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 - `copyToUser` is the first copy out to a program, with the LFENCE Linux's `copy_to_user` lacks, against speculative stores.
 - The FPU boot test's turn-taking became macros and one function, shared with the segment registers' test.
 - Planted bugs: 13 of 13 in the unit tests, 13 of 14 by boot tests. The miss was setting CR4's bit on each other core: the trampoline already gives them the boot core's CR4, so that code was removed.
+
+### `mprotect`: mprotect, madvise and mremap stage 1, `mprotect` (Dec 8, 2026)
+
+- The research and the choices: `docs/research/MPROTECT.md`. A static glibc program calls `mprotect` at startup.
+- `PROT_NONE` pages stay in the tables as Linux's not-present, flipped entries, as nothing else of ours remembers a page.
+- `VM_ACCOUNT`, `VM_NORESERVE` and a "written" mark joined the regions: without them, a region larger than RAM after merging, made read-only and back, would be refused where Linux allows it.
+- All or nothing at the region limit; Linux may leave a region split, which only its count shows.
+- The tests' region checks moved to `tests/address_space_helpers.c`, shared by four files.
+- Planted bugs: 34 of 34 in the unit tests, 3 of 3 by `boot-elf-test` (no flush, a writable zero page, no call).

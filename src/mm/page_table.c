@@ -25,6 +25,16 @@ static uint64_t pageSizeAt(unsigned level) {
     return 1ull << PAGE_LEVEL_SHIFTS[level];
 }
 
+// A leaf holding a page: present, or kept by PAGE_NONE. Nothing else is ever left in an entry not present.
+static bool leafIsUsed(uint64_t entry) {
+    return (entry & (PAGE_PRESENT | PAGE_NONE)) != 0;
+}
+
+// The physical page of a used 4 KiB leaf.
+static uint64_t leafPage(uint64_t entry) {
+    return ((entry & PAGE_PRESENT) != 0 ? entry : ~entry) & PAGE_ADDRESS_MASK;
+}
+
 int pageTableCreate(const struct PageTableMemory *memory, uint64_t *root) {
     return memory->allocate(memory->context, root);
 }
@@ -120,7 +130,7 @@ int pageTableMap(const struct PageTableMemory *memory, uint64_t root, uint64_t v
         if (error != 0) {
             return error;
         }
-        if ((*entry & PAGE_PRESENT) != 0) {
+        if (leafIsUsed(*entry)) {
             return -EEXIST;
         }
         uint64_t huge = level == LEVEL_4K ? 0 : PAGE_HUGE;
@@ -136,7 +146,7 @@ int pageTableMap(const struct PageTableMemory *memory, uint64_t root, uint64_t v
 static bool tableIsEmpty(const struct PageTableMemory *memory, uint64_t table) {
     const uint64_t *entries = tableAt(memory, table);
     for (size_t index = 0; index < PAGE_TABLE_ENTRIES; index++) {
-        if ((entries[index] & PAGE_PRESENT) != 0) {
+        if (leafIsUsed(entries[index])) {
             return false;
         }
     }
@@ -373,7 +383,7 @@ static void releaseEntries(const struct PageTableMemory *memory, uint64_t table,
     size_t last = (end - 1 - base) / pageSize;
     for (size_t index = (start - base) / pageSize; index <= last; index++) {
         uint64_t entry = entries[index];
-        if ((entry & PAGE_PRESENT) == 0 || (entry & PAGE_SHARED_TABLE) != 0) {
+        if (!leafIsUsed(entry) || (entry & PAGE_SHARED_TABLE) != 0) {
             continue;
         }
         uint64_t reachStart = base + index * pageSize;
@@ -381,7 +391,7 @@ static void releaseEntries(const struct PageTableMemory *memory, uint64_t table,
         if (level == LEVEL_4K || (entry & PAGE_HUGE) != 0) {
             if (reachStart >= start && reachEnd <= end) {
                 entries[index] = 0;
-                release->page(release->context, reachStart, entry & PAGE_ADDRESS_MASK & ~(pageSize - 1), pageSize);
+                release->page(release->context, reachStart, leafPage(entry) & ~(pageSize - 1), pageSize);
             }
             continue;
         }
@@ -405,6 +415,53 @@ int pageTableRelease(const struct PageTableMemory *memory, uint64_t root, uint64
     }
     const struct ReleaseBounds bounds = {.floor = floor, .ceiling = ceiling, .release = release};
     releaseEntries(memory, root, 0, 0, start, end, &bounds);
+    return 0;
+}
+
+// The leaf with protection's rights, its memory type, accessed and dirty bits kept.
+static uint64_t protectLeaf(uint64_t entry, const struct PageProtection *protection) {
+    uint64_t page = leafPage(entry);
+    uint64_t kept = entry & ~(PAGE_ADDRESS_MASK | PAGE_PRESENT | PAGE_NONE | PAGE_USER | RIGHTS);
+    if (protection->rights == PAGE_NONE) {
+        return (~page & PAGE_ADDRESS_MASK) | kept | PAGE_NONE;
+    }
+    uint64_t rights = page == protection->readOnlyPage ? protection->rights & ~PAGE_WRITE : protection->rights;
+    return page | kept | rights | PAGE_USER | PAGE_PRESENT;
+}
+
+// The entries of table, at level and reaching from base, that [start, end) overlaps. User code has no huge pages yet,
+// nor shared tables: both are left alone.
+static void protectEntries(const struct PageTableMemory *memory, uint64_t table, unsigned level, uint64_t base,
+                           uint64_t start, uint64_t end, const struct PageProtection *protection) {
+    uint64_t pageSize = pageSizeAt(level);
+    uint64_t *entries = tableAt(memory, table);
+    size_t last = (end - 1 - base) / pageSize;
+    for (size_t index = (start - base) / pageSize; index <= last; index++) {
+        uint64_t entry = entries[index];
+        uint64_t reachStart = base + index * pageSize;
+        if (!leafIsUsed(entry)) {
+            continue;
+        }
+        if (level == LEVEL_4K) {
+            entries[index] = protectLeaf(entry, protection);
+            if ((entry & PAGE_PRESENT) != 0 && entries[index] != entry) {
+                protection->changed(protection->context, reachStart);
+            }
+        } else if ((entry & (PAGE_HUGE | PAGE_SHARED_TABLE)) == 0) {
+            uint64_t reachEnd = reachStart + pageSize;
+            protectEntries(memory, entry & PAGE_ADDRESS_MASK, level + 1, reachStart,
+                           reachStart > start ? reachStart : start, reachEnd < end ? reachEnd : end, protection);
+        }
+    }
+}
+
+int pageTableProtect(const struct PageTableMemory *memory, uint64_t root, uint64_t start, uint64_t end,
+                     const struct PageProtection *protection) {
+    bool rightsAreValid = protection->rights == PAGE_NONE || (protection->rights & ~RIGHTS) == 0;
+    if ((start | end) % PAGE_SIZE != 0 || start >= end || end > USER_HALF_END || !rightsAreValid) {
+        return -EINVAL;
+    }
+    protectEntries(memory, root, 0, 0, start, end, protection);
     return 0;
 }
 

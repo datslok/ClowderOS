@@ -143,7 +143,7 @@ TEST(aStaticProgramIsMappedAsLinuxMapsIt) {
     checkRegion(0x3ff000, 0x400000, 0x401000, REGION_READ);
     checkRegion(0x400fff, 0x400000, 0x401000, REGION_READ);
     checkRegion(0x401000, 0x401000, 0x402000, REGION_READ | REGION_EXEC);
-    checkRegion(0x402000, 0x402000, 0x406000, REGION_READ | REGION_WRITE);
+    checkRegion(0x402000, 0x402000, 0x406000, REGION_READ | REGION_WRITE | REGION_ACCOUNT);
 }
 
 // Linux's places with norandmaps; the space keeps mmap's base and the break for brk and mmap.
@@ -188,7 +188,7 @@ TEST(itsStackIsBuiltAndMapped) {
     CHECK(!mapped(TOP - 0x21000));
     CHECK_EQUAL(image.space->stackLimit, 8 * MIB);
     // One region over it, growing down as Linux's VM_STACK_FLAGS; nothing above.
-    checkRegion(0x406000, TOP - 0x21000, TOP, REGION_READ | REGION_WRITE | REGION_GROWS_DOWN);
+    checkRegion(0x406000, TOP - 0x21000, TOP, REGION_READ | REGION_WRITE | REGION_GROWS_DOWN | REGION_ACCOUNT);
     CHECK(addressSpaceFindRegion(image.space, TOP) == nullptr);
 }
 
@@ -198,7 +198,8 @@ TEST(anExecutableStackIsMappedSo) {
     programPutHeader(3, PT_GNU_STACK, PF_R | PF_W | PF_X, 0, 0, 0, 0, 16);
     REQUIRE_EQUAL(load(), 0);
     CHECK_EQUAL(fakeSpaceTranslate(image.space, TOP - PAGE_SIZE).flags, PAGE_WRITE | PRESENT);
-    checkRegion(TOP - 1, TOP - 0x21000, TOP, REGION_READ | REGION_WRITE | REGION_EXEC | REGION_GROWS_DOWN);
+    checkRegion(TOP - 1, TOP - 0x21000, TOP,
+                REGION_READ | REGION_WRITE | REGION_EXEC | REGION_GROWS_DOWN | REGION_ACCOUNT);
 }
 
 // A bss where the file goes on past the segment's file part: zero from there, as padzero clears the page's rest.

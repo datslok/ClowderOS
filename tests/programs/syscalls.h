@@ -6,6 +6,7 @@
 
 static constexpr long SYS_write = 1;
 static constexpr long SYS_mmap = 9;
+static constexpr long SYS_mprotect = 10;
 static constexpr long SYS_munmap = 11;
 static constexpr long SYS_brk = 12;
 static constexpr long SYS_arch_prctl = 158;

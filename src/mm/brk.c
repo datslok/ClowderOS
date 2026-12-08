@@ -5,8 +5,8 @@
 #include "mm/mmap.h"
 
 // VM_DATA_DEFAULT_FLAGS on x86-64: readable and writable; executable only with READ_IMPLIES_EXEC, which a 64-bit
-// program never has (elf_read_implies_exec).
-static constexpr enum RegionFlags HEAP_FLAGS = REGION_READ | REGION_WRITE;
+// program never has (elf_read_implies_exec); charged, as do_brk_flags.
+static constexpr enum RegionFlags HEAP_FLAGS = REGION_READ | REGION_WRITE | REGION_ACCOUNT;
 
 // The pages from newEnd up to oldEnd unmapped; refused where no region lies (sys_brk's vma_find).
 static bool shrink(struct AddressSpace *space, uint64_t newEnd, uint64_t oldEnd) {

@@ -1,6 +1,8 @@
-// mmap(2) and munmap(2): the calling thread's space under its mmap_lock, as Linux's vm_mmap_pgoff and __vm_munmap
-// take it; what they do is mm/mmap.h's.
+// mmap(2), mprotect(2) and munmap(2): the calling thread's space under its mmap_lock, as Linux's vm_mmap_pgoff,
+// do_mprotect_pkey and __vm_munmap take it; what they do is mm/mmap.h's and mm/mprotect.h's.
 #include "mm/mmap.h"
+
+#include "mm/mprotect.h"
 #include "sched/rwsem.h"
 #include "sched/thread.h"
 #include "syscall/handlers.h"
@@ -26,6 +28,14 @@ int64_t sysMmap(struct InterruptFrame *frame) {
         mmapPopulate(space, (uint64_t)result, populate);
         rwsemReadUnlock(&space->mmapLock);
     }
+    return result;
+}
+
+int64_t sysMprotect(struct InterruptFrame *frame) {
+    struct AddressSpace *space = currentThread()->space;
+    rwsemWriteLock(&space->mmapLock);
+    int result = mprotectChange(space, syscallArgument(frame, 0), syscallArgument(frame, 1), syscallArgument(frame, 2));
+    rwsemWriteUnlock(&space->mmapLock);
     return result;
 }
 

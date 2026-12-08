@@ -1,6 +1,6 @@
-# mmap, munmap and brk
+# mmap, mprotect, munmap and brk
 
-Covers: `src/mm/mmap.c`, `src/mm/mmap.h`, `src/syscall/mmap.c`, `src/mm/brk.c`, `src/mm/brk.h`, `src/syscall/brk.c`
+Covers: `src/mm/mmap.c`, `src/mm/mmap.h`, `src/syscall/mmap.c`, `src/mm/mprotect.c`, `src/mm/mprotect.h`, `src/mm/brk.c`, `src/mm/brk.h`, `src/syscall/brk.c`
 
 How a program asks for memory and gives it back: `brk(2)` (12, below) for its heap, and `mmap(2)` (9) and `munmap(2)` (11) for anonymous memory, as Linux v6.12's `ksys_mmap_pgoff`, `do_mmap`, `mmap_region` and `do_vmi_munmap`, with x86-64's address search (`arch_get_unmapped_area_topdown`). The regions underneath are `address-spaces.md`'s. No page is mapped here but `MAP_POPULATE`'s: the fault maps the rest on first touch.
 
@@ -30,6 +30,15 @@ How a program asks for memory and gives it back: `brk(2)` (12, below) for its he
 - **`MAP_POPULATE`** without `MAP_NONBLOCK`, and `MAP_LOCKED`, fault every page in after the mapping: a write fault in a writable region, a read one (the zero page) in another; a `PROT_NONE` region's first fault is refused, which skips it, and running out of memory skips the rest of a region, as Linux ignores populate's errors. O(pages log n). `MAP_LOCKED`'s `VM_LOCKED` and its `RLIMIT_MEMLOCK` come with `mlock` and `setrlimit`; nothing is ever swapped out meanwhile.
 - **`munmap`** page-aligns the length and calls `addressSpaceUnmap`, whose `-EINVAL` is Linux's: an address off a page, a range past `TASK_SIZE`, a length of 0 or wrapping.
 
+## mprotect
+
+What a program may do with its memory, changed: `mprotect(2)` (10), Linux v6.12's `do_mprotect_pkey` and `mprotect_fixup`. `mm/mprotect.c`'s `mprotectChange` holds the call without a lock; `syscall/mmap.c` takes `mmapLock` for writing. Why this way: `docs/research/MPROTECT.md`.
+
+- **The checks, in Linux's order:** both `PROT_GROWS` bits or a start off a page `-EINVAL`; a length of 0 is done; a range wrapping `-ENOMEM`; other bits in `prot` `-EINVAL`; no region at the start `-ENOMEM`. `PROT_GROWSDOWN` reaches down to the start of a stack region, `-EINVAL` on another; nothing grows up on x86.
+- **A region at a time** (`addressSpaceProtect`, `address-spaces.md`): a hole ends it with `-ENOMEM`, what came before staying changed.
+- **The charge:** a region made writable passes the overcommit guess then, unless it was charged before (`REGION_ACCOUNT`, Linux's `VM_ACCOUNT`, set by `mmap`, `brk` and the loader too) or is `MAP_NORESERVE` (`REGION_NO_RESERVE`). Made read-only before anything was written there (`Region.written`, where Linux looks for an `anon_vma`), it loses the charge.
+- **Cost:** O(k log n) for k regions touched of n, and the page entries in the range; a missing table is one step.
+
 ## brk
 
 The heap: one region from the loader's `startBrk` (`exec.md`) up to the break, as Linux v6.12's `sys_brk`, `check_brk_limits` and `do_brk_flags`. `mm/brk.c`'s `brkChange` holds the call without a lock; `syscall/brk.c` takes `mmapLock` for writing around it.
@@ -47,4 +56,4 @@ On `ROADMAP.md`: transparent huge pages (Linux aligns anonymous mappings of 2 Mi
 
 ## Tests
 
-`tests/mmap_test.c`: every refusal and its code, the hint taken or not, the guard gap, the bottom-up fallback, `MAP_ABOVE4G`, `MAP_32BIT` with and without randomization, `MAP_FIXED` replacing and merging, a `MAP_FIXED` that cannot be done changing nothing, `MAP_FIXED_NOREPLACE`, the types, the rights, the overcommit guess, populate. `tests/brk_test.c`: the floor, growing apart from the bss, a move within a page, shrinking freeing pages, each refusal changing nothing. In QEMU, `boot-elf-test` and `boot-elf-norandmaps-test` run `tests/programs/mmap_check.c` and `brk_check.c` (`exec.md`).
+`tests/mmap_test.c`: every refusal and its code, the hint taken or not, the guard gap, the bottom-up fallback, `MAP_ABOVE4G`, `MAP_32BIT` with and without randomization, `MAP_FIXED` replacing and merging, a `MAP_FIXED` that cannot be done changing nothing, `MAP_FIXED_NOREPLACE`, the types, the rights, the overcommit guess, populate. `tests/brk_test.c`: the floor, growing apart from the bss, a move within a page, shrinking freeing pages, each refusal changing nothing. `tests/mprotect_test.c`: the refusals, regions cut and joined, the limits, pages kept out of reach and freed, the zero page, the charge, the flushes. In QEMU, `boot-elf-test` and `boot-elf-norandmaps-test` run `tests/programs/mmap_check.c`, `brk_check.c` and `mprotect_check.c` (`exec.md`).

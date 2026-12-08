@@ -180,7 +180,8 @@ static int mapStack(struct Load *load, const struct ExecArguments *arguments, ui
     size = size < used ? used : size;
     bool executable = load->program->executableStack;
     int error = addressSpaceAddRegion(load->space, stackTop - size, size,
-                                      REGION_READ | REGION_WRITE | REGION_GROWS_DOWN | (executable ? REGION_EXEC : 0));
+                                      REGION_READ | REGION_WRITE | REGION_GROWS_DOWN | REGION_ACCOUNT |
+                                          (executable ? REGION_EXEC : 0));
     if (error != 0) {
         return error;
     }
@@ -219,7 +220,7 @@ static int mapSegment(struct AddressSpace *space, const struct ElfSegment *segme
     uint64_t start = pageDown(segment->address + bias);
     uint64_t size = pageUp(segment->address + bias + segment->memorySize) - start;
     enum RegionFlags flags = ((segment->flags & PF_R) != 0 ? REGION_READ : 0) |
-                             ((segment->flags & PF_W) != 0 ? REGION_WRITE : 0) |
+                             ((segment->flags & PF_W) != 0 ? REGION_WRITE | REGION_ACCOUNT : 0) |
                              ((segment->flags & PF_X) != 0 ? REGION_EXEC : 0);
     int error = addressSpaceAddRegion(space, start, size, flags);
     if (error != 0 || flags == 0 || segment->fileSize == 0) {

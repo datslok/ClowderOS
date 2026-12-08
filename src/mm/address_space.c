@@ -59,6 +59,15 @@ int addressSpaceCreate(const struct AddressSpaceMemory *memory, struct AddressSp
     return 0;
 }
 
+static struct Region *findRegion(const struct RbTree *regions, uint64_t address);
+
+// Stored only once, so cores faulting in one region do not pass its cache line about.
+static void markWritten(struct Region *region) {
+    if (!__atomic_load_n(&region->written, __ATOMIC_RELAXED)) {
+        __atomic_store_n(&region->written, true, __ATOMIC_RELAXED);
+    }
+}
+
 static bool userRangeIsValid(uint64_t virtual, uint64_t size) {
     return (virtual | size) % PAGE_SIZE == 0 && size != 0 && virtual < USER_SPACE_END &&
            size <= USER_SPACE_END - virtual;
@@ -81,6 +90,10 @@ int addressSpaceMapZeroed(struct AddressSpace *space, uint64_t virtual, uint64_t
             memory->pages->free(memory->pages->context, physical);
             return error;
         }
+    }
+    struct Region *region = findRegion(&space->regions, virtual);
+    if (region != nullptr && region->start <= virtual) {
+        markWritten(region);
     }
     return 0;
 }
@@ -135,9 +148,12 @@ const struct Region *addressSpaceFindRegion(const struct AddressSpace *space, ui
     return findRegion(&space->regions, address);
 }
 
-static constexpr enum RegionFlags REGION_FLAGS = REGION_READ | REGION_WRITE | REGION_EXEC | REGION_GROWS_DOWN;
-// Linux's VM_ACCESS_FLAGS: a region without any is PROT_NONE.
-static constexpr enum RegionFlags REGION_ACCESS = REGION_READ | REGION_WRITE | REGION_EXEC;
+static constexpr enum RegionFlags REGION_FLAGS = REGION_ACCESS | REGION_GROWS_DOWN | REGION_ACCOUNT | REGION_NO_RESERVE;
+
+// vm_get_page_prot: the leaf bits of a page in a region with flags, one with any access.
+static uint64_t rightsFor(enum RegionFlags flags) {
+    return ((flags & REGION_WRITE) != 0 ? PAGE_WRITE : 0) | ((flags & REGION_EXEC) != 0 ? 0 : PAGE_NO_EXECUTE);
+}
 
 static struct Region *nextRegion(struct Region *region) {
     struct RbNode *next = rbNext(&region->node);
@@ -208,6 +224,14 @@ static void eraseRegion(struct AddressSpace *space, struct Region *region) {
     }
     space->regionCount--;
     space->memory->freeRegion(space->memory->context, region);
+}
+
+// upper, touching lower from above, becomes part of it.
+static void joinRegions(struct AddressSpace *space, struct Region *lower, struct Region *upper) {
+    uint64_t end = upper->end;
+    lower->written |= upper->written;
+    eraseRegion(space, upper);
+    setEnd(space, lower, end);
 }
 
 // expand_downwards and acct_stack_growth: region, growing down, takes the page holding address. Linux's RLIMIT_AS,
@@ -281,30 +305,32 @@ static enum AddressSpaceFault replaceZeroPage(struct AddressSpace *space, uint64
 
 // handle_mm_fault for anonymous memory: do_anonymous_page where nothing is mapped, do_wp_page on the zero page; a
 // page already as the access needs was a stale TLB entry. Rights from the region's flags.
-static enum AddressSpaceFault mapPage(struct AddressSpace *space, const struct Region *region, uint64_t address,
+static enum AddressSpaceFault mapPage(struct AddressSpace *space, struct Region *region, uint64_t address,
                                       uint64_t errorCode) {
     const struct AddressSpaceMemory *memory = space->memory;
     uint64_t page = address & ~(PAGE_SIZE - 1);
     bool write = (errorCode & PAGE_FAULT_WRITE) != 0;
-    uint64_t rights = PAGE_USER | ((region->flags & REGION_EXEC) != 0 ? 0 : PAGE_NO_EXECUTE);
-    uint64_t writable = (region->flags & REGION_WRITE) != 0 ? PAGE_WRITE : 0;
+    uint64_t rights = PAGE_USER | rightsFor(region->flags);
     struct PageTranslation translation = {};
     if (pageTableTranslate(memory->tables, space->root, page, &translation) != 0) {
         if (!write) {
-            int error = pageTableMap(memory->tables, space->root, page, memory->zeroPage, PAGE_SIZE, rights, PAGE_SIZE);
+            int error = pageTableMap(memory->tables, space->root, page, memory->zeroPage, PAGE_SIZE,
+                                     rights & ~PAGE_WRITE, PAGE_SIZE);
             return error == 0 ? FAULT_HANDLED : FAULT_OUT_OF_MEMORY;
         }
-        return mapNewPage(space, page, rights | writable);
+        markWritten(region);
+        return mapNewPage(space, page, rights);
     }
     if (write && (translation.flags & PAGE_WRITE) == 0 && translation.physical == memory->zeroPage) {
-        return replaceZeroPage(space, page, rights | writable);
+        markWritten(region);
+        return replaceZeroPage(space, page, rights);
     }
     return FAULT_HANDLED;
 }
 
 enum AddressSpaceFault addressSpaceFault(struct AddressSpace *space, uint64_t address, uint64_t errorCode) {
     // No region reaches USER_SPACE_END, so nothing is found at or past it.
-    const struct Region *region = findRegion(&space->regions, address);
+    struct Region *region = findRegion(&space->regions, address);
     if (region == nullptr) {
         return FAULT_MAP_ERROR;
     }
@@ -337,9 +363,7 @@ static int addRegion(struct AddressSpace *space, uint64_t start, uint64_t end, e
         memory->freeRegion(memory->context, spare);
     }
     if (joinsBelow && joinsAbove) {
-        uint64_t aboveEnd = above->end;
-        eraseRegion(space, above);
-        setEnd(space, below, aboveEnd);
+        joinRegions(space, below, above);
         return 0;
     }
     if (joinsBelow) {
@@ -578,7 +602,7 @@ int addressSpaceUnmap(struct AddressSpace *space, uint64_t start, uint64_t size)
         if (upper == nullptr) {
             return -ENOMEM;
         }
-        *upper = (struct Region){.start = end, .end = region->end, .flags = region->flags};
+        *upper = (struct Region){.start = end, .end = region->end, .flags = region->flags, .written = region->written};
         setEnd(space, region, start);
         insertRegion(space, upper);
     } else {
@@ -595,6 +619,109 @@ int addressSpaceUnmap(struct AddressSpace *space, uint64_t start, uint64_t size)
         }
     }
     releaseRange(space, start, end);
+    return 0;
+}
+
+// [start, end) of region cut out with flags, what lies on either side keeping the old ones: a record each side, had
+// before anything changes. Linux's __split_vma refuses one at the limit, so two need room for both.
+static int cutRegion(struct AddressSpace *space, struct Region *region, uint64_t start, uint64_t end,
+                     enum RegionFlags flags) {
+    const struct AddressSpaceMemory *memory = space->memory;
+    bool leavesBelow = region->start < start;
+    bool leavesAbove = end < region->end;
+    if (space->regionCount + leavesBelow + leavesAbove > memory->maxMapCount) {
+        return -ENOMEM;
+    }
+    struct Region *piece = memory->allocateRegion(memory->context);
+    if (piece == nullptr) {
+        return -ENOMEM;
+    }
+    *piece = (struct Region){.start = start, .end = end, .flags = flags, .written = region->written};
+    if (!leavesBelow) {
+        setStart(space, region, end);
+        insertRegion(space, piece);
+        return 0;
+    }
+    struct Region *upper = nullptr;
+    if (leavesAbove) {
+        upper = memory->allocateRegion(memory->context);
+        if (upper == nullptr) {
+            memory->freeRegion(memory->context, piece);
+            return -ENOMEM;
+        }
+        *upper = (struct Region){.start = end, .end = region->end, .flags = region->flags, .written = region->written};
+    }
+    setEnd(space, region, start);
+    insertRegion(space, piece);
+    if (upper != nullptr) {
+        insertRegion(space, upper);
+    }
+    return 0;
+}
+
+// vma_modify_flags: [start, end) of region given flags, joining a like neighbour it touches (the edge between them
+// moved, or the whole region taken in), else cut out.
+static int changeFlags(struct AddressSpace *space, struct Region *region, uint64_t start, uint64_t end,
+                       enum RegionFlags flags) {
+    struct RbNode *belowNode = rbPrevious(&region->node);
+    struct Region *below = belowNode != nullptr ? regionOf(belowNode) : nullptr;
+    struct Region *above = nextRegion(region);
+    bool joinsBelow = below != nullptr && below->end == start && below->flags == flags;
+    bool joinsAbove = above != nullptr && above->start == end && above->flags == flags;
+    if (region->start == start && region->end == end) {
+        region->flags = flags;
+        if (joinsAbove) {
+            joinRegions(space, region, above);
+        }
+        if (joinsBelow) {
+            joinRegions(space, below, region);
+        }
+        return 0;
+    }
+    if (joinsBelow) {
+        below->written |= region->written;
+        setStart(space, region, end);
+        setEnd(space, below, end);
+        return 0;
+    }
+    if (joinsAbove) {
+        above->written |= region->written;
+        setEnd(space, region, start);
+        setStart(space, above, start);
+        return 0;
+    }
+    return cutRegion(space, region, start, end, flags);
+}
+
+static void gatherChanged(void *context, uint64_t virtual) {
+    gatherAt(context, virtual, virtual);
+}
+
+int addressSpaceProtect(struct AddressSpace *space, uint64_t start, uint64_t size, enum RegionFlags flags) {
+    if (!userRangeIsValid(start, size) || (flags & ~REGION_FLAGS) != 0) {
+        return -EINVAL;
+    }
+    uint64_t end = start + size;
+    struct Region *region = findRegion(&space->regions, start);
+    if (region == nullptr || region->start > start || region->end < end) {
+        return -EINVAL;
+    }
+    int error = changeFlags(space, region, start, end, flags);
+    if (error != 0) {
+        return error;
+    }
+    const struct AddressSpaceMemory *memory = space->memory;
+    // Nothing leaves the tables, so only the flush of the gather is used.
+    struct Gather gather = {.space = space};
+    const struct PageProtection protection = {
+        .rights = (flags & REGION_ACCESS) != 0 ? rightsFor(flags) : PAGE_NONE,
+        .readOnlyPage = memory->zeroPage,
+        .changed = gatherChanged,
+        .context = &gather,
+    };
+    // Cannot fail: the range and the rights are valid.
+    pageTableProtect(memory->tables, space->root, start, end, &protection);
+    flushGather(&gather);
     return 0;
 }
 
