@@ -54,6 +54,11 @@
 .endm
 
 .macro POP_REGISTERS
+    POP_REGISTERS_BUT_RDI
+    popq %rdi
+.endm
+
+.macro POP_REGISTERS_BUT_RDI
     popq %r15
     popq %r14
     popq %r13
@@ -68,7 +73,59 @@
     popq %rcx
     popq %rdx
     popq %rsi
-    popq %rdi
+.endm
+
+// The entries are assembled twice, for CPUs without page-table isolation and (entry_isolated.S) with it, so the first
+// pay nothing and no branch can be mispredicted past a switch: a global name differs, and these macros are empty
+// without it. CR3's bit 12 picks the second table of a pair, the program's (mm/page_table.h), as Linux's
+// PTI_USER_PGTABLE_BIT; every other table the kernel loads has it clear.
+#ifdef ENTRY_ISOLATED
+#define ENTRY_NAME(name) name##Isolated
+#else
+#define ENTRY_NAME(name) name
+#endif
+#define CR3_USER_TABLE_BIT 12
+#define CR3_USER_TABLE (1 << CR3_USER_TABLE_BIT)
+
+// Linux's SWITCH_TO_KERNEL_CR3, on an entry from user mode, before anything outside the doorway is touched.
+.macro SWITCH_TO_KERNEL_TABLE scratch
+#ifdef ENTRY_ISOLATED
+    movq %cr3, \scratch
+    andq $~CR3_USER_TABLE, \scratch
+    movq \scratch, %cr3
+#endif
+.endm
+
+// Linux's SWITCH_TO_USER_CR3, on the entry stack: from here to user mode only the doorway is mapped.
+.macro SWITCH_TO_USER_TABLE scratch
+#ifdef ENTRY_ISOLATED
+    movq %cr3, \scratch
+    orq $CR3_USER_TABLE, \scratch
+    movq \scratch, %cr3
+#endif
+.endm
+
+// Linux's SAVE_AND_SWITCH_TO_KERNEL_CR3, for an entry from the kernel that may come while the program's table is
+// loaded: CR3 kept in r14, which C keeps, and put back after if it was the program's. Clobbers rax.
+.macro SAVE_AND_SWITCH_TABLE
+#ifdef ENTRY_ISOLATED
+    movq %cr3, %r14
+    btq $CR3_USER_TABLE_BIT, %r14
+    jnc .Lkernel_table\@
+    movq %r14, %rax
+    andq $~CR3_USER_TABLE, %rax
+    movq %rax, %cr3
+.Lkernel_table\@:
+#endif
+.endm
+
+.macro RESTORE_TABLE
+#ifdef ENTRY_ISOLATED
+    btq $CR3_USER_TABLE_BIT, %r14
+    jnc .Lkeep_table\@
+    movq %r14, %cr3
+.Lkeep_table\@:
+#endif
 .endm
 
 // Linux's CLEAR_REGS: the user's values out of every register the C code below could use speculatively, once pushed.

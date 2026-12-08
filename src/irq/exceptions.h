@@ -35,7 +35,8 @@ static constexpr size_t EXCEPTION_CODE_SIZE = EXCEPTION_CODE_BEFORE + 1 + EXCEPT
 
 // A stack whose guard page, the unmapped page below its bottom, a fault's address may name: an overflow.
 struct GuardedStack {
-    // Linux's names: "TASK" for a thread's, "#DF", "NMI", "#DB", "#MC" for the IST's.
+    // Linux's names: "TASK" for a thread's, "#DF", "NMI", "#DB", "#MC" for the IST's, "ENTRY_TRAMPOLINE" for page-table
+    // isolation's entry stack.
     const char *name;
     uintptr_t bottom;
     uintptr_t top;
@@ -114,7 +115,7 @@ bool exceptionsHasFixup(uint64_t rip);
 // The one interrupt table, filled and loaded on this core, every gate on the stack the exception came in on.
 void exceptionsStart(void);
 
-// The most stacks a guard hit is looked for in, a core: its task stack and its four IST stacks, room for more.
+// The most stacks a guard hit is looked for in, a core: its task, entry and four IST stacks, room for more.
 static constexpr size_t EXCEPTION_STACKS_WATCHED = 8;
 
 // Adds a stack of this core's whose guard page a #DF or #PF on it is checked against; past EXCEPTION_STACKS_WATCHED
@@ -133,17 +134,19 @@ struct CpuTables;
 // On vmalloc: a stack for #DF, NMI, #DB and #MC each, zeroed, a guard page below it (vmalloc leaves one after every
 // range, and below a range lies another's guard or free space), the core's GS base gsBase in its top word
 // (IST_TOP_RESERVE), its start below that in tables' TSS. For any core's tables. With page-table isolation, core
-// number's entry area too (mm/entry_area.h). 0, or an error (-ENOMEM) with nothing taken.
+// number's entry area too (mm/entry_area.h), the stacks' starts there and RSP0 its entry stack. 0, or an error
+// (-ENOMEM) with nothing taken.
 int exceptionsMakeStacks(struct CpuTables *tables, uintptr_t gsBase, unsigned number);
 
-// Watches, on this core, the IST stacks whose tops are in tables' TSS.
+// Watches, on this core, the stacks whose tops are in tables' TSS.
 void exceptionsWatchStacks(const struct CpuTables *tables);
 
 // The boot core's: its stacks made with its GS base, then each gate moved onto its stack (the NMI's to its own entry,
 // nmiEntry, which needs that stack; nmiStart first), and the stacks watched; from then on the entries trust the
-// stacks' GS words (arch/syscall.h's entryIstGs). 0, or -ENOMEM with the gates left as they were.
+// stacks' GS words (arch/syscall.h's entryIstGs). With page-table isolation the gates then move to the entries that
+// switch tables, and the tables are used through the entry area. 0, or -ENOMEM with the gates left as they were.
 int exceptionsStartStacks(struct CpuTables *tables, uintptr_t gsBase);
 
 // Another core's: the one interrupt table loaded, its gates already on their stacks, and the IST stacks in its
-// tables (exceptionsMakeStacks) watched.
-void exceptionsStartCore(const struct CpuTables *tables);
+// tables (exceptionsMakeStacks) watched. Once tables are loaded.
+void exceptionsStartCore(struct CpuTables *tables);

@@ -53,7 +53,7 @@ The page tables the kernel builds for itself and runs on: building and changing 
 
 - **Panics without no-execute or PAT,** as every entry of the tables uses the no-execute bit, reserved and faulting without it; then turns on EFER's no-execute bit.
 - **Reads the MTRRs** (below), then **loads Linux's PAT** (`cpuLoadPat`), Linux's `cache_bp_init` order. The PAT as FreeBSD's `pmap_init_pat`: caching off, caches and TLB emptied, the register written, emptied again, caching back on.
-- **Loads the tables** (CR3), then CR0's write protection (the kernel too obeys read-only pages), then CR4's global pages, SMEP, SMAP and UMIP where the CPU has them (`cpuHas`). No page-table isolation: AMD is not affected by Meltdown.
+- **Loads the tables** (CR3), then CR0's write protection (the kernel too obeys read-only pages), then CR4's global pages, SMEP, SMAP and UMIP where the CPU has them (`cpuHas`). With page-table isolation, on CPUs with Meltdown, no kernel page but the doorway's is global (`docs/architecture/pti.md`).
 - **Points the hand-over into the new tables:** the framebuffer's address and the direct map's offset.
 
 After CR3 it draws and logs nothing (the MTRRs' lines come before it): the screen's old address lies in the loader's direct map, unmapped now, until `kernelMainOnOwnStack` moves the screen console (`consoleMoveScreen`) by the distance between the two addresses. Then `memoryLogSwitch` logs `boot: page tables: switched; no-execute, write protection, global pages on` (QEMU's default CPU; `..., SMEP, SMAP, UMIP on` with `--cpu max`). A planted skip of the console's move faults at the next line drawn: QEMU resets and closes, which the boot test reports.

@@ -1,6 +1,7 @@
 // A fault in user code (irq/user_fault.h): Linux's signal for each exception (arch/x86/kernel/traps.c's do_error_trap
 // and friends, fault.c for #PF) and the line it logs for an unhandled one (traps.c's show_signal, fault.c's
 // show_signal_msg).
+#include "arch/paging.h"
 #include "irq/user_fault.h"
 #include "test.h"
 
@@ -38,6 +39,17 @@ TEST(aPageFaultLogsLinuxsSegfaultLine) {
     const char *wanted =
         "t[4194303]: segfault at ffff800000000000 ip 0000000000401004 sp 00007ffffffff000 error 5 likely on CPU 1";
     CHECK_EQUAL((const char *)line, wanted);
+}
+
+// Linux's sanitize_error_code: a kernel address not mapped, as none is with page-table isolation, looks as one that is;
+// a user address keeps the CPU's code.
+TEST(aSegfaultHidesWhatTheKernelMaps) {
+    struct InterruptFrame frame = {.vector = 14, .errorCode = 4};
+    char line[160];
+    userFaultLine(line, sizeof(line), "t", 1, &frame, USER_SPACE_END, 0);
+    CHECK(strstr(line, " error 5 ") != nullptr);
+    userFaultLine(line, sizeof(line), "t", 1, &frame, USER_SPACE_END - 1, 0);
+    CHECK(strstr(line, " error 4 ") != nullptr);
 }
 
 // Linux's show_signal: "trap " and the exception's name for do_trap's, none for a general protection fault.

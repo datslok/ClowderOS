@@ -128,6 +128,38 @@ userProgramSpinFlag:
     .quad 0
 userProgramSpinEnd:
 
+// Makes one system call after another until its flag is set, as the spinner's, then exit(0); exit(1) when one was not
+// 0 or lost a register or the stack.
+    .globl userProgramCalls
+    .globl userProgramCallsFlag
+    .globl userProgramCallsEnd
+userProgramCalls:
+    movq %rsp, %rbx
+    movl $0x7777, %edi
+1:
+    movl $SYS_SCHED_YIELD, %eax
+    syscall
+    testq %rax, %rax
+    jnz 2f
+    cmpq %rsp, %rbx
+    jne 2f
+    cmpq $0x7777, %rdi
+    jne 2f
+    cmpq $0, userProgramCallsFlag(%rip)
+    je 1b
+    xorl %edi, %edi
+    jmp 3f
+2:
+    movl $1, %edi
+3:
+    movl $SYS_EXIT, %eax
+    syscall
+    ud2
+    .balign 8
+userProgramCallsFlag:
+    .quad 0
+userProgramCallsEnd:
+
 // A new thread's vector state is Linux's init state: FCW 0x37f, MXCSR 0x1f80. exit(1) or exit(2) on a wrong one.
     .globl userProgramFpuDefaults
     .globl userProgramFpuDefaultsEnd

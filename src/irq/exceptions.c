@@ -248,9 +248,10 @@ static const struct {
 };
 static constexpr size_t IST_STACK_COUNT = sizeof(IST_STACKS) / sizeof(IST_STACKS[0]);
 
-// With page-table isolation, the core's part of the doorway (mm/entry_area.h), its entry stack made for it. 0, or an
-// error with nothing kept.
-static int addEntryArea(const struct CpuTables *tables, unsigned number, void *const stacks[IST_STACK_COUNT]) {
+// With page-table isolation, the core's part of the doorway (mm/entry_area.h), its entry stack made for it and its top
+// put in tables' RSP0; bottoms the IST stacks' addresses there. 0, or an error with nothing kept.
+static int addEntryArea(struct CpuTables *tables, unsigned number, void *const stacks[IST_STACK_COUNT],
+                        uintptr_t bottoms[IST_STACK_COUNT]) {
     static_assert(IST_STACK_COUNT == ENTRY_AREA_IST_STACKS);
     static_assert(EXCEPTION_STACK_SIZE == ENTRY_AREA_IST_PAGES * PAGE_SIZE);
     struct EntryAreas *areas = entryAreasKernel();
@@ -273,8 +274,23 @@ static int addEntryArea(const struct CpuTables *tables, unsigned number, void *c
     int error = entryAreasAddCore(areas, &core, &start);
     if (error != 0) {
         vfree(entryStack);
+        return error;
     }
-    return error;
+    for (size_t index = 0; index < IST_STACK_COUNT; index++) {
+        bottoms[index] = entryAreaIstStack(start, index);
+    }
+    static_assert(ENTRY_AREA_TABLES_PAGE == ENTRY_AREA_STACK_PAGE + 1);
+    tables->tss.rsp[0] = entryAreaTables(start);
+    return 0;
+}
+
+// Page-table isolation: this core's GDT, TSS and the IDT used through the entry area. The tables start where the entry
+// stack ends, at RSP0.
+static void useEntryArea(struct CpuTables *tables) {
+    if (entryAreasKernel() != nullptr) {
+        cpuTablesUseAt(tables, tables->tss.rsp[0]);
+        idtLoad((const struct IdtGate *)ENTRY_AREA_START);
+    }
 }
 
 static void freeStacks(void *const stacks[IST_STACK_COUNT]) {
@@ -293,13 +309,17 @@ int exceptionsMakeStacks(struct CpuTables *tables, uintptr_t gsBase, unsigned nu
             return -ENOMEM;
         }
     }
-    int error = addEntryArea(tables, number, stacks);
+    uintptr_t bottoms[IST_STACK_COUNT];
+    for (size_t index = 0; index < IST_STACK_COUNT; index++) {
+        bottoms[index] = (uintptr_t)stacks[index];
+    }
+    int error = addEntryArea(tables, number, stacks, bottoms);
     if (error != 0) {
         freeStacks(stacks);
         return error;
     }
     for (size_t index = 0; index < IST_STACK_COUNT; index++) {
-        uintptr_t top = (uintptr_t)stacks[index] + EXCEPTION_STACK_SIZE;
+        uintptr_t top = bottoms[index] + EXCEPTION_STACK_SIZE;
         *(uintptr_t *)(top - IST_GS_BASE_SLOT) = gsBase;
         tables->tss.ist[IST_STACKS[index].ist - 1] = top - IST_TOP_RESERVE;
     }
@@ -311,6 +331,18 @@ void exceptionsWatchStacks(const struct CpuTables *tables) {
         uintptr_t top = tables->tss.ist[IST_STACKS[index].ist - 1] + IST_TOP_RESERVE;
         exceptionsWatchStack(IST_STACKS[index].name, top - EXCEPTION_STACK_SIZE, top);
     }
+    if (entryAreasKernel() != nullptr) {
+        exceptionsWatchStack("ENTRY_TRAMPOLINE", tables->tss.rsp[0] - PAGE_SIZE, tables->tss.rsp[0]);
+    }
+}
+
+// Page-table isolation: every gate to the entries that switch tables, and the syscall entry with them.
+static void isolateEntries(void) {
+    for (unsigned vector = 0; vector < IDT_VECTORS; vector++) {
+        const char *stub = interruptStubsIsolated + (size_t)vector * INTERRUPT_STUB_SIZE;
+        idtMoveGate(idt, vector, (uintptr_t)(vector == VECTOR_NMI ? nmiEntryIsolated : stub));
+    }
+    entryIsolate();
 }
 
 int exceptionsStartStacks(struct CpuTables *tables, uintptr_t gsBase) {
@@ -331,11 +363,16 @@ int exceptionsStartStacks(struct CpuTables *tables, uintptr_t gsBase) {
     exceptionsWatchStacks(tables);
     // Every core's IST stacks hold their GS base from here on: other cores' are made with it before they start.
     entryIstHoldsGs();
+    if (entryAreasKernel() != nullptr) {
+        isolateEntries();
+        useEntryArea(tables);
+    }
     return 0;
 }
 
-void exceptionsStartCore(const struct CpuTables *tables) {
+void exceptionsStartCore(struct CpuTables *tables) {
     idtLoad(idt);
+    useEntryArea(tables);
     exceptionsWatchStacks(tables);
 }
 

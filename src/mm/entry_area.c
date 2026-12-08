@@ -58,20 +58,20 @@ int entryAreasShare(const struct EntryAreas *areas, uintptr_t virtual, uint64_t 
 }
 
 int entryAreasAddIdt(const struct EntryAreas *areas, uintptr_t idt) {
-    return mapAgain(areas, areas->kernelRoot, ENTRY_AREA_START, idt, PAGE_SIZE, READ_ONLY);
+    return mapAgain(areas, areas->kernelRoot, ENTRY_AREA_START, idt, PAGE_SIZE, READ_ONLY | PAGE_GLOBAL);
 }
 
 static int mapCore(const struct EntryAreas *areas, const struct EntryAreaCore *core, uint64_t start) {
     uint64_t root = areas->kernelRoot;
+    const uint64_t stackFlags = READ_WRITE | PAGE_GLOBAL;
     int error =
-        mapAgain(areas, root, start + ENTRY_AREA_STACK_PAGE * PAGE_SIZE, core->entryStack, PAGE_SIZE, READ_WRITE);
+        mapAgain(areas, root, start + ENTRY_AREA_STACK_PAGE * PAGE_SIZE, core->entryStack, PAGE_SIZE, stackFlags);
     if (error == 0) {
-        error = mapAgain(areas, root, start + ENTRY_AREA_TABLES_PAGE * PAGE_SIZE, core->tables, PAGE_SIZE, READ_ONLY);
+        error = mapAgain(areas, root, entryAreaTables(start), core->tables, PAGE_SIZE, READ_ONLY | PAGE_GLOBAL);
     }
     for (size_t index = 0; index < ENTRY_AREA_IST_STACKS && error == 0; index++) {
-        uint64_t page = ENTRY_AREA_IST_PAGE + index * ENTRY_AREA_IST_STRIDE;
-        error = mapAgain(areas, root, start + page * PAGE_SIZE, core->istStacks[index],
-                         ENTRY_AREA_IST_PAGES * PAGE_SIZE, READ_WRITE);
+        error = mapAgain(areas, root, entryAreaIstStack(start, index), core->istStacks[index],
+                         ENTRY_AREA_IST_PAGES * PAGE_SIZE, stackFlags);
     }
     // Last, so a failure before it leaves nothing outside the area. Writable: the syscall entry's scratch word.
     return error != 0 ? error : entryAreasShare(areas, core->tables, PAGE_SIZE, READ_WRITE);

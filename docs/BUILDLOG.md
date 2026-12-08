@@ -180,3 +180,13 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 - The boot counts every kernel page in a program's table instead of looking for a few that should be missing, so one page too many is a panic. 25 pages on two cores.
 - In a section of its own the `syscall` entry landed on an odd address; it is aligned to 16 bytes now, 4 before.
 - Planted bugs: 27 of 27 caught by the unit tests, 2 of 2 by the boot's check.
+
+### `kpti-switch`: page-table isolation, stage 2, the switch (Dec 8, 2026)
+
+- The entries are assembled a second time from the same files rather than patched at boot, as Linux's: CPUs without Meltdown run the first set, which has no switch in it.
+- The kernel's own top-level table had to move to a multiple of 8 KiB. An NMI tells a program's table by CR3's bit 12, and the early allocator could have handed out a page with that bit set.
+- Linux has the entry code in global pages; ours is not. The kernel's table may one day hold it in a 2 MiB page, and Intel CPUs of the laptop's age can raise a machine check when the TLB holds both sizes for one instruction address. To be measured with PCID.
+- With isolation a program's read of kernel memory was logged as `error 4`, not mapped, where Linux always says 5: its `sanitize_error_code` was missing.
+- The NMI test first counted NMIs anywhere in the entry code; two planted bugs passed, as none came on the program's table. Counted at the exact places, one still passed: the next NMI, already waiting, left by a correct exit and hid it. A 20 us gap between NMIs showed the bug, and took 1387 NMIs instead of 22673.
+- A hardware breakpoint on the `syscall` entry's first instruction tests the #DB path, which nothing else reaches at such a moment.
+- Planted bugs: 11 of 11 caught by the unit tests, 11 of 11 by the boot tests.

@@ -87,7 +87,7 @@ BOOT_TESTS := boot-test boot-panic-test boot-nested-panic-test boot-panic-screen
     boot-mce-broadcast-panic-test boot-commands-test boot-noapictimer-test boot-noapictimer-smp-test \
     boot-noapictimer-pit-test boot-threads-test boot-thread-panic-test boot-thread-overflow-test boot-wake-test \
     boot-balance-test boot-slice-test boot-wake-stress-test boot-user-test boot-user-max-test boot-elf-test \
-    boot-elf-norandmaps-test
+    boot-elf-norandmaps-test boot-user-pti-test boot-entry-debug-test boot-entry-debug-pti-test
 boot-test_COMMAND_LINE := test-exit test-idle
 boot-test_RUN := --expect "[    0.000000] ClowderOS, kernel Whisker $(VERSION) (clang " --expect "] Hello!" \
     --expect "[    0.000000] boot: serial console on COM1 at 115200 baud" \
@@ -374,7 +374,7 @@ boot-mce-twice-test_RUN := \
 boot-mce-intel-test_COMMAND_LINE := test-exit test-mce-wait mce.check_interval=0
 boot-mce-intel-test_RUN := --cpu Skylake-Client,+x2apic,-pcid,-tsc-deadline,-hle,-invpcid,-rtm,-xsavec \
     --monitor-when "] boot: test-mce-wait: waiting for a machine check" "mce 0 1 0xb100000000000000 7 0 0" \
-    --expect "] page-table isolation: a second table a program, " --reject "page tables isolation: force" \
+    --expect "] page-table isolation: programs run on a table of their own, " --reject "page tables isolation: force" \
     --expect "] mce: CPU 0: 10 banks, not polled" \
     --expect "] mce: [Hardware Error]: CPU 0: Machine Check Exception: 7 Bank 1: b100000000000000" \
     --expect "] mce: [Hardware Error]: RIP 10:<" --expect "] mce: [Hardware Error]: PROCESSOR 0:" \
@@ -448,6 +448,27 @@ boot-user-max-test_RUN := --smp 2 --cpu max \
     --expect "] test-user: copies from user memory: whole; 8 of 16 bytes before an unmapped page, the rest zeroed" \
     --expect "] test-user: none from an unmapped page or the kernel's data" \
     --expect "] test-user: tty writes over a page's end: a whole chunk before a fault, -EFAULT for one in the first"
+# The same with page-table isolation, so every entry and exit switches tables: the calls, faults, preemption and NMIs,
+# some where the kernel's code runs on the program's table. With SMAP, whose flag the entries may read only after the
+# switch.
+boot-user-pti-test_COMMAND_LINE := test-exit test-user pti=on
+boot-user-pti-test_RUN := --smp 2 --cpu max \
+    --expect "] page-table isolation: programs run on a table of their own, " \
+    --expect "] test-user: unknown calls and -1 were -ENOSYS, sched_yield 0, every register kept; exit(0)" \
+    --expect "] test-user: the spinner's GS base, a kernel address, kept through it" \
+    --expect "] test-user: NMIs at a program making calls: enough at the entry's start and the exit's end, on its own table; " \
+    --expect "]: segfault at ffff" \
+    --expect " ip 0000000000400000 sp 00007ffffffff000 error 5 likely on CPU 1" \
+    --expect "] test-user: 6 faulting programs ended by Linux's signals, the kernel unharmed" \
+    --expect "] test-user: none from an unmapped page or the kernel's data"
+# A #DB on the syscall entry's first instruction, the user's GS and stack loaded, with isolation the program's table
+# too: reported as any kernel fault, RIP there. An entry trusting either would fault again or reset the machine.
+ENTRY_DEBUG_RUN := --smp 2 --want panicked --expect "] Oops: debug: 0000 [\#1]" \
+    --expect "] Kernel panic - not syncing: Fatal exception" --reject "test-entry-debug: FAIL"
+boot-entry-debug-test_COMMAND_LINE := test-exit test-entry-debug
+boot-entry-debug-test_RUN := $(ENTRY_DEBUG_RUN) --expect "] RIP: 0010:syscallEntry+0x0/"
+boot-entry-debug-pti-test_COMMAND_LINE := test-exit test-entry-debug pti=on
+boot-entry-debug-pti-test_RUN := $(ENTRY_DEBUG_RUN) --expect "] RIP: 0010:syscallEntryIsolated+0x0/"
 # A Linux program built by Clang (tests/programs/stack_check.c), handed over by Limine, loaded by the kernel and run on
 # CPU 1 (init/user_tests.h): as a static program, then twice as a static-pie, each checking how it was started;
 # then tests/programs/hello.c, whose greeting through write(2) must reach the serial log before its line; then
@@ -511,7 +532,8 @@ boot-elf-norandmaps-test_MODULES := stack_check stack_check_pie hello lazy_memor
     madvise_check mremap_check limits_check rseq_check arch_prctl_check startup_check hello_musl $(HELLO_GLIBC)
 boot-elf-norandmaps-test_RUN := --smp 2 --cpu $(FSGSBASE_CPU) $(LIBC_RUN) \
     --expect "] Kernel/User page tables isolation: force enabled on command line." \
-    --expect "] page-table isolation: a second table a program, " --expect " pages of the kernel in it for 2 cores, checked" \
+    --expect "] page-table isolation: programs run on a table of their own, " \
+    --expect " pages of the kernel in it for 2 cores" \
     --expect "] test-elf: stack_check, a static program, found its registers, stack and memory as Linux starts them" \
     --expect "] test-elf: stack_check_pie, a static-pie at 0x7ffff7ff" \
     --expect "] test-elf: norandmaps: two loads of stack_check_pie at the same places, the stack's top at 0x7ffffffff000" \

@@ -16,6 +16,8 @@
 static constexpr uint64_t CHECK_PAGE = 0x400000;
 
 static struct EntryAreas areas;
+// The kernel's tables, for the doorway: global pages kept.
+static struct PageTableMemory doorwayTables;
 
 static uint32_t pickPlace(void *, uint32_t bound) {
     return randomBelow(kernelRandom(), bound);
@@ -34,13 +36,19 @@ static uint64_t entryTextSize(void) {
     return (uint64_t)(entryTextEnd - entryTextStart);
 }
 
-void isolationStart(struct KernelMemory *memory) {
+void isolationDecide(struct KernelMemory *memory) {
     const struct PtiCpu cpu = thisCpu();
-    if (!ptiWanted(&kernelLog, &cpu)) {
+    memory->isolated = ptiWanted(&kernelLog, &cpu);
+}
+
+void isolationStart(struct KernelMemory *memory) {
+    if (!memory->isolated) {
         return;
     }
+    doorwayTables = memory->tables;
+    doorwayTables.dropped = 0;
     areas = (struct EntryAreas){
-        .tables = &memory->tables,
+        .tables = &doorwayTables,
         .kernelRoot = memory->pageTable,
         .cores = smpCores.possible,
         .pick = layoutKaslrOff() ? nullptr : pickPlace,
@@ -54,6 +62,20 @@ void isolationStart(struct KernelMemory *memory) {
     }
     entryAreasUse(&areas);
     memoryIsolateSpaces(memory, areas.userRoot);
+}
+
+// A page from each of the kernel's mappers: the early tables' (its code, the direct map) and the buddy's (vmalloc).
+static void checkNotGlobal(const struct KernelMemory *memory) {
+    void *buffer = vmalloc(PAGE_SIZE);
+    const void *const pages[] = {kernelCodeEnd - 1, directMapAddress(memory->pageTable), buffer};
+    for (size_t index = 0; index < sizeof(pages) / sizeof(pages[0]); index++) {
+        struct PageTranslation page = {};
+        if (pageTableTranslate(&memory->tables, memory->pageTable, (uintptr_t)pages[index], &page) != 0 ||
+            (page.flags & PAGE_GLOBAL) != 0) {
+            panic("page-table isolation: the kernel's page at %p is global or not mapped", pages[index]);
+        }
+    }
+    vfree(buffer);
 }
 
 void isolationCheck(struct KernelMemory *memory) {
@@ -75,9 +97,7 @@ void isolationCheck(struct KernelMemory *memory) {
               (unsigned long long)user, (unsigned long long)kernel, (unsigned long long)(doorway * PAGE_SIZE));
     }
     addressSpacePut(space);
-    // clang-format off: it splits adjacent string literals mid-word.
-    logInfo("page-table isolation: a second table a program, %llu pages of the kernel in it for %u core%s, checked; "
-            "not switched to yet",
+    checkNotGlobal(memory);
+    logInfo("page-table isolation: programs run on a table of their own, %llu pages of the kernel in it for %u core%s",
             (unsigned long long)doorway, areas.added, areas.added == 1 ? "" : "s");
-    // clang-format on
 }

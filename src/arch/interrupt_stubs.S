@@ -2,7 +2,8 @@
 // (docs/research/NMI_MCE.md). Each stub pushes a 0 where the CPU pushes no error code, then its vector, so every vector
 // leaves one frame (struct InterruptFrame, arch/idt.h) for one C function. Assembled into the Windows tests too, which
 // read the stubs' bytes: no ELF-only directives. From user mode both entries swap GS and leave by the syscall entry's
-// iret (arch/syscall.h, docs/architecture/syscalls.md).
+// iret (arch/syscall.h, docs/architecture/syscalls.md). Assembled again for page-table isolation (entry_isolated.S,
+// docs/architecture/pti.md).
 #include "arch/asm.h"
 #include "arch/idt.h"
 
@@ -17,9 +18,9 @@
 #define FRAME_GS_SLOT (FRAME_SIZE + IST_TOP_RESERVE - IST_GS_BASE_SLOT)
 
     ENTRY_TEXT
-    .globl interruptStubs
+    .globl ENTRY_NAME(interruptStubs)
     .balign INTERRUPT_STUB_SIZE
-interruptStubs:
+ENTRY_NAME(interruptStubs):
     .set vector, 0
     .rept IDT_VECTORS
     .balign INTERRUPT_STUB_SIZE, 0xcc
@@ -40,10 +41,12 @@ interruptCommon:
     PUSH_REGISTERS
     testb $3, FRAME_CS(%rsp)
     jz .LfromKernel
-    // From user mode, Linux's error_entry: the kernel's GS, and the frame on the thread's stack. Only an IST vector
-    // (#DB, #MC) comes in elsewhere; it is copied there, Linux's sync_regs, so its handler runs as any user entry's.
+    // From user mode, Linux's error_entry: the kernel's GS and table, and the frame on the thread's stack. An IST
+    // vector (#DB, #MC) comes in elsewhere, with isolation every vector does; it is copied there, Linux's sync_regs,
+    // so its handler runs as any user entry's.
     swapgs
     FENCE_SWAPGS
+    SWITCH_TO_KERNEL_TABLE %rax
     CLAC_IF_SMAP
     CLEAR_REGISTERS
     movq %gs:syscallStackTop(%rip), %rdi
@@ -61,15 +64,12 @@ interruptCommon:
     movq %rsp, %rdi
     call syscallExitToUser
     movq %rsp, %rdi
-    jmp syscallReturnToUser
+    jmp ENTRY_NAME(entryReturnToUser)
 .LfromKernel:
     FENCE_SWAPGS
-    CLAC_IF_SMAP
     CLEAR_REGISTERS
-    // #DB, #DF and #MC, on their IST stacks, may come where the user's GS is loaded (between swapgs and sysret):
-    // Linux's paranoid_entry, GS's base saved, the core's set, put back after.
-    cmpb $0, entryIstGs(%rip)
-    je .LplainKernel
+    // #DB, #DF and #MC, on their IST stacks, may come where the user's GS or table is loaded (between swapgs and
+    // sysret): Linux's paranoid_entry, both saved, the kernel's set, put back after.
     movq FRAME_VECTOR(%rsp), %rax
     cmpq $1, %rax
     je .Lparanoid
@@ -78,14 +78,23 @@ interruptCommon:
     cmpq $18, %rax
     je .Lparanoid
 .LplainKernel:
+    CLAC_IF_SMAP
     movq %rsp, %rdi
     call interruptDispatch
     jmp .LkernelExit
 .Lparanoid:
+    // With isolation the gates come here only once the stacks hold their GS words.
+#ifndef ENTRY_ISOLATED
+    cmpb $0, entryIstGs(%rip)
+    je .LplainKernel
+#endif
+    SAVE_AND_SWITCH_TABLE
+    CLAC_IF_SMAP
     SAVE_AND_SET_GS_BASE FRAME_GS_SLOT
     movq %rsp, %rdi
     call interruptDispatch
     RESTORE_GS_BASE
+    RESTORE_TABLE
 .LkernelExit:
     POP_REGISTERS
     addq $16, %rsp
@@ -105,8 +114,8 @@ interruptCommon:
 // the iret frame T-96..T-56, the outermost frame T-136..T-96, then the error code, the vector and the registers, the
 // rest of struct InterruptFrame. The stack comes zeroed, so the flag starts clear. From user mode none of this: the
 // frame goes to the thread's stack, as Linux's (nmiFromUser).
-    .globl nmiEntry
-nmiEntry:
+    .globl ENTRY_NAME(nmiEntry)
+ENTRY_NAME(nmiEntry):
     cld
     testb $3, 8(%rsp)
     jnz nmiFromUser
@@ -168,20 +177,16 @@ nmiRepeatEnd:
     pushq $0
     pushq $2
     PUSH_REGISTERS
-    CLAC_IF_SMAP
     CLEAR_REGISTERS
-    // Paranoid as interruptCommon's IST vectors: from T, the outermost frame's 136 bytes and the frame's 136 more.
-    cmpb $0, entryIstGs(%rip)
-    je .LnmiPlain
+    // Paranoid as interruptCommon's IST vectors, always: the stack held its GS word before the gate came here. From T,
+    // the outermost frame's 136 bytes and the frame's 136 more.
+    SAVE_AND_SWITCH_TABLE
+    CLAC_IF_SMAP
     SAVE_AND_SET_GS_BASE (272 + IST_TOP_RESERVE - IST_GS_BASE_SLOT)
     movq %rsp, %rdi
     call nmiDispatch
     RESTORE_GS_BASE
-    jmp .LnmiDone
-.LnmiPlain:
-    movq %rsp, %rdi
-    call nmiDispatch
-.LnmiDone:
+    RESTORE_TABLE
     POP_REGISTERS
     // Past the vector, the error code and the outermost frame, to the iret frame; the direction flag set as the
     // marker, then the flag cleared.
@@ -190,19 +195,20 @@ nmiRepeatEnd:
     movq $0, 40(%rsp)
     iretq
 #ifdef __ELF__
-    .type nmiEntry, @function
-    .size nmiEntry, . - nmiEntry
+    .type ENTRY_NAME(nmiEntry), @function
+    .size ENTRY_NAME(nmiEntry), . - ENTRY_NAME(nmiEntry)
 #endif
 
-// An NMI from user mode, Linux's asm_exc_nmi's user path: the kernel's GS, the CPU's frame copied to the thread's
-// stack, the frame built there, nmiDispatch, then out by the syscall entry's iret, which ends the NMI's blocking. No
-// work before user mode, as Linux's: an NMI handler never asks for any. The kernel's stack is empty while user code
-// runs, so nothing of it is overwritten; a nested NMI comes from the kernel and takes the path above.
+// An NMI from user mode, Linux's asm_exc_nmi's user path: the kernel's GS and table, the CPU's frame copied to the
+// thread's stack, the frame built there, nmiDispatch, then out by the syscall entry's iret, which ends the NMI's
+// blocking. No work before user mode, as Linux's: an NMI handler never asks for any. The kernel's stack is empty while
+// user code runs, so nothing of it is overwritten; a nested NMI comes from the kernel and takes the path above.
 nmiFromUser:
     swapgs
     FENCE_SWAPGS
-    CLAC_IF_SMAP
     pushq %rdx
+    SWITCH_TO_KERNEL_TABLE %rdx
+    CLAC_IF_SMAP
     movq %rsp, %rdx
     movq %gs:syscallStackTop(%rip), %rsp
     // SS, RSP, RFLAGS, CS, RIP, above the RDX just pushed.
@@ -218,7 +224,7 @@ nmiFromUser:
     movq %rsp, %rdi
     call nmiDispatch
     movq %rsp, %rdi
-    jmp syscallReturnToUser
+    jmp ENTRY_NAME(entryReturnToUser)
 #ifdef __ELF__
     .type nmiFromUser, @function
     .size nmiFromUser, . - nmiFromUser

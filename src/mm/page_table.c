@@ -59,17 +59,22 @@ static uint64_t tableBitsFor(uint64_t virtual) {
     return PAGE_PRESENT | PAGE_WRITE | (pageIsUserHalf(virtual) ? PAGE_USER : 0);
 }
 
+// A top-level entry of a pair's user half, which the kernel's table never runs code through.
+static bool isPairedTop(const struct PageTableMemory *memory, uint64_t virtual, unsigned level) {
+    return level == 0 && memory->allocatePair != nullptr && pageIsUserHalf(virtual);
+}
+
 // A new table hooked into the empty entry at slot, unless another core hooked one first: then ours goes back and
 // theirs is used, as Linux's __pte_alloc_kernel re-checks under its lock; a compare-exchange makes it with no lock.
 // Released, so a core that reads the entry sees the new table zeroed. Returns the entry as it now stands.
 static int hookTable(const struct PageTableMemory *memory, uint64_t *slot, uint64_t seen, uint64_t virtual,
-                     uint64_t *now) {
+                     unsigned level, uint64_t *now) {
     uint64_t physical = 0;
     int error = memory->allocate(memory->context, &physical);
     if (error != 0) {
         return error;
     }
-    uint64_t made = physical | tableBitsFor(virtual);
+    uint64_t made = physical | tableBitsFor(virtual) | (isPairedTop(memory, virtual, level) ? PAGE_NO_EXECUTE : 0);
     if (__atomic_compare_exchange_n(slot, &seen, made, false, __ATOMIC_RELEASE, __ATOMIC_ACQUIRE)) {
         *now = made;
         return 0;
@@ -82,15 +87,12 @@ static int hookTable(const struct PageTableMemory *memory, uint64_t *slot, uint6
     return 0;
 }
 
-// A user-half top-level entry, as read, put in the user's table too. By every walk that finds it missing there, not
-// only the one that hooked the table: that core may be slow to come here, and a program on this one would fault until
-// it did. They all store the same table; an accessed bit lost is only set again.
-static void mirrorTop(const struct PageTableMemory *memory, uint64_t *slot, uint64_t virtual, uint64_t value) {
-    if (memory->allocatePair == nullptr || !pageIsUserHalf(virtual)) {
-        return;
-    }
+// A pair's top-level entry, as read, put in the user's table too, there for running code. By every walk that finds it
+// missing there, not only the one that hooked the table: that core may be slow to come here, and a program on this one
+// would fault until it did. They all store the same table; an accessed bit lost is only set again.
+static void mirrorTop(uint64_t *slot, uint64_t value) {
     if ((__atomic_load_n(userTwin(slot), __ATOMIC_RELAXED) & PAGE_PRESENT) == 0) {
-        __atomic_store_n(userTwin(slot), value, __ATOMIC_RELEASE);
+        __atomic_store_n(userTwin(slot), value & ~PAGE_NO_EXECUTE, __ATOMIC_RELEASE);
     }
 }
 
@@ -103,7 +105,7 @@ static int entryFor(const struct PageTableMemory *memory, uint64_t root, uint64_
         uint64_t *slot = &tableAt(memory, table)[indexAt(virtual, level)];
         uint64_t value = __atomic_load_n(slot, __ATOMIC_ACQUIRE);
         if ((value & PAGE_PRESENT) == 0) {
-            int error = hookTable(memory, slot, value, virtual, &value);
+            int error = hookTable(memory, slot, value, virtual, level, &value);
             if (error != 0) {
                 return error;
             }
@@ -111,8 +113,8 @@ static int entryFor(const struct PageTableMemory *memory, uint64_t root, uint64_
         if ((value & PAGE_HUGE) != 0) {
             return -EEXIST;
         }
-        if (level == 0) {
-            mirrorTop(memory, slot, virtual, value);
+        if (isPairedTop(memory, virtual, level)) {
+            mirrorTop(slot, value);
         }
         table = value & PAGE_ADDRESS_MASK;
     }
@@ -163,7 +165,7 @@ int pageTableMap(const struct PageTableMemory *memory, uint64_t root, uint64_t v
             return -EEXIST;
         }
         uint64_t huge = level == LEVEL_4K ? 0 : PAGE_HUGE;
-        *entry = physical | flags | huge | PAGE_PRESENT | PAGE_ACCESSED | PAGE_DIRTY;
+        *entry = physical | (flags & ~memory->dropped) | huge | PAGE_PRESENT | PAGE_ACCESSED | PAGE_DIRTY;
         uint64_t pageSize = pageSizeAt(level);
         virtual += pageSize;
         physical += pageSize;
@@ -246,7 +248,7 @@ int pageTableMapRepeated(const struct PageTableMemory *memory, uint64_t root, ui
     // shared[level]: the shared table at that level, 0 until made. Entries pointing to them are present only, not
     // writable, so no level allows a write.
     uint64_t shared[PAGE_LEVELS] = {};
-    uint64_t leaf = physical | flags | PAGE_PRESENT | PAGE_ACCESSED | PAGE_DIRTY;
+    uint64_t leaf = physical | (flags & ~memory->dropped) | PAGE_PRESENT | PAGE_ACCESSED | PAGE_DIRTY;
     while (size > 0) {
         unsigned level = leafLevelFor(virtual, 0, size, PAGE_SIZE_1G);
         uint64_t *entry = nullptr;
@@ -378,7 +380,7 @@ int pageTablePrepareTop(const struct PageTableMemory *memory, uint64_t root, uin
         if ((value & PAGE_PRESENT) != 0) {
             continue;
         }
-        int error = hookTable(memory, slot, value, virtual, &value);
+        int error = hookTable(memory, slot, value, virtual, 0, &value);
         if (error != 0) {
             return error;
         }

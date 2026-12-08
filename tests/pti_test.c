@@ -107,12 +107,23 @@ static void mapUser(uint64_t root, uint64_t virtual) {
     REQUIRE_EQUAL(pageTableMap(&memory, root, virtual, PHYSICAL, PAGE_SIZE, PAGE_USER, PAGE_SIZE), 0);
 }
 
+// Entry index of the pair: the same table in both, for running code only in the user's.
+static void checkPaired(uint64_t root, size_t index) {
+    uint64_t user = fakeEntry(&fake, root + PAGE_SIZE, index);
+    CHECK(user != 0);
+    CHECK_EQUAL(user & PAGE_NO_EXECUTE, (uint64_t)0);
+    CHECK_EQUAL(fakeEntry(&fake, root, index), user | PAGE_NO_EXECUTE);
+}
+
 TEST(aPairSharesEveryUserTable) {
     uint64_t root = startPair();
     mapUser(root, USER_PAGE);
     // The pair and three tables below it, not six.
     CHECK_EQUAL(fakePhysicalHeld(&fake), (size_t)5);
-    CHECK_EQUAL(fakeEntry(&fake, root + PAGE_SIZE, 0), fakeEntry(&fake, root, 0));
+    checkPaired(root, 0);
+    // Below the top both share one entry, so it must leave running code to the page's own.
+    uint64_t below = fakeEntry(&fake, root, 0) & PAGE_ADDRESS_MASK;
+    CHECK_EQUAL(fakeEntry(&fake, below, 0) & PAGE_NO_EXECUTE, (uint64_t)0);
     // A page mapped later in the same slot needs nothing more; one in the next slot is kept in both.
     mapUser(root, USER_PAGE + PAGE_SIZE);
     mapUser(root, TOP_SLOT);
@@ -123,6 +134,22 @@ TEST(aPairsKernelHalfIsNotMirrored) {
     uint64_t root = startPair();
     REQUIRE_EQUAL(pageTableMap(&memory, root, ENTRY_AREA_START, PHYSICAL, PAGE_SIZE, 0, PAGE_SIZE), 0);
     CHECK_EQUAL(fakeEntry(&fake, root + PAGE_SIZE, 510), (uint64_t)0);
+    CHECK_EQUAL(fakeEntry(&fake, root, 510) & PAGE_NO_EXECUTE, (uint64_t)0);
+}
+
+// The kernel's tables with isolation: PAGE_GLOBAL asked for and left out, the other rights kept.
+TEST(droppedBitsAreLeftOutOfEveryPage) {
+    uint64_t root = startSingle();
+    memory.dropped = PAGE_GLOBAL;
+    const uint64_t flags = PAGE_GLOBAL | PAGE_NO_EXECUTE;
+    REQUIRE_EQUAL(pageTableMap(&memory, root, 0, PHYSICAL, PAGE_SIZE, flags, PAGE_SIZE), 0);
+    REQUIRE_EQUAL(pageTableMapRepeated(&memory, root, TOP_SLOT, PAGE_SIZE, PHYSICAL, flags), 0);
+    const uint64_t pages[] = {0, TOP_SLOT};
+    for (size_t index = 0; index < 2; index++) {
+        struct PageTranslation translation = {};
+        REQUIRE_EQUAL(pageTableTranslate(&memory, root, pages[index], &translation), 0);
+        CHECK_EQUAL(translation.flags & flags, PAGE_NO_EXECUTE);
+    }
 }
 
 // The core that hooked the table has not stored the user's entry yet: whoever walks past does.
@@ -131,7 +158,7 @@ TEST(aWalkFillsAMissingUserEntry) {
     mapUser(root, USER_PAGE);
     ((uint64_t *)memory.reach(memory.context, root + PAGE_SIZE))[0] = 0;
     mapUser(root, USER_PAGE + PAGE_SIZE);
-    CHECK_EQUAL(fakeEntry(&fake, root + PAGE_SIZE, 0), fakeEntry(&fake, root, 0));
+    checkPaired(root, 0);
 }
 
 static void ignorePage(void *, uint64_t, uint64_t, uint64_t) {}
@@ -151,7 +178,7 @@ TEST(aReleaseClearsBothTables) {
     releaseFirstSlot(root);
     CHECK_EQUAL(fakeEntry(&fake, root, 0), (uint64_t)0);
     CHECK_EQUAL(fakeEntry(&fake, root + PAGE_SIZE, 0), (uint64_t)0);
-    CHECK_EQUAL(fakeEntry(&fake, root + PAGE_SIZE, 1), fakeEntry(&fake, root, 1));
+    checkPaired(root, 1);
 }
 
 // Without isolation a top-level table is one page, and the page after it is someone else's.
@@ -245,9 +272,11 @@ static void checkPage(uint64_t root, uint64_t virtual, uint64_t page, uint64_t r
 
 // Core 1's area at start, seen through root: the guard below each stack is a page left unmapped.
 static void checkAreaOfCore1(uint64_t root, uint64_t start) {
-    const uint64_t stackRights = PAGE_WRITE | PAGE_NO_EXECUTE;
+    const uint64_t stackRights = PAGE_WRITE | PAGE_NO_EXECUTE | PAGE_GLOBAL;
     checkPage(root, start + 1 * PAGE_SIZE, 13, stackRights);
-    checkPage(root, start + 2 * PAGE_SIZE, 12, PAGE_NO_EXECUTE);
+    checkPage(root, start + 2 * PAGE_SIZE, 12, PAGE_NO_EXECUTE | PAGE_GLOBAL);
+    CHECK_EQUAL(entryAreaTables(start), start + 2 * PAGE_SIZE);
+    CHECK_EQUAL(entryAreaIstStack(start, 3), start + 13 * PAGE_SIZE);
     checkPage(root, start + 4 * PAGE_SIZE, 14, stackRights);
     checkPage(root, start + 5 * PAGE_SIZE, 15, stackRights);
     checkPage(root, start + 13 * PAGE_SIZE, 20, stackRights);
@@ -276,7 +305,7 @@ TEST(aCoresEntryAreaIsInBothTables) {
 TEST(theIdtAndTheEntryCodeAreShared) {
     struct EntryAreas areas = startAreas();
     REQUIRE_EQUAL(entryAreasAddIdt(&areas, KERNEL_PAGES + 5 * PAGE_SIZE), 0);
-    checkPage(areas.userRoot, ENTRY_AREA_START, 5, PAGE_NO_EXECUTE);
+    checkPage(areas.userRoot, ENTRY_AREA_START, 5, PAGE_NO_EXECUTE | PAGE_GLOBAL);
     REQUIRE_EQUAL(entryAreasShare(&areas, KERNEL_PAGES + 7 * PAGE_SIZE, 2 * PAGE_SIZE, 0), 0);
     checkPage(areas.userRoot, KERNEL_PAGES + 7 * PAGE_SIZE, 7, 0);
     checkPage(areas.userRoot, KERNEL_PAGES + 8 * PAGE_SIZE, 8, 0);

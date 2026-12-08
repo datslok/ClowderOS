@@ -119,7 +119,7 @@ static void schedulingWhileAtomic(void *, struct Thread *thread, uint64_t count)
 }
 
 // The stack's guard watched, and the stack entries from user mode land on (Linux's __switch_to writing
-// cpu_current_top_of_stack; RSP0 too, as FreeBSD, until KPTI's trampoline stack).
+// cpu_current_top_of_stack; RSP0 too, as FreeBSD, unless page-table isolation's entry stack is there).
 static void running(void *, struct Thread *thread) {
     uintptr_t top = (uintptr_t)thread->stack + KERNEL_STACK_SIZE;
     exceptionsWatchTask((uintptr_t)thread->stack, top);

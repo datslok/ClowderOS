@@ -280,11 +280,14 @@ void memoryStart(const struct BootInfo *info, struct KernelMemory *memory) {
     // Built through the loader's direct map, which is live until the switch.
     earlyTables.directMapOffset = info->directMapOffset;
     earlyTableMemory = earlyPageTableMemory(&earlyTables);
+    earlyTableMemory.dropped = memory->isolated ? PAGE_GLOBAL : 0;
     const struct PageTableMemory *tables = &earlyTableMemory;
     uint64_t freeBefore = earlyMemoryFreeBytes(&earlyMemory);
-    if (pageTableCreate(tables, &memory->pageTable) != 0) {
+    // At a multiple of 8 KiB, as Linux's init_top_pgt: to the isolated entries CR3's bit 12 means a program's table.
+    if (earlyMemoryAllocate(&earlyMemory, PAGE_SIZE, 2 * PAGE_SIZE, &memory->pageTable) != 0) {
         panic("no page for the kernel's top-level table");
     }
+    memset(tables->reach(tables->context, memory->pageTable), 0, PAGE_SIZE);
     const struct IoMapSetup ioMapSetup = {
         .start = kernelLayout.vmallocStart,
         .size = VMALLOC_SIZE,
@@ -1070,6 +1073,7 @@ void memoryStartPages(const struct BootInfo *info, struct KernelMemory *memory) 
     memoryLogStats(memory);
     memory->tables = (struct PageTableMemory){
         .allocate = allocateTablePage, .reach = reachPhysical, .free = freeTablePage, .context = &memory->buddy};
+    memory->tables.dropped = earlyTableMemory.dropped;
     memory->lowTables = memory->tables;
     memory->lowTables.allocate = allocateLowTablePage;
     startKmalloc(memory);

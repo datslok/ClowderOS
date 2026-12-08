@@ -132,6 +132,7 @@ static bool testPreempt;
 static bool testSpaces;
 // test-user, test-elf: init/user_tests.h.
 static bool testUser;
+static bool testEntryDebug;
 static bool testElf;
 static bool testWake;
 static bool testBalance;
@@ -174,6 +175,7 @@ static const struct Setting TEST_SETTINGS[] = {
     {.name = "test-preempt", .type = SETTING_BOOL, .variable = &testPreempt},
     {.name = "test-spaces", .type = SETTING_BOOL, .variable = &testSpaces},
     {.name = "test-user", .type = SETTING_BOOL, .variable = &testUser},
+    {.name = "test-entry-debug", .type = SETTING_BOOL, .variable = &testEntryDebug},
     {.name = "test-elf", .type = SETTING_BOOL, .variable = &testElf},
     {.name = "test-wake", .type = SETTING_BOOL, .variable = &testWake},
     {.name = "test-balance", .type = SETTING_BOOL, .variable = &testBalance},
@@ -921,6 +923,9 @@ static void runThreadTests(void) {
     if (testUser) {
         userTestPrograms(&kernelMemory.spaces);
     }
+    if (testEntryDebug) {
+        userTestEntryDebug(&kernelMemory.spaces);
+    }
     if (testElf) {
         userTestElf(&bootInfo);
     }
@@ -1129,6 +1134,7 @@ static bool screenStarted;
     logInfo("per-core: %zu B a core; the boot core's copy reached through GS, checked", perCoreSize());
     // Random numbers before memory: KASLR places memory's regions with them.
     kernelRandomStart();
+    isolationDecide(&kernelMemory);
     memoryStart(&bootInfo, &kernelMemory);
     cpuSwitchStack(kernelMemory.bootStackTop, kernelMainOnOwnStack);
 }

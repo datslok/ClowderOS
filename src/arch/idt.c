@@ -35,12 +35,21 @@ void idtSetStack(struct IdtGate idt[IDT_VECTORS], unsigned vector, unsigned ist)
     idt[vector].ist = (uint8_t)ist;
 }
 
-void idtSetGate(struct IdtGate idt[IDT_VECTORS], unsigned vector, uintptr_t handler, unsigned ist) {
-    struct IdtGate gate = idtGate(handler, ist, 0);
+static void storeGate(struct IdtGate idt[IDT_VECTORS], unsigned vector, struct IdtGate gate) {
     uint64_t low;
     static_assert(offsetof(struct IdtGate, offsetHigh) == sizeof(low));
     __builtin_memcpy(&low, &gate, sizeof(low));
     __atomic_store_n((uint64_t *)&idt[vector], low, __ATOMIC_RELEASE);
+}
+
+void idtSetGate(struct IdtGate idt[IDT_VECTORS], unsigned vector, uintptr_t handler, unsigned ist) {
+    storeGate(idt, vector, idtGate(handler, ist, 0));
+}
+
+void idtMoveGate(struct IdtGate idt[IDT_VECTORS], unsigned vector, uintptr_t handler) {
+    struct IdtGate gate = idtGate(handler, idt[vector].ist, 0);
+    gate.attributes = idt[vector].attributes;
+    storeGate(idt, vector, gate);
 }
 
 void idtLoad(const struct IdtGate idt[IDT_VECTORS]) {

@@ -1,6 +1,6 @@
 # Page-table isolation against Meltdown (KPTI)
 
-Why a program must not have the kernel in its page tables on some CPUs, what Linux does, and our design (the user's go, Dec 8, 2026). Stage 1 is built: `docs/architecture/pti.md`.
+Why a program must not have the kernel in its page tables on some CPUs, what Linux does, and our design (the user's go, Dec 8, 2026). Stages 1 and 2 are built: `docs/architecture/pti.md`.
 
 Read: Linux v6.12's `Documentation/arch/x86/pti.rst`, `arch/x86/mm/pti.c`, `arch/x86/entry/calling.h`, `arch/x86/entry/entry_64.S`, `arch/x86/include/asm/cpu_entry_area.h`, `arch/x86/kernel/cpu/common.c`; QEMU's `target/i386/cpu.c` (master, Dec 8, 2026). Marks: [read] read there, [inf] our own reasoning.
 
@@ -31,8 +31,8 @@ A CPU with Meltdown reads a kernel page from user mode for a moment before refus
 ## The stages
 
 - **The second table** (built): the CPU check and the settings, the doorway, the user's table kept in step; unit tests, not used yet.
-- **The switch:** every entry and exit, the NMI's and the IST's too; kernel pages not global; the program boot tests also with `pti=on`. The GDT, IDT, TSS and IST stacks then used through the entry area, and the no-execute safety net: before the switch it would stop every program, as they run on the kernel's table.
-- **PCID:** the flushes by number, the user's side put off to the way back.
+- **The switch** (built): every entry and exit, the NMI's and the IST's too; kernel pages not global; the program boot tests also with `pti=on`. The GDT, IDT, TSS and IST stacks then used through the entry area, and the no-execute safety net: before the switch it would stop every program, as they run on the kernel's table.
+- **PCID:** the flushes by number, the user's side put off to the way back. Then also measured on the laptop: the entry code as global pages, as Linux has it, which needs it in 4 KiB pages in the kernel's table too.
 
 ## Testing
 

@@ -52,6 +52,10 @@ void cpuTablesInit(struct CpuTables *tables) {
     gdtTssEntry(&tables->gdt[GDT_TSS], (uintptr_t)&tables->tss, sizeof(tables->tss) - 1);
 }
 
+static void loadTss(void) {
+    __asm__ volatile("ltr %0" : : "r"(SELECTOR_TSS) : "memory");
+}
+
 void cpuTablesLoad(struct CpuTables *tables) {
     struct TableRegister gdt = {.limit = sizeof(tables->gdt) - 1, .base = (uintptr_t)tables->gdt};
     // CS cannot be moved to: a far return pops the new CS with the address to go on at.
@@ -61,5 +65,13 @@ void cpuTablesLoad(struct CpuTables *tables) {
                      : "rax", "memory");
     __asm__ volatile("mov %0, %%ss" : : "r"((uint32_t)SELECTOR_KERNEL_DATA));
     __asm__ volatile("mov %0, %%ds\n\t" "mov %0, %%es\n\t" "mov %0, %%fs\n\t" "mov %0, %%gs" : : "r"(0u));
-    __asm__ volatile("ltr %0" : : "r"(SELECTOR_TSS) : "memory");
+    loadTss();
+}
+
+void cpuTablesUseAt(struct CpuTables *tables, uintptr_t address) {
+    // Written again, so available: a busy TSS's load faults.
+    gdtTssEntry(&tables->gdt[GDT_TSS], address + offsetof(struct CpuTables, tss), sizeof(tables->tss) - 1);
+    loadTss();
+    struct TableRegister gdt = {.limit = sizeof(tables->gdt) - 1, .base = address + offsetof(struct CpuTables, gdt)};
+    __asm__ volatile("lgdt %0" : : "m"(gdt) : "memory");
 }

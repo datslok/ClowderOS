@@ -1,5 +1,6 @@
 #include "irq/user_fault.h"
 
+#include "arch/paging.h"
 #include "irq/exceptions.h"
 #include "lib/format.h"
 
@@ -21,6 +22,8 @@ void userFaultLine(char *buffer, size_t size, const char *name, uint32_t id, con
                    uint64_t cr2, unsigned core) {
     unsigned long long code = frame->errorCode;
     if (frame->vector == VECTOR_PAGE_FAULT) {
+        // Linux's sanitize_error_code: past user space always a protection fault, so it never tells what is mapped.
+        code |= cr2 >= USER_SPACE_END ? PAGE_FAULT_PROTECTION : 0;
         formatText(buffer, size, "%s[%u]: segfault at %llx ip %016llx sp %016llx error %llx likely on CPU %u", name, id,
                    (unsigned long long)cr2, (unsigned long long)frame->rip, (unsigned long long)frame->rsp, code, core);
         return;
