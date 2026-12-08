@@ -45,6 +45,7 @@
 #include "mm/memory_stress.h"
 #include "mm/mtrr.h"
 #include "proc/kernel_exec.h"
+#include "proc/limits.h"
 #include "random/kernel_random.h"
 #include "sched/kernel_sched.h"
 #include "settings/settings.h"
@@ -1020,6 +1021,7 @@ static bool screenStarted;
     memoryLogSwitch(&kernelMemory);
     startAcpi();
     memoryStartPages(&bootInfo, &kernelMemory);
+    limitsSetDefaults(kernelMemory.ramPages);
     execStart(&kernelMemory.spaces);
     moveAcpiToKmalloc();
     // Here, as memory's stats are its last lines to show: whatever starts later would push the banner off the screen.

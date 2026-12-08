@@ -41,6 +41,14 @@ TEST(addressSpacesTakeLinuxsGapLowestAddressAndMapCount) {
     CHECK_EQUAL(addressSpaceMaxMapCount(), 65530u);
 }
 
+TEST(addressSpacesTakeLinuxsIgnoreRlimitData) {
+    CHECK(!addressSpaceIgnoreDataLimit());
+    apply(&addressSpaceSettings, "ignore_rlimit_data");
+    CHECK(addressSpaceIgnoreDataLimit());
+    apply(&addressSpaceSettings, "ignore_rlimit_data=0");
+    CHECK(!addressSpaceIgnoreDataLimit());
+}
+
 // Linux's loglevel= takes any number (get_option); quiet is 4 (CONSOLE_LOGLEVEL_QUIET), debug 10
 // (CONSOLE_LOGLEVEL_DEBUG); the last one wins.
 TEST(theLogTakesLinuxsLevelSettings) {

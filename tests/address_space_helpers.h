@@ -45,6 +45,11 @@ struct FakeSpaces {
     size_t flushAllCount;
     // The RAM the overcommit guess sees, in pages (FAKE_SPACE_RAM_PAGES to start).
     uint64_t ramPages;
+    // The running process's limits, none but the stack's 8 MiB to start; how often a space's data passed its limit, and
+    // the last such size.
+    struct ResourceLimit limits[RLIM_NLIMITS];
+    size_t dataLimitPasses;
+    uint64_t dataBytesPassing;
     // The word random draws give, and how many were drawn.
     uint64_t randomWord;
     size_t randomDraws;
@@ -67,7 +72,7 @@ unsigned char *fakeSpaceByte(const struct AddressSpace *space, uint64_t virtual)
 // The free room before a region, as Linux's vma_compute_gap: less a stack's guard gap.
 uint64_t fakeSpaceGapBefore(const struct Region *region);
 
-// Every region's order, gaps and the count checked; returns the count.
+// Every region's order, gaps, the count and the page counts checked; returns the count.
 size_t fakeSpaceCheckRegions(const struct AddressSpace *space);
 
 // The region addressSpaceFindRegion gives for address is [start, end) with flags.

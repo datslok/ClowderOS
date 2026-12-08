@@ -14,12 +14,15 @@ SyscallHandler *const syscallHandlers[SYSCALL_COUNT] = {
     [SYS_madvise] = sysMadvise,
     [SYS_getpid] = sysGetpid,
     [SYS_exit] = sysExit,
+    [SYS_getrlimit] = sysGetrlimit,
     [SYS_getppid] = sysGetppid,
     [SYS_arch_prctl] = sysArchPrctl,
+    [SYS_setrlimit] = sysSetrlimit,
     [SYS_gettid] = sysGettid,
     [SYS_set_tid_address] = sysSetTidAddress,
     [SYS_exit_group] = sysExitGroup,
     [SYS_set_robust_list] = sysSetRobustList,
+    [SYS_prlimit64] = sysPrlimit64,
     [SYS_getrandom] = sysGetrandom,
 };
 // clang-format on

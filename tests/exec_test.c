@@ -186,10 +186,35 @@ TEST(itsStackIsBuiltAndMapped) {
     CHECK_EQUAL(fakeSpaceTranslate(image.space, TOP - PAGE_SIZE).flags, PAGE_WRITE | PAGE_NO_EXECUTE | PRESENT);
     CHECK(!mapped(TOP - 2 * PAGE_SIZE));
     CHECK(!mapped(TOP - 0x21000));
-    CHECK_EQUAL(image.space->stackLimit, 8 * MIB);
     // One region over it, growing down as Linux's VM_STACK_FLAGS; nothing above.
     checkRegion(0x406000, TOP - 0x21000, TOP, REGION_READ | REGION_WRITE | REGION_GROWS_DOWN | REGION_ACCOUNT);
     CHECK(addressSpaceFindRegion(image.space, TOP) == nullptr);
+}
+
+// The stack's 33 pages, then 6 of segments, 4 of them data. Refused as get_arg_page's growth, setup_arg_pages' and
+// elf_load's mappings are.
+TEST(aLoadKeepsToTheRunningProcesssLimits) {
+    static const struct {
+        enum LimitedResource resource;
+        uint64_t pages;
+        int error;
+    } CASES[] = {{RLIMIT_AS, 0, -E2BIG},   {RLIMIT_AS, 32, -EFAULT},  {RLIMIT_AS, 33, -ENOMEM},
+                 {RLIMIT_AS, 38, -ENOMEM}, {RLIMIT_DATA, 3, -ENOMEM}, {RLIMIT_AS, 39, 0},
+                 {RLIMIT_DATA, 4, 0}};
+    for (size_t index = 0; index < sizeof CASES / sizeof CASES[0]; index++) {
+        prepare(FAKE_PHYSICAL_PAGES);
+        fakeSpaces.limits[CASES[index].resource].soft = CASES[index].pages * PAGE_SIZE;
+        CHECK_EQUAL(load(), CASES[index].error);
+        CHECK_EQUAL(buffersOut, (size_t)0);
+        if (CASES[index].error == 0) {
+            CHECK_EQUAL(image.space->pageCounts.mapped, 39u);
+            CHECK_EQUAL(image.space->pageCounts.data, 4u);
+            CHECK_EQUAL(image.space->startData, 0x402010u);
+            CHECK_EQUAL(image.space->endData, 0x402100u);
+            addressSpacePut(image.space);
+        }
+        CHECK_EQUAL(fakePhysicalHeld(&fakeSpaces.physical), FAKE_SPACE_KERNEL_PAGES);
+    }
 }
 
 // PT_GNU_STACK asking for an executable stack gets one, as Linux's EXSTACK_ENABLE_X.

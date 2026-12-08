@@ -8,10 +8,12 @@
 
 // sys_brk, mmapLock held for writing: the break moved to address and returned, or the old break returned when it
 // cannot be, as Linux answers with no error code. The break is kept as given; its region ends at the page above.
-// - Refused below startBrk. Within the same page, only the value changes.
+// - Refused below startBrk, and where the heap and the program's data pass RLIMIT_DATA, in bytes, shrinking too.
+//   Within the same page, only the value changes.
 // - Shrinking unmaps the pages above (addressSpaceUnmap), refused when no region lies there or the unmap cannot be.
 // - Growing is refused past MMAP_TASK_SIZE, below mmap_min_addr, closer than a page to the next region or into a
-//   stack's guard gap, for more than RAM (mmap's overcommit guess, on the pages added), past max_map_count or for
-//   no record. The region added joins one below only from startBrk up (vma_prev_limit), never the program's bss.
+//   stack's guard gap, past RLIMIT_AS or RLIMIT_DATA (addressSpaceMayExpand), for more than RAM (mmap's overcommit
+//   guess, on the pages added), past max_map_count or for no record. The region added joins one below only from
+//   startBrk up (vma_prev_limit), never the program's bss.
 // O(log n), n the space's regions, and the pages freed.
 uint64_t brkChange(struct AddressSpace *space, uint64_t address);

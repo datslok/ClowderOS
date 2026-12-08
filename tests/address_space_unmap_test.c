@@ -15,7 +15,6 @@ static constexpr uint64_t WRITE = PAGE_FAULT_WRITE | PAGE_FAULT_USER;
 static struct AddressSpace *emptySpace(void) {
     fakeSpacesStart(FAKE_PHYSICAL_PAGES);
     struct AddressSpace *space = fakeSpaceCreate();
-    space->stackLimit = 8 * 1024 * 1024;
     return space;
 }
 

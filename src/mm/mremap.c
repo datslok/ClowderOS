@@ -4,8 +4,8 @@
 #include "lib/errno.h"
 #include "mm/mmap.h"
 
-// vma_to_resize for the oldLength bytes at address in region. Its limits (RLIMIT_AS, RLIMIT_MEMLOCK) come with
-// setrlimit.
+// vma_to_resize for the oldLength bytes at address in region, but for its limits: RLIMIT_AS and RLIMIT_DATA are the
+// callers' (addressSpaceMayExpand), RLIMIT_MEMLOCK comes with mlock.
 static int checkBlock(const struct Region *region, uint64_t address, uint64_t oldLength, uint64_t flags) {
     if (oldLength == 0 || ((flags & MREMAP_DONTUNMAP) != 0 && (region->flags & REGION_SHARED) != 0)) {
         return -EINVAL;
@@ -50,6 +50,27 @@ static int findAddress(const struct AddressSpace *space, const struct RegionMove
     return mmapPickAddress(space, hint, move->newSize, 0, address);
 }
 
+static void leaveOut(const struct AddressSpace *space, struct PageCounts *counts, uint64_t start, uint64_t size) {
+    struct PageCounts range = addressSpaceCountRange(space, start, start + size);
+    counts->mapped -= range.mapped;
+    counts->data -= range.data;
+}
+
+// mremap_to's limits: a longer block, or a second one (MREMAP_DONTUNMAP), counted after what MREMAP_FIXED replaces is
+// gone, as Linux unmaps that first.
+static bool mayMoveTo(const struct AddressSpace *space, const struct Region *region, const struct RegionMove *move,
+                      uint64_t flags) {
+    uint64_t kept = move->keepOld ? 0 : move->oldSize;
+    if (move->newSize <= kept) {
+        return true;
+    }
+    struct PageCounts counts = space->pageCounts;
+    if ((flags & MREMAP_FIXED) != 0) {
+        leaveOut(space, &counts, move->to, move->newSize);
+    }
+    return addressSpaceMayExpand(space, counts, region->flags, (move->newSize - kept) / PAGE_SIZE);
+}
+
 // mremap_to: MREMAP_FIXED or MREMAP_DONTUNMAP. Linux unmaps the new range, and the tail of a block made shorter, before
 // its last checks; here both go with the move (addressSpaceMove), so a refusal changes nothing.
 static int64_t moveTo(struct AddressSpace *space, const struct Region *region, struct RegionMove *move,
@@ -66,6 +87,9 @@ static int64_t moveTo(struct AddressSpace *space, const struct Region *region, s
         return -EINVAL;
     }
     int error = checkBlock(region, move->from, shrinks ? move->newSize : move->oldSize, flags);
+    if (error == 0 && !mayMoveTo(space, region, move, flags)) {
+        error = -ENOMEM;
+    }
     if (error == 0) {
         error = (flags & MREMAP_FIXED) != 0 ? mmapCheckAddress(space, move->to, move->newSize)
                                             : findAddress(space, move, move->to, &move->to);
@@ -81,7 +105,8 @@ static int64_t grow(struct AddressSpace *space, const struct Region *region, str
     }
     uint64_t end = move->from + move->oldSize;
     uint64_t added = move->newSize - move->oldSize;
-    if ((region->flags & REGION_ACCOUNT) != 0 && !mmapEnoughMemory(space, added)) {
+    if (!addressSpaceMayExpand(space, space->pageCounts, region->flags, added / PAGE_SIZE) ||
+        ((region->flags & REGION_ACCOUNT) != 0 && !mmapEnoughMemory(space, added))) {
         return -ENOMEM;
     }
     if (end == region->end && addressSpaceExtend(space, end, added) == 0) {

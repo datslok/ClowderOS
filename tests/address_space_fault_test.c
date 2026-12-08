@@ -19,7 +19,6 @@ static constexpr uint64_t STACK_TOP = 0x7ffff0000000;
 static struct AddressSpace *spaceWith(uint64_t start, uint64_t size, enum RegionFlags flags) {
     fakeSpacesStart(FAKE_PHYSICAL_PAGES);
     struct AddressSpace *space = fakeSpaceCreate();
-    space->stackLimit = STACK_LIMIT;
     REQUIRE_EQUAL(addressSpaceAddRegion(space, start, size, flags), 0);
     return space;
 }

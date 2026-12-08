@@ -13,11 +13,14 @@ static constexpr long SYS_writev = 20;
 static constexpr long SYS_mremap = 25;
 static constexpr long SYS_madvise = 28;
 static constexpr long SYS_getpid = 39;
+static constexpr long SYS_getrlimit = 97;
 static constexpr long SYS_getppid = 110;
 static constexpr long SYS_arch_prctl = 158;
+static constexpr long SYS_setrlimit = 160;
 static constexpr long SYS_gettid = 186;
 static constexpr long SYS_set_tid_address = 218;
 static constexpr long SYS_set_robust_list = 273;
+static constexpr long SYS_prlimit64 = 302;
 static constexpr long SYS_getrandom = 318;
 
 static inline long linuxCall3(long number, uint64_t first, uint64_t second, uint64_t third) {

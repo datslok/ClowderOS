@@ -101,8 +101,8 @@ struct Thread {
     // Its ID, Linux's pid, what gettid answers: from its making to its exit its own alone (sched/thread_id.h); 0 for a
     // core's idle thread, as Linux's.
     uint32_t id;
-    // The process it belongs to, holding a reference until it exits (proc/process.h); nullptr for a kernel thread. The
-    // scheduler never looks into it.
+    // The process it belongs to, holding a reference until this struct is freed (proc/process.h); nullptr for a kernel
+    // thread. The scheduler never looks into it.
     struct Process *process;
     // The user address set_tid_address(2) gave, Linux's clear_child_tid; 0 for none.
     uint64_t clearChildTid;
@@ -240,6 +240,10 @@ struct RunQueue {
 // running on it, Linux's this_rq and current. The thread is read in one instruction, so a preemption cannot split it.
 struct RunQueue *runQueueThisCore(void);
 struct Thread *currentThread(void);
+
+// Defined above, in proc/process.c: a freed thread's reference to its process let go, the last freeing it. No sleeping:
+// called by the next thread after a switch, or by whoever held the thread last.
+void processPut(struct Process *process);
 
 // The context already running (a core's boot stack, with stack its lowest byte) as a thread: the core's idle thread.
 void threadAdopt(struct Thread *thread, const char *name, void *stack);

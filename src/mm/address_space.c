@@ -3,6 +3,7 @@
 #include "arch/paging.h"
 #include "lib/errno.h"
 #include "lib/memory.h"
+#include "mm/mmap.h"
 #include "mm/tlb.h"
 
 // Linux's stack_guard_gap= takes pages, 256 by default (1 MiB). Linux's vm.mmap_min_addr is a sysctl, set on the
@@ -12,6 +13,7 @@
 static int stackGuardGapPages = 256;
 static uint64_t mmapMinAddress = 64 * 1024;
 static int maxMapCount = 65535 - 5;
+static bool ignoreDataLimit;
 
 static const struct Setting ADDRESS_SPACE_SETTINGS[] = {
     {.name = "stack_guard_gap",
@@ -25,6 +27,7 @@ static const struct Setting ADDRESS_SPACE_SETTINGS[] = {
      .variable = &maxMapCount,
      .minimum = 0,
      .maximum = INT32_MAX},
+    {.name = "ignore_rlimit_data", .type = SETTING_BOOL, .variable = &ignoreDataLimit},
 };
 const struct SettingsTable addressSpaceSettings = SETTINGS_TABLE(ADDRESS_SPACE_SETTINGS);
 
@@ -38,6 +41,10 @@ uint64_t addressSpaceMmapMinAddress(void) {
 
 uint64_t addressSpaceMaxMapCount(void) {
     return (uint64_t)maxMapCount;
+}
+
+bool addressSpaceIgnoreDataLimit(void) {
+    return ignoreDataLimit;
 }
 
 int addressSpaceCreate(const struct AddressSpaceMemory *memory, struct AddressSpace **space) {
@@ -187,14 +194,33 @@ static void setPreviousEnd(struct AddressSpace *space, struct Region *region, ui
     rbPropagate(&region->node, updateLargestGap);
 }
 
+// Linux's is_data_mapping.
+static bool isData(enum RegionFlags flags) {
+    return (flags & (REGION_WRITE | REGION_SHARED | REGION_GROWS_DOWN)) == REGION_WRITE;
+}
+
+// Linux's vm_stat_account: bytes, page-aligned, more (or fewer) in a region with flags. Called where a region's edges
+// or flags change, so every way to change a space keeps the counts.
+static void countBytes(struct PageCounts *counts, enum RegionFlags flags, int64_t bytes) {
+    uint64_t pages = (uint64_t)(bytes / (int64_t)PAGE_SIZE);
+    counts->mapped += pages;
+    counts->data += isData(flags) ? pages : 0;
+}
+
+static int64_t regionBytes(const struct Region *region) {
+    return (int64_t)(region->end - region->start);
+}
+
 // A region's edges moved in place: no region lies in between, so the tree's order holds; the gaps on either side
 // change.
 static void setStart(struct AddressSpace *space, struct Region *region, uint64_t start) {
+    countBytes(&space->pageCounts, region->flags, (int64_t)(region->start - start));
     region->start = start;
     setPreviousEnd(space, region, region->previousEnd);
 }
 
 static void setEnd(struct AddressSpace *space, struct Region *region, uint64_t end) {
+    countBytes(&space->pageCounts, region->flags, (int64_t)(end - region->end));
     region->end = end;
     struct Region *next = nextRegion(region);
     if (next != nullptr) {
@@ -215,6 +241,7 @@ static void insertRegion(struct AddressSpace *space, struct Region *region) {
     struct RbNode *below = rbPrevious(&region->node);
     setPreviousEnd(space, region, below != nullptr ? regionOf(below)->end : 0);
     setEnd(space, region, region->end);
+    countBytes(&space->pageCounts, region->flags, regionBytes(region));
     space->regionCount++;
 }
 
@@ -224,6 +251,7 @@ static void eraseRegion(struct AddressSpace *space, struct Region *region) {
     if (next != nullptr) {
         setPreviousEnd(space, next, region->previousEnd);
     }
+    countBytes(&space->pageCounts, region->flags, -regionBytes(region));
     space->regionCount--;
     space->memory->freeRegion(space->memory->context, region);
 }
@@ -236,8 +264,45 @@ static void joinRegions(struct AddressSpace *space, struct Region *lower, struct
     setEnd(space, lower, end);
 }
 
-// expand_downwards and acct_stack_growth: region, growing down, takes the page holding address. Linux's RLIMIT_AS,
-// mlock and overcommit checks come with those limits.
+bool addressSpaceMayExpand(const struct AddressSpace *space, struct PageCounts counts, enum RegionFlags flags,
+                           uint64_t pages) {
+    const struct AddressSpaceMemory *memory = space->memory;
+    if (counts.mapped + pages > memory->limit(memory->context, RLIMIT_AS).soft / PAGE_SIZE) {
+        return false;
+    }
+    if (!isData(flags)) {
+        return true;
+    }
+    struct ResourceLimit limit = memory->limit(memory->context, RLIMIT_DATA);
+    uint64_t data = counts.data + pages;
+    if (data <= (limit.soft == 0 ? limit.hard : limit.soft) / PAGE_SIZE) {
+        return true;
+    }
+    memory->dataLimitPassed(memory->context, data * PAGE_SIZE, limit.soft);
+    return memory->ignoreDataLimit;
+}
+
+struct PageCounts addressSpaceCountRange(const struct AddressSpace *space, uint64_t start, uint64_t end) {
+    struct PageCounts counts = {};
+    struct Region *region = findRegion(&space->regions, start);
+    while (region != nullptr && region->start < end) {
+        uint64_t from = region->start > start ? region->start : start;
+        uint64_t to = region->end < end ? region->end : end;
+        countBytes(&counts, region->flags, (int64_t)(to - from));
+        region = nextRegion(region);
+    }
+    return counts;
+}
+
+// acct_stack_growth: whether region may start at start. RLIMIT_MEMLOCK's check comes with mlock.
+static bool mayGrowTo(const struct AddressSpace *space, const struct Region *region, uint64_t start) {
+    const struct AddressSpaceMemory *memory = space->memory;
+    uint64_t added = region->start - start;
+    return addressSpaceMayExpand(space, space->pageCounts, region->flags, added / PAGE_SIZE) &&
+           region->end - start <= memory->limit(memory->context, RLIMIT_STACK).soft && mmapEnoughMemory(space, added);
+}
+
+// expand_downwards: region, growing down, takes the page holding address.
 static bool growStack(struct AddressSpace *space, struct Region *region, uint64_t address) {
     const struct AddressSpaceMemory *memory = space->memory;
     uint64_t start = address & ~(PAGE_SIZE - 1);
@@ -252,7 +317,7 @@ static bool growStack(struct AddressSpace *space, struct Region *region, uint64_
             return false;
         }
     }
-    if (region->end - start > space->stackLimit) {
+    if (!mayGrowTo(space, region, start)) {
         return false;
     }
     setStart(space, region, start);
@@ -829,6 +894,8 @@ static int changeFlags(struct AddressSpace *space, struct Region *region, uint64
     bool joinsBelow = below != nullptr && below->end == start && below->flags == flags;
     bool joinsAbove = above != nullptr && above->start == end && above->flags == flags;
     if (region->start == start && region->end == end) {
+        countBytes(&space->pageCounts, region->flags, -regionBytes(region));
+        countBytes(&space->pageCounts, flags, regionBytes(region));
         region->flags = flags;
         if (joinsAbove) {
             joinRegions(space, region, above);

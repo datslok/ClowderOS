@@ -66,6 +66,15 @@ static uint64_t randomWord(void *context) {
     return fakeSpaces.randomWord;
 }
 
+static struct ResourceLimit runningLimit(void *, enum LimitedResource resource) {
+    return fakeSpaces.limits[resource];
+}
+
+static void dataLimitPassed(void *, uint64_t dataBytes, uint64_t) {
+    fakeSpaces.dataLimitPasses++;
+    fakeSpaces.dataBytesPassing = dataBytes;
+}
+
 void fakeSpacesStart(size_t most) {
     fakePhysicalInit(&fakeSpaces.physical, most);
     fakeSpaces.tables = fakePhysicalMemory(&fakeSpaces.physical);
@@ -87,6 +96,11 @@ void fakeSpacesStart(size_t most) {
     fakeSpaces.ramPages = FAKE_SPACE_RAM_PAGES;
     fakeSpaces.randomWord = 0;
     fakeSpaces.randomDraws = 0;
+    for (size_t resource = 0; resource < RLIM_NLIMITS; resource++) {
+        fakeSpaces.limits[resource] = (struct ResourceLimit){.soft = RLIM_INFINITY, .hard = RLIM_INFINITY};
+    }
+    fakeSpaces.limits[RLIMIT_STACK].soft = STACK_LIMIT_DEFAULT;
+    fakeSpaces.dataLimitPasses = 0;
     fakeSpaces.memory = (struct AddressSpaceMemory){
         .tables = &fakeSpaces.tables,
         .pages = &fakeSpaces.tables,
@@ -104,6 +118,8 @@ void fakeSpacesStart(size_t most) {
         .maxMapCount = FAKE_SPACE_MAX_MAP_COUNT,
         .totalPages = totalPages,
         .random = randomWord,
+        .limit = runningLimit,
+        .dataLimitPassed = dataLimitPassed,
         .context = nullptr,
     };
 }
@@ -156,17 +172,24 @@ static uint64_t checkSubtree(const struct RbNode *node) {
 }
 
 // Every region above the last, knowing where the one below ends; each node's largest gap its subtree's; the count
-// right. Returns the count.
+// right, and the pages counted as each change left them (Linux's total_vm and data_vm). Returns the count.
 size_t fakeSpaceCheckRegions(const struct AddressSpace *space) {
     uint64_t end = 0;
     size_t count = 0;
+    struct PageCounts pages = {};
     for (const struct RbNode *node = rbFirst(&space->regions); node != nullptr; node = rbNext(node)) {
         const struct Region *region = regionOf(node);
         CHECK(region->start >= end && region->end > region->start);
         CHECK_EQUAL(region->previousEnd, end);
         end = region->end;
         count++;
+        uint64_t size = (region->end - region->start) / PAGE_SIZE;
+        bool data = (region->flags & REGION_WRITE) != 0 && (region->flags & (REGION_SHARED | REGION_GROWS_DOWN)) == 0;
+        pages.mapped += size;
+        pages.data += data ? size : 0;
     }
+    CHECK_EQUAL(space->pageCounts.mapped, pages.mapped);
+    CHECK_EQUAL(space->pageCounts.data, pages.data);
     CHECK_EQUAL(space->regionCount, (uint64_t)count);
     checkSubtree(space->regions.root);
     return count;

@@ -9,6 +9,7 @@
 #include "arch/rwsem.h"
 #include "lib/rbtree.h"
 #include "lib/refcount.h"
+#include "lib/resource_limit.h"
 #include "mm/page_table.h"
 #include "settings/settings.h"
 
@@ -94,7 +95,20 @@ struct AddressSpaceMemory {
     uint64_t (*totalPages)(void *context);
     // A random word, for an address chosen after the loader's (MAP_32BIT's start).
     uint64_t (*random)(void *context);
+    // Linux's rlimit(): the running process's limit, whichever space is asked about.
+    struct ResourceLimit (*limit)(void *context, enum LimitedResource resource);
+    // A space's data would be dataBytes, over RLIMIT_DATA's limit: Linux warns once. Then refused, unless
+    // ignoreDataLimit (Linux's ignore_rlimit_data).
+    void (*dataLimitPassed)(void *context, uint64_t dataBytes, uint64_t limit);
+    bool ignoreDataLimit;
     void *context;
+};
+
+// The pages in regions, touched or not: Linux's total_vm, and data_vm, those in private writable regions that are no
+// stack.
+struct PageCounts {
+    uint64_t mapped;
+    uint64_t data;
 };
 
 struct AddressSpace {
@@ -109,9 +123,10 @@ struct AddressSpace {
     uint64_t mmapLegacyBase;
     uint64_t startBrk;
     uint64_t brk;
-    // RLIMIT_STACK's soft limit at exec, the most a stack region grows to; Linux reads the process's limit at each
-    // fault, which comes with processes' limits (setrlimit).
-    uint64_t stackLimit;
+    // The program's data as Linux's loader marks it: the highest segment's start, the highest end of file bytes. brk
+    // counts it against RLIMIT_DATA.
+    uint64_t startData;
+    uint64_t endData;
     // Linux's PF_RANDOMIZE, set by the loader: addresses chosen later (MAP_32BIT's) are randomized too.
     bool randomize;
     // Linux's tlb_gen: raised each time a fault changes a present entry, so a core that kept the space loaded while
@@ -120,6 +135,7 @@ struct AddressSpace {
     // The regions, by address, and how many: Linux's map_count.
     struct RbTree regions;
     uint64_t regionCount;
+    struct PageCounts pageCounts;
     // Linux's mmap_lock: held for reading to look at the regions (a fault), for writing to change them (a stack
     // grown, mmap, brk); taken by the callers, never in here (sched/rwsem.h). A space no other thread can reach yet,
     // as exec's while it builds one, needs none: Linux takes it there only for its lock checker.
@@ -143,6 +159,7 @@ extern const struct SettingsTable addressSpaceSettings;
 uint64_t addressSpaceStackGuardGap(void);
 uint64_t addressSpaceMmapMinAddress(void);
 uint64_t addressSpaceMaxMapCount(void);
+bool addressSpaceIgnoreDataLimit(void);
 
 // A new space holding one reference, the kernel half shared, no user page: 0, or -ENOMEM.
 int addressSpaceCreate(const struct AddressSpaceMemory *memory, struct AddressSpace **space);
@@ -168,6 +185,13 @@ int addressSpaceAddRegion(struct AddressSpace *space, uint64_t start, uint64_t s
 // only itself, never the bss under startBrk (do_brk_flags expands only vma_prev_limit's region).
 int addressSpaceAddRegionAbove(struct AddressSpace *space, uint64_t start, uint64_t size, enum RegionFlags flags,
                                uint64_t joinFloor);
+// Linux's may_expand_vm: whether pages more in a region with flags stay within RLIMIT_AS, and RLIMIT_DATA for data,
+// counted from counts (the space's, or what an unmap to come will leave). A soft RLIMIT_DATA of 0 counts as its hard
+// one, for Valgrind. The callers of the functions here ask it; only addressSpaceGrowStack asks itself.
+bool addressSpaceMayExpand(const struct AddressSpace *space, struct PageCounts counts, enum RegionFlags flags,
+                           uint64_t pages);
+// The part of the space's counts within [start, end), page-aligned. O(log n), and the regions there.
+struct PageCounts addressSpaceCountRange(const struct AddressSpace *space, uint64_t start, uint64_t end);
 // Linux's find_vma: the region holding address, else the lowest above it, else nullptr. O(log n).
 const struct Region *addressSpaceFindRegion(const struct AddressSpace *space, uint64_t address);
 
@@ -246,7 +270,8 @@ enum AddressSpaceFault addressSpaceFault(struct AddressSpace *space, uint64_t ad
 
 // Linux's expand_stack_locked, mmapLock held for writing: true when a region holds address, a stack region above it
 // grown down to its page if need be (expand_downwards: not below mmapMinAddress, not within stackGuardGap of an
-// accessible region below that does not grow down, not past stackLimit). O(log n).
+// accessible region below that does not grow down, not past the running process's RLIMIT_STACK or RLIMIT_AS, not by
+// more than RAM). O(log n).
 bool addressSpaceGrowStack(struct AddressSpace *space, uint64_t address);
 
 void addressSpaceGet(struct AddressSpace *space);

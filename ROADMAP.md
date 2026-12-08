@@ -254,7 +254,7 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
 - [ ] A space's pages freed at its last thread's exit, lazy cores flushed: Linux's `mm_users`, `mm_count`, `mm_cpumask`
 - [ ] With `mm_cpumask`: lazy cores flushed before an unmap frees tables, as Linux's `freed_tables`, not only by generation
 - [ ] With `fork`: shared anonymous memory as Linux's shmem; until then `MAP_SHARED` anonymous behaves as private
-- [ ] With `setrlimit`: `RLIMIT_AS`, `RLIMIT_DATA` for `brk` and `mmap`, `RLIMIT_MEMLOCK`; the legacy layout of an unlimited stack
+- [ ] With `mlock`: `RLIMIT_MEMLOCK`; the other limits, stored since `limits`, each enforced with what it limits
 - [ ] `mlock`, `munlock`: `VM_LOCKED` regions and `locked_vm`, `MAP_LOCKED` marking its region ([mmap](docs/architecture/mmap.md))
 - [ ] Transparent huge pages: anonymous mappings of 2 MiB multiples aligned to 2 MiB and given 2 MiB pages, as Linux 6.12
 - [ ] The huge page pool (`vm.nr_hugepages`, hugetlbfs) for `MAP_HUGETLB`; 1 GiB pages where the CPU has them
@@ -268,7 +268,7 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
   - [x] 1. `writev`, `getrandom`, `set_robust_list`; a musl and a glibc hello world run unchanged; a boot test (`libc-hello`)
     - [x] glibc's hello world built by anyone: a script fetches Debian's glibc and links it (`glibc-fetch`)
   - [x] 2. Processes and IDs: `struct Process`, the ID tree; `getpid`, `gettid`, `set_tid_address` ([plan](docs/research/PROCESSES.md), `processes`)
-  - [ ] 3. Limits: `prlimit64`, `getrlimit`, `setrlimit`; `RLIMIT_AS`, `RLIMIT_DATA` and `RLIMIT_STACK` enforced
+  - [x] 3. Limits: `prlimit64`, `getrlimit`, `setrlimit`; `RLIMIT_AS`, `RLIMIT_DATA` and `RLIMIT_STACK` enforced (`limits`)
   - [ ] 4. `rseq`: the CPU's number kept in user memory, a critical section restarted when preempted or moved
 - [ ] With reclaim: `MADV_FREE` lazy as Linux's, its pages dropped only when memory runs short; freed at once until then
 - [ ] `arch_prctl`'s other options: `ARCH_GET_CPUID`, `ARCH_SET_CPUID` by CPUID faulting, `ARCH_GET_XCOMP_SUPP`

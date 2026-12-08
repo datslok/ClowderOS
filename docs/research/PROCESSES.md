@@ -1,6 +1,6 @@
 # Processes, IDs and limits
 
-How a program becomes a process: what its threads share, its ID, its limits. From Linux v6.12's source and our own code as it was on Dec 8, 2026. Stages 2 and 3 of `LIBC_START.md`'s plan; the user's go Dec 8, 2026. Processes and IDs are built (`docs/architecture/processes.md`), limits not yet.
+How a program becomes a process: what its threads share, its ID, its limits. From Linux v6.12's source and our own code as it was on Dec 8, 2026. Stages 2 and 3 of `LIBC_START.md`'s plan; the user's go Dec 8, 2026. Built: `docs/architecture/processes.md`.
 
 Marks: [read] read in Linux's source, [inf] our own reasoning.
 
@@ -12,7 +12,7 @@ Marks: [read] read in Linux's source, [inf] our own reasoning.
 - **`do_prlimit`:** the resource past 15 `-EINVAL`, clamped against speculation; soft over hard `-EINVAL`; `RLIMIT_NOFILE`'s hard one over `nr_open` `-EPERM`; raising a hard one without `CAP_SYS_RESOURCE` `-EPERM`. `prlimit64` reads the new limits first (`-EFAULT`), then looks up the ID (`-ESRCH`), then checks the caller may (`-EPERM`).
 - **Defaults (`INIT_RLIMITS`):** stack 8 MiB soft; core 0 soft; open files 1024 and 4096; locked memory 8 MiB both; message queues `MQ_BYTES_MAX`; nice and real-time priority 0; processes and pending signals half of `max_threads`; the rest unlimited.
 - **`RLIMIT_AS`** against `total_vm`, **`RLIMIT_DATA`** against `data_vm` (private writable, not stack), both in pages, in `may_expand_vm`. A soft `RLIMIT_DATA` of 0 counts as its hard one (for Valgrind); `ignore_rlimit_data` on the command line only warns. `brk` checks `RLIMIT_DATA` in bytes too, the heap plus the program's data (`check_data_rlimit`).
-- **`RLIMIT_STACK`** is read at each growth (`acct_stack_growth`), and at exec for `mmap`'s base; unlimited gives the legacy bottom-up layout (`mmap_is_legacy`).
+- **`RLIMIT_STACK`** is read at each growth (`acct_stack_growth`), and at exec for `mmap`'s base. Unlimited gives the legacy bottom-up layout only in the generic `mmap_is_legacy`; x86 has its own, which looks at the personality and `vm.legacy_va_layout` alone.
 
 ## The design
 
