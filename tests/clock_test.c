@@ -16,6 +16,13 @@ TEST(theTimeCountsFromTheBase) {
     CHECK_EQUAL(clockRead(&clock, 1000 + 12345), 12345);
 }
 
+TEST(aSpanIsItsCyclesAtTheRateWhereverTheBaseIs) {
+    struct Clock clock = {};
+    clockSetRate(&clock, 1000, 2 * ONE_GHZ);
+    struct ClockBase base = clockReadBase(&clock);
+    CHECK_EQUAL(clockSpan(&base, 500), 250);
+}
+
 // At 2.4 GHz the multiplier is 1789569706.67: rounded, 1000 s read 186 ns long; cut, they would read 372 ns short.
 TEST(theMultiplierIsRounded) {
     struct Clock clock = {};

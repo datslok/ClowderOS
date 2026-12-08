@@ -45,9 +45,14 @@ void getrandomKey(uint8_t key[CHACHA20_KEY_SIZE]) {
     cpuInterruptsRestore(flags);
 }
 
+void syscallEnterFromUser(void) {
+    userCyclesEnterKernel(&currentThread()->userCycles, clockTsc());
+}
+
 // Linux's do_syscall_64: interrupts on for the call, as its syscall_enter_from_user_mode turns them on; off again for
 // the work before the return, which decides sysret or iret last.
 bool syscallDispatch(struct InterruptFrame *frame, int64_t number) {
+    syscallEnterFromUser();
     cpuInterruptsOn();
     if (!syscallRun(syscallHandlers, frame, number)) {
         reportUnknown(number);
@@ -118,6 +123,7 @@ void syscallExitToUser(struct InterruptFrame *frame) {
                 continue;
             }
             loadFpu(thread);
+            userCyclesLeaveKernel(&thread->userCycles, clockTsc());
             return;
         }
         cpuInterruptsOn();

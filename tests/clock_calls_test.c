@@ -130,11 +130,6 @@ TEST(cpuClocksAreFoundAsLinuxsPidForClock) {
     CHECK_EQUAL(getResolution(processClock(OTHER_ID, CPUCLOCK_SCHED)), 0);
     CHECK_EQUAL(getTime(threadClock(OTHER_ID, CPUCLOCK_SCHED)), (int64_t)-EINVAL);
     CHECK_EQUAL(getTime(processClock(OTHER_ID + 1, CPUCLOCK_SCHED)), (int64_t)-EINVAL);
-    for (int32_t which = 0; which < 4; which++) {
-        int64_t wanted = which == CPUCLOCK_SCHED ? 0 : -EINVAL;
-        CHECK_EQUAL(getTime(processClock(OTHER_ID, which)), wanted);
-        CHECK_EQUAL(getTime(threadClock(0, which)), wanted);
-    }
     other.process = &process;
     CHECK_EQUAL(getTime(threadClock(OTHER_ID, CPUCLOCK_SCHED)), 0);
     checkTold(3, 7);
@@ -144,6 +139,26 @@ TEST(cpuClocksAreFoundAsLinuxsPidForClock) {
     CHECK_EQUAL(getTime(processClock(OWN_ID, CPUCLOCK_SCHED)), 0);
     CHECK_EQUAL(getResolution(processClock(OWN_ID, CPUCLOCK_SCHED)), (int64_t)-EINVAL);
     CHECK_EQUAL(other.references.refs, 1);
+}
+
+// CPUCLOCK_PROF, VIRT and SCHED: all its time, user mode's, all again; 3 is a device's clock. The fake core's TSC
+// counts 2 cycles a nanosecond.
+TEST(cpuClocksTellUserModeApart) {
+    setUp();
+    other.userCycles.balance = 2 * 1'000'000'009;
+    currentThread()->fair.sumExecRuntime = 2'000'000'005;
+    currentThread()->userCycles.balance = 2 * 1'000'000'003;
+    for (int32_t which = 0; which < 3; which++) {
+        bool user = which == 1;
+        CHECK_EQUAL(getTime(processClock(OTHER_ID, which)), 0);
+        checkTold(user ? 1 : 3, user ? 9 : 7);
+        CHECK_EQUAL(getTime(threadClock(0, which)), 0);
+        checkTold(user ? 1 : 2, user ? 3 : 5);
+        CHECK_EQUAL(getResolution(processClock(0, which)), 0);
+        checkTold(0, 1);
+    }
+    CHECK_EQUAL(getTime(processClock(OTHER_ID, 3)), (int64_t)-EINVAL);
+    CHECK_EQUAL(getTime(threadClock(0, 3)), (int64_t)-EINVAL);
 }
 
 TEST(gettimeofdayAndTimeTellTheDate) {

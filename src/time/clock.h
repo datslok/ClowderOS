@@ -47,6 +47,11 @@ static inline struct ClockBase clockReadBase(const struct Clock *clock) {
     }
 }
 
+// How long cycles last at the base's rate.
+static inline uint64_t clockSpan(const struct ClockBase *base, uint64_t cycles) {
+    return (uint64_t)((unsigned __int128)cycles * base->mult >> CLOCK_SHIFT);
+}
+
 // The time at cycles; 0 before a rate is set, and the base for cycles before it. Inline, as programs read the clock by
 // it too (vdso/clock.c).
 static inline uint64_t clockRead(const struct Clock *clock, uint64_t cycles) {
@@ -54,7 +59,7 @@ static inline uint64_t clockRead(const struct Clock *clock, uint64_t cycles) {
     if (cycles < base.cycles) {
         return base.ns;
     }
-    return base.ns + (uint64_t)((unsigned __int128)(cycles - base.cycles) * base.mult >> CLOCK_SHIFT);
+    return base.ns + clockSpan(&base, cycles - base.cycles);
 }
 
 // The first cycle count at which the clock reads ns or later: clockRead's inverse rounded up, so a timer set for it

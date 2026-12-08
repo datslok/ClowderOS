@@ -1,8 +1,8 @@
 # The date and the clock calls
 
-Covers: `src/time/rtc.c`, `src/time/rtc.h`, `src/time/kernel_real_time.c`, `src/time/kernel_real_time.h`, `src/syscall/clock.c`, `src/syscall/clock.h`
+Covers: `src/time/rtc.c`, `src/time/rtc.h`, `src/time/kernel_real_time.c`, `src/time/kernel_real_time.h`, `src/syscall/clock.c`, `src/syscall/clock.h`, `src/sched/cpu_time.c`, `src/sched/cpu_time.h`, `src/syscall/usage.c`, `src/syscall/usage.h`
 
-How the kernel knows the date, and how a program asks for the time by system call; mostly it does not need to (`vdso.md`). The clock underneath: `time.md`; why, with Linux's source: `docs/research/VDSO.md`. Tests: `tests/rtc_test.c`, `tests/clock_calls_test.c`, `tests/programs/clock_check.c` in `boot-elf-test`, whose QEMU is powered on at 2028-02-29T23:30:00 (`--date`).
+How the kernel knows the date, and how a program asks for the time by system call; mostly it does not need to (`vdso.md`). The clock underneath: `time.md`; why, with Linux's source: `docs/research/VDSO.md`. Tests: `tests/rtc_test.c`, `tests/clock_calls_test.c`, `tests/cpu_time_test.c`, `tests/programs/clock_check.c` in `boot-elf-test`, whose QEMU is powered on at 2028-02-29T23:30:00 (`--date`).
 
 ## The date
 
@@ -21,12 +21,25 @@ How the kernel knows the date, and how a program asks for the time by system cal
 | `CLOCK_REALTIME`, `_COARSE`, `CLOCK_TAI` | The date; atomic time's offset starts at 0, as Linux's |
 | `CLOCK_MONOTONIC`, `_RAW`, `_COARSE`, `CLOCK_BOOTTIME` | Since boot; one clock, as nothing slews it or suspends the machine |
 | `CLOCK_PROCESS_CPUTIME_ID`, `CLOCK_THREAD_CPUTIME_ID` | How long the caller has run |
-| Negative: a process's or a thread's CPU time by ID | Any process's, a thread's only of the caller's process (`pid_for_clock`); of Linux's three times only the scheduler's, which the libcs use |
+| Negative: a process's or a thread's CPU time by ID | Any process's, a thread's only of the caller's process (`pid_for_clock`); user mode's alone, or all of it, which Linux has two clocks for and the libcs use one of |
 | The alarm clocks (8, 9), 10, the auxiliary ones (16 to 23) | `-EINVAL`, as Linux without an RTC that can wake the machine, and by default |
 
 - **Coarse clocks are exact,** where Linux's are the last tick's time: there is no tick.
 - **The resolution is 1 ns for every clock,** where Linux's coarse ones say a tick. Wine uses the coarse date only at 1 ms or finer.
-- **CPU time** (`threadRuntime`, Linux's `task_sched_runtime`): the thread's queue locked, a running thread counted up to now, on any core. A process's is its one thread's until `clone`.
 - **The time zone** `gettimeofday` gives is 0, as Linux's until someone sets it.
 
 **Cost:** a system call and the clock's read; for CPU time, the run queue's lock.
+
+## CPU time
+
+How long a thread has run, and how much of it in user mode and in the kernel, Linux's `utime` and `stime`. A process's is its one thread's until `clone`.
+
+- **All of it** (`threadRuntime`, Linux's `task_sched_runtime`): the thread's queue locked, a running thread counted up to now, on any core.
+- **User mode is measured,** where Linux by default samples it at each tick, as there is no tick: the TSC is read at every way into the kernel (`syscallEnterFromUser`) and out (`syscallExitToUser`). A thread changes cores only in the kernel, so a stretch lies on one core and a switch counts nothing.
+- **One word a thread** (`struct UserCycles`): the sum of cycles in the kernel, the sum less the TSC at the exit in user mode, so below 0. Another core reads it whole and knows which it is.
+- **The kernel's part is the rest** (`cpuTimeSplit`, Linux's `cputime_adjust`): the two always add up to the runtime, and neither goes back when the TSC's rate is refined.
+- **The TSC even when the clock is the HPET,** whose read takes a microsecond: its cycles are then turned to nanoseconds by its average rate since the boot (`clockTscSpan`).
+- **Interrupts** count as the kernel's time of the thread they came in on, as Linux's without `IRQ_TIME_ACCOUNTING`; an NMI from user mode as the program's.
+- **`times`** (100, `syscall/usage.c`): in hundredths of a second, Linux's `USER_HZ`; its answer counts from the boot. The children's are 0 until `fork`.
+
+**Cost:** two `rdtsc`, an addition and a subtraction each trip into the kernel, about 58 cycles on Zen 4, timed in a Windows program: at 100,000 calls a second, 0.14% of a core. Idle costs nothing.

@@ -92,6 +92,10 @@ static inline struct InterruptFrame syscallUserFrame(uint64_t rip, uint64_t rsp)
 // syscall/, the layer with the calls.
 bool syscallDispatch(struct InterruptFrame *frame, int64_t number);
 
+// Linux's enter_from_user_mode, called first by an interrupt or exception from user mode, interrupts off:
+// syscallDispatch does the same itself. Not by an NMI, whose time stays the program's. Defined by syscall/ too.
+void syscallEnterFromUser(void);
+
 // Linux's exit_to_user_mode_loop, the work before any return to user mode, by a call or an interrupt: interrupts off
 // on entry and return. Defined by syscall/ too.
 void syscallExitToUser(struct InterruptFrame *frame);

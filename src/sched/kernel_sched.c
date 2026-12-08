@@ -138,6 +138,14 @@ static uint64_t now(void *) {
     return clockNow();
 }
 
+static uint64_t tsc(void *) {
+    return clockTsc();
+}
+
+static uint64_t tscSpan(void *, uint64_t cycles) {
+    return clockTscSpan(cycles);
+}
+
 static void sliceExpire(struct TimerEvent *, uint64_t) {
     runQueueSliceExpired(THIS_CORE_POINTER(runQueue));
 }
@@ -205,6 +213,8 @@ void schedStartCore(void) {
                      .dropGuesses = dropGuesses,
                      .applyWishes = applyWishes,
                      .now = now,
+                     .tsc = tsc,
+                     .tscSpan = tscSpan,
                      .armSlice = armSlice,
                      .disarmSlice = disarmSlice,
                      .kick = kick,

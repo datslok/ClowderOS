@@ -30,12 +30,3 @@ static inline bool cpuRdseed(uint64_t *value) {
     }
     return false;
 }
-
-// The cycle counter, mixed into the seed as Linux's random_get_entropy; never read as time (that goes through the
-// clock interface, CLAUDE.md rule 8).
-static inline uint64_t cpuCycleCounter(void) {
-    uint32_t low = 0;
-    uint32_t high = 0;
-    __asm__ volatile("rdtsc" : "=a"(low), "=d"(high));
-    return (uint64_t)high << 32 | low;
-}

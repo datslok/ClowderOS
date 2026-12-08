@@ -26,17 +26,21 @@ static bool mayRead(const struct Thread *thread, bool perThread, bool reading) {
     return leadsProcess(thread) || (reading && thread == currentThread());
 }
 
-// A negative clock ID's CPU time. A process has one thread until clone(2), so its time is that thread's. Only the
-// scheduler's time (CPUCLOCK_SCHED), what clock_getcpuclockid(3) and pthread_getcpuclockid(3) ask for: Linux's other
-// two need the time in user mode counted apart (ROADMAP.md), and are -EINVAL until then. So is a device's clock
-// (CLOCKFD, 3), as no file descriptor has one.
+// Linux's cpu_clock_sample. Its CPUCLOCK_PROF adds up sampled ticks; ours are measured, and add up to the runtime.
+static uint64_t cpuClockOf(struct Thread *thread, int32_t which) {
+    return which == CPUCLOCK_VIRT ? threadCpuTime(thread).userNs : threadRuntime(thread);
+}
+
+// A negative clock ID's CPU time. A process has one thread until clone(2), so its time is that thread's. A device's
+// clock (CLOCKFD, 3) is -EINVAL, as no file descriptor has one.
 static int readCpuClock(int32_t clock, bool reading, uint64_t *ns) {
-    if ((clock & CPUCLOCK_CLOCK_MASK) != CPUCLOCK_SCHED) {
+    int32_t which = clock & CPUCLOCK_CLOCK_MASK;
+    if (which >= CPUCLOCK_MAX) {
         return -EINVAL;
     }
     uint32_t id = ~(uint32_t)(clock >> 3);
     if (id == 0) {
-        *ns = threadRuntime(currentThread());
+        *ns = cpuClockOf(currentThread(), which);
         return 0;
     }
     struct Thread *thread = threadFind(id);
@@ -45,7 +49,7 @@ static int readCpuClock(int32_t clock, bool reading, uint64_t *ns) {
     }
     int error = mayRead(thread, (clock & CPUCLOCK_PERTHREAD_MASK) != 0, reading) ? 0 : -EINVAL;
     if (error == 0) {
-        *ns = threadRuntime(thread);
+        *ns = cpuClockOf(thread, which);
     }
     threadPut(thread);
     return error;

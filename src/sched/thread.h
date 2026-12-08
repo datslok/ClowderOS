@@ -19,6 +19,7 @@
 #include "lib/refcount.h"
 #include "mm/address_space.h"
 #include "mm/layout.h"
+#include "sched/cpu_time.h"
 #include "sched/fair.h"
 #include "speculation/wishes.h"
 
@@ -90,6 +91,9 @@ struct Thread {
     bool onCore;
     // Its place in EEVDF's queue; the idle thread has none in use.
     struct FairEntity fair;
+    // Its time in user mode, and the last answer of threadCpuTime, under its queue's lock (Linux's prev_cputime).
+    struct UserCycles userCycles;
+    struct CpuTime toldTime;
     // Its core's queue, Linux's task_cpu.
     struct RunQueue *queue;
     // Holders of this struct, Linux's usage (threadGet): the thread itself until its exit's switch, and each other.
@@ -172,6 +176,9 @@ struct RunQueueHooks {
     void (*applyWishes)(void *context, const struct SpeculationWishes *wishes);
     // The clock, in nanoseconds.
     uint64_t (*now)(void *context);
+    // The TSC, and how long cycles of it last in nanoseconds, for threads' time in user mode.
+    uint64_t (*tsc)(void *context);
+    uint64_t (*tscSpan)(void *context, uint64_t cycles);
     // The slice's timer on this core: armed for the clock's deadlineNs, replacing what it held, or disarmed. Its
     // expiry calls runQueueSliceExpired from its interrupt.
     void (*armSlice)(void *context, uint64_t deadlineNs);
@@ -320,6 +327,9 @@ void threadYield(void);
 
 // How long thread has run, in nanoseconds, up to now if it is running, on any core: Linux's task_sched_runtime.
 uint64_t threadRuntime(struct Thread *thread);
+
+// The same, split into user mode and the kernel: Linux's task_cputime_adjusted.
+struct CpuTime threadCpuTime(struct Thread *thread);
 
 // The running thread ends, as a thread function returning does: its state set dead under its wake lock, as Linux's
 // set_special_state, so a waker that read an older sleep state cannot overwrite it; the next thread, or the idle one,

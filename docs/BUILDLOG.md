@@ -247,3 +247,13 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 - It asks the user instead of refusing: their rule is "ask first", and a refusal would still stand after their yes.
 - Only a command that boots looks at the process list, so other commands cost nothing more.
 - Planted bugs: 11 of 11 by its tests.
+
+### `cpu-time`: user and system time, stage 1, the split (Dec 8, 2026)
+
+- The user's choice: measured at every way into the kernel and out, not sampled by a timer on busy cores. Sampling at 100 a second would cost calls nothing, but guesses, tells nothing of a program shorter than 10 ms, and interrupts games.
+- illumos measures at each system call too (`syscall_mstate`), macOS on ARM alone; Linux and FreeBSD sample and scale to the runtime. Linux can measure (`VIRT_CPU_ACCOUNTING_GEN`) and calls its overhead significant.
+- Two TSC reads and the sum took 58 cycles on Zen 4, timed in a Windows program. Not seen yet: the whole call's cost on real hardware.
+- Only user mode is counted, so the scheduler's switch is unchanged.
+- A sum and a stamp apart would need a sequence count for readers on other cores; one signed word needs none.
+- `getrusage` is a stage of its own: the faults, switches and peak memory it tells are not counted yet, and zeros would be wrong.
+- Planted bugs: 13 of 13 by the unit tests, 7 of 7 by the boots. Exceptions not counted passed until `clock_check` looked at user mode again after its page faults.

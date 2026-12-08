@@ -2,6 +2,7 @@
 
 #include "arch/cpu.h"
 #include "arch/io.h"
+#include "lib/wide.h"
 #define LOG_PREFIX "tsc: "
 #include "log/log.h"
 #include "log/panic.h"
@@ -58,6 +59,8 @@ static uint64_t readPmTimer(void *context) {
 struct ClockPage kernelClockPage = {.onTsc = true};
 static struct Clock *const kernelClock = &kernelClockPage.clock;
 static uint64_t bootCycles;
+// The TSC as a clock on another counter read 0.
+static uint64_t counterStartTsc;
 // The clock's counter: the TSC, read straight by rdtsc (no call through a pointer on the common path), else the HPET
 // or the PM timer, read and stretched to 64 bits. Set once by clockStart, before any other core runs, as is
 // kernelClockPage.onTsc.
@@ -109,6 +112,16 @@ uint64_t clockCyclesNow(void) {
 
 uint64_t clockNow(void) {
     return clockRead(kernelClock, clockCyclesNow());
+}
+
+// Off the TSC its rate was never measured, and may change; the average is as right as a count of its cycles can be.
+uint64_t clockTscSpan(uint64_t cycles) {
+    if (kernelClockPage.onTsc) {
+        struct ClockBase base = clockReadBase(kernelClock);
+        return clockSpan(&base, cycles);
+    }
+    uint64_t passed = cpuReadTsc() - counterStartTsc;
+    return wideDivide((unsigned __int128)cycles * clockNow(), passed);
 }
 
 uint64_t clockCyclesAt(uint64_t ns) {
@@ -255,6 +268,7 @@ static void startOnCounter(const struct ClockCounter *counter) {
     kernelClockPage.onTsc = false;
     clockCounter = counter;
     clockSetRate(kernelClock, counterRead(&stretch, counter), counter->hz);
+    counterStartTsc = cpuReadTsc();
     kernelLog.clock_ns = clockNow;
 }
 
