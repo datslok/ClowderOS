@@ -30,46 +30,6 @@ static const struct Region *regionOf(const struct RbNode *node) {
     return RB_ENTRY(node, const struct Region, node);
 }
 
-// The free room before a region, as Linux's vma_compute_gap: from the end of the one below to the start, less a
-// stack's guard gap.
-static uint64_t gapBefore(const struct Region *region) {
-    uint64_t start = region->start;
-    if ((region->flags & REGION_GROWS_DOWN) != 0) {
-        start = start > FAKE_SPACE_GUARD_GAP ? start - FAKE_SPACE_GUARD_GAP : 0;
-    }
-    return start > region->previousEnd ? start - region->previousEnd : 0;
-}
-
-static uint64_t checkSubtree(const struct RbNode *node) {
-    if (node == nullptr) {
-        return 0;
-    }
-    uint64_t largest = gapBefore(regionOf(node));
-    uint64_t left = checkSubtree(node->left);
-    uint64_t right = checkSubtree(node->right);
-    largest = left > largest ? left : largest;
-    largest = right > largest ? right : largest;
-    CHECK_EQUAL(regionOf(node)->largestGap, largest);
-    return largest;
-}
-
-// Every region above the last, knowing where the one below ends; each node's largest gap its subtree's; the count
-// right. Returns the count.
-static size_t checkRegions(const struct AddressSpace *space) {
-    uint64_t end = 0;
-    size_t count = 0;
-    for (const struct RbNode *node = rbFirst(&space->regions); node != nullptr; node = rbNext(node)) {
-        const struct Region *region = regionOf(node);
-        CHECK(region->start >= end && region->end > region->start);
-        CHECK_EQUAL(region->previousEnd, end);
-        end = region->end;
-        count++;
-    }
-    CHECK_EQUAL(space->regionCount, (uint64_t)count);
-    checkSubtree(space->regions.root);
-    return count;
-}
-
 // The search done by walking every gap: what the tree's search must find.
 static int slowGap(const struct AddressSpace *space, uint64_t length, uint64_t low, uint64_t high, bool topDown,
                    uint64_t *found) {
@@ -80,7 +40,7 @@ static int slowGap(const struct AddressSpace *space, uint64_t length, uint64_t l
     for (;;) {
         uint64_t gapEnd = UINT64_MAX;
         if (node != nullptr) {
-            gapEnd = gapStart + gapBefore(regionOf(node));
+            gapEnd = gapStart + fakeSpaceGapBefore(regionOf(node));
         }
         uint64_t from = gapStart > low ? gapStart : low;
         uint64_t to = gapEnd < high ? gapEnd : high;
@@ -128,16 +88,16 @@ TEST(aRegionJoinsNeighboursWithTheSameFlags) {
     struct AddressSpace *space = emptySpace();
     REQUIRE_EQUAL(addressSpaceAddRegion(space, USER_VIRTUAL, PAGE_SIZE, READ_WRITE), 0);
     REQUIRE_EQUAL(addressSpaceAddRegion(space, USER_VIRTUAL + 2 * PAGE_SIZE, PAGE_SIZE, READ_WRITE), 0);
-    CHECK_EQUAL(checkRegions(space), 2u);
+    CHECK_EQUAL(fakeSpaceCheckRegions(space), 2u);
     REQUIRE_EQUAL(addressSpaceAddRegion(space, USER_VIRTUAL + PAGE_SIZE, PAGE_SIZE, READ_WRITE), 0);
-    CHECK_EQUAL(checkRegions(space), 1u);
+    CHECK_EQUAL(fakeSpaceCheckRegions(space), 1u);
     checkRegion(addressSpaceFindRegion(space, 0), USER_VIRTUAL, USER_VIRTUAL + 3 * PAGE_SIZE, READ_WRITE);
     CHECK_EQUAL(fakeSpaces.regionsMade - fakeSpaces.regionsFreed, 1u);
     REQUIRE_EQUAL(addressSpaceAddRegion(space, USER_VIRTUAL - PAGE_SIZE, PAGE_SIZE, READ_WRITE), 0);
     checkRegion(addressSpaceFindRegion(space, 0), USER_VIRTUAL - PAGE_SIZE, USER_VIRTUAL + 3 * PAGE_SIZE, READ_WRITE);
     REQUIRE_EQUAL(addressSpaceAddRegion(space, USER_VIRTUAL + 3 * PAGE_SIZE, PAGE_SIZE, REGION_READ), 0);
     REQUIRE_EQUAL(addressSpaceAddRegion(space, USER_VIRTUAL - 2 * PAGE_SIZE, PAGE_SIZE, STACK), 0);
-    CHECK_EQUAL(checkRegions(space), 3u);
+    CHECK_EQUAL(fakeSpaceCheckRegions(space), 3u);
     checkRegion(addressSpaceFindRegion(space, USER_VIRTUAL + 3 * PAGE_SIZE), USER_VIRTUAL + 3 * PAGE_SIZE,
                 USER_VIRTUAL + 4 * PAGE_SIZE, REGION_READ);
 }
@@ -150,7 +110,7 @@ TEST(theGapSearchFindsWhatAWalkOfEveryGapFinds) {
     REQUIRE_EQUAL(addressSpaceAddRegion(space, 0x1003000, PAGE_SIZE, REGION_READ), 0);
     REQUIRE_EQUAL(addressSpaceAddRegion(space, 0x1010000, PAGE_SIZE, READ_WRITE), 0);
     REQUIRE_EQUAL(addressSpaceAddRegion(space, 0x1400000, PAGE_SIZE, STACK), 0);
-    checkRegions(space);
+    fakeSpaceCheckRegions(space);
     uint64_t found = 0;
     CHECK_EQUAL(addressSpaceFindGap(space, PAGE_SIZE, 0, 0x2000000, true, &found), 0);
     CHECK_EQUAL(found, 0x2000000 - PAGE_SIZE);
@@ -195,7 +155,7 @@ TEST(gapsStayRightThroughAddsAndUnmaps) {
             int error = addressSpaceAddRegion(space, start, size, flags);
             CHECK(error == 0 || error == -EEXIST);
         }
-        checkRegions(space);
+        fakeSpaceCheckRegions(space);
         checkSearch(space, ((seed >> 40) % 4 + 1) * PAGE_SIZE, 0, USER_SPACE_END);
         checkSearch(space, ((seed >> 44) % 4 + 1) * PAGE_SIZE, base + 0x40000, base + 0x80000);
     }
@@ -208,7 +168,7 @@ TEST(aStackGrownKeepsTheGapsRight) {
     REQUIRE_EQUAL(addressSpaceAddRegion(space, 0x2000000, PAGE_SIZE, STACK), 0);
     REQUIRE(addressSpaceGrowStack(space, 0x1f00000));
     checkRegion(addressSpaceFindRegion(space, 0x1001000), 0x1f00000, 0x2001000, STACK);
-    checkRegions(space);
+    fakeSpaceCheckRegions(space);
     uint64_t found = 0;
     CHECK_EQUAL(addressSpaceFindGap(space, PAGE_SIZE, 0x1001000, 0x2000000, true, &found), 0);
     CHECK_EQUAL(found, 0x1f00000 - FAKE_SPACE_GUARD_GAP - PAGE_SIZE);
@@ -226,7 +186,7 @@ TEST(unmappingInsideARegionCutsItInTwo) {
     size_t freed = fakeSpaces.physical.freedCount;
     uint64_t generation = space->tlbGeneration;
     REQUIRE_EQUAL(addressSpaceUnmap(space, USER_VIRTUAL + 2 * PAGE_SIZE, 2 * PAGE_SIZE), 0);
-    CHECK_EQUAL(checkRegions(space), 2u);
+    CHECK_EQUAL(fakeSpaceCheckRegions(space), 2u);
     checkRegion(addressSpaceFindRegion(space, 0), USER_VIRTUAL, USER_VIRTUAL + 2 * PAGE_SIZE, READ_WRITE);
     checkRegion(addressSpaceFindRegion(space, USER_VIRTUAL + 2 * PAGE_SIZE), USER_VIRTUAL + 4 * PAGE_SIZE,
                 USER_VIRTUAL + 8 * PAGE_SIZE, READ_WRITE);
@@ -252,7 +212,7 @@ TEST(unmappingTheLastRegionFreesItsTables) {
     REQUIRE_EQUAL(addressSpaceFault(space, USER_VIRTUAL + PAGE_SIZE, WRITE), FAULT_HANDLED);
     size_t freed = fakeSpaces.physical.freedCount;
     REQUIRE_EQUAL(addressSpaceUnmap(space, USER_VIRTUAL, 4 * PAGE_SIZE), 0);
-    CHECK_EQUAL(checkRegions(space), 0u);
+    CHECK_EQUAL(fakeSpaceCheckRegions(space), 0u);
     // The written page and three tables.
     CHECK_EQUAL(fakeSpaces.physical.freedCount - freed, 4u);
     CHECK(!pageFreed(fakeSpaces.memory.zeroPage));
@@ -319,7 +279,7 @@ TEST(unmappingAcrossRegionsCutsAndRemoves) {
     REQUIRE_EQUAL(addressSpaceAddRegion(space, 0x406000, 2 * PAGE_SIZE, REGION_READ), 0);
     REQUIRE_EQUAL(addressSpaceAddRegion(space, 0x40a000, 4 * PAGE_SIZE, READ_WRITE), 0);
     REQUIRE_EQUAL(addressSpaceUnmap(space, 0x402000, 0xa000), 0);
-    CHECK_EQUAL(checkRegions(space), 2u);
+    CHECK_EQUAL(fakeSpaceCheckRegions(space), 2u);
     checkRegion(addressSpaceFindRegion(space, 0), 0x400000, 0x402000, READ_WRITE);
     checkRegion(addressSpaceFindRegion(space, 0x402000), 0x40c000, 0x40e000, READ_WRITE);
     CHECK_EQUAL(fakeSpaces.regionsMade - fakeSpaces.regionsFreed, 2u);
@@ -334,7 +294,7 @@ TEST(unmappingABadRangeIsEinvalAndNothingIsZero) {
     CHECK_EQUAL(addressSpaceUnmap(space, USER_SPACE_END, PAGE_SIZE), -EINVAL);
     CHECK_EQUAL(addressSpaceUnmap(space, USER_VIRTUAL, UINT64_MAX - PAGE_SIZE + 1), -EINVAL);
     CHECK_EQUAL(addressSpaceUnmap(space, USER_VIRTUAL + PAGE_SIZE, PAGE_SIZE), 0);
-    CHECK_EQUAL(checkRegions(space), 1u);
+    CHECK_EQUAL(fakeSpaceCheckRegions(space), 1u);
     CHECK_EQUAL(fakeSpaces.flushCount + fakeSpaces.flushAllCount, 0u);
 }
 
@@ -348,7 +308,7 @@ TEST(maxMapCountLimitsRegions) {
     }
     CHECK_EQUAL(addressSpaceAddRegion(space, USER_VIRTUAL + 0x40000, PAGE_SIZE, READ_WRITE), -ENOMEM);
     CHECK_EQUAL(addressSpaceUnmap(space, USER_VIRTUAL + PAGE_SIZE, PAGE_SIZE), -ENOMEM);
-    CHECK_EQUAL(checkRegions(space), 3u);
+    CHECK_EQUAL(fakeSpaceCheckRegions(space), 3u);
     checkRegion(addressSpaceFindRegion(space, 0), USER_VIRTUAL, USER_VIRTUAL + 4 * PAGE_SIZE, READ_WRITE);
     CHECK_EQUAL(addressSpaceUnmap(space, USER_VIRTUAL, PAGE_SIZE), 0);
     checkRegion(addressSpaceFindRegion(space, 0), USER_VIRTUAL + PAGE_SIZE, USER_VIRTUAL + 4 * PAGE_SIZE, READ_WRITE);

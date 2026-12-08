@@ -4,6 +4,7 @@
 SyscallHandler *const syscallHandlers[SYSCALL_COUNT] = {
     [SYS_write] = sysWrite,
     [SYS_mmap] = sysMmap,
+    [SYS_mprotect] = sysMprotect,
     [SYS_munmap] = sysMunmap,
     [SYS_brk] = sysBrk,
     [SYS_sched_yield] = sysSchedYield,

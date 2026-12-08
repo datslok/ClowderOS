@@ -23,7 +23,8 @@ int pageTableCreate(const struct PageTableMemory *memory, uint64_t *root);
 // that both addresses' alignment and the size left allow. Leaves are marked accessed and dirty, so the CPU never
 // writes them, as Linux's kernel mappings; tables are present and writable, so the leaf alone decides. 0; -EINVAL
 // for addresses or a size not page-aligned, a range not canonical or wrapping, or a bad largestPage; -EEXIST over a
-// page already mapped; -ENOMEM when a table cannot be had. On an error the pages mapped before it stay mapped.
+// page already mapped or kept (PAGE_NONE); -ENOMEM when a table cannot be had. On an error the pages mapped before it
+// stay mapped.
 int pageTableMap(const struct PageTableMemory *memory, uint64_t root, uint64_t virtual, uint64_t physical,
                  uint64_t size, uint64_t flags, uint64_t largestPage);
 
@@ -84,13 +85,31 @@ struct PageRelease {
     void *context;
 };
 
-// Linux's unmap_page_range then free_pgtables, in the user half: each page of [start, end) cleared and handed over (a
-// huge page only when the range covers it whole); each table below the root whose whole reach lies in [floor,
-// ceiling), which no other region may use, emptied the same way and handed over after its entries. Nothing is freed
-// here: the caller flushes the TLB first. Costs the entries visited: the range's, and the whole of each table freed.
-// 0; -EINVAL, nothing changed, unless floor <= start < end <= ceiling <= USER_HALF_END, all page-aligned.
+// Linux's unmap_page_range then free_pgtables, in the user half: each page of [start, end), kept ones (PAGE_NONE) too,
+// cleared and handed over (a huge page only when the range covers it whole); each table below the root whose whole
+// reach lies in [floor, ceiling), which no other region may use, emptied the same way and handed over after its
+// entries. Nothing is freed here: the caller flushes the TLB first. Costs the entries visited: the range's, and the
+// whole of each table freed. 0; -EINVAL, nothing changed, unless floor <= start < end <= ceiling <= USER_HALF_END, all
+// page-aligned.
 int pageTableRelease(const struct PageTableMemory *memory, uint64_t root, uint64_t start, uint64_t end, uint64_t floor,
                      uint64_t ceiling, const struct PageRelease *release);
+
+// New rights for the user pages of a range.
+struct PageProtection {
+    // PAGE_WRITE and PAGE_NO_EXECUTE as wanted; or PAGE_NONE alone, each page kept but out of reach.
+    uint64_t rights;
+    // The page never made writable: the zero page.
+    uint64_t readOnlyPage;
+    // Each present entry changed, at virtual, for the caller to flush. One not present is in no TLB.
+    void (*changed)(void *context, uint64_t virtual);
+    void *context;
+};
+
+// Linux's change_protection, in the user half: each 4 KiB page of [start, end), present or kept (PAGE_NONE), given
+// protection's rights, its memory type kept. Costs the entries of the tables there; a missing table is one step. 0;
+// -EINVAL, nothing changed, unless start < end <= USER_HALF_END, page-aligned, and the rights are as above.
+int pageTableProtect(const struct PageTableMemory *memory, uint64_t root, uint64_t start, uint64_t end,
+                     const struct PageProtection *protection);
 
 // What one virtual address is mapped to: the physical address it reaches, the size of the page holding it, and the
 // leaf entry's bits other than the address.
@@ -100,6 +119,7 @@ struct PageTranslation {
     uint64_t flags;
 };
 
-// 0 and the translation, or -EFAULT when the address is not mapped or not canonical.
+// 0 and the translation, or -EFAULT when the address is not mapped (a page kept by PAGE_NONE is not) or not
+// canonical.
 int pageTableTranslate(const struct PageTableMemory *memory, uint64_t root, uint64_t virtual,
                        struct PageTranslation *translation);

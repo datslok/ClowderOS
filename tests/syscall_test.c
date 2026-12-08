@@ -201,6 +201,7 @@ TEST(theNumbersAndNamesAreLinuxs) {
 TEST(theKernelAnswersItsCalls) {
     CHECK_EQUAL(syscallHandlers[SYS_write], sysWrite);
     CHECK_EQUAL(syscallHandlers[SYS_mmap], sysMmap);
+    CHECK_EQUAL(syscallHandlers[SYS_mprotect], sysMprotect);
     CHECK_EQUAL(syscallHandlers[SYS_munmap], sysMunmap);
     CHECK_EQUAL(syscallHandlers[SYS_exit], sysExit);
     CHECK_EQUAL(syscallHandlers[SYS_exit_group], sysExitGroup);

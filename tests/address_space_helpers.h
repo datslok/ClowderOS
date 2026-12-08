@@ -63,3 +63,13 @@ struct PageTranslation fakeSpaceTranslate(const struct AddressSpace *space, uint
 
 // The byte at user address virtual in space, as the kernel reaches it.
 unsigned char *fakeSpaceByte(const struct AddressSpace *space, uint64_t virtual);
+
+// The free room before a region, as Linux's vma_compute_gap: less a stack's guard gap.
+uint64_t fakeSpaceGapBefore(const struct Region *region);
+
+// Every region's order, gaps and the count checked; returns the count.
+size_t fakeSpaceCheckRegions(const struct AddressSpace *space);
+
+// The region addressSpaceFindRegion gives for address is [start, end) with flags.
+void fakeSpaceCheckRegion(const struct AddressSpace *space, uint64_t address, uint64_t start, uint64_t end,
+                          enum RegionFlags flags);

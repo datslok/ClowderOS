@@ -53,7 +53,7 @@ Every doc, one line each.
 | `docs/architecture/sched-balance.md` | Balancing: the pull before idling and the kick to an idle core, weighing PELT's load, util and runnable within Linux's margins |
 | `docs/architecture/sched-pelt.md` | Load tracking: Linux's PELT averages of how busy each thread and core has been, kept at each event of the fair queue, read as of now without the lock |
 | `docs/architecture/address-spaces.md` | Address spaces in `src/mm/`: a root sharing the kernel half, zeroed user pages, regions, freed at the last reference; the page fault (zero page, pages on first touch, the stack grown); a core loading one only when it changes or its entries did, kernel threads borrowing it |
-| `docs/architecture/mmap.md` | `mmap` and `munmap` for anonymous memory in `src/mm/mmap.c` and `src/syscall/mmap.c`: Linux's checks and codes, where a mapping goes (hint, top-down, bottom-up fallback, `MAP_32BIT`, `MAP_FIXED`), the overcommit guess, populate; `brk` (`src/mm/brk.c`, `src/syscall/brk.c`): the heap grown and shrunk, its gaps and refusals |
+| `docs/architecture/mmap.md` | `mmap` and `munmap` for anonymous memory in `src/mm/mmap.c` and `src/syscall/mmap.c`: Linux's checks and codes, where a mapping goes (hint, top-down, bottom-up fallback, `MAP_32BIT`, `MAP_FIXED`), the overcommit guess, populate; `brk` (`src/mm/brk.c`, `src/syscall/brk.c`): the heap grown and shrunk, its gaps and refusals; `mprotect`'s checks and charge |
 | `docs/architecture/syscalls.md` | System calls and user mode in `src/arch/` and `src/syscall/`: each core's MSRs, the `syscall` entry and its frame, `sysret` or `iret`, Linux's numbers, the dispatch, unknown calls logged, user threads |
 | `docs/architecture/segments.md` | FS and GS in `src/arch/` and `src/syscall/`: `arch_prctl`, FSGSBASE and `nofsgsbase`, a thread's selectors and bases kept over switches |
 | `docs/architecture/user-access.md` | Copies from and to user memory in `src/arch/` and `src/lib/`: Linux's range check, STAC and CLAC around one `rep movsb`, the exception table sorted at boot and searched on a kernel fault |
@@ -98,6 +98,7 @@ Every doc, one line each.
 | `docs/research/PELT.md` | Load tracking: Linux's PELT (its sums, constants, updates, util_est, moves), Linux without a tick, ULE, Haiku and Managarm's average read as of now; the plan |
 | `docs/research/USER_MODE.md` | User mode: the `syscall` entry and its `sysret`/`iret` returns, interrupts from user mode and GS, address spaces sharing the kernel half, the vector registers, from Linux and FreeBSD; the plan |
 | `docs/research/FAULTS.md` | Page faults in user memory: Linux's regions, maple tree, per-region locks, zero page and stack growth; FreeBSD, Haiku, Asterinas, Managarm; the plan |
+| `docs/research/MPROTECT.md` | `mprotect`, `madvise` and `mremap`: who calls them, Linux's `PROT_NONE` entries and moved page tables, FreeBSD's; the plan |
 | `docs/research/ELF.md` | Loading ELF programs: Linux's checks, mapping, initial stack, auxiliary vector, registers and randomization; FreeBSD, Managarm, Asterinas and Haiku; the plan |
 | `docs/research/APPS.md` | Apps in Caracal, the user's language: why it fits, Wayland spoken directly, calling C for the GPU |
 | `docs/research/STEAM.md` | What Steam, Proton and Overwatch's anti-cheat need from the kernel |

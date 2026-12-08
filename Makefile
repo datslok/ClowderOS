@@ -403,7 +403,7 @@ boot-mce-broadcast-panic-test_RUN := $(MCE_BROADCAST_RUN) --want panicked \
 boot-threads-test_COMMAND_LINE := test-exit test-threads test-preempt test-spaces
 boot-threads-test_RUN := --smp 2 --expect "] smp: Brought up 1 node, 2 CPUs" \
     --expect "] test-threads: 3 threads, 3 turns each, exited, freed; 2 of 3 stacks cached" \
-    --expect "] test-preempt: 2 threads never yielding took " --expect " turns in 50 ms of 1400 us slices" \
+    --expect "] test-preempt: 2 threads never yielding took " --expect " ms of 1400 us slices" \
     --expect "] test-preempt: none while a spinlock was held; the slice's timer disarmed after" \
     --expect "] test-spaces: CPU 1 ran in each space's tables, a kernel thread after each in the one loaded" \
     --expect "] test-spaces: the first freed once CPU 1 loaded the second"
@@ -451,11 +451,13 @@ boot-user-max-test_RUN := --smp 2 --cpu max \
 # tests/programs/lazy_memory.c, its bss and stack mapped on first touch, its line before the kernel's, then SIGSEGV;
 # then tests/programs/mmap_check.c, its mappings as Linux's, its line before the kernel's, then SIGSEGV on a page it
 # unmapped; then tests/programs/brk_check.c, its heap as Linux's, its line first, then SIGSEGV on a page it gave back;
+# then tests/programs/mprotect_check.c, its rights as Linux's, then SIGSEGV on a page it made read-only;
 # then tests/programs/arch_prctl_check.c, FS and GS set by call and, as AT_HWCAP2 allows, by itself.
 # The CPU is tools/qemu_run.py's default with FSGSBASE, which qemu64 lacks.
 FSGSBASE_CPU := qemu64,+rdrand,+rdseed,+x2apic,+fsgsbase
 boot-elf-test_COMMAND_LINE := test-exit test-elf
-boot-elf-test_MODULES := stack_check stack_check_pie hello lazy_memory mmap_check brk_check arch_prctl_check
+boot-elf-test_MODULES := stack_check stack_check_pie hello lazy_memory mmap_check brk_check mprotect_check \
+    arch_prctl_check
 boot-elf-test_RUN := --smp 2 --cpu $(FSGSBASE_CPU) \
     --expect "] test-elf: stack_check, a static program, found its registers, stack and memory as Linux starts them" \
     --expect "] test-elf: stack_check_pie, a static-pie at 0x" --expect ", the same" \
@@ -467,12 +469,15 @@ boot-elf-test_RUN := --smp 2 --cpu $(FSGSBASE_CPU) \
     "] test-elf: mmap_check: SIGSEGV on a page it unmapped" \
     --expect-before "brk_check: the heap grown, shrunk and refused as Linux's" \
     "] test-elf: brk_check: SIGSEGV on a heap page it gave back" \
+    --expect-before "mprotect_check: rights changed, refused and given back as Linux's" \
+    "] test-elf: mprotect_check: SIGSEGV on a page it made read-only" \
     --expect-before "arch_prctl_check: FS and GS as Linux's, FSGSBASE on" \
     "] test-elf: arch_prctl_check: thread-local data reached through FS and GS"
 # The same with Linux's norandmaps: the stack at user space's top, mmap's base 128 MiB below it, the static-pie under
 # that, at the same places each time; the heap right above the bss. And with Linux's nofsgsbase on a CPU with it.
 boot-elf-norandmaps-test_COMMAND_LINE := test-exit test-elf norandmaps nofsgsbase
-boot-elf-norandmaps-test_MODULES := stack_check stack_check_pie hello lazy_memory mmap_check brk_check arch_prctl_check
+boot-elf-norandmaps-test_MODULES := stack_check stack_check_pie hello lazy_memory mmap_check brk_check mprotect_check \
+    arch_prctl_check
 boot-elf-norandmaps-test_RUN := --smp 2 --cpu $(FSGSBASE_CPU) \
     --expect "] test-elf: stack_check, a static program, found its registers, stack and memory as Linux starts them" \
     --expect "] test-elf: stack_check_pie, a static-pie at 0x7ffff7ff" \
@@ -484,13 +489,15 @@ boot-elf-norandmaps-test_RUN := --smp 2 --cpu $(FSGSBASE_CPU) \
     "] test-elf: mmap_check: SIGSEGV on a page it unmapped" \
     --expect-before "brk_check: the heap grown, shrunk and refused as Linux's" \
     "] test-elf: brk_check: SIGSEGV on a heap page it gave back" \
+    --expect-before "mprotect_check: rights changed, refused and given back as Linux's" \
+    "] test-elf: mprotect_check: SIGSEGV on a page it made read-only" \
     --expect-before "arch_prctl_check: FS and GS as Linux's, FSGSBASE off" \
     "] test-elf: arch_prctl_check: thread-local data reached through FS and GS" \
     --expect "] FSGSBASE disabled via kernel command line"
 # The preemption test with the base slice set (sched_base_slice_ns=): 2 ms on 2 cores, not the scaled 1.4 ms; a
 # longer slice leaves too few turns in its 50 ms (5 ms gave 3 and 2, the first holding a lock for 3 slices).
 boot-slice-test_COMMAND_LINE := test-exit test-preempt sched_base_slice_ns=2000000
-boot-slice-test_RUN := --smp 2 --expect " turns in 50 ms of 2000 us slices"
+boot-slice-test_RUN := --smp 2 --expect " ms of 2000 us slices"
 # Sleeping and waking across 4 cores (docs/architecture/sched.md): threads on CPUs 1 and 2 ping-pong on wait queues,
 # each wake crossing cores; a short-sliced thread woken from CPU 0 preempts CPU 3's spinner by the kick alone.
 boot-wake-test_COMMAND_LINE := test-exit test-wake

@@ -23,7 +23,13 @@ enum RegionFlags : uint32_t {
     REGION_WRITE = 0x2,
     REGION_EXEC = 0x4,
     REGION_GROWS_DOWN = 0x100,
+    // Charged by the overcommit guess when it was mapped or made writable (VM_ACCOUNT); never to be (VM_NORESERVE).
+    REGION_ACCOUNT = 0x100000,
+    REGION_NO_RESERVE = 0x200000,
 };
+
+// Linux's VM_ACCESS_FLAGS: a region without any is PROT_NONE.
+static constexpr enum RegionFlags REGION_ACCESS = REGION_READ | REGION_WRITE | REGION_EXEC;
 
 // A range of user space that is the program's memory, Linux's vm_area_struct: [start, end), page-aligned, never
 // overlapping another of its space, with what user code may do there. In the space's red-black tree by address
@@ -39,6 +45,9 @@ struct Region {
     uint64_t gap;
     uint64_t largestGap;
     enum RegionFlags flags;
+    // A page of its own was mapped here once, where Linux's region has an anon_vma: mprotect then keeps its charge.
+    // Set by faults under the read lock, so written atomically.
+    bool written;
 };
 
 struct AddressSpaceMemory {
@@ -174,6 +183,14 @@ int addressSpaceFindGap(const struct AddressSpace *space, uint64_t length, uint6
 // as addressSpaceAddRegion refuses; -ENOMEM, nothing changed, when a region would be cut in two with regionCount at
 // maxMapCount or no record. O(k log n) for k regions touched, and the pages and tables freed.
 int addressSpaceUnmap(struct AddressSpace *space, uint64_t start, uint64_t size);
+
+// Linux's vma_modify_flags and change_protection, mmapLock held for writing: [start, start + size), inside one region,
+// given flags. It is cut out of its region, or joins a neighbour it touches that has the same flags; its pages get the
+// new rights (kept out of reach with no access, PAGE_NONE; writable at once, all but the zero page), the entries
+// changed flushed from this core and tlbGeneration raised. 0; -EINVAL for a range as addressSpaceAddRegion refuses or
+// not inside one region, or other flags; -ENOMEM, nothing changed, when the regions needed pass maxMapCount or no
+// record. O(log n), and the range's entries.
+int addressSpaceProtect(struct AddressSpace *space, uint64_t start, uint64_t size, enum RegionFlags flags);
 
 // Linux's do_user_addr_fault after its oops checks, mmapLock held for reading, for a fault at address with the page
 // fault's error code (arch/paging.h): the region holding it (FAULT_GROW_STACK below a stack region), the access
