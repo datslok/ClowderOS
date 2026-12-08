@@ -160,3 +160,13 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 - `limits_check` failed twice on its own account: a program without writable data may map exactly its limit, and Clang had cut a 14 MiB array down to the byte used.
 - glibc's hello world now lacks `rseq`, `readlinkat` and `fstat`.
 - Planted bugs: 32 of 32 caught by the unit tests.
+
+### `rseq`: what a libc calls, stage 4, restartable sequences (Dec 8, 2026)
+
+- Linux v7.4-rc5's version, not v6.12's as most of the kernel: an area larger than 32 bytes is left alone when a thread slept in a call and woke on the same core.
+- Linux's event flags were not needed: the frame's vector slot tells an interrupt from a call, and the core last written tells a move. Its fast and slow paths are one function, tried with interrupts off, then on.
+- A section's address near 2^64 would wrap to a low one once its fields' offset is added, so it is checked before; a unit test holds it there.
+- A lone program is never preempted (no timer without a second thread), so the boot test runs a kernel thread that wants its core.
+- The slice extension (5 us more for a lock's holder) waits for `clone`: one thread has nobody to keep waiting.
+- glibc's hello world now lacks only `readlinkat` and `fstat`, musl's `ioctl`: all three ask about files, phase 5.
+- Planted bugs: 32 of 32 caught by the unit tests, 3 of 3 by `boot-elf-test`.

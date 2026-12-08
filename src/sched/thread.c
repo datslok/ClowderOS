@@ -329,6 +329,13 @@ static void switchSegments(struct RunQueue *queue, struct Thread *previous, stru
     }
 }
 
+// Linux's rseq_sched_switch_event: a fault on user memory cannot be taken here, so the way back does the work.
+static void markRseq(struct Thread *previous) {
+    if (previous->rseq.area != 0) {
+        previous->rseq.switchedOut = true;
+    }
+}
+
 // Linux's switch_mm_irqs_off, or enter_lazy_tlb for a kernel thread, which keeps what is loaded: next's space loaded
 // unless the core has it, the core's reference moved to it, the old one left for after the switch. A space the core
 // kept is loaded again when its generation moved since (Linux's tlb_gen check), as a fault elsewhere changed an entry
@@ -388,6 +395,7 @@ static struct SwitchLeftovers switchTo(struct RunQueue **queue, struct Thread *p
         (*queue)->hooks.stackCorrupted((*queue)->hooks.context, previous);
     }
     saveFpu(*queue, previous);
+    markRseq(previous);
     switchSegments(*queue, previous, next);
     switchSpace(*queue, next);
     struct Thread *from = archSwitchStacks(&previous->stackPointer, next->stackPointer, previous);

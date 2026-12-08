@@ -17,6 +17,7 @@
 #include "sched/kernel_sched.h"
 #include "syscall/fault.h"
 #include "syscall/getrandom.h"
+#include "syscall/rseq.h"
 #include "syscall/syscall.h"
 #include "time/kernel_clock.h"
 
@@ -81,6 +82,27 @@ static void loadFpu(struct Thread *thread) {
     fpu->needLoad = false;
 }
 
+// Linux's rseq_exit_to_user_mode_restart: done at once with interrupts off, false when that worked or there was nothing
+// to do. A page missing, it is done again with interrupts on, where the page can be brought in, and true says the work
+// before user mode must be looked at again. The mark is cleared and the core read before interrupts go on, so a switch
+// meanwhile marks the thread again and the next look writes its new core.
+static bool resumeRseq(struct Thread *thread, struct InterruptFrame *frame) {
+    if (!thread->rseq.switchedOut) {
+        return false;
+    }
+    thread->rseq.switchedOut = false;
+    unsigned core = thisCoreNumber();
+    if (rseqResume(thread, frame, core)) {
+        return false;
+    }
+    cpuInterruptsOn();
+    if (!rseqResume(thread, frame, core)) {
+        thread->fatalSignal = SIGNAL_SEGV;
+    }
+    cpuInterruptsOff();
+    return true;
+}
+
 void syscallExitToUser(struct InterruptFrame *frame) {
     // Linux's arch_enter_from_user_mode check (under its DEBUG_ENTRY; here always, one compare): every entry from user
     // mode builds its frame at its thread's stack top, the IST's copied there, else a switch would leave it behind.
@@ -92,6 +114,9 @@ void syscallExitToUser(struct InterruptFrame *frame) {
         struct Thread *thread = currentThread();
         int signal = thread->fatalSignal;
         if (signal == 0 && !needResched()) {
+            if (resumeRseq(thread, frame)) {
+                continue;
+            }
             loadFpu(thread);
             return;
         }

@@ -159,17 +159,17 @@ TEST(theSpaceKeepsTheLayout) {
 }
 
 // The stack as elfBuildStack lays it out from the stack top (traced in tests/elf_stack_test.c's terms: strings to
-// T - 33, rounded to T - 0x30, "x86_64" and the random bytes to T - 0x47, the vector to T - 0x187, 6 words to
-// T - 0x1b7, rounded to T - 0x1c0); its region 128 KiB below its last page, as setup_arg_pages grows it, only that
+// T - 33, rounded to T - 0x30, "x86_64" and the random bytes to T - 0x47, the vector to T - 0x1a7, 6 words to
+// T - 0x1d7, rounded to T - 0x1e0); its region 128 KiB below its last page, as setup_arg_pages grows it, only that
 // page mapped, the rest and the growth to the limit left to faults.
 TEST(itsStackIsBuiltAndMapped) {
     prepare(FAKE_PHYSICAL_PAGES);
     REQUIRE_EQUAL(load(), 0);
-    CHECK_EQUAL(image.stackPointer, TOP - 0x1c0);
-    CHECK_EQUAL(userWord(TOP - 0x1c0), 2u);
-    CHECK_EQUAL((const char *)fakeSpaceByte(image.space, userWord(TOP - 0x1b8)), "prog");
-    CHECK_EQUAL((const char *)fakeSpaceByte(image.space, userWord(TOP - 0x1a0)), "HOME=/");
-    const uint64_t vector = TOP - 0x190;
+    CHECK_EQUAL(image.stackPointer, TOP - 0x1e0);
+    CHECK_EQUAL(userWord(TOP - 0x1e0), 2u);
+    CHECK_EQUAL((const char *)fakeSpaceByte(image.space, userWord(TOP - 0x1d8)), "prog");
+    CHECK_EQUAL((const char *)fakeSpaceByte(image.space, userWord(TOP - 0x1c0)), "HOME=/");
+    const uint64_t vector = TOP - 0x1b0;
     const uint64_t pairs[][2] = {
         {0, AT_MINSIGSTKSZ}, {1, AT_HWCAP}, {4, AT_PHDR},  {6, AT_PHNUM},
         {9, AT_ENTRY},       {10, AT_UID},  {13, AT_EGID}, {16, AT_HWCAP2},
@@ -272,8 +272,8 @@ TEST(aStaticPieIsLoadedAtItsBias) {
     CHECK(sameAsFile(bias + 0x1000, 0x1000, 0x80));
     CHECK(zeroes(bias + 0x2100, 0xf00));
     CHECK(!mapped(bias + 0x3000));
-    CHECK_EQUAL(userWord(TOP - 0x190 + 16 * 4 + 8), bias + 0x40);
-    CHECK_EQUAL(userWord(TOP - 0x190 + 16 * 9 + 8), bias + 0x1000);
+    CHECK_EQUAL(userWord(TOP - 0x1b0 + 16 * 4 + 8), bias + 0x40);
+    CHECK_EQUAL(userWord(TOP - 0x1b0 + 16 * 9 + 8), bias + 0x1000);
 }
 
 // With randomization the layout is execPickLayout's from the same words, and the tables move by their shift.

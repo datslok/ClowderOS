@@ -11,8 +11,8 @@ static constexpr int ARGUMENT_COUNT = 3;
 static constexpr int ENVIRONMENT_COUNT = 2;
 
 // The auxiliary vector's keys in the order Linux v6.12 writes them on x86-64 without a vDSO
-// (fs/binfmt_elf.c's create_elf_tables, ARCH_DLINFO): AT_MINSIGSTKSZ to AT_PLATFORM.
-static const uint64_t KEYS[] = {51, 16, 6, 17, 3, 4, 5, 7, 8, 9, 11, 12, 13, 14, 23, 25, 26, 31, 15};
+// (fs/binfmt_elf.c's create_elf_tables, ARCH_DLINFO): AT_MINSIGSTKSZ to AT_RSEQ_ALIGN.
+static const uint64_t KEYS[] = {51, 16, 6, 17, 3, 4, 5, 7, 8, 9, 11, 12, 13, 14, 23, 25, 26, 31, 15, 27, 28};
 static constexpr size_t KEY_COUNT = sizeof KEYS / sizeof KEYS[0];
 
 enum Key : uint64_t {
@@ -33,6 +33,8 @@ enum Key : uint64_t {
     AT_SECURE = 23,
     AT_RANDOM = 25,
     AT_HWCAP2 = 26,
+    AT_RSEQ_FEATURE_SIZE = 27,
+    AT_RSEQ_ALIGN = 28,
     AT_EXECFN = 31,
     AT_MINSIGSTKSZ = 51,
 };
@@ -115,7 +117,8 @@ static bool fixedValues(const uint64_t *vector) {
     return value(vector, AT_PAGESZ) == 4096 && value(vector, AT_CLKTCK) == 100 && value(vector, AT_PHENT) == 56 &&
            value(vector, AT_BASE) == 0 && value(vector, AT_FLAGS) == 0 && value(vector, AT_SECURE) == 0 &&
            value(vector, AT_UID) == 0 && value(vector, AT_EUID) == 0 && value(vector, AT_GID) == 0 &&
-           value(vector, AT_EGID) == 0 && value(vector, AT_MINSIGSTKSZ) == 2048;
+           value(vector, AT_EGID) == 0 && value(vector, AT_MINSIGSTKSZ) == 2048 &&
+           value(vector, AT_RSEQ_FEATURE_SIZE) == 33 && value(vector, AT_RSEQ_ALIGN) == 64;
 }
 
 static bool randomBytes(const uint64_t *vector, const uint64_t *stack) {

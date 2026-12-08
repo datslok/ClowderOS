@@ -24,5 +24,6 @@ SyscallHandler *const syscallHandlers[SYSCALL_COUNT] = {
     [SYS_set_robust_list] = sysSetRobustList,
     [SYS_prlimit64] = sysPrlimit64,
     [SYS_getrandom] = sysGetrandom,
+    [SYS_rseq] = sysRseq,
 };
 // clang-format on

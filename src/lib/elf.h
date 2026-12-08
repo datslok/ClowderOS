@@ -89,6 +89,8 @@ static constexpr uint64_t AT_CLKTCK = 17;
 static constexpr uint64_t AT_SECURE = 23;
 static constexpr uint64_t AT_RANDOM = 25;
 static constexpr uint64_t AT_HWCAP2 = 26;
+static constexpr uint64_t AT_RSEQ_FEATURE_SIZE = 27;
+static constexpr uint64_t AT_RSEQ_ALIGN = 28;
 static constexpr uint64_t AT_EXECFN = 31;
 static constexpr uint64_t AT_MINSIGSTKSZ = 51;
 

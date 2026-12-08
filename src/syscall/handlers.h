@@ -8,6 +8,7 @@ int64_t sysWrite(struct InterruptFrame *frame);
 int64_t sysWritev(struct InterruptFrame *frame);
 int64_t sysGetrandom(struct InterruptFrame *frame);
 int64_t sysSetRobustList(struct InterruptFrame *frame);
+int64_t sysRseq(struct InterruptFrame *frame);
 int64_t sysGetpid(struct InterruptFrame *frame);
 int64_t sysGettid(struct InterruptFrame *frame);
 int64_t sysGetppid(struct InterruptFrame *frame);
