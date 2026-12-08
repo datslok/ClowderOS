@@ -10,6 +10,7 @@ All from MSYS2's UCRT64 packages, installed with `pacman -S`; MSYS2 is not on th
 |---|---|---|---|
 | Clang | 23.1.3 | `mingw-w64-ucrt-x86_64-clang` | Both outputs: ELF for the kernel, Windows programs for the tests |
 | lld | 23.1.3 | `mingw-w64-ucrt-x86_64-lld` | Linking both |
+| LLVM's tools | 23.1.3 | `mingw-w64-ucrt-x86_64-llvm-tools` | `llvm-readelf`, `llvm-objdump` and `llvm-nm`, for the list of calls by pointer |
 | GNU make | 4.4.1 | `make` | The build |
 | QEMU | 11.1.2 | `mingw-w64-ucrt-x86_64-qemu` | The fake PC the kernel boots in |
 | OVMF (EDK2) | QEMU's | in QEMU's package | UEFI firmware for QEMU: `C:\msys64\ucrt64\share\qemu\edk2-x86_64-code.fd`, with `edk2-i386-vars.fd` as its settings store |
@@ -44,6 +45,7 @@ Each compile also writes its exact command with Clang's `-MJ` (`build/**/*.o.jso
 - `-mno-red-zone`: an interrupt arriving in kernel code would overwrite the 128 bytes below the stack pointer that the System V ABI lets functions use.
 - `-fPIE -fdirect-access-external-data`, linked at `0xffffffff80000000`, the Makefile's `KERNEL_VIRTUAL_BASE`, its one home: given to the linker script by `--defsym` and to both builds' code by `-D`, so the hand-over check compares against the same number. Position-independent, so Limine can slide it within the top 2 GiB (`kaslr: yes` in `src/boot/limine.conf`, `docs/research/KASLR.md`): code reaches everything relative to itself, every symbol directly, never through a GOT. It cost 0.35% more code than `-mcmodel=kernel`.
 - `-mno-80387 -mno-mmx -mno-sse -mno-sse2`: the kernel never touches floating-point or vector registers, so switching between programs need not save them on every trip into the kernel.
+- `-mretpoline-external-thunk -mindirect-branch-cs-prefix`: calls and jumps by pointer go through our thunk, rewritten at boot for the CPU (`docs/architecture/retpolines.md`).
 - `-fno-stack-protector -fno-stack-check`: no runtime behind them yet.
 - `-ffunction-sections -fdata-sections` with `--gc-sections`: unused functions are dropped from the kernel.
 - `-std=c23`: `bool`, `nullptr`, `constexpr` and `[[attributes]]` without extensions (`.claude/rules/code-style.md`).
@@ -59,7 +61,7 @@ The Makefile writes the two values to `build/generated/init/version_values.h` on
 
 ## Linking
 
-`ld.lld -m elf_x86_64 -nostdlib -pie --no-dynamic-linker -z text -z pack-relative-relocs -z max-page-size=0x1000 --gc-sections -T src/arch/kernel.ld`. A position-independent executable: the addresses stored in data (338 of them) become fixes the loader applies before the kernel runs, packed as RELR (160 bytes) and found through a `PT_DYNAMIC` header; `-z text` refuses any fix in code. Constant tables holding addresses (`.data.rel.ro`) go with read-only data, as nothing writes them after the loader; an assertion refuses a GOT. The linker script puts code, read-only data and writable data in three program headers, each starting on a 4 KB page, so each gets its own page protection (execute, read, read-write); it names each one's bounds for the kernel's own tables (`arch/sections.h`), and the data read-only after init (`.data..ro_after_init`) first in the data, pages of its own (`docs/architecture/paging.md`). `.eh_frame` and notes are discarded.
+`ld.lld -m elf_x86_64 -nostdlib -pie --no-dynamic-linker -z text -z pack-relative-relocs -z max-page-size=0x1000 --gc-sections -T src/arch/kernel.ld`. A position-independent executable: the addresses stored in data (338 of them) become fixes the loader applies before the kernel runs, packed as RELR (160 bytes) and found through a `PT_DYNAMIC` header; `-z text` refuses any fix in code. Constant tables holding addresses (`.data.rel.ro`) go with read-only data, as nothing writes them after the loader; an assertion refuses a GOT. The linker script puts code, read-only data and writable data in three program headers, each starting on a 4 KB page, so each gets its own page protection (execute, read, read-write); it names each one's bounds for the kernel's own tables (`arch/sections.h`), and the data read-only after init (`.data..ro_after_init`) first in the data, pages of its own (`docs/architecture/paging.md`). `.eh_frame` and notes are discarded. The kernel is linked twice, the second time with the list of its calls by pointer (`docs/architecture/retpolines.md`).
 
 The test program is linked with `-fuse-ld=lld`, the same linker as the kernel, against MinGW's C library. Its copies of `lib/memory.c` and `tests/memory_test.c` are built with `MEMORY_RENAMES`, so the kernel's `memset` and the rest do not take the place of MinGW's (`docs/architecture/memory.md`).
 

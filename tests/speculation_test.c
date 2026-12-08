@@ -111,6 +111,16 @@ TEST(anOldMicrocodesDefences) {
     CHECK_EQUAL((int)with(cpu, "gather_data_sampling=force").gds, (int)BUFFERS_FORCED);
 }
 
+TEST(callsByPointerFollowTheSpectreV2Defence) {
+    CHECK_EQUAL((int)with(ZEN_2, "").indirectForm, (int)INDIRECT_RETPOLINE);
+    CHECK_EQUAL((int)with(ZEN_4, "").indirectForm, (int)INDIRECT_PLAIN);
+    CHECK_EQUAL((int)with(KABY_LAKE, "").indirectForm, (int)INDIRECT_PLAIN);
+    CHECK_EQUAL((int)with(KABY_LAKE, "spectre_v2=retpoline,lfence").indirectForm, (int)INDIRECT_LFENCE);
+    CHECK_EQUAL((int)with(ZEN_4, "spectre_v2=eibrs,lfence").indirectForm, (int)INDIRECT_LFENCE);
+    CHECK_EQUAL((int)with(ZEN_4, "spectre_v2=eibrs,retpoline").indirectForm, (int)INDIRECT_RETPOLINE);
+    CHECK_EQUAL((int)with(ZEN_2, "mitigations=off").indirectForm, (int)INDIRECT_PLAIN);
+}
+
 TEST(aZen4sDefences) {
     struct SpeculationDefences defences = with(ZEN_4, "");
     CHECK_EQUAL((int)defences.spectreV2, (int)SPECTRE_V2_EIBRS);

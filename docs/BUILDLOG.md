@@ -154,3 +154,14 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 - `test-user`'s NMI loop hung when its program ended early; it now stops and gives the exit code.
 - Not seen working: the real register, and its cost, which wait for the laptop, if its microcode has IBRS.
 - Planted bugs: 4 of 4 by the unit tests, 13 of 13 by boots.
+
+### `retpolines`: speculation defences, stage 4, calls and jumps by pointer (Dec 8, 2026)
+
+- Linux's thunk, bytes and patching (`apply_retpolines`, `emit_indirect`, read in source), without its instruction decoder: every place is a 6-byte call or jump through r11.
+- A table of its own, not the NOP places' rows: the code starts safe and the new bytes follow from the old, so 4 bytes a place do.
+- The linker's relocations replace objtool's list. The disassembly was added to refuse plain branches, and the two readings are compared.
+- That comparison stopped the first full build: the patcher takes the thunk's address with a `lea`, which the record held too. Branches are told apart by their relocation's type.
+- The refusal of plain branches caught objects compiled before the flags, which make does not rebuild.
+- 2.1% more code, read-only data 572 bytes smaller with the list in it.
+- Not seen working: the defence itself and its cost, as QEMU does not guess. Neither of the two real machines needs retpolines by default, unless the laptop's microcode lacks IBRS.
+- Planted bugs: 14 of 14 by the unit tests, 10 of 10 by the tool's, 6 of 6 by the build and boots.

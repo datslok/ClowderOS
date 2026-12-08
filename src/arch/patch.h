@@ -54,6 +54,9 @@ struct PatchCode {
 // One core running; the caller serializes it.
 int patchApply(const struct PatchCode *code);
 
+// A place's first bytes written through its writable view, at most PATCH_LENGTH_MAX, in one store.
+void patchWrite(uintptr_t place, ptrdiff_t toWritable, const void *bytes, size_t length);
+
 // Whether each place holds what patchApply leaves: its instruction where wanted, reaching its target, else its NOP.
 bool patchHolds(const struct PatchCode *code);
 

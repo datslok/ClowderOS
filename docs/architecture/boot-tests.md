@@ -41,8 +41,8 @@ Each boot test in the Makefile's `BOOT_TESTS` has its own folder, `build/<name>/
 | The clock, timers, cores, NMIs, stops, machine checks | | In `docs/architecture/boot-tests-cores.md` |
 | `boot-speculation-test` | `test-exit spec_store_bypass_disable=off` | On a Zen 4 not saying it is QEMU's: the defences chosen, safe RET among them, store bypass off as asked, TSA without its microcode; no `MDS` or `RETBleed` (`docs/architecture/speculation.md`) |
 | `boot-cpu-max-test` | `test-exit` | On QEMU's fullest CPU (`--cpu max`), with what its default lacks: `pages up to 1 GiB`, and `SMEP, SMAP, UMIP` among what the switch turned on, CLAC and STAC patched in |
-| `boot-mitigations-off-test` | `test-exit mitigations=off` | On `--cpu max`: CLAC and STAC patched in, no LFENCE (`docs/architecture/code-patching.md`) |
-| `boot-patch-all-test` | `test-exit test-user pti=off` | On a Kaby Lake with 2 cores: every instruction patched in but IBRS's and the skipped fill, 25 of 44 places, VERW before idling, and user code runs |
+| `boot-mitigations-off-test` | `test-exit mitigations=off` | On `--cpu max`: CLAC and STAC patched in, no LFENCE (`docs/architecture/code-patching.md`), calls by pointer plain |
+| `boot-patch-all-test` | `test-exit test-user pti=off` | On a Kaby Lake with 2 cores: every instruction patched in but IBRS's and the skipped fill, 25 of 44 places, calls by pointer behind an LFENCE, VERW before idling, and user code runs |
 | `boot-ibrs-test`, `boot-ibrs-pti-test` | `test-exit test-user test-ibrs` (`pti=off`, then `pti=on`) | On a Kaby Lake with 2 cores: IBRS on in the kernel however it was entered, off in user mode, on a stand-in register; without isolation 43 of 44 places patched (`docs/architecture/speculation.md`) |
 | `boot-no-avx-test` | `test-exit test-user gather_data_sampling=force` | On a Kaby Lake not saying it is QEMU's, 2 cores: AVX off for GDS, `xstate features 0x3`, and user code runs |
 

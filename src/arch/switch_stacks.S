@@ -49,6 +49,7 @@ END archSwitchStacks
 FUNCTION archThreadStart
     movq %rax, %rdi
     movq %r12, %rsi
-    callq *%rbx
+    movq %rbx, %r11
+    CALL_R11
     ud2
 END archThreadStart

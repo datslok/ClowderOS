@@ -49,10 +49,10 @@ static bool siteIsValid(const struct PatchCode *code, const struct PatchSite *si
            memcmp((const void *)place, NOPS[site->length], site->length) == 0;
 }
 
-static void writeSite(const struct PatchCode *code, const struct PatchSite *site) {
-    volatile UnalignedWord *target = (volatile UnalignedWord *)(placeOf(site) + (uintptr_t)code->toWritable);
+void patchWrite(uintptr_t place, ptrdiff_t toWritable, const void *bytes, size_t length) {
+    volatile UnalignedWord *target = (volatile UnalignedWord *)(place + (uintptr_t)toWritable);
     uint64_t word = *target;
-    instructionFor(site, &word);
+    memcpy(&word, bytes, length);
     *target = word;
 }
 
@@ -65,7 +65,9 @@ int patchApply(const struct PatchCode *code) {
     int written = 0;
     for (size_t index = 0; index < code->count; index++) {
         if (wanted(code, &code->sites[index])) {
-            writeSite(code, &code->sites[index]);
+            uint8_t instruction[PATCH_LENGTH_MAX];
+            instructionFor(&code->sites[index], instruction);
+            patchWrite(placeOf(&code->sites[index]), code->toWritable, instruction, code->sites[index].length);
             written++;
         }
     }

@@ -26,9 +26,12 @@ VERSION := 0.1.0
 # Frame pointers kept, leaf functions' too, so a panic can walk its call stack (src/arch/frames.h); about 3% more code,
 # by Linux's measure (docs/research/LOGGING.md). Position-independent, so the loader can slide it (KASLR): 0.35% more
 # code, every symbol reached directly, never through a GOT (docs/research/KASLR.md).
+# Every call and jump by pointer goes to a thunk of ours by a 6-byte branch, rewritten at boot for the CPU
+# (docs/architecture/retpolines.md): 2.1% more code.
 KERNEL_CFLAGS := -target x86_64-unknown-none-elf -std=c23 $(WARNINGS) -O2 -g \
     -ffreestanding -nostdlibinc -fno-stack-protector -fno-stack-check -fPIE -fdirect-access-external-data -fno-builtin \
     -ffunction-sections -fdata-sections -fno-omit-frame-pointer -mno-omit-leaf-frame-pointer \
+    -mretpoline-external-thunk -mindirect-branch-cs-prefix \
     -mno-red-zone -mno-80387 -mno-mmx -mno-sse -mno-sse2 \
     -Isrc -isystem external/limine-protocol/include -DKERNEL_VIRTUAL_BASE=$(KERNEL_VIRTUAL_BASE) -MMD -MP
 KERNEL_LDFLAGS := -m elf_x86_64 -nostdlib -pie --no-dynamic-linker -z text -z pack-relative-relocs \
@@ -70,6 +73,8 @@ TEST_ASSEMBLY := $(call findFiles,src/arch,*.S)
 TEST_OBJECTS := $(TEST_SOURCES:%.c=$(BUILD)/tests/%.o) $(TEST_ASSEMBLY:%.S=$(BUILD)/tests/%.o)
 
 KERNEL := $(BUILD)/whisker.elf
+RETPOLINE_PLACES := $(BUILD)/generated/arch/retpoline_places.S
+RETPOLINE_PLACES_OBJECT := $(RETPOLINE_PLACES:%.S=$(BUILD)/kernel/%.o)
 # The boot folder: what a UEFI disk holds, Limine at the path firmware looks for (docs/architecture/external.md).
 BOOT_FOLDER := $(BUILD)/boot
 BOOT_FILES := $(BOOT_FOLDER)/EFI/BOOT/BOOTX64.EFI $(BOOT_FOLDER)/limine.conf $(BOOT_FOLDER)/whisker.elf
@@ -113,7 +118,7 @@ boot-test_RUN := --expect "[    0.000000] ClowderOS, kernel Whisker $(VERSION) (
     --expect "] boot: NMI: Linux's nested-NMI entry; an NMI let in by an IRET in the handler runs after it" \
     --expect "] mce: CPU 0: 10 banks, polled every 300 s" --reject "Machine Check" --reject "isolation" \
     --expect "] boot: read-only after init: 16 KiB write-protected, and " --expect " KiB of the kernel in the direct map" \
-    --expect "] patch: " --reject "CLAC and STAC" \
+    --expect "] patch: " --expect " calls and jumps by pointer: retpolines" --reject "CLAC and STAC" \
     --expect "] ACPI: RSDP 0x" --expect " (v02 BOCHS )" --expect "] ACPI: XSDT 0x" --expect "] ACPI: FACP 0x" \
     --expect "] ACPI: DSDT 0x" --expect "] ACPI: FACS 0x" --expect "] ACPI: APIC 0x" \
     --expect "] ACPI: PM-Timer IO Port: 0x608" --reject "ACPI BIOS Warning" --reject "] ACPI: no " \
@@ -251,7 +256,7 @@ boot-cpu-max-test_RUN := --cpu max --expect ", pages up to 1 GiB" --expect " pla
 # any, so safe RET is chosen whole, while its microcode revision is too old for TSA (docs/architecture/speculation.md).
 boot-speculation-test_COMMAND_LINE := test-exit spec_store_bypass_disable=off
 boot-speculation-test_RUN := --cpu max,family=25,model=97,stepping=2,-hypervisor \
-    --expect "] speculation: defences chosen for this CPU; not on yet: retpolines, returns, store bypass" \
+    --expect "] speculation: defences chosen for this CPU; not on yet: returns, store bypass" \
     --reject "VERW before" \
     --expect " places in the code: CLAC and STAC, LFENCE where swapgs is skipped" --reject "LFENCE after swapgs" \
     --expect "] Speculative Return Stack Overflow: Mitigation: Safe RET" \
@@ -261,7 +266,7 @@ boot-speculation-test_RUN := --cpu max,family=25,model=97,stepping=2,-hypervisor
 # over the return predictor's fill, so threads and a program run.
 boot-mitigations-off-test_COMMAND_LINE := test-exit test-threads test-preempt test-user mitigations=off
 boot-mitigations-off-test_RUN := --smp 2 --cpu max --reject "LFENCE " \
-    --expect " places in the code: CLAC and STAC, return fill skipped" \
+    --expect " places in the code: CLAC and STAC, return fill skipped" --expect " calls and jumps by pointer: plain" \
     --expect "] test-threads: 3 threads, 3 turns each, exited, freed; 2 of 3 stacks cached" \
     --expect "] test-user: unknown calls and -1 were -ENOSYS, sched_yield 0, every register kept; exit(0)"
 # A Kaby Lake that does not say it is QEMU's, without GDS's microcode: AVX turned off in its place, x87 and SSE left.
@@ -273,6 +278,7 @@ boot-no-avx-test_RUN := --smp 2 --cpu $(KABY_LAKE),-hypervisor \
 # count is whole, so a way to user mode losing its VERW shows.
 boot-patch-all-test_COMMAND_LINE := test-exit test-user pti=off spectre_v2=retpoline,lfence
 boot-patch-all-test_RUN := --smp 2 --cpu $(KABY_LAKE) --expect "] speculation: VERW before a core idles" \
+    --expect " calls and jumps by pointer: behind an LFENCE" \
     --expect "] patch: 25 of 44 places in the code: CLAC and STAC, LFENCE after swapgs, LFENCE where swapgs is skipped, VERW before user mode, branch history cleared"
 # IBRS at entry and exit, both sets of entries, on a register QEMU stores and programs can read: on in the kernel
 # however it was entered, off in user mode (docs/architecture/speculation.md). The count is whole: an entry or exit
@@ -810,8 +816,16 @@ test: $(TESTS) $(ALL_BOOT_TEST_FILES)
 clean:
 	rm -rf $(BUILD) $(COMPILE_COMMANDS)
 
-$(KERNEL): $(KERNEL_OBJECTS) src/arch/kernel.ld
-	$(LD) $(KERNEL_LDFLAGS) -o $@ $(KERNEL_OBJECTS)
+# Linked twice: first without the list of calls and jumps to the retpoline thunk, which is made from that link's record
+# of them, then with it. The code lies first, so the list moves none of it.
+$(BUILD)/whisker-unlisted.elf: $(KERNEL_OBJECTS) src/arch/kernel.ld
+	$(LD) $(KERNEL_LDFLAGS) --strip-debug --emit-relocs -o $@ $(KERNEL_OBJECTS)
+
+$(RETPOLINE_PLACES): $(BUILD)/whisker-unlisted.elf tools/retpoline_places.py
+	python -I tools/retpoline_places.py $< $@
+
+$(KERNEL): $(KERNEL_OBJECTS) $(RETPOLINE_PLACES_OBJECT) src/arch/kernel.ld
+	$(LD) $(KERNEL_LDFLAGS) -o $@ $(KERNEL_OBJECTS) $(RETPOLINE_PLACES_OBJECT)
 
 $(BOOT_FOLDER)/EFI/BOOT/BOOTX64.EFI: external/limine/BOOTX64.EFI
 	$(copyFile)

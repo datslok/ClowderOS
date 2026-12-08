@@ -262,7 +262,7 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
   - [ ] 4. Spectre v2 in the kernel, in four parts, a branch each
     - [x] Automatic and enhanced IBRS, BHI's bit and loop, the return predictor filled at a switch (`branch-switches`)
     - [x] IBRS at every entry and exit, NMIs and the IST's too: Intel before enhanced IBRS (`ibrs-entry`)
-    - [ ] Retpolines: the compiler's thunks, their 716 places listed from the linker's relocations, patched at boot
+    - [x] Retpolines: 717 places, listed by the linker, patched at boot ([how](docs/architecture/retpolines.md), `retpolines`)
     - [ ] ITS: indirect jumps and returns kept out of a cache line's first half; the returns' places listed for stage 5
   - [ ] 5. Returns: safe RET against SRSO on Zen 1 to 4, Retbleed on Zen 1 and 2, the interrupt fix-up
   - [ ] 6. Between programs: IBPB, STIBP and store bypass, by `prctl(PR_SET_SPECULATION_CTRL)`

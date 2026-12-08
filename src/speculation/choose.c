@@ -69,6 +69,13 @@ static bool hasRetpolines(enum SpectreV2Defence defence) {
     return defence == SPECTRE_V2_RETPOLINE || defence == SPECTRE_V2_EIBRS_RETPOLINE;
 }
 
+static enum IndirectForm indirectFormFor(enum SpectreV2Defence defence) {
+    if (hasRetpolines(defence)) {
+        return INDIRECT_RETPOLINE;
+    }
+    return defence == SPECTRE_V2_LFENCE || defence == SPECTRE_V2_EIBRS_LFENCE ? INDIRECT_LFENCE : INDIRECT_PLAIN;
+}
+
 static uint32_t forcedFlaws(const struct SpeculationSettings *asked) {
     bool spectreV2 = asked->spectreV2 == SPECTRE_V2_ASK_ON && asked->noSpectreV2 == 0;
     return (spectreV2 ? CPU_FLAW_SPECTRE_V2 : 0u) | (asked->retbleedForced ? CPU_FLAW_RETBLEED : 0u) |
@@ -428,6 +435,7 @@ struct SpeculationDefences speculationChoose(const struct CpuIdentity *cpu, cons
         spectreV2 == SPECTRE_V2_RETPOLINE || spectreV2 == SPECTRE_V2_LFENCE || spectreV2 == SPECTRE_V2_IBRS;
     defences->returnsOnlyFromStack = (hasRetpolines(spectreV2) || spectreV2 == SPECTRE_V2_EIBRS_LFENCE) &&
                                      capable(&choice, ARCH_CAPABILITIES_RRSBA) && says(&choice, CPU_SAYS_RRSBA_CTRL);
+    defences->indirectForm = indirectFormFor(spectreV2);
     chooseBranchSwitches(&choice);
     defences->smtOff = wantsSmtOff(&choice);
     return choice.defences;

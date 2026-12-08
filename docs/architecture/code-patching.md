@@ -34,6 +34,8 @@ All but the first are chosen with the other defences (`speculation.md`), so `mit
 - **One store a place,** so an NMI or machine check arriving meanwhile, which runs this same code, finds the old instruction or the new one. Linux stops NMIs instead.
 - **Then CPUID,** which makes the core drop what it had fetched, and each place read back at its own address; a wrong one panics, as does a VERW, call or jump not reaching its row's target.
 
+The calls and jumps by pointer are rewritten in the same step, from a list of their own (`retpolines.md`).
+
 The other cores start later and see only patched code. As in Linux, the boot core decides for all of them.
 
 `patch: 14 of 44 places in the code: CLAC and STAC, LFENCE where swapgs is skipped` is logged with the defences, as the early lines have no room (`speculation.md`).

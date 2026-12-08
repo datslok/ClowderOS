@@ -1030,7 +1030,8 @@ static bool screenStarted;
     }
     memoryLogSwitch(&kernelMemory);
     // Only here can the code be written: the direct map is the kernel's own, and not yet read-only over the code.
-    patchKernelCode(&bootInfo, (kernelMemory.smap ? 1u << PATCH_SMAP : 0) | speculationPatches());
+    patchKernelCode(&bootInfo, (kernelMemory.smap ? 1u << PATCH_SMAP : 0) | speculationPatches(),
+                    speculationIndirectForm());
     startAcpi();
     memoryStartPages(&bootInfo, &kernelMemory);
     isolationStart(&kernelMemory);

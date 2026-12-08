@@ -47,6 +47,10 @@ SECTIONS {
         patchSitesStart = .;
         KEEP(*(.patch_sites))
         patchSitesEnd = .;
+        /* Empty in the first link, which the list is made from (arch/retpoline.h); the code lies before it, unmoved. */
+        retpolinePlacesStart = .;
+        KEEP(*(.retpoline_places))
+        retpolinePlacesEnd = .;
         KEEP(*(.patch_code))
     } :rodata
 

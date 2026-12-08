@@ -2,6 +2,7 @@
 #pragma once
 
 #include "arch/cpu_flaws.h"
+#include "arch/retpoline.h"
 
 #include <stdint.h>
 
@@ -18,6 +19,9 @@ void speculationStartCore(void);
 
 // The instructions the defences want patched in, a bit for each PATCH_* (arch/patch.h).
 uint32_t speculationPatches(void);
+
+// What the kernel's calls and jumps by pointer become.
+enum IndirectForm speculationIndirectForm(void);
 
 // Whether this core's IBRS register holds the kernel's value; true where IBRS is not set at entry. Preemption or
 // interrupts off.
