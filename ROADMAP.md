@@ -254,7 +254,14 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
   - [x] 2. The switch on every entry and exit, the NMI's and IST's too; no-execute on the kernel's table's user half (`kpti-switch`)
   - [x] 3. PCID per address space, so a switch keeps the TLB ([how](docs/architecture/pcid.md)) (`kpti-pcid`)
 - [ ] On the laptop: PCID's first real run, a call timed with and without it, then with global entry code (`call_cost`)
-- [ ] Speculation defences chosen per CPU, as Linux's defaults: Spectre v2, the RSB at a switch, MDS's VERW, SRSO on Zen 4
+- [ ] Speculation defences chosen per CPU, as Linux's defaults ([plan](docs/research/SPECULATION.md))
+  - [ ] 1. The choice: the CPU's flaws, Linux's lists and settings, a defence for each; pure, nothing turned on yet
+  - [ ] 2. Code patched at boot, as Linux's alternatives: first the swapgs LFENCE, CLAC and STAC
+  - [ ] 3. VERW on the ways to user mode and before idling (MDS, MMIO Stale Data, TSA)
+  - [ ] 4. Spectre v2: Automatic and enhanced IBRS, IBRS at entry, retpolines, the RSB at a switch, BHI, ITS
+  - [ ] 5. Returns: safe RET against SRSO on Zen 1 to 4, Retbleed on Zen 1 and 2, the interrupt fix-up
+  - [ ] 6. Between programs: IBPB, STIBP and store bypass, by `prctl(PR_SET_SPECULATION_CTRL)`
+- [ ] CPU microcode loaded at boot, as Linux's early loader; the files are Intel's and AMD's, so the user's go first
 - [ ] The vDSO and `AT_SYSINFO_EHDR`: the clock read without a system call
 - [ ] A space's pages freed at its last thread's exit, lazy cores flushed: Linux's `mm_users`, `mm_count`, `mm_cpumask`
 - [ ] With `mm_cpumask`: lazy cores flushed before an unmap frees tables, as Linux's `freed_tables`, not only by generation
