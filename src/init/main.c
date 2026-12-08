@@ -138,7 +138,7 @@ static bool testSpaces;
 // test-user, test-elf: init/user_tests.h.
 static bool testUser;
 static bool testEntryDebug;
-static bool testIbrs;
+static struct SpeculationTests testSpeculation;
 // test-safe-return: init/safe_return_test.h.
 static bool testSafeReturn;
 static bool testElf;
@@ -185,7 +185,8 @@ static const struct Setting TEST_SETTINGS[] = {
     {.name = "test-preempt", .type = SETTING_BOOL, .variable = &testPreempt},
     {.name = "test-spaces", .type = SETTING_BOOL, .variable = &testSpaces},
     {.name = "test-user", .type = SETTING_BOOL, .variable = &testUser},
-    {.name = "test-ibrs", .type = SETTING_BOOL, .variable = &testIbrs},
+    {.name = "test-ibrs", .type = SETTING_BOOL, .variable = &testSpeculation.ibrs},
+    {.name = "test-wishes", .type = SETTING_BOOL, .variable = &testSpeculation.wishes},
     {.name = "test-safe-return", .type = SETTING_BOOL, .variable = &testSafeReturn},
     {.name = "test-entry-debug", .type = SETTING_BOOL, .variable = &testEntryDebug},
     {.name = "test-elf", .type = SETTING_BOOL, .variable = &testElf},
@@ -946,6 +947,9 @@ static void runThreadTests(void) {
     }
     if (testUser) {
         userTestPrograms(&kernelMemory.spaces);
+        if (testSpeculation.wishes) {
+            userTestWishes(&kernelMemory.spaces);
+        }
     }
     if (testEntryDebug) {
         userTestEntryDebug(&kernelMemory.spaces);
@@ -1182,7 +1186,7 @@ static void nameSafeReturn(void) {
     kernelRandomStart();
     const struct CpuIdentity cpu = speculationReadCpu();
     isolationDecide(&kernelMemory, &cpu);
-    speculationDecide(&cpu, kernelMemory.isolated, testIbrs);
+    speculationDecide(&cpu, kernelMemory.isolated, testSpeculation);
     kernelMemory.wantsSafeReturn = speculationReturnForm() == RETURN_SAFE_ZEN4;
     memoryStart(&bootInfo, &kernelMemory);
     nameSafeReturn();

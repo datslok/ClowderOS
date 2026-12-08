@@ -254,7 +254,7 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
   - [x] 2. The switch on every entry and exit, the NMI's and IST's too; no-execute on the kernel's table's user half (`kpti-switch`)
   - [x] 3. PCID per address space, so a switch keeps the TLB ([how](docs/architecture/pcid.md)) (`kpti-pcid`)
 - [ ] On the laptop: PCID's first real run, a call timed with and without it, then with global entry code (`call_cost`)
-- [ ] Speculation defences chosen per CPU, as Linux's defaults ([plan](docs/research/SPECULATION.md))
+- [x] Speculation defences chosen per CPU, as Linux's defaults ([plan](docs/research/SPECULATION.md))
   - [x] 1. The choice: the CPU's flaws, Linux's lists and settings, a defence for each ([how](docs/architecture/speculation.md), `speculation-choice`)
   - [x] 2. Code patched at boot: first the swapgs LFENCE, CLAC, STAC ([how](docs/architecture/code-patching.md), `code-patching`)
     - [x] The direct map's view of the kernel's code and read-only data made read-only, as Linux (`code-patching`)
@@ -267,7 +267,7 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
   - [x] 5. Returns on AMD, in two parts, a branch each
     - [x] Safe RET on Zen 3 and 4, the interrupt fix-up ([how](docs/architecture/safe-return.md), `safe-ret`)
     - [x] Zen 1 and 2: their safe RET, Retbleed's untraining, IBPB at entry, STIBP always on (`zen2-returns`)
-  - [ ] 6. Between programs: IBPB, STIBP and store bypass, by `prctl(PR_SET_SPECULATION_CTRL)`
+  - [x] 6. Between programs: IBPB, STIBP and store bypass, by `prctl` ([how](docs/architecture/between-programs.md), `between-programs`)
 - [ ] CPU microcode loaded at boot, as Linux's early loader; the files are Intel's and AMD's, so the user's go first
 - [ ] The vDSO and `AT_SYSINFO_EHDR`: the clock read without a system call
 - [ ] A space's pages freed at its last thread's exit, lazy cores flushed: Linux's `mm_users`, `mm_count`, `mm_cpumask`
@@ -320,6 +320,7 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
 - [ ] With `fork`: shared anonymous memory as Linux's shmem; until then `MAP_SHARED` anonymous behaves as private
 - [ ] With `fork`: shared memory held by an object, so `MADV_DONTNEED` unmaps its pages and loses nothing
 - [ ] With it: `mremap` duplicating a shared mapping, `MREMAP_DONTUNMAP` of one, `SIGBUS` past its object's end
+- [ ] With `fork` and `execve`: speculation wishes inherited, `PR_SPEC_DISABLE_NOEXEC`'s ended by a new program
 - [ ] With files and `fork`: `RLIMIT_NOFILE`, `RLIMIT_FSIZE` and `RLIMIT_NPROC` enforced
 - [ ] With signals: `mmap_lock`'s waits killable, as Linux's `mmap_read_lock_killable`
 - [ ] With signals: an `iretq` to a program that faults ends the program, as Linux's `fixup_bad_iret`
@@ -354,6 +355,8 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
 - [ ] With `clone` and `fork`: `rseq` reset for a thread sharing its space, inherited by `fork`; `mm_cid`; `membarrier`
 - [ ] With `clone`: `rseq`'s time slice extension, 5 us more for a lock's holder; `rseq_slice_yield`, its `prctl`
 - [ ] With signals and `execve`: a signal inside an `rseq` section aborts it; a new program starts unregistered
+- [ ] With signals: `l1d_flush=on` and `PR_SPEC_L1D_FLUSH`, SIGBUS on a core with two threads
+- [ ] With seccomp: speculation wishes forced on under `spectre_v2_user=seccomp`, `spec_store_bypass_disable=seccomp`
 - [ ] With `clone` and `futex`: `set_tid_address`'s word zeroed at exit, a waiter woken, if others use the space
 - [ ] With `futex`: the robust list walked at a thread's exit, its locks marked `FUTEX_OWNER_DIED`
 - [ ] `mmap` of files, `futex`, threads by `clone`, full signals; `AT_MINSIGSTKSZ` from the signal frame's size

@@ -1,5 +1,10 @@
 #include "speculation/speculation.h"
 
+#include "arch/safe_return.h"
+#include "arch/sections.h"
+
+RO_AFTER_INIT struct SpeculationDefences speculationDefences;
+
 // Linux's cpu_select_mitigations (Dec 7, 2026's master), its select and update steps in their order, built without KVM
 // and call depth tracking: each choice below is the function named after the flaw there.
 struct Choice {
@@ -286,6 +291,26 @@ static enum StoreBypassDefence chooseStoreBypass(const struct Choice *choice) {
     return STORE_BYPASS_NONE;
 }
 
+// The order of Linux's __speculation_ctrl_update, and bsp_init_amd's bits of LS_CFG.
+static void chooseStoreBypassWay(struct Choice *choice) {
+    struct SpeculationDefences *defences = &choice->defences;
+    if (defences->storeBypass == STORE_BYPASS_NONE) {
+        return;
+    }
+    if (says(choice, CPU_SAYS_AMD_SSBD)) {
+        defences->storeBypassWay = STORE_BYPASS_BY_SPEC_CTRL;
+    } else if (says(choice, CPU_SAYS_VIRT_SSBD)) {
+        defences->storeBypassWay = STORE_BYPASS_BY_VIRT_SPEC_CTRL;
+    } else if (says(choice, CPU_SAYS_INTEL_SSBD)) {
+        defences->storeBypassWay = STORE_BYPASS_BY_SPEC_CTRL;
+    } else {
+        unsigned family = choice->cpu->family;
+        defences->storeBypassWay = STORE_BYPASS_BY_LS_CFG;
+        defences->lsCfgBit = family == 0x15 ? 54 : family == 0x16 ? 33 : 10;
+        defences->lsCfgShared = family >= 0x17;
+    }
+}
+
 static enum BufferDefence withMicrocode(bool on, bool microcode) {
     if (!on) {
         return BUFFERS_OFF;
@@ -418,11 +443,14 @@ static void chooseBranchSwitches(struct Choice *choice) {
     defences->automaticIbrs = ibrs && says(choice, CPU_SAYS_AUTO_IBRS);
     defences->ibrsAtEntry = defences->spectreV2 == SPECTRE_V2_IBRS;
     bool stibp = defences->stibp == USER_BRANCHES_STRICT || defences->stibp == USER_BRANCHES_STRICT_PREFERRED;
-    if (!says(choice, CPU_SAYS_SPEC_CTRL | CPU_SAYS_AMD_IBRS | CPU_SAYS_AMD_STIBP | CPU_SAYS_AMD_SSBD)) {
+    if (!says(choice, CPU_SAYS_SPEC_CTRL | CPU_SAYS_INTEL_STIBP | CPU_SAYS_INTEL_SSBD | CPU_SAYS_AMD_IBRS |
+                          CPU_SAYS_AMD_STIBP | CPU_SAYS_AMD_SSBD)) {
         return;
     }
+    bool noStoreBypass =
+        defences->storeBypass == STORE_BYPASS_DISABLE && defences->storeBypassWay == STORE_BYPASS_BY_SPEC_CTRL;
     defences->branchesSet = ((ibrs && !defences->automaticIbrs) || defences->ibrsAtEntry ? SPEC_CTRL_IBRS : 0) |
-                            (stibp ? SPEC_CTRL_STIBP : 0) |
+                            (stibp ? SPEC_CTRL_STIBP : 0) | (noStoreBypass ? SPEC_CTRL_SSBD : 0) |
                             (defences->returnsOnlyFromStack ? SPEC_CTRL_RETURNS_FROM_STACK : 0) |
                             (defences->bhi == BHI_HARDWARE ? SPEC_CTRL_HISTORY_OFF : 0);
     defences->branchesClear = SPEC_CTRL_DEFENCES & ~defences->branchesSet;
@@ -438,6 +466,7 @@ struct SpeculationDefences speculationChoose(const struct CpuIdentity *cpu, cons
     chooseBuffers(&choice);
     defences->bhi = chooseBhi(&choice);
     defences->storeBypass = chooseStoreBypass(&choice);
+    chooseStoreBypassWay(&choice);
     defences->srbds = chooseSrbds(&choice);
     defences->gds = chooseGds(&choice);
     chooseMicrocodeSwitches(&choice);
@@ -449,6 +478,10 @@ struct SpeculationDefences speculationChoose(const struct CpuIdentity *cpu, cons
     defences->indirectForm = indirectFormFor(spectreV2);
     defences->returnForm = returnFormFor(defences, cpu->family);
     defences->ibpbAtEntry = defences->retbleed == RETBLEED_IBPB || defences->srso == SRSO_IBPB;
+    if (defences->ibpb != USER_BRANCHES_NONE) {
+        bool returnsSafe = defences->srso == SRSO_NONE && says(&choice, CPU_SAYS_SBPB);
+        defences->predictorCommand = returnsSafe ? PRED_CMD_SBPB : PRED_CMD_IBPB;
+    }
     // Linux's init_spectral_chicken, whatever the settings say.
     defences->zen2BranchesOnlyReal = cpuIsZen2(cpu) && !says(&choice, CPU_SAYS_HYPERVISOR);
     chooseBranchSwitches(&choice);

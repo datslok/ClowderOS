@@ -46,3 +46,6 @@ bool schedSliceArmed(void);
 
 // Core's wakes so far, for the boot's checks; zeros for a core without a queue.
 struct RunQueueWakes schedWakes(unsigned core);
+
+// Times core dropped its branch guesses between programs, the same way.
+uint64_t schedGuessDrops(unsigned core);

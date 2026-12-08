@@ -107,6 +107,13 @@ enum SrsoDefence : uint8_t {
     SRSO_USER_IBPB,
 };
 enum StoreBypassDefence : uint8_t { STORE_BYPASS_NONE, STORE_BYPASS_DISABLE, STORE_BYPASS_PRCTL, STORE_BYPASS_SECCOMP };
+// Which register turns it off.
+enum StoreBypassWay : uint8_t {
+    STORE_BYPASS_NO_WAY,
+    STORE_BYPASS_BY_SPEC_CTRL,
+    STORE_BYPASS_BY_VIRT_SPEC_CTRL,
+    STORE_BYPASS_BY_LS_CFG,
+};
 // The buffers' VERW, and the defences microcode makes itself. FORCED is GDS's: AVX off, as there is no microcode;
 // LOCKED too: on, and the firmware lets nobody turn it off.
 enum BufferDefence : uint8_t {
@@ -130,6 +137,10 @@ struct SpeculationDefences {
     enum RetbleedDefence retbleed;
     enum SrsoDefence srso;
     enum StoreBypassDefence storeBypass;
+    // NO_WAY where the defence is NONE; LS_CFG's bit, and whether a core's two threads share it (Zen 1 and 2).
+    enum StoreBypassWay storeBypassWay;
+    uint8_t lsCfgBit;
+    bool lsCfgShared;
     enum BufferDefence mds;
     enum BufferDefence taa;
     enum BufferDefence mmio;
@@ -151,6 +162,8 @@ struct SpeculationDefences {
     enum IndirectForm indirectForm;
     enum ReturnForm returnForm;
     bool ibpbAtEntry;
+    // What a switch between programs writes to PRED_CMD (arch/safe_return.h), Linux's x86_pred_cmd; 0 where none does.
+    uint8_t predictorCommand;
     // Zen 2's switch for guessing no branches where there are none (arch/cpu_flaws.h).
     bool zen2BranchesOnlyReal;
     // EFER's Automatic IBRS; IBRS set at each entry and cleared at each exit; IA32_SPEC_CTRL's bits each core sets and
@@ -173,5 +186,7 @@ struct SpeculationDefences speculationChoose(const struct CpuIdentity *cpu, cons
 // Linux's words for each flaw the CPU has, as its /sys/devices/system/cpu/vulnerabilities shows them.
 void speculationLog(struct Log *log, const struct SpeculationDefences *defences);
 
+// This boot's, set once by init/speculation.c.
+extern struct SpeculationDefences speculationDefences;
 extern struct SpeculationSettings speculationAsked;
 extern const struct SettingsTable speculationSettings;

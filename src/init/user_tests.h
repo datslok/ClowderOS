@@ -15,6 +15,12 @@
 // else.
 void userTestPrograms(const struct AddressSpaceMemory *memory);
 
+// test-wishes, after test-user: two programs on CPU 1 take turns, then two threads of one. A thread that asked for
+// guarded branches and no store bypass by prctl reads its bits in the stand-in register at every turn, one that did
+// not never does. CPU 1's branch guesses are dropped between the programs only once one asked, never between threads
+// of one program but for their own prctl. A panic on anything else.
+void userTestWishes(const struct AddressSpaceMemory *memory);
+
 // test-entry-debug, on 2 CPUs: a hardware breakpoint on the syscall entry's first instruction, hit by a program's call,
 // so a #DB comes in the kernel with the user's GS, stack and, with page-table isolation, table loaded. It must be
 // reported and panic as any kernel fault; returning is the test's failure, a panic of its own.

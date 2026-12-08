@@ -1,6 +1,7 @@
 // The branch history overwritten at a system call (docs/architecture/speculation.md): newer Intel CPUs guess the
 // kernel's jumps by the branches just taken, the program's among them (BHI). Intel's software sequence for CPUs without
-// the bit that stops it, as Linux's clear_bhb_loop. Assembled into the Windows tests too, never run there.
+// the bit that stops it, as Linux's clear_bhb_loop. And every guess dropped between two programs. Assembled into the
+// Windows tests too, never run there.
 #include "arch/asm.h"
 
     .text
@@ -38,3 +39,9 @@ FUNCTION clearBranchHistory
     popq %rbp
     RETURN
 END clearBranchHistory
+
+// archDropGuesses(command edi), between two programs (arch/safe_return.h).
+FUNCTION archDropGuesses
+    IBPB_BODY %edi
+    RETURN
+END archDropGuesses

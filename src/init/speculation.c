@@ -10,11 +10,10 @@
 #include "arch/sections.h"
 #include "arch/syscall.h"
 #include "log/log.h"
+#include "sched/kernel_wishes.h"
 #include "speculation/speculation.h"
 
 #include <stddef.h>
-
-RO_AFTER_INIT static struct SpeculationDefences defences;
 
 static constexpr struct CpuidResult NO_LEAF = {};
 
@@ -150,22 +149,58 @@ struct CpuIdentity speculationReadCpu(void) {
     return cpu;
 }
 
-// test-ibrs's stand-in for IA32_SPEC_CTRL, and bits beside IBRS's, in both halves, so one lost shows too.
+// test-ibrs's and test-wishes's stand-in for IA32_SPEC_CTRL, and bits no defence uses, in both halves, so one lost
+// shows too.
 static constexpr uint32_t MSR_TSC_AUX = 0xc0000103;
-static constexpr uint64_t IBRS_TEST_BITS = 1ull << 33 | SPEC_CTRL_STIBP;
+static constexpr uint64_t STAND_IN_BITS = 1ull << 33 | 1ull << 20;
 
-void speculationDecide(const struct CpuIdentity *cpu, bool isolated, bool testIbrs) {
-    defences = speculationChoose(cpu, &speculationAsked, isolated);
-    if (testIbrs && !defences.ibrsAtEntry && !defences.ibpbAtEntry && (cpu->features & CPU_SAYS_HYPERVISOR) != 0) {
-        ibrsRegister = MSR_TSC_AUX;
-        defences.ibrsAtEntry = true;
-        defences.branchesSet = IBRS_TEST_BITS | SPEC_CTRL_IBRS;
-        if (defences.indirectForm == INDIRECT_RETPOLINE) {
-            defences.indirectForm = INDIRECT_PLAIN;
-        }
+static void useStandIn(void) {
+    ibrsRegister = MSR_TSC_AUX;
+    speculationDefences.branchesSet = STAND_IN_BITS;
+    speculationDefences.branchesClear = SPEC_CTRL_DEFENCES;
+}
+
+static void standInForIbrs(void) {
+    useStandIn();
+    speculationDefences.ibrsAtEntry = true;
+    speculationDefences.branchesSet |= SPEC_CTRL_IBRS;
+    speculationDefences.branchesClear &= ~SPEC_CTRL_IBRS;
+    if (speculationDefences.indirectForm == INDIRECT_RETPOLINE) {
+        speculationDefences.indirectForm = INDIRECT_PLAIN;
     }
-    cpuIdleClearsBuffers = defences.clearBuffersIdle;
-    if (defences.gds == BUFFERS_FORCED) {
+}
+
+static void standInForWishes(void) {
+    if (ibrsRegister != MSR_TSC_AUX) {
+        useStandIn();
+    }
+    speculationDefences.ibpb = USER_BRANCHES_PRCTL;
+    speculationDefences.stibp = USER_BRANCHES_PRCTL;
+    speculationDefences.storeBypass = STORE_BYPASS_PRCTL;
+    speculationDefences.storeBypassWay = STORE_BYPASS_BY_SPEC_CTRL;
+}
+
+// Linux's bsp_init_amd: where LS_CFG cannot be read, store bypass stays on.
+static void startStoreBypass(void) {
+    if (speculationDefences.storeBypassWay == STORE_BYPASS_BY_LS_CFG && !tryReadMsr(MSR_LS_CFG, &wishesLsCfgBase)) {
+        speculationDefences.storeBypass = STORE_BYPASS_NONE;
+        speculationDefences.storeBypassWay = STORE_BYPASS_NO_WAY;
+    }
+}
+
+void speculationDecide(const struct CpuIdentity *cpu, bool isolated, struct SpeculationTests tests) {
+    speculationDefences = speculationChoose(cpu, &speculationAsked, isolated);
+    bool standIn = !speculationDefences.ibrsAtEntry && !speculationDefences.ibpbAtEntry &&
+                   (cpu->features & CPU_SAYS_HYPERVISOR) != 0;
+    if (standIn && tests.ibrs) {
+        standInForIbrs();
+    }
+    if (standIn && tests.wishes) {
+        standInForWishes();
+    }
+    startStoreBypass();
+    cpuIdleClearsBuffers = speculationDefences.clearBuffersIdle;
+    if (speculationDefences.gds == BUFFERS_FORCED) {
         fpuStartBoot(false);
     }
     speculationStartCore();
@@ -196,46 +231,55 @@ static void setZen2Switch(void) {
 }
 
 void speculationStartCore(void) {
-    if (defences.zen2BranchesOnlyReal) {
+    if (speculationDefences.zen2BranchesOnlyReal) {
         setZen2Switch();
     }
-    setSwitches("EFER", MSR_EFER, defences.automaticIbrs ? EFER_AUTOMATIC_IBRS : 0, 0);
-    ibrsSetCoreValue(setSwitches("SPEC_CTRL", ibrsRegister, defences.branchesSet, defences.branchesClear));
-    setSwitches("MCU_OPT_CTRL", MSR_MCU_OPT_CTRL, defences.microcodeSet, defences.microcodeClear);
+    setSwitches("EFER", MSR_EFER, speculationDefences.automaticIbrs ? EFER_AUTOMATIC_IBRS : 0, 0);
+    ibrsSetCoreValue(
+        setSwitches("SPEC_CTRL", ibrsRegister, speculationDefences.branchesSet, speculationDefences.branchesClear));
+    setSwitches("MCU_OPT_CTRL", MSR_MCU_OPT_CTRL, speculationDefences.microcodeSet, speculationDefences.microcodeClear);
+    if (speculationDefences.storeBypass == STORE_BYPASS_DISABLE) {
+        wishesWriteStoreBypass(true);
+    }
 }
 
 uint32_t speculationPatches(void) {
-    return (defences.fenceSwapgsUser ? 1u << PATCH_FENCE_SWAPGS_USER : 0) |
-           (defences.fenceSwapgsKernel ? 1u << PATCH_FENCE_SWAPGS_KERNEL : 0) |
-           (defences.clearBuffers ? 1u << PATCH_VERW : 0) |
-           (defences.bhi == BHI_LOOP ? 1u << PATCH_BRANCH_HISTORY : 0) |
-           (defences.fillReturns ? 0 : 1u << PATCH_SKIP_RETURN_FILL) | (defences.ibrsAtEntry ? 1u << PATCH_IBRS : 0) |
-           (defences.ibpbAtEntry ? 1u << PATCH_IBPB : 0);
+    return (speculationDefences.fenceSwapgsUser ? 1u << PATCH_FENCE_SWAPGS_USER : 0) |
+           (speculationDefences.fenceSwapgsKernel ? 1u << PATCH_FENCE_SWAPGS_KERNEL : 0) |
+           (speculationDefences.clearBuffers ? 1u << PATCH_VERW : 0) |
+           (speculationDefences.bhi == BHI_LOOP ? 1u << PATCH_BRANCH_HISTORY : 0) |
+           (speculationDefences.fillReturns ? 0 : 1u << PATCH_SKIP_RETURN_FILL) |
+           (speculationDefences.ibrsAtEntry ? 1u << PATCH_IBRS : 0) |
+           (speculationDefences.ibpbAtEntry ? 1u << PATCH_IBPB : 0);
 }
 
 enum IndirectForm speculationIndirectForm(void) {
-    return defences.indirectForm;
+    return speculationDefences.indirectForm;
 }
 
 bool speculationAvoidsFirstHalf(void) {
-    return defences.its;
+    return speculationDefences.its;
 }
 
 enum ReturnForm speculationReturnForm(void) {
-    return defences.returnForm;
+    return speculationDefences.returnForm;
 }
 
 bool speculationIbrsHeld(void) {
-    return !defences.ibrsAtEntry || cpuReadMsr(ibrsRegister) == ibrsCoreValue();
+    return !speculationDefences.ibrsAtEntry || cpuReadMsr(ibrsRegister) == ibrsCoreValue();
+}
+
+uint32_t speculationStandInValue(void) {
+    return ibrsRegister == MSR_TSC_AUX ? (uint32_t)STAND_IN_BITS : 0;
 }
 
 uint32_t speculationIbrsTestUserValue(void) {
-    return ibrsRegister == MSR_TSC_AUX ? (uint32_t)IBRS_TEST_BITS : 0;
+    return speculationDefences.ibrsAtEntry ? speculationStandInValue() : 0;
 }
 
 void speculationReport(void) {
-    logInfo("speculation: defences chosen for this CPU; not on yet: store bypass");
-    speculationLog(&kernelLog, &defences);
+    logInfo("speculation: defences chosen for this CPU");
+    speculationLog(&kernelLog, &speculationDefences);
     if (cpuIdleClearsBuffers) {
         logInfo("speculation: VERW before a core idles");
     }

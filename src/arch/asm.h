@@ -267,9 +267,9 @@
 
 // Linux's write_ibpb: every branch guess made so far dropped (PRED_CMD's IBPB). On some CPUs (Linux's IBPB_NO_RET) the
 // return predictor keeps its own, so it is filled; here on every CPU, as the IBPB itself costs far more.
-.macro IBPB_BODY
+.macro IBPB_BODY command=$PRED_CMD_IBPB
     movl $MSR_PRED_CMD, %ecx
-    movl $PRED_CMD_IBPB, %eax
+    movl \command, %eax
     xorl %edx, %edx
     wrmsr
     FILL_RETURNS %ecx

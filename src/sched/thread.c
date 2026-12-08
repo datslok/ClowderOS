@@ -329,6 +329,42 @@ static void switchSegments(struct RunQueue *queue, struct Thread *previous, stru
     }
 }
 
+static void dropGuesses(struct RunQueue *queue) {
+    queue->guesses.drops++;
+    queue->hooks.dropGuesses(queue->hooks.context);
+}
+
+// Linux's cond_mitigation and __switch_to_xtra. A kernel thread is steered by no program's guesses (the kernel has its
+// own defences), so it drops none. Lock held, interrupts off.
+static void switchWishes(struct RunQueue *queue, const struct Thread *previous, const struct Thread *next) {
+    if (runsUserCode(next) && next->space != nullptr &&
+        guessesMustDrop(&queue->guesses, next->space->id, next->wishes.guardBranches)) {
+        dropGuesses(queue);
+    }
+    if (!wishesSame(&previous->wishes, &next->wishes)) {
+        queue->hooks.applyWishes(queue->hooks.context, &next->wishes);
+    }
+}
+
+// Interrupts off, so no switch comes between the thread's wishes and its core's registers.
+void threadSetWishes(struct SpeculationWishes wishes, bool drop) {
+    uint64_t flags = cpuInterruptsSave();
+    struct RunQueue *queue = runQueueThisCore();
+    struct Thread *thread = queue->current;
+    bool same = wishesSame(&thread->wishes, &wishes);
+    thread->wishes = wishes;
+    if (!same) {
+        queue->hooks.applyWishes(queue->hooks.context, &thread->wishes);
+    }
+    if (drop && queue->guesses.mode != GUESSES_KEPT) {
+        // The core now runs a thread that asked, its guesses fresh.
+        queue->guesses.guarded = true;
+        queue->guesses.foreign = false;
+        dropGuesses(queue);
+    }
+    cpuInterruptsRestore(flags);
+}
+
 // Linux's rseq_sched_switch_event: a fault on user memory cannot be taken here, so the way back does the work.
 static void markRseq(struct Thread *previous) {
     if (previous->rseq.area != 0) {
@@ -397,6 +433,7 @@ static struct SwitchLeftovers switchTo(struct RunQueue **queue, struct Thread *p
     saveFpu(*queue, previous);
     markRseq(previous);
     switchSegments(*queue, previous, next);
+    switchWishes(*queue, previous, next);
     switchSpace(*queue, next);
     struct Thread *from = archSwitchStacks(&previous->stackPointer, next->stackPointer, previous);
     *queue = runQueueThisCore();

@@ -4,7 +4,7 @@ Covers: `src/speculation/`, `src/arch/branch_history.S`, `src/arch/cpu_flaws.c`,
 
 A CPU running ahead on guesses can leak the kernel's data to a program. Which flaws a CPU has differs from model to model, so at boot the kernel works out this CPU's and chooses a defence for each, as Linux does. What the flaws are, and the stages: `docs/research/SPECULATION.md`.
 
-**Turned on so far:** page-table isolation (`pti.md`), the LFENCEs at `swapgs`, patched into the code where chosen (`code-patching.md`), the LFENCE before user copies, on every CPU, and the buffers' and branches' defences below, retpolines and ITS's among them (`retpolines.md`), and the returns' on Zen 1 to 4 (`safe-return.md`). The rest (store bypass, and between programs all but STIBP always on) is chosen, logged and not turned on.
+**Turned on:** page-table isolation (`pti.md`), the LFENCEs at `swapgs`, patched into the code where chosen (`code-patching.md`), the LFENCE before user copies, on every CPU, and the buffers' and branches' defences below, retpolines and ITS's among them (`retpolines.md`), and the returns' on Zen 1 to 4 (`safe-return.md`). Those between programs, mostly for threads that ask, are in `between-programs.md`.
 
 ## From CPU to defence
 
