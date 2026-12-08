@@ -207,3 +207,12 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 - The user's go: Python left at its prompt (4 times) and `sed -i` by line number (3) are refused before they run.
 - `/dev/null` does not help on Windows: Python takes it for a console and shows its prompt all the same.
 - Planted bugs: 12 of 12 caught, after one missed: `-c"code"` without a space would have been refused.
+
+### `speculation-choice`: speculation defences, stage 1, the choice (Dec 8, 2026)
+
+- Linux's `cpu_set_bug_bits` and `cpu_select_mitigations` (master of Dec 7, 2026) as pure functions, so made-up CPUs test them. Meltdown's own list in `mm/pti.c` went into them.
+- The tables were typed by hand, then compared with Linux's source by a script: 56 rows of models and 36 microcode revisions, no difference.
+- Zen 3 and 4 tell of SRSO's microcode only by taking an MSR write or faulting on it: the kernel's first MSR write that may fault.
+- `mitigations=off` had to reach page-table isolation too, as in Linux.
+- The log lines come after the cores are woken, so they do not push the screen test's first line off its 45 rows.
+- Planted bugs: 18 of 18 caught by the unit tests.

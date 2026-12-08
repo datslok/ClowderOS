@@ -1,5 +1,4 @@
 #include "address_space_helpers.h"
-#include "arch/apic.h"
 #include "arch/paging.h"
 #include "lib/errno.h"
 #include "log/log.h"
@@ -13,46 +12,20 @@
 
 #include <string.h>
 
-// Page-table isolation: which CPUs need it (Linux v6.12's cpu_vuln_whitelist), the pair of top-level tables, and the
+// Page-table isolation: when it is on, the pair of top-level tables, and the
 // doorway, the pages of the kernel a program's own table holds.
-
-static bool hasMeltdown(enum CpuVendor vendor, unsigned family, unsigned model, uint64_t capabilities) {
-    const struct PtiCpu cpu = {.vendor = vendor, .family = family, .model = model, .archCapabilities = capabilities};
-    return ptiCpuHasMeltdown(&cpu);
-}
-
-TEST(meltdownIsEveryCpuButLinuxsList) {
-    // Kaby Lake; an unknown vendor's; Silvermont, an Atom that speculates.
-    CHECK(hasMeltdown(CPU_VENDOR_INTEL, 6, 0x8e, 0));
-    CHECK(hasMeltdown(CPU_VENDOR_OTHER, 6, 0x1c, 0));
-    CHECK(hasMeltdown(CPU_VENDOR_INTEL, 6, 0x37, 0));
-    // Zen 4, K8, Hygon.
-    CHECK(!hasMeltdown(CPU_VENDOR_AMD, 0x19, 0x61, 0));
-    CHECK(!hasMeltdown(CPU_VENDOR_AMD, 0x0f, 0x41, 0));
-    CHECK(!hasMeltdown(CPU_VENDOR_HYGON, 0x18, 0, 0));
-    const unsigned atoms[] = {0x1c, 0x26, 0x27, 0x35, 0x36};
-    for (size_t index = 0; index < sizeof(atoms) / sizeof(atoms[0]); index++) {
-        CHECK(!hasMeltdown(CPU_VENDOR_INTEL, 6, atoms[index], 0));
-    }
-    // The same model number in another family is another CPU.
-    CHECK(hasMeltdown(CPU_VENDOR_INTEL, 15, 0x1c, 0));
-    // Ice Lake on, saying so itself; any other bit says nothing of it.
-    CHECK(!hasMeltdown(CPU_VENDOR_INTEL, 6, 0x7e, ARCH_CAPABILITIES_RDCL_NO));
-    CHECK(hasMeltdown(CPU_VENDOR_INTEL, 6, 0x8e, ~ARCH_CAPABILITIES_RDCL_NO));
-}
 
 static void ignore(void *, const char *, va_list) {}
 
 // Whether a CPU is isolated after line; logged is the line of Linux's that must come with it, nullptr for none.
-static bool wantedAfter(const char *line, enum CpuVendor vendor, const char *logged) {
+static bool wantedWith(const char *line, bool meltdown, bool defended, const char *logged) {
     const struct SettingsReport quiet = {.error = ignore, .notice = ignore};
     struct SettingsUnknown unknown;
     settingsApply(line, &ptiSettings, 1, &quiet, &unknown);
     static struct Collected collected;
     static struct LogConsole console;
     collectFromNow(&kernelLog, &console, &collected);
-    const struct PtiCpu cpu = {.vendor = vendor, .family = 6, .model = 0x8e};
-    bool wanted = ptiWanted(&kernelLog, &cpu);
+    bool wanted = ptiWanted(&kernelLog, meltdown, defended);
     logRemoveConsole(&kernelLog, &console);
     if (logged == nullptr) {
         CHECK_EQUAL(collected.length, (size_t)0);
@@ -62,18 +35,27 @@ static bool wantedAfter(const char *line, enum CpuVendor vendor, const char *log
     return wanted;
 }
 
+static bool wantedAfter(const char *line, bool meltdown, const char *logged) {
+    return wantedWith(line, meltdown, true, logged);
+}
+
 TEST(ptiFollowsLinuxsSettings) {
     const char *forced = "Kernel/User page tables isolation: force enabled on command line.";
     const char *disabled = "Kernel/User page tables isolation: disabled on command line.";
-    CHECK(wantedAfter("", CPU_VENDOR_INTEL, nullptr));
-    CHECK(!wantedAfter("", CPU_VENDOR_AMD, nullptr));
-    CHECK(wantedAfter("pti=on", CPU_VENDOR_INTEL, nullptr));
-    CHECK(wantedAfter("pti=on", CPU_VENDOR_AMD, forced));
-    CHECK(!wantedAfter("pti=off", CPU_VENDOR_INTEL, disabled));
-    CHECK(!wantedAfter("pti=off", CPU_VENDOR_AMD, nullptr));
-    CHECK(wantedAfter("pti=auto", CPU_VENDOR_INTEL, nullptr));
-    CHECK(!wantedAfter("nopti", CPU_VENDOR_INTEL, disabled));
-    CHECK(wantedAfter("nopti pti=auto", CPU_VENDOR_INTEL, nullptr));
+    CHECK(wantedAfter("", true, nullptr));
+    CHECK(!wantedAfter("", false, nullptr));
+    CHECK(wantedAfter("pti=on", true, nullptr));
+    CHECK(wantedAfter("pti=on", false, forced));
+    CHECK(!wantedAfter("pti=off", true, disabled));
+    CHECK(!wantedAfter("pti=off", false, nullptr));
+    CHECK(wantedAfter("pti=auto", true, nullptr));
+    CHECK(!wantedAfter("nopti", true, disabled));
+    CHECK(wantedAfter("nopti pti=auto", true, nullptr));
+    // mitigations=off: auto is off, pti=on still on.
+    CHECK(!wantedWith("pti=auto", true, false, disabled));
+    CHECK(!wantedWith("pti=auto", false, false, nullptr));
+    CHECK(wantedWith("pti=on", true, false, nullptr));
+    CHECK(wantedWith("pti=auto", true, true, nullptr));
 }
 
 static constexpr uint64_t USER_PAGE = 0x400000;

@@ -11,6 +11,7 @@ The kernel's folders under `src/`, lowest layer first. A folder includes only fr
 | 3 | `log/` | Serial output, log levels, the framebuffer console and its font, the panic screen |
 | 4 | `mm/` | Physical memory (the buddy allocator, per-core caches), page tables, address spaces' tables and regions (below the scheduler, which switches them), the slab allocator, the kernel heap, the vmalloc area and device mappings, the TLB flush, the memory stats and stress test |
 | 4 | `random/` | The kernel's random numbers: a base generator seeded at boot and reseeded from the CPU's RDSEED and RDRAND, a ChaCha20 generator a core keyed from it (`lib/random.h`) |
+| 4 | `speculation/` | The defence chosen against each speculation flaw of the CPU, as Linux's defaults and settings |
 | 5 | `acpi/` | ACPI tables by our own code; the only folder including uACPI |
 | 6 | `irq/` | Exceptions, the interrupt table, x2APIC, IOAPIC, the old 8259 masked, vectors a core, NMIs, work run after an interrupt |
 | 7 | `time/` | The TSC, the HPET, PM timer and PIT, the clock interface (real and fake), the timers a core, the shared timer when no APIC timer works |
@@ -33,4 +34,4 @@ The kernel's folders under `src/`, lowest layer first. A folder includes only fr
 
 Outside `src/`: `external/` (Limine, uACPI, later NVIDIA's module; vendored unmodified), `tests/` (unit tests on Windows, boot tests in QEMU), `tools/` (scripts), `docs/`.
 
-Planned from `docs/research/OS_PLAN.md` and changed as code shows a better order; each change says why in `docs/BUILDLOG.md`. Folders are created as phases need them: `lib/`, `arch/`, `boot/`, `settings/`, `log/`, `mm/`, `random/`, `acpi/`, `irq/`, `time/`, `smp/`, `mce/`, `sched/`, `proc/`, `syscall/` and `init/` exist so far. `tools/docs_check.py` checks includes against this table.
+Planned from `docs/research/OS_PLAN.md` and changed as code shows a better order; each change says why in `docs/BUILDLOG.md`. Folders are created as phases need them: `lib/`, `arch/`, `boot/`, `settings/`, `log/`, `mm/`, `random/`, `speculation/`, `acpi/`, `irq/`, `time/`, `smp/`, `mce/`, `sched/`, `proc/`, `syscall/` and `init/` exist so far. `tools/docs_check.py` checks includes against this table.
