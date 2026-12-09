@@ -300,6 +300,18 @@ void runQueueLeaveSpace(struct RunQueue *queue, struct AddressSpace *space) {
     addressSpaceDrop(space);
 }
 
+// A later flush may have loaded a newer generation already; then there is nothing left to flush.
+void runQueueTablesFreed(struct RunQueue *queue, struct AddressSpace *space, uint64_t generation) {
+    if (queue->loadedSpace != space || queue->current->space != space) {
+        runQueueLeaveSpace(queue, space);
+        return;
+    }
+    if (generation > queue->loadedGeneration) {
+        queue->hooks.loadSpace(queue->hooks.context, space, generation);
+        queue->loadedGeneration = generation;
+    }
+}
+
 void threadSetSpace(struct Thread *thread, struct AddressSpace *space) {
     addressSpaceGet(space);
     thread->space = space;

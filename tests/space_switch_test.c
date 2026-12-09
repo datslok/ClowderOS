@@ -1,7 +1,8 @@
 // The switch between address spaces (sched/thread.h), Linux's context_switch and switch_mm: a thread with a space
 // has it loaded when it runs, unless the core has it loaded already; a kernel thread borrows whatever is loaded
 // (enter_lazy_tlb). A core holds a reference to the space it has loaded, let go once it loads another, or once the
-// space's last user is gone and the core is sent off it (Linux's freed_tables flush, to init_mm).
+// space's last user is gone and the core is sent off it (Linux's freed_tables flush, to init_mm), or an unmap on
+// another core freed tables (runQueueTablesFreed).
 #include "arch/preempt.h"
 #include "fake_core.h"
 #include "lib/bitmap.h"
@@ -302,6 +303,95 @@ TEST(loadingAnotherSpaceLetsTheOldOneGoItsMarkKept) {
     CHECK_EQUAL(core.kernelLoads, kernelLoads);
     CHECK(!bitmapTest(first->cores, core.queue.number));
     CHECK_EQUAL(spacesFreed, 2u);
+}
+
+// Linux's flush_tlb_func for freed tables on a lazy core: the space a kernel thread borrows is left for the kernel's
+// tables, the core's reference dropped and its mark cleared, so the last user's put has no core to send off.
+TEST(aLazyCoreLeavesASpaceWhoseTablesWereFreed) {
+    setUp();
+    struct AddressSpace *space = createSpace();
+    struct Seen seen = {};
+    struct Thread *thread = make(look, &seen, space);
+    addHeld(&thread, 1);
+    runUntilAllExit();
+    REQUIRE_EQUAL(core.queue.loadedSpace, space);
+    runQueueTablesFreed(&core.queue, space, 1);
+    CHECK_EQUAL(core.queue.loadedSpace, (struct AddressSpace *)nullptr);
+    CHECK_EQUAL(core.kernelLoads, 1u);
+    CHECK_EQUAL(core.kernelRootLoaded, memory.kernelRoot);
+    CHECK(!bitmapTest(space->cores, core.queue.number));
+    CHECK_EQUAL(referencesOf(space), 1);
+    addressSpacePut(space);
+    CHECK_EQUAL(core.kernelLoads, 1u);
+    CHECK_EQUAL(spacesFreed, 1u);
+}
+
+// A core marked in a space it no longer has loaded only clears its mark: nothing loaded, the other space kept.
+TEST(aCoreWithAnotherSpaceOnlyClearsItsMarkWhenTablesAreFreed) {
+    setUp();
+    struct AddressSpace *first = createSpace();
+    struct AddressSpace *second = createSpace();
+    struct Seen seen[2] = {};
+    struct Thread *thread = make(look, &seen[0], first);
+    addHeld(&thread, 1);
+    runUntilAllExit();
+    thread = make(look, &seen[1], second);
+    addHeld(&thread, 1);
+    runUntilAllExit();
+    REQUIRE(bitmapTest(first->cores, core.queue.number));
+    unsigned loads = core.spaceLoads;
+    runQueueTablesFreed(&core.queue, first, 1);
+    CHECK(!bitmapTest(first->cores, core.queue.number));
+    CHECK_EQUAL(core.spaceLoads, loads);
+    CHECK_EQUAL(core.kernelLoads, 0u);
+    CHECK_EQUAL(core.queue.loadedSpace, second);
+    CHECK(bitmapTest(second->cores, core.queue.number));
+    addressSpacePut(first);
+    addressSpacePut(second);
+}
+
+// What a thread of the space saw when another core freed its tables: the loads after the call at the new generation,
+// and after a second call at an older one.
+struct Running {
+    unsigned before;
+    unsigned afterNew;
+    unsigned afterOld;
+    uint64_t generation;
+    struct AddressSpace *loaded;
+    bool marked;
+};
+
+static void tablesFreedWhileRunning(void *argument) {
+    struct Running *running = argument;
+    struct AddressSpace *space = core.queue.loadedSpace;
+    running->before = core.spaceLoads;
+    uint64_t generation = __atomic_add_fetch(&space->tlbGeneration, 1, __ATOMIC_RELEASE);
+    runQueueTablesFreed(&core.queue, space, generation);
+    running->afterNew = core.spaceLoads;
+    runQueueTablesFreed(&core.queue, space, generation - 1);
+    running->afterOld = core.spaceLoads;
+    running->generation = core.queue.loadedGeneration;
+    running->loaded = core.queue.loadedSpace;
+    running->marked = bitmapTest(space->cores, core.queue.number);
+}
+
+// A core running the space when another frees its tables keeps it, loaded again at the new generation: a full flush,
+// as its own TLB may hold entries the freed tables gave. A call for a generation it has already loaded loads nothing.
+TEST(aCoreRunningTheSpaceReloadsItWhenTablesAreFreed) {
+    setUp();
+    struct AddressSpace *space = createSpace();
+    struct Running running = {};
+    struct Thread *thread = make(tablesFreedWhileRunning, &running, space);
+    addressSpacePut(space);
+    addHeld(&thread, 1);
+    runUntilAllExit();
+    CHECK_EQUAL(running.before, 1u);
+    CHECK_EQUAL(running.afterNew, 2u);
+    CHECK_EQUAL(running.afterOld, 2u);
+    CHECK_EQUAL(running.generation, 1u);
+    CHECK_EQUAL(running.loaded, space);
+    CHECK(running.marked);
+    CHECK_EQUAL(spacesFreed, 1u);
 }
 
 // Linux's exit_mm: a thread lets go of its space when it exits, even while another holds the thread's struct.

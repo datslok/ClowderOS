@@ -198,12 +198,14 @@ TEST(unmappingInsideARegionCutsItInTwo) {
     CHECK_EQUAL(fakeSpaces.flushed[1], USER_VIRTUAL + 3 * PAGE_SIZE);
     CHECK_EQUAL(fakeSpaces.flushAllCount, 0u);
     CHECK(space->tlbGeneration > generation);
+    CHECK_EQUAL(fakeSpaces.tableFlushes, 0u);
     // A fault in the hole finds no region.
     CHECK_EQUAL(addressSpaceFault(space, USER_VIRTUAL + 2 * PAGE_SIZE, WRITE), FAULT_MAP_ERROR);
 }
 
 // free_pgtables: the last region gone takes its tables, all three levels, the root's entry cleared; the zero page,
-// mapped where it was read, stays.
+// mapped where it was read, stays. Linux's freed_tables: the flush calls every core that had the space, before any
+// of it is freed.
 TEST(unmappingTheLastRegionFreesItsTables) {
     struct AddressSpace *space = emptySpace();
     REQUIRE_EQUAL(addressSpaceAddRegion(space, USER_VIRTUAL, 4 * PAGE_SIZE, READ_WRITE), 0);
@@ -212,6 +214,8 @@ TEST(unmappingTheLastRegionFreesItsTables) {
     size_t freed = fakeSpaces.physical.freedCount;
     REQUIRE_EQUAL(addressSpaceUnmap(space, USER_VIRTUAL, 4 * PAGE_SIZE), 0);
     CHECK_EQUAL(fakeSpaceCheckRegions(space), 0u);
+    CHECK_EQUAL(fakeSpaces.tableFlushes, 1u);
+    CHECK_EQUAL(fakeSpaces.freedAtTableFlush, freed);
     // The written page and three tables.
     CHECK_EQUAL(fakeSpaces.physical.freedCount - freed, 4u);
     CHECK(!pageFreed(fakeSpaces.memory.zeroPage));
@@ -256,7 +260,9 @@ TEST(unmappingManyPagesFlushesTheWholeTlbOnce) {
     CHECK_EQUAL(fakeSpaces.flushCount, 0u);
 }
 
-// With no page to hold a batch, the pages go a small batch at a time, each flushed before it is freed: all freed.
+// With no page to hold a batch, the pages go a small batch at a time, each flushed before it is freed: all freed. The
+// 64 pages fill the last batch, so the first table taken out flushes it: that flush is the table's and calls the
+// other cores, as does the last, for the two tables above; the three are freed after it.
 TEST(unmappingWithNoSparePageStillFreesEverything) {
     struct AddressSpace *space = emptySpace();
     REQUIRE_EQUAL(addressSpaceAddRegion(space, USER_VIRTUAL, 64 * PAGE_SIZE, READ_WRITE), 0);
@@ -268,6 +274,25 @@ TEST(unmappingWithNoSparePageStillFreesEverything) {
     REQUIRE_EQUAL(addressSpaceUnmap(space, USER_VIRTUAL, 64 * PAGE_SIZE), 0);
     CHECK_EQUAL(fakeSpaces.physical.freedCount - freed, 64u + 3);
     CHECK(!mapped(space, USER_VIRTUAL + 63 * PAGE_SIZE));
+    CHECK_EQUAL(fakeSpaces.tableFlushes, 2u);
+    CHECK_EQUAL(fakeSpaces.physical.freedCount - fakeSpaces.freedAtTableFlush, 3u);
+}
+
+// A range across a 2 MiB line with no spare page: 32 pages under the first table, then 32 under the second. The first
+// table taken out flushes the full batch, calling the other cores; the batches of pages after it flush this core
+// alone, the table's call made; the last batch, with the second table and those above, calls them again.
+TEST(pagesAfterAFreedTableAreFlushedWithoutCallingTheOtherCores) {
+    struct AddressSpace *space = emptySpace();
+    constexpr uint64_t start = USER_VIRTUAL + PAGE_SIZE_2M - 32 * PAGE_SIZE;
+    REQUIRE_EQUAL(addressSpaceAddRegion(space, start, 64 * PAGE_SIZE, READ_WRITE), 0);
+    for (uint64_t page = 0; page < 64; page++) {
+        REQUIRE_EQUAL(addressSpaceFault(space, start + page * PAGE_SIZE, WRITE), FAULT_HANDLED);
+    }
+    fakeSpaces.physical.most = fakeSpaces.physical.used;
+    size_t freed = fakeSpaces.physical.freedCount;
+    REQUIRE_EQUAL(addressSpaceUnmap(space, start, 64 * PAGE_SIZE), 0);
+    CHECK_EQUAL(fakeSpaces.physical.freedCount - freed, 64u + 4);
+    CHECK_EQUAL(fakeSpaces.tableFlushes, 2u);
 }
 
 // One range over three regions and the holes between: the first cut at its end, the second gone, the third cut at

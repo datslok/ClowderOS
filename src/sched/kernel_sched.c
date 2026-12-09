@@ -126,6 +126,29 @@ void schedLeaveSpace(struct AddressSpace *space) {
     }
 }
 
+struct TablesFreed {
+    struct AddressSpace *space;
+    uint64_t generation;
+};
+
+static void tablesFreedHere(void *argument) {
+    const struct TablesFreed *freed = argument;
+    runQueueTablesFreed(runQueueThisCore(), freed->space, freed->generation);
+}
+
+// Preemption off, so this core's mark is this core's.
+void schedTablesFreed(struct AddressSpace *space, uint64_t generation) {
+    preemptDisable();
+    size_t marked = bitmapCount(space->cores, smpCores.possible);
+    if (marked > (size_t)bitmapTest(space->cores, thisCoreNumber())) {
+        struct TablesFreed freed = {.space = space, .generation = generation};
+        if (!smpCallCores(space->cores, tablesFreedHere, &freed)) {
+            panic("address space %llu: tables freed with interrupts off", (unsigned long long)space->id);
+        }
+    }
+    preemptEnable();
+}
+
 // Linux's release_task, at once, as no parent waits for a thread yet.
 static void exiting(void *, struct Thread *thread) {
     threadIdRelease(&threadIds, thread->id);

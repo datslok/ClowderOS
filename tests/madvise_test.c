@@ -71,6 +71,8 @@ TEST(madviseDropsPagesKeepingRegionAndTables) {
         CHECK_EQUAL(fakeSpaces.flushed[0], page(1));
         CHECK_EQUAL(fakeSpaces.flushed[1], page(2));
         CHECK_EQUAL(space->tlbGeneration, generation + 1);
+        // No table freed, so no other core called: lazy ones flush at their next switch.
+        CHECK_EQUAL(fakeSpaces.tableFlushes, 0u);
         checkPages(space, 0, 4, RW);
         // One page back, no table: the table stayed.
         CHECK_EQUAL(addressSpaceFault(space, page(1), WRITE_FAULT), FAULT_HANDLED);

@@ -108,8 +108,11 @@ struct AddressSpaceMemory {
     // space's TLB entries on this core, if it has space loaded, after present entries in [start, start + pages pages)
     // changed and the space's tlbGeneration was raised to generation; pages 0 for the whole space, past the ceiling of
     // pages flushed one at a time. Raised first, as Linux's inc_mm_tlb_gen: a thread moved to another core in between
-    // is flushed there as its space is loaded.
-    void (*flush)(void *context, const struct AddressSpace *space, uint64_t generation, uint64_t start, uint64_t pages);
+    // is flushed there as its space is loaded. With freedTables (Linux's freed_tables), tables in the range were taken
+    // out and are freed once this returns: every other core in space's cores is called too, lazy ones included, as a
+    // core keeping the space loaded could read a reused page as a table while speculating; a lazy one leaves the space.
+    void (*flush)(void *context, struct AddressSpace *space, uint64_t generation, uint64_t start, uint64_t pages,
+                  bool freedTables);
     // Linux's flush for freed tables, to every core in space's cores (lazy ones too): each that has space loaded loads
     // the kernel's tables and drops its reference, as Linux's switch to init_mm; each clears its bit. Called at the
     // last user's put, before a table is freed: a core still pointing at the tables could read a reused page as one
@@ -264,8 +267,9 @@ int addressSpaceFindGap(const struct AddressSpace *space, uint64_t length, uint6
 // Linux's do_vmi_munmap, mmapLock held for writing: [start, start + size) taken out of every region, one cut at
 // either edge, one cut in two when the range lies inside it; the pages there freed (never the zero page), and each
 // table only the range used (free_pgtables, between the regions left either side), once this core's TLB is flushed
-// and tlbGeneration raised for the cores that kept the space loaded. 0, also where nothing was; -EINVAL for a range
-// as addressSpaceAddRegion refuses; -ENOMEM, nothing changed, when a region would be cut in two with regionCount at
+// and tlbGeneration raised for the cores that kept the space loaded; where tables go, those cores are called first
+// (the flush's freedTables), so interrupts must be on. 0, also where nothing was; -EINVAL for a range as
+// addressSpaceAddRegion refuses; -ENOMEM, nothing changed, when a region would be cut in two with regionCount at
 // maxMapCount or no record. O(k log n) for k regions touched, and the pages and tables freed.
 int addressSpaceUnmap(struct AddressSpace *space, uint64_t start, uint64_t size);
 

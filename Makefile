@@ -504,7 +504,8 @@ boot-threads-test_RUN := --smp 2 --expect "] smp: Brought up 1 node, 2 CPUs" \
     --expect "] test-preempt: none while a spinlock was held; the slice's timer disarmed after" \
     --expect "] test-spaces: CPU 1 ran in each space's tables, a kernel thread after each in the one loaded" \
     --expect "] test-spaces: each freed at its last user's put, though CPU 1 had it loaded, CPU 1 sent to the kernel's" \
-    --expect "] test-spaces: a page replaced while CPU 1 ran the other space was read anew"
+    --expect "] test-spaces: a page replaced while CPU 1 ran the other space was read anew" \
+    --expect "] test-spaces: an unmap freeing tables here called CPU 1, lazy in the space, off it"
 # A user program on CPU 1 (init/user_tests.h): its unknown calls logged, as Linux does not, so a program's first
 # missing call shows.
 boot-user-test_COMMAND_LINE := test-exit test-user

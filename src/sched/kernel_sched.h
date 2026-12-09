@@ -38,6 +38,11 @@ struct Thread *threadFind(uint32_t id);
 // a hole.
 void schedLeaveSpace(struct AddressSpace *space);
 
+// The other cores' part of the kernel's flush for freed tables (mm/address_space.h): runQueueTablesFreed on each other
+// core marked in space, waited for, so none is left pointing at the tables. Nothing when no other core is marked, as
+// on a quiet machine; interrupts on otherwise, and the kernel panics without.
+void schedTablesFreed(struct AddressSpace *space, uint64_t generation);
+
 // The scheduler's part of a core's idle loop, Linux's do_idle and the softirq after a kick: a balance for the idle
 // cores, if this core was kicked for one (sched/nohz.h). From the idle thread, interrupts off, before it halts.
 void schedIdle(void);
