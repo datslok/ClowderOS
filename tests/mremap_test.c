@@ -29,7 +29,7 @@ static int64_t remapTo(struct AddressSpace *space, uint64_t first, uint64_t oldC
         .flags = flags,
         .newAddress = to,
     };
-    return mremapChange(space, &request);
+    return mremapIgnoringPopulate(space, &request);
 }
 
 static int64_t remap(struct AddressSpace *space, uint64_t first, uint64_t oldCount, uint64_t newCount, uint64_t flags) {
@@ -65,17 +65,17 @@ TEST(mremapRefusesBadRequestsInLinuxsOrder) {
     // MREMAP_DONTUNMAP compares the lengths before they are page-aligned.
     const struct MremapRequest uneven = {
         .address = HERE, .oldLength = PAGE_SIZE, .newLength = PAGE_SIZE - 1, .flags = DONTUNMAP};
-    CHECK_EQUAL(mremapChange(space, &uneven), -EINVAL);
+    CHECK_EQUAL(mremapIgnoringPopulate(space, &uneven), -EINVAL);
     const struct MremapRequest offPage = {.address = HERE + 1, .oldLength = PAGE_SIZE, .newLength = PAGE_SIZE};
-    CHECK_EQUAL(mremapChange(space, &offPage), -EINVAL);
+    CHECK_EQUAL(mremapIgnoringPopulate(space, &offPage), -EINVAL);
     // A new length of 0 before the missing region; one wrapping to 0 too.
     CHECK_EQUAL(remap(space, 9, 1, 0, 0), -EINVAL);
     const struct MremapRequest wrapping = {.address = HERE, .oldLength = PAGE_SIZE, .newLength = UINT64_MAX};
-    CHECK_EQUAL(mremapChange(space, &wrapping), -EINVAL);
+    CHECK_EQUAL(mremapIgnoringPopulate(space, &wrapping), -EINVAL);
     CHECK_EQUAL(remap(space, 4, 1, 1, 0), -EFAULT);
     CHECK_EQUAL(remap(space, 4, 1, 2, MREMAP_MAYMOVE), -EFAULT);
     const struct MremapRequest below = {.address = HERE - PAGE_SIZE, .oldLength = PAGE_SIZE, .newLength = PAGE_SIZE};
-    CHECK_EQUAL(mremapChange(space, &below), -EFAULT);
+    CHECK_EQUAL(mremapIgnoringPopulate(space, &below), -EFAULT);
     // Private memory is not duplicated; a block ends in its region.
     CHECK_EQUAL(remap(space, 0, 0, 1, MREMAP_MAYMOVE), -EINVAL);
     CHECK_EQUAL(remap(space, 2, 3, 5, MREMAP_MAYMOVE), -EFAULT);
@@ -116,7 +116,7 @@ TEST(mremapShrinksByUnmappingTheTail) {
     size_t held = pagesHeld();
     // The same length, page-aligned, changes nothing, past the region's end too, as Linux never looks.
     const struct MremapRequest same = {.address = HERE, .oldLength = 4 * PAGE_SIZE, .newLength = 4 * PAGE_SIZE - 1};
-    CHECK_EQUAL(mremapChange(space, &same), (int64_t)HERE);
+    CHECK_EQUAL(mremapIgnoringPopulate(space, &same), (int64_t)HERE);
     CHECK_EQUAL(remap(space, 0, 9, 9, 0), (int64_t)HERE);
     checkPages(space, 0, 4, RW);
     CHECK_EQUAL(remap(space, 0, 4, 2, 0), (int64_t)HERE);
@@ -169,7 +169,7 @@ TEST(mremapGrowsInPlaceOnlyInUserSpace) {
     uint64_t last = MMAP_TASK_SIZE - PAGE_SIZE;
     REQUIRE_EQUAL(addressSpaceAddRegion(space, last, PAGE_SIZE, RW), 0);
     const struct MremapRequest request = {.address = last, .oldLength = PAGE_SIZE, .newLength = 2 * PAGE_SIZE};
-    CHECK_EQUAL(mremapChange(space, &request), -ENOMEM);
+    CHECK_EQUAL(mremapIgnoringPopulate(space, &request), -ENOMEM);
     finish(space);
 }
 
@@ -302,7 +302,7 @@ TEST(mremapMovesAWholeGibibyte) {
     size_t used = fakeSpaces.physical.freedCount;
     const struct MremapRequest request = {
         .address = from, .oldLength = PAGE_SIZE_1G, .newLength = PAGE_SIZE_1G, .flags = FIXED, .newAddress = to};
-    CHECK_EQUAL(mremapChange(space, &request), (int64_t)to);
+    CHECK_EQUAL(mremapIgnoringPopulate(space, &request), (int64_t)to);
     CHECK_EQUAL(*fakeSpaceByte(space, to + last), 8);
     CHECK_EQUAL(leafTable(space, to + last), table);
     CHECK(!isMappedAt(space, from));
@@ -482,6 +482,63 @@ TEST(mremapDontunmapLeavesTheRegionEmpty) {
     CHECK_EQUAL(*fakeSpaceByte(space, to - PAGE_SIZE), 9);
     CHECK_EQUAL(remapTo(space, 0, 1, 1, DONTUNMAP | MREMAP_FIXED, THERE), (int64_t)THERE);
     CHECK(!isMappedAt(space, THERE));
+    finish(space);
+}
+
+// A locked block's growth is faulted in after, in place or moved (sys_mremap's mm_populate from new_addr + old_len);
+// a shrink, a refusal or an unlocked block asks for nothing.
+TEST(mremapPopulatesALockedBlocksGrowth) {
+    struct AddressSpace *space = movingSpace(2, RW | REGION_LOCKED);
+    struct PopulateRange populate = {.start = 1, .length = 1};
+    const struct MremapRequest inPlace = {.address = HERE, .oldLength = 2 * PAGE_SIZE, .newLength = 3 * PAGE_SIZE};
+    CHECK_EQUAL(mremapChange(space, &inPlace, &populate), (int64_t)HERE);
+    CHECK_EQUAL(populate.start, page(2));
+    CHECK_EQUAL(populate.length, PAGE_SIZE);
+    CHECK_EQUAL(space->pageCounts.locked, 3u);
+    REQUIRE_EQUAL(addressSpaceAddRegion(space, page(3), PAGE_SIZE, RW), 0);
+    uint64_t to = BASE - 5 * PAGE_SIZE;
+    const struct MremapRequest moved = {
+        .address = HERE, .oldLength = 3 * PAGE_SIZE, .newLength = 5 * PAGE_SIZE, .flags = MREMAP_MAYMOVE};
+    CHECK_EQUAL(mremapChange(space, &moved, &populate), (int64_t)to);
+    CHECK_EQUAL(populate.start, to + 3 * PAGE_SIZE);
+    CHECK_EQUAL(populate.length, 2 * PAGE_SIZE);
+    CHECK_EQUAL(space->pageCounts.locked, 5u);
+    const struct MremapRequest shrunk = {.address = to, .oldLength = 5 * PAGE_SIZE, .newLength = PAGE_SIZE};
+    CHECK_EQUAL(mremapChange(space, &shrunk, &populate), (int64_t)to);
+    CHECK_EQUAL(populate.length, 0u);
+    CHECK_EQUAL(space->pageCounts.locked, 1u);
+    populate.length = 1;
+    const struct MremapRequest refused = {.address = to, .oldLength = PAGE_SIZE, .newLength = 0};
+    CHECK_EQUAL(mremapChange(space, &refused, &populate), -EINVAL);
+    CHECK_EQUAL(populate.length, 0u);
+    finish(space);
+
+    space = movingSpace(1, RW);
+    populate.length = 1;
+    const struct MremapRequest unlocked = {.address = HERE, .oldLength = PAGE_SIZE, .newLength = 2 * PAGE_SIZE};
+    CHECK_EQUAL(mremapChange(space, &unlocked, &populate), (int64_t)HERE);
+    CHECK_EQUAL(populate.length, 0u);
+    finish(space);
+}
+
+// MREMAP_DONTUNMAP unlocks the block it leaves, and only it: Linux's master (Dec 2026) splits the old region first
+// (needs_pre_split), where 6.12 unlocked the whole region. The new block stays locked, so the count stays.
+TEST(mremapDontunmapUnlocksWhatItLeaves) {
+    struct AddressSpace *space = movingSpace(3, RW | REGION_LOCKED);
+    writePage(space, 1, 5);
+    struct PopulateRange populate = {};
+    const struct MremapRequest request = {
+        .address = page(1), .oldLength = PAGE_SIZE, .newLength = PAGE_SIZE, .flags = DONTUNMAP};
+    uint64_t to = BASE - PAGE_SIZE;
+    CHECK_EQUAL(mremapChange(space, &request, &populate), (int64_t)to);
+    checkPages(space, 0, 1, RW | REGION_LOCKED);
+    checkPages(space, 1, 2, RW);
+    checkPages(space, 2, 3, RW | REGION_LOCKED);
+    fakeSpaceCheckRegion(space, to, to, BASE, RW | REGION_LOCKED);
+    CHECK_EQUAL(space->pageCounts.locked, 3u);
+    CHECK_EQUAL(populate.length, 0u);
+    CHECK(!addressSpaceFindRegion(space, page(1))->written);
+    CHECK_EQUAL(*fakeSpaceByte(space, to), 5);
     finish(space);
 }
 

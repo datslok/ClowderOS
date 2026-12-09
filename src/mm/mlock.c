@@ -1,0 +1,59 @@
+#include "mm/mlock.h"
+
+#include "arch/page.h"
+#include "lib/errno.h"
+#include "mm/mmap.h"
+
+int mlockFlags(int flags, enum RegionFlags *lock) {
+    if ((flags & ~MLOCK_ONFAULT) != 0) {
+        return -EINVAL;
+    }
+    *lock = REGION_LOCKED | ((flags & MLOCK_ONFAULT) != 0 ? REGION_LOCK_ON_FAULT : 0);
+    return 0;
+}
+
+// do_mlock's and sys_munlock's: the start down to its page, the length up from the byte it was, wrapping as Linux's
+// PAGE_ALIGN does.
+static void roundOut(uint64_t *start, uint64_t *length) {
+    *length = pageUp(*length + *start % PAGE_SIZE);
+    *start = pageDown(*start);
+}
+
+// mlock_fixup's skips: VM_SPECIAL (the vDSO's VM_DONTEXPAND) and VM_DROPPABLE are never locked.
+static bool mayLock(const struct Region *region) {
+    return (region->flags & (REGION_DONT_EXPAND | REGION_DROPPABLE)) == 0;
+}
+
+// Looked up again each time, as a piece may have merged with the region before or after it.
+int mlockChange(struct AddressSpace *space, uint64_t start, uint64_t length, enum RegionFlags lock) {
+    roundOut(&start, &length);
+    uint64_t end = start + length;
+    if (end < start) {
+        return -EINVAL;
+    }
+    while (start < end) {
+        const struct Region *region = addressSpaceFindRegion(space, start);
+        if (region == nullptr || region->start > start) {
+            return -ENOMEM;
+        }
+        uint64_t stop = region->end < end ? region->end : end;
+        enum RegionFlags flags = (region->flags & ~REGION_LOCK_FLAGS) | lock;
+        if (flags != region->flags && mayLock(region)) {
+            int error = addressSpaceProtect(space, start, stop - start, flags);
+            if (error != 0) {
+                return error;
+            }
+        }
+        start = stop;
+    }
+    return 0;
+}
+
+int mlockPopulate(struct AddressSpace *space, uint64_t start, uint64_t length, uint64_t *faults) {
+    roundOut(&start, &length);
+    int error = mmapPopulateChecked(space, start, length, faults);
+    if (error == -EFAULT) {
+        return -ENOMEM;
+    }
+    return error == -ENOMEM ? -EAGAIN : error;
+}

@@ -12,10 +12,16 @@ static bool mayBecome(const struct AddressSpace *space, enum RegionFlags before,
            !addressSpaceMayExpand(space, space->pageCounts, before, pages);
 }
 
+// mprotect_fixup's populate: a locked private region made writable is written now, as its first write fault would
+// break the zero page later.
+static bool populatesWhenWritable(enum RegionFlags before, enum RegionFlags after) {
+    return (before & (REGION_WRITE | REGION_SHARED | REGION_LOCKED)) == REGION_LOCKED && (after & REGION_WRITE) != 0;
+}
+
 // mprotect_fixup for [start, end) of region. A region made writable is charged unless it was before (VM_ACCOUNT); one
 // made read-only before anything was written is no longer (Linux's test is a missing anon_vma).
 static int protectPiece(struct AddressSpace *space, const struct Region *region, uint64_t start, uint64_t end,
-                        enum RegionFlags access) {
+                        enum RegionFlags access, uint64_t *faults) {
     enum RegionFlags flags = (region->flags & ~REGION_ACCESS) | access;
     if (flags == region->flags) {
         return 0;
@@ -33,12 +39,19 @@ static int protectPiece(struct AddressSpace *space, const struct Region *region,
     } else if (!region->written) {
         flags &= ~REGION_ACCOUNT;
     }
-    return addressSpaceProtect(space, start, end - start, flags);
+    bool populates = populatesWhenWritable(region->flags, flags);
+    int error = addressSpaceProtect(space, start, end - start, flags);
+    if (error == 0 && populates) {
+        // Its errors ignored, as populate_vma_page_range's are here.
+        mmapPopulateChecked(space, start, end - start, faults);
+    }
+    return error;
 }
 
 // Looked up again each time, as a piece may have merged with the region before or after it. Linux's -EACCES also for
 // rights a file was not opened with comes with files.
-static int protectRange(struct AddressSpace *space, uint64_t start, uint64_t end, enum RegionFlags access) {
+static int protectRange(struct AddressSpace *space, uint64_t start, uint64_t end, enum RegionFlags access,
+                        uint64_t *faults) {
     while (start < end) {
         const struct Region *region = addressSpaceFindRegion(space, start);
         if (region == nullptr || region->start > start) {
@@ -48,7 +61,7 @@ static int protectRange(struct AddressSpace *space, uint64_t start, uint64_t end
             return -EACCES;
         }
         uint64_t stop = region->end < end ? region->end : end;
-        int error = protectPiece(space, region, start, stop, access);
+        int error = protectPiece(space, region, start, stop, access, faults);
         if (error != 0) {
             return error;
         }
@@ -57,7 +70,7 @@ static int protectRange(struct AddressSpace *space, uint64_t start, uint64_t end
     return 0;
 }
 
-int mprotectChange(struct AddressSpace *space, uint64_t start, uint64_t length, uint64_t prot) {
+int mprotectChange(struct AddressSpace *space, uint64_t start, uint64_t length, uint64_t prot, uint64_t *faults) {
     uint64_t grows = prot & (PROT_GROWSDOWN | PROT_GROWSUP);
     prot &= ~grows;
     if (grows == (PROT_GROWSDOWN | PROT_GROWSUP) || start % PAGE_SIZE != 0) {
@@ -87,5 +100,5 @@ int mprotectChange(struct AddressSpace *space, uint64_t start, uint64_t length, 
     } else if (grows == PROT_GROWSUP) {
         return -EINVAL;
     }
-    return protectRange(space, start, end, mmapAccess(prot));
+    return protectRange(space, start, end, mmapAccess(prot), faults);
 }

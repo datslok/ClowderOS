@@ -101,10 +101,20 @@ enum RegionFlags mmapAccess(uint64_t prot);
 bool mmapEnoughMemory(const struct AddressSpace *space, uint64_t length);
 
 // Linux's mm_populate, mmapLock held for reading: each page of [start, start + length) in a region faulted in, written
-// in a writable region, read (the zero page) in another; PROT_NONE regions and gaps skipped, and the rest of a region
-// where memory runs out, as Linux ignores populate's errors. Returns the page faults that took (addressSpaceFaultIn).
-// O(pages log n).
+// in a writable region, read (the zero page) in another; regions locked on fault (REGION_LOCK_ON_FAULT), PROT_NONE
+// regions and gaps skipped, and the rest of a region where memory runs out, as Linux ignores populate's errors.
+// Returns the page faults that took (addressSpaceFaultIn). O(pages log n).
 uint64_t mmapPopulate(struct AddressSpace *space, uint64_t start, uint64_t length);
+
+// The same with the errors told, as __mm_populate without ignore_errors (mlock's): the first refusal ends it, -EFAULT
+// for a region without access, -ENOMEM for no memory; else 0. *faults raised by the page faults that took.
+int mmapPopulateChecked(struct AddressSpace *space, uint64_t start, uint64_t length, uint64_t *faults);
+
+// Where a call's pages are to be faulted in after its write lock is let go: [start, start + length).
+struct PopulateRange {
+    uint64_t start;
+    uint64_t length;
+};
 
 // munmap(2), mmapLock held for writing: addressSpaceUnmap of the page-aligned length, whose -EINVAL is Linux's for an
 // address off a page, a range past MMAP_TASK_SIZE, and a length of 0 or wrapping when page-aligned.

@@ -190,9 +190,10 @@ const struct Region *addressSpaceFindRegion(const struct AddressSpace *space, ui
     return findRegion(&space->regions, address);
 }
 
-static constexpr enum RegionFlags REGION_FLAGS =
-    REGION_ACCESS | REGION_SHARED | REGION_GROWS_DOWN | REGION_SEQUENTIAL_READ | REGION_RANDOM_READ | REGION_DONT_COPY |
-    REGION_DONT_EXPAND | REGION_ACCOUNT | REGION_NO_RESERVE | REGION_WIPE_ON_FORK | REGION_DONT_DUMP | REGION_DROPPABLE;
+static constexpr enum RegionFlags REGION_FLAGS = REGION_ACCESS | REGION_SHARED | REGION_GROWS_DOWN | REGION_LOCK_FLAGS |
+                                                 REGION_SEQUENTIAL_READ | REGION_RANDOM_READ | REGION_DONT_COPY |
+                                                 REGION_DONT_EXPAND | REGION_ACCOUNT | REGION_NO_RESERVE |
+                                                 REGION_WIPE_ON_FORK | REGION_DONT_DUMP | REGION_DROPPABLE;
 
 // Whether a range with flags touching region may become part of it.
 static bool mayJoin(const struct Region *region, enum RegionFlags flags) {
@@ -250,12 +251,14 @@ static bool isData(enum RegionFlags flags) {
     return (flags & (REGION_WRITE | REGION_SHARED | REGION_GROWS_DOWN)) == REGION_WRITE;
 }
 
-// Linux's vm_stat_account: bytes, page-aligned, more (or fewer) in a region with flags. Called where a region's edges
-// or flags change, so every way to change a space keeps the counts.
+// Linux's vm_stat_account, and locked_vm: bytes, page-aligned, more (or fewer) in a region with flags. Called where a
+// region's edges or flags change, so every way to change a space keeps the counts, where Linux changes locked_vm by
+// hand in each call (mlock_fixup, mmap_region, move_vma, the unmap, stack growth).
 static void countBytes(struct PageCounts *counts, enum RegionFlags flags, int64_t bytes) {
     uint64_t pages = (uint64_t)(bytes / (int64_t)PAGE_SIZE);
     counts->mapped += pages;
     counts->data += isData(flags) ? pages : 0;
+    counts->locked += (flags & REGION_LOCKED) != 0 ? pages : 0;
 }
 
 static int64_t regionBytes(const struct Region *region) {
@@ -867,6 +870,8 @@ struct MoveRecords {
     // The upper halves of a region cut in two at the new range and at the old one, nullptr where none is.
     struct Region *aboveNew;
     struct Region *aboveOld;
+    // The old range's own region, its lock taken off, for a locked one kept (MREMAP_DONTUNMAP); nullptr otherwise.
+    struct Region *unlocked;
 };
 
 static void freeRecord(const struct AddressSpaceMemory *memory, struct Region *record) {
@@ -879,19 +884,28 @@ static void freeMoveRecords(const struct AddressSpaceMemory *memory, const struc
     freeRecord(memory, records->moved);
     freeRecord(memory, records->aboveNew);
     freeRecord(memory, records->aboveOld);
+    freeRecord(memory, records->unlocked);
+}
+
+// A locked range kept is taken out of its region and put back unlocked, so it needs the records an unmap does and one.
+static bool unlocksOld(const struct RbTree *regions, const struct RegionMove *move) {
+    return move->keepOld && (findRegion(regions, move->from)->flags & REGION_LOCK_FLAGS) != 0;
 }
 
 static int allocateMoveRecords(const struct AddressSpace *space, const struct RegionMove *move,
                                struct MoveRecords *records) {
     const struct AddressSpaceMemory *memory = space->memory;
     const struct RbTree *regions = &space->regions;
+    bool unlocks = unlocksOld(regions, move);
     bool cutsNew = cutsInTwo(findRegion(regions, move->to), move->to, move->to + move->newSize);
-    bool cutsOld = !move->keepOld && cutsInTwo(findRegion(regions, move->from), move->from, move->from + move->oldSize);
+    bool cutsOld = (!move->keepOld || unlocks) &&
+                   cutsInTwo(findRegion(regions, move->from), move->from, move->from + move->oldSize);
     *records = (struct MoveRecords){.moved = memory->allocateRegion(memory->context)};
     records->aboveNew = cutsNew ? memory->allocateRegion(memory->context) : nullptr;
     records->aboveOld = cutsOld ? memory->allocateRegion(memory->context) : nullptr;
+    records->unlocked = unlocks ? memory->allocateRegion(memory->context) : nullptr;
     if (records->moved == nullptr || (cutsNew && records->aboveNew == nullptr) ||
-        (cutsOld && records->aboveOld == nullptr)) {
+        (cutsOld && records->aboveOld == nullptr) || (unlocks && records->unlocked == nullptr)) {
         freeMoveRecords(memory, records);
         return -ENOMEM;
     }
@@ -905,16 +919,21 @@ static void moveRegions(struct AddressSpace *space, const struct RegionMove *mov
     enum RegionFlags flags = old->flags;
     bool written = old->written;
     const struct SpecialMapping *special = old->special;
+    bool unlocks = records->unlocked != nullptr;
     removeRange(space, move->to, move->to + move->newSize, records->aboveNew);
-    if (!move->keepOld && !removeRange(space, move->from, move->from + move->oldSize, records->aboveOld)) {
+    if ((!move->keepOld || unlocks) && !removeRange(space, move->from, move->from + move->oldSize, records->aboveOld)) {
         // Both ranges in one region, side by side: the first cut was enough.
         freeRecord(space->memory, records->aboveOld);
+    }
+    if (unlocks) {
+        // A region of its own, never written, as Linux's dontunmap_complete after needs_pre_split's cut.
+        addRegion(space, move->from, move->from + move->oldSize, flags & ~REGION_LOCK_FLAGS, 0, records->unlocked);
     }
     addRegion(space, move->to, move->to + move->newSize, flags, 0, records->moved);
     struct Region *moved = findRegion(&space->regions, move->to);
     moved->written |= written;
     moved->special = special;
-    if (move->keepOld) {
+    if (move->keepOld && !unlocks) {
         // Linux's unlink_anon_vmas: a whole region left empty counts as never written.
         struct Region *left = findRegion(&space->regions, move->from);
         if (left->start == move->from && left->end == move->from + move->oldSize) {

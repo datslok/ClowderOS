@@ -699,6 +699,10 @@ void userTestElf(const struct BootInfo *info) {
     struct ExecImage moves = loadModule(info, "mremap_check");
     runImageTo(&moves, "mremap_check", SIGNAL_SEGV);
     logInfo("test-elf: mremap_check: SIGSEGV where its block was before it moved");
+    // tests/programs/mlock_check.c: its line before this one.
+    struct ExecImage locks = loadModule(info, "mlock_check");
+    runImage(&locks, "mlock_check");
+    logInfo("test-elf: mlock_check: mlock answered as Linux's");
     // tests/programs/limits_check.c: its line before this one; then more stack than the limit it lowered, SIGSEGV.
     struct ExecImage limits = loadModule(info, "limits_check");
     runImageTo(&limits, "limits_check", SIGNAL_SEGV);

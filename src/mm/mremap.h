@@ -3,6 +3,7 @@
 #pragma once
 
 #include "mm/address_space.h"
+#include "mm/mmap.h"
 
 #include <stdint.h>
 
@@ -35,5 +36,6 @@ struct MremapRequest {
 // - the new address's errors, as mmap's (mmapPickAddress); -ENOMEM within 3 regions of max_map_count, for growth
 //   charged and larger than RAM (mmapEnoughMemory), or as addressSpaceMove.
 // A block holding a whole 2 MiB table goes, where there is room, to an address as far into its 2 MiB as the old one, so
-// its tables move whole. O(log n), and what addressSpaceMove costs.
-int64_t mremapChange(struct AddressSpace *space, const struct MremapRequest *request);
+// its tables move whole. A locked block grown has its new pages faulted in by the caller once the write lock is let go
+// (mmapPopulate of *populate, empty otherwise), as sys_mremap's mm_populate. O(log n), and what addressSpaceMove costs.
+int64_t mremapChange(struct AddressSpace *space, const struct MremapRequest *request, struct PopulateRange *populate);

@@ -28,6 +28,9 @@ enum RegionFlags : uint64_t {
     // A MAP_SHARED mapping (VM_SHARED): private memory until fork, but its pages are never dropped by MADV_DONTNEED.
     REGION_SHARED = 0x8,
     REGION_GROWS_DOWN = 0x100,
+    // mlock's (VM_LOCKED), its pages counted in locked_vm; nothing is reclaimed yet, so it keeps them only once reclaim
+    // comes. With REGION_LOCK_ON_FAULT (VM_LOCKONFAULT, mlock2's MLOCK_ONFAULT) no populate faults them in.
+    REGION_LOCKED = 0x2000,
     // madvise's, for files to read ahead by: VM_SEQ_READ, VM_RAND_READ.
     REGION_SEQUENTIAL_READ = 0x8000,
     REGION_RANDOM_READ = 0x10000,
@@ -35,6 +38,7 @@ enum RegionFlags : uint64_t {
     REGION_DONT_COPY = 0x20000,
     // A special mapping's (VM_DONTEXPAND): never grown, never merged.
     REGION_DONT_EXPAND = 0x40000,
+    REGION_LOCK_ON_FAULT = 0x80000,
     // Charged by the overcommit guess when it was mapped or made writable (VM_ACCOUNT); never to be (VM_NORESERVE).
     REGION_ACCOUNT = 0x100000,
     REGION_NO_RESERVE = 0x200000,
@@ -47,6 +51,8 @@ enum RegionFlags : uint64_t {
 
 // Linux's VM_ACCESS_FLAGS: a region without any is PROT_NONE.
 static constexpr enum RegionFlags REGION_ACCESS = REGION_READ | REGION_WRITE | REGION_EXEC;
+// Linux's VM_LOCKED_MASK.
+static constexpr enum RegionFlags REGION_LOCK_FLAGS = REGION_LOCKED | REGION_LOCK_ON_FAULT;
 
 // Pages of the kernel's image every program shares, Linux's vm_special_mapping: the vDSO and its data
 // (docs/architecture/vdso.md). A program writing to one, where it may, gets a copy of its own.
@@ -136,11 +142,12 @@ struct AddressSpaceMemory {
     void *context;
 };
 
-// The pages in regions, touched or not: Linux's total_vm, and data_vm, those in private writable regions that are no
-// stack.
+// The pages in regions, touched or not: Linux's total_vm; data_vm, those in private writable regions that are no
+// stack; locked_vm, those in locked regions. Kept where a region's edges or flags change, so every call keeps them.
 struct PageCounts {
     uint64_t mapped;
     uint64_t data;
+    uint64_t locked;
 };
 
 struct AddressSpace {
@@ -298,7 +305,8 @@ struct RegionMove {
     uint64_t oldSize;
     uint64_t to;
     uint64_t newSize;
-    // The old region stays, its pages gone (MREMAP_DONTUNMAP); the sizes are then the same.
+    // The old range stays a region, its pages gone and its lock taken off (MREMAP_DONTUNMAP); the sizes are then the
+    // same.
     bool keepOld;
 };
 

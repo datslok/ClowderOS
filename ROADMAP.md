@@ -292,6 +292,8 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
 - [x] A space's pages freed at its last thread's exit, lazy cores sent off: Linux's `mm_users`, `mm_count`, `mm_cpumask` ([how](docs/architecture/address-spaces.md), `mm-users`)
 - [x] With `mm_cpumask`: lazy cores flushed before an unmap frees tables, as Linux's `freed_tables` ([how](docs/architecture/address-spaces.md), `freed-tables`)
 - [ ] `mlock`, `munlock`: `VM_LOCKED` regions and `locked_vm`, `MAP_LOCKED` marking its region ([mmap](docs/architecture/mmap.md))
+  - [x] 1. `mlock`, `mlock2`, `munlock`; `locked_vm` counted with the regions; madvise, mprotect, mremap as Linux (`mlock`)
+  - [ ] 2. `mlockall`, `munlockall`: `MCL_FUTURE`'s default flags for `mmap` and `brk`
 - [ ] Transparent huge pages: anonymous mappings of 2 MiB multiples aligned to 2 MiB and given 2 MiB pages, as Linux 6.12
 - [ ] The huge page pool (`vm.nr_hugepages`) for `MAP_HUGETLB`; 1 GiB pages where the CPU has them
 - [ ] `vm.overcommit_memory`'s modes 1 and 2, the committed pages counted (Linux's `vm_committed_as`, `Committed_AS`)

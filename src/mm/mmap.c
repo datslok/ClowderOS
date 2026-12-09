@@ -112,13 +112,12 @@ enum RegionFlags mmapAccess(uint64_t prot) {
 static constexpr enum RegionFlags DROPPABLE_FLAGS =
     REGION_DROPPABLE | REGION_NO_RESERVE | REGION_WIPE_ON_FORK | REGION_DONT_DUMP;
 
-// calc_vm_flag_bits, and do_mmap's for the type and VM_NORESERVE. MAP_LOCKED's VM_LOCKED joins with mlock;
-// until then it only populates, as nothing is ever swapped out.
+// calc_vm_flag_bits, and do_mmap's for the type and VM_NORESERVE.
 static enum RegionFlags regionFlags(uint64_t prot, uint64_t flags) {
     uint64_t type = flags & MAP_TYPE;
     return mmapAccess(prot) | ((flags & MAP_GROWSDOWN) != 0 ? REGION_GROWS_DOWN : 0) |
-           ((flags & MAP_NORESERVE) != 0 ? REGION_NO_RESERVE : 0) | (type == MAP_SHARED ? REGION_SHARED : 0) |
-           (type == MAP_DROPPABLE ? DROPPABLE_FLAGS : 0);
+           ((flags & MAP_LOCKED) != 0 ? REGION_LOCKED : 0) | ((flags & MAP_NORESERVE) != 0 ? REGION_NO_RESERVE : 0) |
+           (type == MAP_SHARED ? REGION_SHARED : 0) | (type == MAP_DROPPABLE ? DROPPABLE_FLAGS : 0);
 }
 
 // do_mmap's switch on the type for anonymous memory, and whether the mapping is charged against RAM: a private
@@ -210,27 +209,56 @@ int64_t mmapMap(struct AddressSpace *space, const struct MmapRequest *request, u
     return (int64_t)address;
 }
 
-// populate_vma_page_range: a write fault in a writable region (FOLL_WRITE), a read one in another accessible one
-// (FOLL_FORCE), so each page is what the program's first touch would have made it. A PROT_NONE region's first fault
-// is refused, which skips it.
-uint64_t mmapPopulate(struct AddressSpace *space, uint64_t start, uint64_t length) {
-    uint64_t faults = 0;
+// populate_vma_page_range for [start, stop) of region: nothing for one locked on fault, -EFAULT for one without
+// access; else a write fault in a writable region (FOLL_WRITE), a read one in another (FOLL_FORCE), so each page is
+// what the program's first touch would have made it, the first refusal ending it: -ENOMEM for no memory.
+static int populateRegion(struct AddressSpace *space, const struct Region *region, uint64_t start, uint64_t stop,
+                          uint64_t *faults) {
+    if ((region->flags & REGION_LOCK_ON_FAULT) != 0) {
+        return 0;
+    }
+    if ((region->flags & REGION_ACCESS) == 0) {
+        return -EFAULT;
+    }
+    uint64_t code = PAGE_FAULT_USER | ((region->flags & REGION_WRITE) != 0 ? PAGE_FAULT_WRITE : 0);
+    for (uint64_t address = start; address < stop; address += PAGE_SIZE) {
+        enum AddressSpaceFault fault = addressSpaceFaultIn(space, address, code, faults);
+        if (fault != FAULT_HANDLED) {
+            return fault == FAULT_OUT_OF_MEMORY ? -ENOMEM : -EFAULT;
+        }
+    }
+    return 0;
+}
+
+// __mm_populate: a region at a time, holes skipped (find_vma_intersection); with ignoreErrors a refusal skips the rest
+// of its region, else it ends the walk.
+static int populate(struct AddressSpace *space, uint64_t start, uint64_t length, bool ignoreErrors, uint64_t *faults) {
     uint64_t end = start + length;
     uint64_t address = start;
     while (address < end) {
         const struct Region *region = addressSpaceFindRegion(space, address);
         if (region == nullptr || region->start >= end) {
-            break;
+            return 0;
         }
         address = region->start > address ? region->start : address;
         uint64_t stop = region->end < end ? region->end : end;
-        uint64_t code = PAGE_FAULT_USER | ((region->flags & REGION_WRITE) != 0 ? PAGE_FAULT_WRITE : 0);
-        while (address < stop && addressSpaceFaultIn(space, address, code, &faults) == FAULT_HANDLED) {
-            address += PAGE_SIZE;
+        int error = populateRegion(space, region, address, stop, faults);
+        if (error != 0 && !ignoreErrors) {
+            return error;
         }
         address = stop;
     }
+    return 0;
+}
+
+uint64_t mmapPopulate(struct AddressSpace *space, uint64_t start, uint64_t length) {
+    uint64_t faults = 0;
+    populate(space, start, length, true, &faults);
     return faults;
+}
+
+int mmapPopulateChecked(struct AddressSpace *space, uint64_t start, uint64_t length, uint64_t *faults) {
+    return populate(space, start, length, false, faults);
 }
 
 // do_vmi_munmap's checks are addressSpaceUnmap's: a length wrapping when page-aligned becomes 0, refused with the rest.

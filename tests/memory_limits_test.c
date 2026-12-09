@@ -41,7 +41,7 @@ static int64_t remap(struct AddressSpace *space, uint64_t first, uint64_t oldCou
         .flags = flags,
         .newAddress = to,
     };
-    return mremapChange(space, &request);
+    return mremapIgnoringPopulate(space, &request);
 }
 
 // Data is private, writable and no stack.
@@ -100,13 +100,13 @@ TEST(aSoftDataLimitOfZeroCountsAsTheHardOne) {
 TEST(mprotectStopsAtTheDataLimit) {
     struct AddressSpace *space = limitedSpace(4, REGION_READ);
     limitPages(RLIMIT_DATA, 3);
-    CHECK_EQUAL(mprotectChange(space, HERE, 4 * PAGE_SIZE, READ_WRITE), -ENOMEM);
-    CHECK_EQUAL(mprotectChange(space, HERE, 3 * PAGE_SIZE, READ_WRITE), 0);
+    CHECK_EQUAL(mprotectIgnoringFaults(space, HERE, 4 * PAGE_SIZE, READ_WRITE), -ENOMEM);
+    CHECK_EQUAL(mprotectIgnoringFaults(space, HERE, 3 * PAGE_SIZE, READ_WRITE), 0);
     CHECK_EQUAL(space->pageCounts.data, 3u);
     limitPages(RLIMIT_AS, 2);
-    CHECK_EQUAL(mprotectChange(space, page(3), PAGE_SIZE, READ_WRITE), 0);
+    CHECK_EQUAL(mprotectIgnoringFaults(space, page(3), PAGE_SIZE, READ_WRITE), 0);
     CHECK_EQUAL(space->pageCounts.data, 4u);
-    CHECK_EQUAL(mprotectChange(space, HERE, 4 * PAGE_SIZE, PROT_READ), 0);
+    CHECK_EQUAL(mprotectIgnoringFaults(space, HERE, 4 * PAGE_SIZE, PROT_READ), 0);
     CHECK_EQUAL(space->pageCounts.data, 0u);
     CHECK_EQUAL(space->pageCounts.mapped, 4u);
     finish(space);

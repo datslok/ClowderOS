@@ -61,7 +61,7 @@ TEST(specialPagesCountAsHeld) {
     struct AddressSpace *space = spaceWithSpecials();
     touch(space);
     CHECK_EQUAL(space->heldPages, 3u);
-    REQUIRE_EQUAL(mprotectChange(space, HERE, 2 * PAGE_SIZE, PROT_READ | PROT_WRITE), 0);
+    REQUIRE_EQUAL(mprotectIgnoringFaults(space, HERE, 2 * PAGE_SIZE, PROT_READ | PROT_WRITE), 0);
     REQUIRE_EQUAL(addressSpaceFault(space, HERE, WRITE_FAULT), FAULT_HANDLED);
     CHECK_EQUAL(space->heldPages, 3u);
     REQUIRE_EQUAL(adviseRange(space, HERE, PAGE_SIZE, MADV_DONTNEED), 0);
@@ -91,7 +91,7 @@ TEST(specialPagesAreTheKernelsOwn) {
 TEST(aWrittenSpecialPageIsAProgramsCopy) {
     struct AddressSpace *space = spaceWithSpecials();
     REQUIRE_EQUAL(addressSpaceFault(space, page(0), READ_FAULT), FAULT_HANDLED);
-    REQUIRE_EQUAL(mprotectChange(space, HERE, 2 * PAGE_SIZE, PROT_READ | PROT_WRITE | PROT_EXEC), 0);
+    REQUIRE_EQUAL(mprotectIgnoringFaults(space, HERE, 2 * PAGE_SIZE, PROT_READ | PROT_WRITE | PROT_EXEC), 0);
     struct PageTranslation translation = fakeSpaceTranslate(space, page(0));
     CHECK_EQUAL(translation.physical, code.physical);
     CHECK_EQUAL(translation.flags & PAGE_WRITE, 0u);
@@ -113,11 +113,11 @@ TEST(aWrittenSpecialPageIsAProgramsCopy) {
 TEST(aSpecialMappingsRightsAreLimited) {
     struct AddressSpace *space = spaceWithSpecials();
     touch(space);
-    CHECK_EQUAL(mprotectChange(space, DATA, PAGE_SIZE, PROT_READ | PROT_WRITE), -EACCES);
-    CHECK_EQUAL(mprotectChange(space, DATA, PAGE_SIZE, PROT_READ | PROT_EXEC), -EACCES);
-    CHECK_EQUAL(mprotectChange(space, DATA, PAGE_SIZE, PROT_NONE), 0);
+    CHECK_EQUAL(mprotectIgnoringFaults(space, DATA, PAGE_SIZE, PROT_READ | PROT_WRITE), -EACCES);
+    CHECK_EQUAL(mprotectIgnoringFaults(space, DATA, PAGE_SIZE, PROT_READ | PROT_EXEC), -EACCES);
+    CHECK_EQUAL(mprotectIgnoringFaults(space, DATA, PAGE_SIZE, PROT_NONE), 0);
     CHECK_EQUAL(addressSpaceFault(space, DATA, READ_FAULT), FAULT_ACCESS_ERROR);
-    CHECK_EQUAL(mprotectChange(space, DATA, PAGE_SIZE, PROT_READ), 0);
+    CHECK_EQUAL(mprotectIgnoringFaults(space, DATA, PAGE_SIZE, PROT_READ), 0);
     CHECK_EQUAL(fakeSpaceTranslate(space, DATA).physical, data.physical);
     finishSpecials(space);
 }
@@ -130,8 +130,8 @@ TEST(aSpecialMappingIsNeverCut) {
     CHECK_EQUAL(addressSpaceUnmap(space, page(1), PAGE_SIZE), -EINVAL);
     CHECK_EQUAL(addressSpaceUnmap(space, DATA, 2 * PAGE_SIZE), -EINVAL);
     CHECK_EQUAL(addressSpaceMapRegion(space, page(1), 2 * PAGE_SIZE, RW), -EINVAL);
-    CHECK_EQUAL(mprotectChange(space, page(1), PAGE_SIZE, PROT_READ), -EINVAL);
-    CHECK_EQUAL(mprotectChange(space, page(0), PAGE_SIZE, PROT_READ), -EINVAL);
+    CHECK_EQUAL(mprotectIgnoringFaults(space, page(1), PAGE_SIZE, PROT_READ), -EINVAL);
+    CHECK_EQUAL(mprotectIgnoringFaults(space, page(0), PAGE_SIZE, PROT_READ), -EINVAL);
     CHECK_EQUAL(adviseRange(space, page(1), PAGE_SIZE, MADV_DONTFORK), -EINVAL);
     const struct MremapRequest requests[] = {
         // A part moved, from either end; shrunk; something else moved over a part.
@@ -143,7 +143,7 @@ TEST(aSpecialMappingIsNeverCut) {
         {AWAY, PAGE_SIZE, PAGE_SIZE, MREMAP_MAYMOVE | MREMAP_FIXED, page(0)},
     };
     for (size_t index = 0; index < sizeof requests / sizeof requests[0]; index++) {
-        CHECK_EQUAL(mremapChange(space, &requests[index]), -EINVAL);
+        CHECK_EQUAL(mremapIgnoringPopulate(space, &requests[index]), -EINVAL);
     }
     checkPages(space, 0, 2, CODE_FLAGS);
     CHECK_EQUAL(fakeSpaceCheckRegions(space), 3u);
@@ -163,9 +163,9 @@ TEST(aSpecialMappingKeepsItsSize) {
     REQUIRE_EQUAL(addressSpaceUnmap(space, page(2), PAGE_SIZE), 0);
     CHECK_EQUAL(addressSpaceExtend(space, page(2), PAGE_SIZE), -EINVAL);
     const struct MremapRequest grown = {page(0), 2 * PAGE_SIZE, 3 * PAGE_SIZE, MREMAP_MAYMOVE, 0};
-    CHECK_EQUAL(mremapChange(space, &grown), -EFAULT);
+    CHECK_EQUAL(mremapIgnoringPopulate(space, &grown), -EFAULT);
     const struct MremapRequest doubled = {page(0), 2 * PAGE_SIZE, 2 * PAGE_SIZE, MREMAP_MAYMOVE | MREMAP_DONTUNMAP, 0};
-    CHECK_EQUAL(mremapChange(space, &doubled), -EINVAL);
+    CHECK_EQUAL(mremapIgnoringPopulate(space, &doubled), -EINVAL);
     CHECK_EQUAL(adviseRange(space, HERE, 2 * PAGE_SIZE, MADV_FREE), -EINVAL);
     CHECK_EQUAL(adviseRange(space, DATA, PAGE_SIZE, MADV_DODUMP), -EINVAL);
     // Advice changing the flags keeps it apart too: the same on both, no join.
@@ -179,7 +179,7 @@ TEST(aMovedSpecialMappingShowsTheSamePages) {
     struct AddressSpace *space = spaceWithSpecials();
     REQUIRE_EQUAL(addressSpaceFault(space, page(0), READ_FAULT), FAULT_HANDLED);
     const struct MremapRequest move = {HERE, 2 * PAGE_SIZE, 2 * PAGE_SIZE, MREMAP_MAYMOVE | MREMAP_FIXED, AWAY};
-    REQUIRE_EQUAL(mremapChange(space, &move), (int64_t)AWAY);
+    REQUIRE_EQUAL(mremapIgnoringPopulate(space, &move), (int64_t)AWAY);
     CHECK_EQUAL(addressSpaceFault(space, HERE, READ_FAULT), FAULT_MAP_ERROR);
     REQUIRE_EQUAL(addressSpaceFault(space, AWAY + PAGE_SIZE, READ_FAULT), FAULT_HANDLED);
     CHECK_EQUAL(fakeSpaceTranslate(space, AWAY).physical, code.physical);

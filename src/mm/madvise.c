@@ -84,11 +84,21 @@ static int advisedFlags(enum RegionFlags flags, int advice, enum RegionFlags *ad
     }
 }
 
+// Advice a locked region refuses, as it would let its pages go: madvise_dontneed_free_valid_vma's, madvise_remove's
+// and can_madv_lru_vma's. MADV_DONTNEED_LOCKED is the one way to drop them.
+static bool dropsLockedPages(int advice) {
+    return advice == MADV_DONTNEED || advice == MADV_FREE || advice == MADV_REMOVE || advice == MADV_COLD ||
+           advice == MADV_PAGEOUT;
+}
+
 // madvise_vma_behavior for [start, end) of region. Linux holds shared memory's pages in a file, so MADV_DONTNEED only
 // unmaps them; ours are in the page tables alone until fork brings real shared memory, so they stay mapped.
 static int advisePiece(struct AddressSpace *space, const struct Region *region, uint64_t start, uint64_t end,
                        int advice) {
     bool shared = (region->flags & REGION_SHARED) != 0;
+    if ((region->flags & REGION_LOCKED) != 0 && dropsLockedPages(advice)) {
+        return -EINVAL;
+    }
     switch (advice) {
     case MADV_WILLNEED:
     case MADV_COLD:

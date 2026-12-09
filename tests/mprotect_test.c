@@ -12,30 +12,30 @@ static constexpr uint64_t READ_WRITE = PROT_READ | PROT_WRITE;
 static constexpr uint64_t LEAF = PAGE_PRESENT | PAGE_USER | PAGE_ACCESSED | PAGE_DIRTY;
 
 static int protect(struct AddressSpace *space, uint64_t first, uint64_t count, uint64_t prot) {
-    return mprotectChange(space, page(first), count * PAGE_SIZE, prot);
+    return mprotectIgnoringFaults(space, page(first), count * PAGE_SIZE, prot);
 }
 
 TEST(mprotectRefusesInLinuxsOrder) {
     struct AddressSpace *space = spaceWith(2, RW);
-    CHECK_EQUAL(mprotectChange(space, HERE, 0, PROT_GROWSDOWN | PROT_GROWSUP), -EINVAL);
-    CHECK_EQUAL(mprotectChange(space, HERE + 1, 0, PROT_READ), -EINVAL);
+    CHECK_EQUAL(mprotectIgnoringFaults(space, HERE, 0, PROT_GROWSDOWN | PROT_GROWSUP), -EINVAL);
+    CHECK_EQUAL(mprotectIgnoringFaults(space, HERE + 1, 0, PROT_READ), -EINVAL);
     // A length of 0 is fine before prot is looked at, even where nothing is mapped.
-    CHECK_EQUAL(mprotectChange(space, 0, 0, 0x10), 0);
+    CHECK_EQUAL(mprotectIgnoringFaults(space, 0, 0, 0x10), 0);
     // Wrapping comes before prot too: past 2^64, and a length that page-aligns to 0.
-    CHECK_EQUAL(mprotectChange(space, HERE, UINT64_MAX - HERE + 1, 0x10), -ENOMEM);
-    CHECK_EQUAL(mprotectChange(space, HERE, UINT64_MAX, 0x10), -ENOMEM);
-    CHECK_EQUAL(mprotectChange(space, 0, PAGE_SIZE, 0x10), -EINVAL);
-    CHECK_EQUAL(mprotectChange(space, 0, PAGE_SIZE, PROT_READ), -ENOMEM);
+    CHECK_EQUAL(mprotectIgnoringFaults(space, HERE, UINT64_MAX - HERE + 1, 0x10), -ENOMEM);
+    CHECK_EQUAL(mprotectIgnoringFaults(space, HERE, UINT64_MAX, 0x10), -ENOMEM);
+    CHECK_EQUAL(mprotectIgnoringFaults(space, 0, PAGE_SIZE, 0x10), -EINVAL);
+    CHECK_EQUAL(mprotectIgnoringFaults(space, 0, PAGE_SIZE, PROT_READ), -ENOMEM);
     // Above the last region, and starting in the hole below the first.
     CHECK_EQUAL(protect(space, 2, 1, PROT_READ), -ENOMEM);
-    CHECK_EQUAL(mprotectChange(space, HERE - PAGE_SIZE, 2 * PAGE_SIZE, PROT_READ), -ENOMEM);
+    CHECK_EQUAL(mprotectIgnoringFaults(space, HERE - PAGE_SIZE, 2 * PAGE_SIZE, PROT_READ), -ENOMEM);
     CHECK_EQUAL(protect(space, 0, 1, PROT_READ | PROT_GROWSUP), -EINVAL);
     CHECK_EQUAL(protect(space, 0, 1, PROT_READ | PROT_GROWSDOWN), -EINVAL);
     checkPages(space, 0, 2, RW);
     // PROT_SEM is allowed and changes nothing; a length is rounded up to a page.
-    CHECK_EQUAL(mprotectChange(space, HERE, PAGE_SIZE + 1, READ_WRITE | PROT_SEM), 0);
+    CHECK_EQUAL(mprotectIgnoringFaults(space, HERE, PAGE_SIZE + 1, READ_WRITE | PROT_SEM), 0);
     checkPages(space, 0, 2, RW);
-    CHECK_EQUAL(mprotectChange(space, HERE, PAGE_SIZE + 1, PROT_READ), 0);
+    CHECK_EQUAL(mprotectIgnoringFaults(space, HERE, PAGE_SIZE + 1, PROT_READ), 0);
     checkPages(space, 0, 2, REGION_READ);
     finish(space);
 }
@@ -60,9 +60,9 @@ TEST(mprotectWithGrowsDownReachesAStacksStart) {
     checkPages(space, 0, 3, RW | REGION_EXEC | REGION_GROWS_DOWN);
     checkPages(space, 3, 4, RW | REGION_GROWS_DOWN);
     // Starting in the hole below the stack, the range reaching it.
-    CHECK_EQUAL(mprotectChange(space, HERE - PAGE_SIZE, 2 * PAGE_SIZE, READ_WRITE | PROT_GROWSDOWN), 0);
+    CHECK_EQUAL(mprotectIgnoringFaults(space, HERE - PAGE_SIZE, 2 * PAGE_SIZE, READ_WRITE | PROT_GROWSDOWN), 0);
     checkPages(space, 0, 1, RW | REGION_GROWS_DOWN);
-    CHECK_EQUAL(mprotectChange(space, HERE - PAGE_SIZE, PAGE_SIZE, READ_WRITE | PROT_GROWSDOWN), -ENOMEM);
+    CHECK_EQUAL(mprotectIgnoringFaults(space, HERE - PAGE_SIZE, PAGE_SIZE, READ_WRITE | PROT_GROWSDOWN), -ENOMEM);
     finish(space);
 }
 
@@ -323,4 +323,30 @@ TEST(mprotectChargesNoSharedMemory) {
     CHECK_EQUAL(protect(space, 0, 4, READ_WRITE), 0);
     checkPages(space, 0, 4, REGION_READ | REGION_WRITE | REGION_SHARED);
     finish(space);
+}
+
+// mprotect_fixup: a locked private region made writable is populated for writing (its zero pages replaced), as a
+// write fault would later; not a region locked on fault, nor shared or already writable memory.
+TEST(mprotectPopulatesALockedRegionMadeWritable) {
+    static constexpr enum RegionFlags LOCKED_READ = REGION_READ | REGION_LOCKED;
+    struct AddressSpace *space = spaceWith(3, LOCKED_READ);
+    REQUIRE_EQUAL(addressSpaceFault(space, page(0), READ_FAULT), FAULT_HANDLED);
+    uint64_t faults = 4;
+    CHECK_EQUAL(mprotectChange(space, HERE, 2 * PAGE_SIZE, READ_WRITE, &faults), 0);
+    CHECK_EQUAL(faults, 6u);
+    CHECK(fakeSpaceTranslate(space, page(0)).physical != fakeSpaces.memory.zeroPage);
+    CHECK((fakeSpaceTranslate(space, page(1)).flags & PAGE_WRITE) != 0);
+    CHECK(!isMapped(space, 2));
+    // Pages writable already are left; the third is populated.
+    CHECK_EQUAL(mprotectChange(space, HERE, 3 * PAGE_SIZE, READ_WRITE, &faults), 0);
+    CHECK_EQUAL(faults, 7u);
+    finish(space);
+    static const enum RegionFlags LEFT[] = {LOCKED_READ | REGION_LOCK_ON_FAULT, LOCKED_READ | REGION_SHARED};
+    for (size_t index = 0; index < 2; index++) {
+        space = spaceWith(1, LEFT[index]);
+        CHECK_EQUAL(mprotectChange(space, HERE, PAGE_SIZE, READ_WRITE, &faults), 0);
+        CHECK(!isMapped(space, 0));
+        finish(space);
+    }
+    CHECK_EQUAL(faults, 7u);
 }
