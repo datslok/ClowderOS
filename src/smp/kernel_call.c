@@ -43,7 +43,7 @@ void smpCallStart(void) {
     irqSetHandler(VECTOR_CALL_FUNCTION, callInterrupt);
 }
 
-bool smpCallOthers(void (*run)(void *argument), void *argument) {
+bool smpCallCores(const uint64_t *cores, void (*run)(void *argument), void *argument) {
     if (!cpuInterruptsEnabled()) {
         return false;
     }
@@ -51,6 +51,10 @@ bool smpCallOthers(void (*run)(void *argument), void *argument) {
     if (calls.possible == 0) {
         return smpOnlineCount() <= 1;
     }
-    smpCallMany(&calls, thisCoreNumber(), calls.online, run, argument);
+    smpCallMany(&calls, thisCoreNumber(), cores, run, argument);
     return true;
+}
+
+bool smpCallOthers(void (*run)(void *argument), void *argument) {
+    return smpCallCores(calls.online, run, argument);
 }

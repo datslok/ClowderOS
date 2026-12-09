@@ -169,6 +169,9 @@ struct RunQueueHooks {
     // Loads space's tables on this core (CR3), before the switch onto a thread running in it, its TLB entries flushed
     // unless they follow its changes up to generation; also for a space the core kept loaded that changed.
     void (*loadSpace)(void *context, struct AddressSpace *space, uint64_t generation);
+    // Loads the kernel's own tables (root) on this core, as Linux's switch to init_mm: a space left at its last user's
+    // exit (runQueueLeaveSpace).
+    void (*loadKernelTables)(void *context, uint64_t root);
     // Saves the leaving thread's vector registers into its area (arch/fpu.h), before the switch.
     void (*saveFpu)(void *context, struct Thread *thread);
     // Saves the leaving user thread's segment registers, and loads the next one's (arch/segments.h), before the
@@ -295,8 +298,13 @@ void runQueueInit(struct RunQueue *queue, struct Thread *idle, struct RunQueueHo
 // calling core's cache and hooks, whichever queue it is for, as Linux's fork.
 struct Thread *threadMake(struct RunQueue *queue, ThreadFunction *function, void *argument, const char *name);
 
-// A thread made and not yet queued runs in space, holding its own reference until it exits.
+// A thread made and not yet queued runs in space, a user of it until it exits (Linux's exit_mm).
 void threadSetSpace(struct Thread *thread, struct AddressSpace *space);
+
+// Linux's flush_tlb_func for freed tables (mm/address_space.h's leaveCores), on this core's queue with interrupts off:
+// space, if loaded here, swapped for the kernel's tables and dropped; this core's mark in it cleared either way. Never
+// the last drop: the caller, its last user's put, holds the users' own reference.
+void runQueueLeaveSpace(struct RunQueue *queue, struct AddressSpace *space);
 
 // Where a thread's user registers are kept while it is in the kernel: the top of its stack, where an entry from user
 // mode builds its frame (Linux's task_pt_regs). Every thread's kernel stack starts below it.

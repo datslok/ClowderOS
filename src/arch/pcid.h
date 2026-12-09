@@ -29,6 +29,10 @@ static constexpr uint64_t CR3_KEEP_TLB = 1ull << CR3_KEEP_TLB_BIT;
 // Linux's TLB_NR_DYN_ASIDS.
 static constexpr unsigned PCID_SLOTS = 6;
 
+// The kernel's own tables' space ID, as Linux's init_mm's: never a program's space's (theirs count up from 1), so a
+// slot taken over for them is flushed, not kept with the old space's entries, as an unused slot's 0 would be.
+static constexpr uint64_t PCID_KERNEL_TABLES = UINT64_MAX;
+
 // What the CPU has, the same on every core, and its instructions.
 struct PcidCpu {
     bool pcid;

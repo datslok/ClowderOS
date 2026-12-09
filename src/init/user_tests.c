@@ -579,8 +579,10 @@ static void runImageTo(const struct ExecImage *image, const char *name, int expe
     }
     lastProgramId = id;
     threadGet(thread);
-    threadWakeNew(thread);
+    // Before it runs, so the thread's exit is the last user's: the boot core, interrupts off, could not call the
+    // others.
     addressSpacePut(image->space);
+    threadWakeNew(thread);
     int exitCode = waitForExit((struct Program){.thread = thread});
     if (threadFind(id) != nullptr) {
         panic("test-elf: %s still found by its ID %u after its exit", name, id);

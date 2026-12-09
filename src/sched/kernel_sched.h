@@ -33,6 +33,11 @@ void threadWakeNew(struct Thread *thread);
 // The thread with this ID, from its threadWakeNew to its exit, held for the caller (threadPut); nullptr for none.
 struct Thread *threadFind(uint32_t id);
 
+// The kernel's leaveCores (mm/address_space.h): runQueueLeaveSpace on this core, then on each other core marked in the
+// space, waited for. Interrupts on; the kernel panics otherwise, as a core left pointing at freed tables would be
+// a hole.
+void schedLeaveSpace(struct AddressSpace *space);
+
 // The scheduler's part of a core's idle loop, Linux's do_idle and the softirq after a kick: a balance for the idle
 // cores, if this core was kicked for one (sched/nohz.h). From the idle thread, interrupts off, before it halts.
 void schedIdle(void);

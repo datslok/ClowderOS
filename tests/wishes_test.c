@@ -231,13 +231,16 @@ TEST(zen1sTwoThreadsShareTheStoreBypassSwitch) {
 
 static struct FakeCore core;
 static struct AddressSpace spaces[2];
+static uint64_t spaceCores[2][1];
 
 static void startCore(void) {
     fakeCoreStart(&core, BASE_SLICE, START_NS);
     core.queue.guesses.mode = GUESSES_DROPPED_IF_ASKED;
     for (size_t index = 0; index < 2; index++) {
-        // A reference of the test's own, so none is ever freed.
-        spaces[index] = (struct AddressSpace){.id = index + 1, .references = {.refs = 1}};
+        // A user and a reference of the test's own, so none is ever freed.
+        spaceCores[index][0] = 0;
+        spaces[index] = (struct AddressSpace){
+            .id = index + 1, .users = {.refs = 1}, .references = {.refs = 1}, .cores = spaceCores[index]};
     }
 }
 

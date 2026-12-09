@@ -289,7 +289,7 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
   - [x] 1. The split, `times`, the other two CPU clocks ([how](docs/architecture/clock-calls.md), `cpu-time`)
   - [x] 2. `getrusage`: page faults, thread switches and peak memory counted ([how](docs/architecture/clock-calls.md), `getrusage`)
 - [x] No boot test fails on a busy PC: none asks how fast, waits end only a hang ([how](docs/architecture/boot-tests.md), `busy-proof-boots`)
-- [ ] A space's pages freed at its last thread's exit, lazy cores flushed: Linux's `mm_users`, `mm_count`, `mm_cpumask`
+- [x] A space's pages freed at its last thread's exit, lazy cores sent off: Linux's `mm_users`, `mm_count`, `mm_cpumask` ([how](docs/architecture/address-spaces.md), `mm-users`)
 - [ ] With `mm_cpumask`: lazy cores flushed before an unmap frees tables, as Linux's `freed_tables`, not only by generation
 - [ ] `mlock`, `munlock`: `VM_LOCKED` regions and `locked_vm`, `MAP_LOCKED` marking its region ([mmap](docs/architecture/mmap.md))
 - [ ] Transparent huge pages: anonymous mappings of 2 MiB multiples aligned to 2 MiB and given 2 MiB pages, as Linux 6.12

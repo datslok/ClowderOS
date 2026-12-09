@@ -1,9 +1,10 @@
 // An address space: the page tables a process's code runs in, the kernel's half shared with every other
 // (docs/research/USER_MODE.md), the page-table part of Linux's mm_struct. Its top-level table copies the kernel's 256
-// upper entries, which never change after boot (pageTablePrepareTop), so the copy never goes stale. A core keeps the
-// one it last loaded while kernel threads run (the scheduler's lazy switch), holding a reference, so a space is freed
-// only once no thread uses it and no core has it loaded. Pure: tables, pages and the struct come through the caller's
-// hooks, so the Windows tests run it on a buffer.
+// upper entries, which never change after boot (pageTablePrepareTop), so the copy never goes stale. Its memory goes
+// with its last thread (Linux's mm_users); a core keeps the one it last loaded while kernel threads run (the
+// scheduler's lazy switch), holding the root and struct (mm_count) until it loads another or is sent off at that
+// last thread's exit. Pure: tables, pages and the struct come through the caller's hooks, so the Windows tests run it
+// on a buffer.
 #pragma once
 
 #include "arch/rwsem.h"
@@ -90,7 +91,8 @@ struct AddressSpaceMemory {
     uint64_t userRoot;
     // User memory, a zeroed 4 KiB page at a time, as tables are: user code never sees what a page held before.
     const struct PageTableMemory *pages;
-    // A zeroed struct, nullptr when memory runs out; given back once the space is freed.
+    // A zeroed struct, its cores pointing at a zeroed bit a possible core, nullptr when memory runs out; given back
+    // once the space is freed.
     struct AddressSpace *(*allocate)(void *context);
     void (*free)(void *context, struct AddressSpace *space);
     // A region's record, nullptr when memory runs out; given back with its space.
@@ -108,6 +110,11 @@ struct AddressSpaceMemory {
     // pages flushed one at a time. Raised first, as Linux's inc_mm_tlb_gen: a thread moved to another core in between
     // is flushed there as its space is loaded.
     void (*flush)(void *context, const struct AddressSpace *space, uint64_t generation, uint64_t start, uint64_t pages);
+    // Linux's flush for freed tables, to every core in space's cores (lazy ones too): each that has space loaded loads
+    // the kernel's tables and drops its reference, as Linux's switch to init_mm; each clears its bit. Called at the
+    // last user's put, before a table is freed: a core still pointing at the tables could read a reused page as one
+    // while speculating. Interrupts on.
+    void (*leaveCores)(void *context, struct AddressSpace *space);
     // Linux's stack_guard_gap, mmap_min_addr and max_map_count (addressSpaceSettings): how far a stack stays above the
     // region below it, the lowest address it grows to or a search returns, the most regions a space holds.
     uint64_t stackGuardGap;
@@ -139,8 +146,14 @@ struct AddressSpace {
     // Linux's ctx_id: from 1 up, never used again, so TLB entries a core kept (arch/pcid.h) are never taken for a
     // later space's at the same address.
     uint64_t id;
-    // Linux's mm_count: each thread in it and each core with it loaded.
+    // Linux's mm_users: each thread in it; the last one's put frees the memory (addressSpacePut).
+    struct Refcount users;
+    // Linux's mm_count: the users together as one, and each core with it loaded; the last frees the root and struct.
     struct Refcount references;
+    // Linux's mm_cpumask, a bit a possible core: set by a core loading it (the scheduler), kept when the core loads
+    // another, as Linux's x86 keeps it (no write to a shared line at each switch), and cleared once the core is called
+    // to leave it. So every core that may have it loaded is marked.
+    uint64_t *cores;
     const struct AddressSpaceMemory *memory;
     // Linux's mm_struct fields the program loader sets (proc/exec.h) for brk and mmap: where mmap's top-down search
     // starts and where its bottom-up fallback does (mmap_legacy_base), and the break's start and end.
@@ -192,7 +205,7 @@ uint64_t addressSpaceMmapMinAddress(void);
 uint64_t addressSpaceMaxMapCount(void);
 bool addressSpaceIgnoreDataLimit(void);
 
-// A new space holding one reference, the kernel half shared, no user page: 0, or -ENOMEM.
+// A new space with one user, the kernel half shared, no user page: 0, or -ENOMEM.
 int addressSpaceCreate(const struct AddressSpaceMemory *memory, struct AddressSpace **space);
 
 // Zeroed pages mapped at [virtual, virtual + size) for user code, with rights PAGE_WRITE and PAGE_NO_EXECUTE as
@@ -316,8 +329,13 @@ uint64_t addressSpacePeakPages(const struct AddressSpace *space);
 // more than RAM). O(log n).
 bool addressSpaceGrowStack(struct AddressSpace *space, uint64_t address);
 
+// Linux's mmget and mmput: a user more or less. The last user's put is Linux's exit_mmap: the cores sent off the space
+// (leaveCores), then its regions, the user half's pages and tables freed; the root and struct stay for whoever grabbed
+// them. Interrupts on.
 void addressSpaceGet(struct AddressSpace *space);
-
-// The last reference frees the user half's pages and tables, the regions, the root and the struct. No core may have it
-// loaded: a core's own reference keeps it until the core loads another.
 void addressSpacePut(struct AddressSpace *space);
+
+// Linux's mmgrab and mmdrop: the struct and root held, the memory not. The last drop frees them; no core may have the
+// space loaded by then, as a core's own grab keeps it.
+void addressSpaceGrab(struct AddressSpace *space);
+void addressSpaceDrop(struct AddressSpace *space);

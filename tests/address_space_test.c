@@ -142,6 +142,43 @@ TEST(theLastPutFreesEverythingTheSpaceTook) {
 
 static constexpr enum RegionFlags READ_WRITE = REGION_READ | REGION_WRITE;
 
+// Linux's mmput and mmdrop: the last user's put frees the pages, tables and regions, while a core's grab keeps the root
+// and the struct; its drop frees those.
+TEST(theLastUserFreesTheMemoryAndTheLastDropTheStruct) {
+    fakeSpacesStart(FAKE_PHYSICAL_PAGES);
+    struct AddressSpace *space = fakeSpaceCreate();
+    REQUIRE_EQUAL(addressSpaceAddRegion(space, USER_VIRTUAL, 2 * PAGE_SIZE, READ_WRITE), 0);
+    REQUIRE_EQUAL(addressSpaceMapZeroed(space, USER_VIRTUAL, 2 * PAGE_SIZE, USER_RIGHTS), 0);
+    size_t taken = fakeSpaces.physical.used - FAKE_SPACE_KERNEL_PAGES;
+    addressSpaceGrab(space);
+    addressSpacePut(space);
+    // All but the root.
+    CHECK_EQUAL(fakeSpaces.physical.freedCount, taken - 1);
+    CHECK_EQUAL(fakeSpaces.regionsFreed, 1u);
+    CHECK_EQUAL(fakeSpaces.freed, 0u);
+    addressSpaceDrop(space);
+    CHECK_EQUAL(fakeSpaces.physical.freedCount, taken);
+    CHECK_EQUAL(fakeSpaces.freed, 1u);
+    CHECK_EQUAL(fakeSpaces.problem, (const char *)nullptr);
+}
+
+// Linux's freed_tables: every core that had the space loaded is sent off it once, before a table or page is freed,
+// as one still pointing at them could read a reused page as a table while speculating. Not while a user is left.
+TEST(theCoresLeaveBeforeTheLastUserFreesAnything) {
+    fakeSpacesStart(FAKE_PHYSICAL_PAGES);
+    struct AddressSpace *space = fakeSpaceCreate();
+    REQUIRE_EQUAL(addressSpaceAddRegion(space, USER_VIRTUAL, PAGE_SIZE, READ_WRITE), 0);
+    REQUIRE_EQUAL(addressSpaceMapZeroed(space, USER_VIRTUAL, PAGE_SIZE, USER_RIGHTS), 0);
+    addressSpaceGet(space);
+    addressSpacePut(space);
+    CHECK_EQUAL(fakeSpaces.leaveCalls, 0u);
+    addressSpacePut(space);
+    CHECK_EQUAL(fakeSpaces.leaveCalls, 1u);
+    CHECK_EQUAL(fakeSpaces.left, space);
+    CHECK_EQUAL(fakeSpaces.freedAtLeave, 0u);
+    CHECK_EQUAL(fakeSpaces.regionsFreedAtLeave, 0u);
+}
+
 static void checkRegion(const struct Region *region, uint64_t start, uint64_t end, enum RegionFlags flags) {
     REQUIRE(region != nullptr);
     CHECK_EQUAL(region->start, start);

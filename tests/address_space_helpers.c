@@ -12,8 +12,18 @@ static struct AddressSpace *allocateSpace(void *context) {
     if (fakeSpaces.failing || fakeSpaces.made == sizeof fakeSpaces.spaces / sizeof fakeSpaces.spaces[0]) {
         return nullptr;
     }
-    memset(&fakeSpaces.spaces[fakeSpaces.made], 0, sizeof fakeSpaces.spaces[0]);
-    return &fakeSpaces.spaces[fakeSpaces.made++];
+    struct AddressSpace *space = &fakeSpaces.spaces[fakeSpaces.made];
+    memset(space, 0, sizeof *space);
+    memset(fakeSpaces.cores[fakeSpaces.made], 0, sizeof fakeSpaces.cores[0]);
+    space->cores = fakeSpaces.cores[fakeSpaces.made++];
+    return space;
+}
+
+static void leaveCores(void *, struct AddressSpace *space) {
+    fakeSpaces.leaveCalls++;
+    fakeSpaces.left = space;
+    fakeSpaces.freedAtLeave = fakeSpaces.physical.freedCount;
+    fakeSpaces.regionsFreedAtLeave = fakeSpaces.regionsFreed;
 }
 
 static void freeSpace(void *context, struct AddressSpace *space) {
@@ -101,6 +111,8 @@ void fakeSpacesStart(size_t most) {
     }
     fakeSpaces.limits[RLIMIT_STACK].soft = STACK_LIMIT_DEFAULT;
     fakeSpaces.dataLimitPasses = 0;
+    fakeSpaces.leaveCalls = 0;
+    fakeSpaces.left = nullptr;
     fakeSpaces.memory = (struct AddressSpaceMemory){
         .tables = &fakeSpaces.tables,
         .pages = &fakeSpaces.tables,
@@ -112,6 +124,7 @@ void fakeSpacesStart(size_t most) {
         .referenceBroken = referenceBroken,
         .zeroPage = zeroPage,
         .flush = flush,
+        .leaveCores = leaveCores,
         .stackGuardGap = FAKE_SPACE_GUARD_GAP,
         .mmapMinAddress = FAKE_SPACE_MMAP_MIN,
         .maxMapCount = FAKE_SPACE_MAX_MAP_COUNT,

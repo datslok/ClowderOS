@@ -754,6 +754,13 @@ static void pageReplacedAside(struct AddressSpace *first, struct AddressSpace *s
     logInfo("test-spaces: a page replaced while CPU 1 ran the other space was read anew");
 }
 
+static void expectAlive(unsigned before, unsigned wanted, const char *which) {
+    unsigned alive = memorySpacesAlive() - before;
+    if (alive != wanted) {
+        panic("test-spaces: %u address spaces alive, %u wanted (%s)", alive, wanted, which);
+    }
+}
+
 void threadTestSpaces(const struct AddressSpaceMemory *memory) {
     unsigned aliveBefore = memorySpacesAlive();
     struct AddressSpace *first = spaceWithPage(memory);
@@ -762,16 +769,20 @@ void threadTestSpaces(const struct AddressSpaceMemory *memory) {
     uint64_t secondRoot = second->root;
     pageReplacedAside(first, second);
     expectRoot("the first space's thread", rootOnCore1(first), firstRoot);
-    // From here the first is held by CPU 1 alone, its thread gone.
-    addressSpacePut(first);
+    // Its thread gone, this test its last user: CPU 1 keeps it loaded for kernel threads.
     expectRoot("a kernel thread after it", rootOnCore1(nullptr), firstRoot);
+    // The last user's put calls CPU 1 off it, which needs interrupts on.
+    cpuInterruptsOn();
+    addressSpacePut(first);
+    cpuInterruptsOff();
+    expectRoot("a kernel thread after its last user", rootOnCore1(nullptr), memory->kernelRoot);
+    expectAlive(aliveBefore, 1, "the second's");
     expectRoot("the second space's thread", rootOnCore1(second), secondRoot);
+    cpuInterruptsOn();
     addressSpacePut(second);
-    expectRoot("a kernel thread after it", rootOnCore1(nullptr), secondRoot);
-    unsigned alive = memorySpacesAlive() - aliveBefore;
-    if (alive != 1) {
-        panic("test-spaces: %u address spaces alive, 1 wanted (CPU 1's)", alive);
-    }
+    cpuInterruptsOff();
+    expectRoot("a kernel thread after its last user", rootOnCore1(nullptr), memory->kernelRoot);
+    expectAlive(aliveBefore, 0, "none");
     logInfo("test-spaces: CPU 1 ran in each space's tables, a kernel thread after each in the one loaded");
-    logInfo("test-spaces: the first freed once CPU 1 loaded the second");
+    logInfo("test-spaces: each freed at its last user's put, though CPU 1 had it loaded, CPU 1 sent to the kernel's");
 }

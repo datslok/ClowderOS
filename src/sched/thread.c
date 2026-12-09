@@ -6,6 +6,7 @@
 #include "arch/interrupt_flag.h"
 #include "arch/preempt.h"
 #include "arch/switch.h"
+#include "lib/bitmap.h"
 #include "lib/memory.h"
 #include "sched/balance.h"
 #include "sched/nohz.h"
@@ -275,23 +276,28 @@ static struct SwitchLeftovers finishSwitch(struct RunQueue *queue, struct Thread
     return leftovers;
 }
 
-// Linux's finish_task_switch after the lock: mmdrop_lazy_tlb, the space no core holds now, its last put freeing it;
-// put_task_stack, the dead thread's stack given back at once; exit_mm's mmput, its space; put_task_struct_rcu_user,
-// its own reference.
+// Linux's finish_task_switch after the lock: mmdrop_lazy_tlb, the space this core no longer holds, its last drop
+// freeing it; put_task_stack, the dead thread's stack given back at once; put_task_struct_rcu_user, its own reference.
 static void letGo(struct SwitchLeftovers leftovers) {
     if (leftovers.dropped != nullptr) {
-        addressSpacePut(leftovers.dropped);
+        addressSpaceDrop(leftovers.dropped);
     }
     struct Thread *dead = leftovers.dead;
     if (dead == nullptr) {
         return;
     }
     giveStack(dead->stack);
-    if (dead->space != nullptr) {
-        addressSpacePut(dead->space);
-        dead->space = nullptr;
-    }
     threadPut(dead);
+}
+
+void runQueueLeaveSpace(struct RunQueue *queue, struct AddressSpace *space) {
+    bitmapClear(space->cores, queue->number);
+    if (queue->loadedSpace != space) {
+        return;
+    }
+    queue->hooks.loadKernelTables(queue->hooks.context, space->memory->kernelRoot);
+    queue->loadedSpace = nullptr;
+    addressSpaceDrop(space);
 }
 
 void threadSetSpace(struct Thread *thread, struct AddressSpace *space) {
@@ -390,7 +396,11 @@ static void switchSpace(struct RunQueue *queue, struct Thread *next) {
         }
         return;
     }
-    addressSpaceGet(space);
+    addressSpaceGrab(space);
+    // Tested first, as Linux's: the line is written only by a core's first load.
+    if (!bitmapTest(space->cores, queue->number)) {
+        bitmapSet(space->cores, queue->number);
+    }
     queue->hooks.loadSpace(queue->hooks.context, space, generation);
     queue->droppedSpace = queue->loadedSpace;
     queue->loadedSpace = space;
@@ -512,9 +522,21 @@ void threadYield(void) {
     scheduleWhileWanted(false);
 }
 
+// Linux's exit_mm: the thread goes on as a kernel thread on the space this core keeps loaded (enter_lazy_tlb) and lets
+// go of it, its last user's put freeing the memory. Moved meanwhile, it runs on whatever its new core has loaded.
+static void exitSpace(struct Thread *thread) {
+    struct AddressSpace *space = thread->space;
+    if (space == nullptr) {
+        return;
+    }
+    thread->space = nullptr;
+    addressSpacePut(space);
+}
+
 // Linux's do_task_dead, on this core's queue, looked up with preemption off as threadYield's; the state under the
 // wake lock, as its set_special_state.
 void threadExit(void) {
+    exitSpace(currentThread());
     // Any core's hooks: they are the same on each, and the thread may still move.
     const struct RunQueueHooks *hooks = &runQueueThisCore()->hooks;
     hooks->exiting(hooks->context, currentThread());

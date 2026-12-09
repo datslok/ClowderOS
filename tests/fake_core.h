@@ -32,6 +32,9 @@ struct FakeCore {
     // Address spaces loaded (CR3 written), and the last.
     struct AddressSpace *spaceLoadedLast;
     unsigned spaceLoads;
+    // The kernel's own tables loaded, a space left, and the root they were at.
+    unsigned kernelLoads;
+    uint64_t kernelRootLoaded;
     // Threads whose vector registers a switch saved, and the last.
     struct Thread *fpuSavedLast;
     unsigned fpuSaves;

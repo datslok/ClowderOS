@@ -9,6 +9,7 @@ The TLB is the CPU's small memory of which page an address leads to. Without PCI
 - **Six a core** (`PCID_SLOTS`, Linux's `TLB_NR_DYN_ASIDS`), for the last spaces it ran, taken over in turn. No core asks another, and numbers never run out.
 - **A slot's number** is its index plus 1; 0 is the boot's. With isolation the program's table has that plus 2048: one bit.
 - **A space's `id`** (Linux's `ctx_id`) is never used again, so a new space at an old one's address never gets its entries.
+- **The kernel's own tables** take a slot as a space would, under `PCID_KERNEL_TABLES` (Linux's `init_mm`), loaded when a core is sent off a space at its end (`address-spaces.md`). Not 0, an unused slot's: a slot taken over for them would then keep its old space's entries.
 - **Each slot notes the space's `tlbGeneration`** its entries follow. `pcidLoad` keeps them only if nothing changed since.
 - **Without PCID** the same code uses one slot and flushes at every load of another space.
 
