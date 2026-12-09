@@ -11,6 +11,7 @@
 #include "arch/user_access.h"
 #include "init/memory.h"
 #include "init/test_wait.h"
+#include "lib/bitmap.h"
 #include "lib/errno.h"
 #include "log/log.h"
 #include "log/panic.h"
@@ -754,6 +755,26 @@ static void pageReplacedAside(struct AddressSpace *first, struct AddressSpace *s
     logInfo("test-spaces: a page replaced while CPU 1 ran the other space was read anew");
 }
 
+// Linux's freed_tables: an unmap here freeing the first's tables calls CPU 1, which kept it loaded for a kernel thread,
+// off it before they are freed; the call needs interrupts on. The pages were mapped without a region, which the unmap
+// needs to find them.
+static void tablesFreedAside(struct AddressSpace *first, const struct AddressSpaceMemory *memory) {
+    if (addressSpaceAddRegion(first, SPACES_USER_PAGE, 2 * PAGE_SIZE, REGION_READ | REGION_WRITE) != 0) {
+        panic("test-spaces: no region for the first space's pages");
+    }
+    cpuInterruptsOn();
+    int unmapped = addressSpaceUnmap(first, SPACES_USER_PAGE, 2 * PAGE_SIZE);
+    cpuInterruptsOff();
+    if (unmapped != 0) {
+        panic("test-spaces: the first space's pages not unmapped (%d)", unmapped);
+    }
+    if (bitmapTest(first->cores, 1)) {
+        panic("test-spaces: CPU 1 still marked in the first space after its tables were freed");
+    }
+    expectRoot("a kernel thread after the first's tables were freed", rootOnCore1(nullptr), memory->kernelRoot);
+    logInfo("test-spaces: an unmap freeing tables here called CPU 1, lazy in the space, off it");
+}
+
 static void expectAlive(unsigned before, unsigned wanted, const char *which) {
     unsigned alive = memorySpacesAlive() - before;
     if (alive != wanted) {
@@ -771,11 +792,9 @@ void threadTestSpaces(const struct AddressSpaceMemory *memory) {
     expectRoot("the first space's thread", rootOnCore1(first), firstRoot);
     // Its thread gone, this test its last user: CPU 1 keeps it loaded for kernel threads.
     expectRoot("a kernel thread after it", rootOnCore1(nullptr), firstRoot);
-    // The last user's put calls CPU 1 off it, which needs interrupts on.
-    cpuInterruptsOn();
+    tablesFreedAside(first, memory);
+    // The last user's put finds no core to call: CPU 1 left at the unmap.
     addressSpacePut(first);
-    cpuInterruptsOff();
-    expectRoot("a kernel thread after its last user", rootOnCore1(nullptr), memory->kernelRoot);
     expectAlive(aliveBefore, 1, "the second's");
     expectRoot("the second space's thread", rootOnCore1(second), secondRoot);
     cpuInterruptsOn();

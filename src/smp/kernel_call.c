@@ -4,6 +4,7 @@
 #include "arch/cpu.h"
 #include "arch/interrupt_flag.h"
 #include "arch/per_core.h"
+#include "arch/preempt.h"
 #include "irq/apic.h"
 #include "irq/vectors.h"
 #include "mm/slab.h"
@@ -51,7 +52,11 @@ bool smpCallCores(const uint64_t *cores, void (*run)(void *argument), void *argu
     if (calls.possible == 0) {
         return smpOnlineCount() <= 1;
     }
+    // Preemption off, as Linux's on_each_cpu_mask: a thread moved meanwhile would share its old core's request slot
+    // with the next caller there.
+    preemptDisable();
     smpCallMany(&calls, thisCoreNumber(), cores, run, argument);
+    preemptEnable();
     return true;
 }
 

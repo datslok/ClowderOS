@@ -306,6 +306,13 @@ void threadSetSpace(struct Thread *thread, struct AddressSpace *space);
 // the last drop: the caller, its last user's put, holds the users' own reference.
 void runQueueLeaveSpace(struct RunQueue *queue, struct AddressSpace *space);
 
+// Linux's flush_tlb_func after an unmap freed tables (the flush's freedTables, mm/address_space.h), on another core's
+// queue with interrupts off: space loaded for the running thread is loaded again at generation, a full flush; loaded
+// lazily, for a kernel thread, it is left as runQueueLeaveSpace's, as Linux's switch to init_mm, the mark cleared at
+// once rather than at a later flush; not loaded, only the mark goes. Never the last drop: the unmapping thread is a
+// user.
+void runQueueTablesFreed(struct RunQueue *queue, struct AddressSpace *space, uint64_t generation);
+
 // Where a thread's user registers are kept while it is in the kernel: the top of its stack, where an entry from user
 // mode builds its frame (Linux's task_pt_regs). Every thread's kernel stack starts below it.
 static inline struct InterruptFrame *threadUserFrame(const struct Thread *thread) {

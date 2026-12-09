@@ -44,6 +44,9 @@ struct FakeSpaces {
     size_t flushCount;
     // This core's whole TLB flushed.
     size_t flushAllCount;
+    // The flushes for freed tables, and the pages freed by the last one.
+    size_t tableFlushes;
+    size_t freedAtTableFlush;
     // The RAM the overcommit guess sees, in pages (FAKE_SPACE_RAM_PAGES to start).
     uint64_t ramPages;
     // The running process's limits, none but the stack's 8 MiB to start; how often a space's data passed its limit, and

@@ -211,3 +211,12 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 - The kernel's tables got a PCID space ID of their own: with an unused slot's 0, a slot taken over for them would have kept its old space's entries.
 - The boot core runs its tests with interrupts off, so a last put there that must call CPU 1 panics: `test-elf` now puts its reference before the thread runs, and `test-spaces` turns interrupts on around its puts.
 - Planted bugs: 9 of 9 by the unit tests, 1 of 1 by the boot.
+
+### `freed-tables`: lazy cores called off before an unmap frees tables (Dec 9, 2026)
+
+- Before, an unmap flushed only its own core and raised the generation; a core lazy in the space, running kernel threads, would flush at its next switch, and until then could read a freed table, reused, while speculating.
+- Linux's `native_flush_tlb_multi` (master `tlb.c`, Dec 7): with `freed_tables` the IPI goes to every core in `mm_cpumask`, lazy ones included, which switch to `init_mm`; without, lazy ones are skipped. Done the same, the lazy core's mark cleared at once rather than at a later "wrong CPU" flush, saving the next unmap its interrupt.
+- A batch fills and is flushed when the next entry comes: a table arriving then marks the batch first, so that flush, made after the table was unhooked, is the table's. A test across a 2 MiB line counts the calls exactly.
+- A core running the space reloads it at the new generation, a full flush; only reachable with `clone`, whose roadmap line flushes ranges there.
+- `smpCallCores` now holds preemption off itself: `mm-users` called it with preemption on, where a moved thread would share its old core's request slot.
+- Planted bugs: 10 of 10 by the unit tests, 1 of 1 by the boot.

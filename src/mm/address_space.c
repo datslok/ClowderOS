@@ -423,11 +423,12 @@ static enum AddressSpaceFault mapNewPage(struct AddressSpace *space, const struc
     return FAULT_HANDLED;
 }
 
-// Once present entries changed: the generation raised (release, so a core seeing it sees them), then this core.
-static void flushChanged(struct AddressSpace *space, uint64_t start, uint64_t pages) {
+// Once present entries changed: the generation raised (release, so a core seeing it sees them), then this core, and
+// with freedTables the other cores that had the space.
+static void flushChanged(struct AddressSpace *space, uint64_t start, uint64_t pages, bool freedTables) {
     const struct AddressSpaceMemory *memory = space->memory;
     uint64_t generation = __atomic_add_fetch(&space->tlbGeneration, 1, __ATOMIC_RELEASE);
-    memory->flush(memory->context, space, generation, start, pages);
+    memory->flush(memory->context, space, generation, start, pages, freedTables);
 }
 
 // wp_page_copy from the shared page. The new one is had first, so running out leaves the shared one mapped.
@@ -445,7 +446,7 @@ static enum AddressSpaceFault replaceSharedPage(struct AddressSpace *space, cons
     if (region->special == nullptr) {
         holdPage(space);
     }
-    flushChanged(space, page, 1);
+    flushChanged(space, page, 1, false);
     return FAULT_HANDLED;
 }
 
@@ -680,6 +681,8 @@ struct Gather {
     uint64_t first;
     uint64_t last;
     bool cleared;
+    // A table was taken out since then: the flush calls the other cores (Linux's freed_tables).
+    bool tables;
     // The pages taken out since then that heldPages counts.
     uint64_t held;
 };
@@ -691,8 +694,9 @@ static void flushGather(struct Gather *gather) {
     const struct AddressSpaceMemory *memory = space->memory;
     if (gather->cleared) {
         uint64_t pages = (gather->last - gather->first) / PAGE_SIZE + 1;
-        flushChanged(space, gather->first, pages > TLB_SINGLE_PAGE_FLUSH_CEILING ? 0 : pages);
+        flushChanged(space, gather->first, pages > TLB_SINGLE_PAGE_FLUSH_CEILING ? 0 : pages, gather->tables);
         gather->cleared = false;
+        gather->tables = false;
     }
     // Before they are freed, so the count and its peak never hold more than there was.
     if (gather->held != 0) {
@@ -733,9 +737,11 @@ static void gatherPage(void *context, uint64_t virtual, uint64_t physical, uint6
     gather->held += physical != gather->space->memory->zeroPage;
 }
 
+// Marked before a full batch is flushed to make room, so that flush, after the table was taken out, is the table's.
 static void gatherTable(void *context, uint64_t virtual, uint64_t physical) {
     struct Gather *gather = context;
     gatherAt(gather, virtual, virtual);
+    gather->tables = true;
     gatherEntry(gather, physical | GATHERED_TABLE);
 }
 

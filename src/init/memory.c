@@ -74,12 +74,17 @@ static void flushAll(void *) {
     }
 }
 
-// Preemption off, so the flush and the note of it are the same core's.
-static void flushSpace(void *, const struct AddressSpace *space, uint64_t generation, uint64_t start, uint64_t pages) {
+// Preemption off, so the flush and the note of it are the same core's. A thread moved before the others are called
+// loads the new generation on its new core; its old one is called with them.
+static void flushSpace(void *, struct AddressSpace *space, uint64_t generation, uint64_t start, uint64_t pages,
+                       bool freedTables) {
     const struct PcidChange change = {.spaceId = space->id, .generation = generation, .start = start, .pages = pages};
     preemptDisable();
     pcidFlush(&pcidCpu, THIS_CORE_POINTER(pcidCore), &change);
     preemptEnable();
+    if (freedTables) {
+        schedTablesFreed(space, generation);
+    }
 }
 
 // INVLPGB for the host (ASID 0), every PCID, global entries too; the address compared, so only the range goes, as

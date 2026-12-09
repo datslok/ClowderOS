@@ -56,9 +56,14 @@ static void referenceBroken(void *context, struct AddressSpace *space, const cha
 }
 
 // The generation must be raised before the flush (mm/address_space.h).
-static void flush(void *, const struct AddressSpace *space, uint64_t generation, uint64_t start, uint64_t pages) {
+static void flush(void *, struct AddressSpace *space, uint64_t generation, uint64_t start, uint64_t pages,
+                  bool freedTables) {
     CHECK(generation != 0);
     CHECK_EQUAL(space->tlbGeneration, generation);
+    if (freedTables) {
+        fakeSpaces.tableFlushes++;
+        fakeSpaces.freedAtTableFlush = fakeSpaces.physical.freedCount;
+    }
     for (uint64_t page = 0; page < pages; page++) {
         fakeSpaces.flushed[fakeSpaces.flushCount++ % FAKE_SPACE_FLUSHES] = start + page * PAGE_SIZE;
     }
@@ -92,6 +97,8 @@ void fakeSpacesStart(size_t most) {
     REQUIRE_EQUAL(fakeSpaces.tables.allocate(fakeSpaces.tables.context, &zeroPage), 0);
     fakeSpaces.flushCount = 0;
     fakeSpaces.flushAllCount = 0;
+    fakeSpaces.tableFlushes = 0;
+    fakeSpaces.freedAtTableFlush = 0;
     REQUIRE_EQUAL(pageTableCreate(&fakeSpaces.tables, &fakeSpaces.kernelRoot), 0);
     REQUIRE_EQUAL(pageTableMap(&fakeSpaces.tables, fakeSpaces.kernelRoot, FAKE_SPACE_KERNEL_VIRTUAL, 0x80000000,
                                PAGE_SIZE, PAGE_WRITE, PAGE_SIZE),
