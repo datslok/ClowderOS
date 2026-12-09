@@ -7,8 +7,6 @@
 #include "region_pages_helpers.h"
 
 static constexpr enum RegionFlags SHARED = REGION_READ | REGION_WRITE | REGION_SHARED;
-static constexpr enum RegionFlags DROPPABLE =
-    REGION_READ | REGION_WRITE | REGION_NO_RESERVE | REGION_WIPE_ON_FORK | REGION_DONT_DUMP | REGION_DROPPABLE;
 
 static int advise(struct AddressSpace *space, uint64_t first, uint64_t count, int advice) {
     return adviseRange(space, page(first), count * PAGE_SIZE, advice);
@@ -173,6 +171,25 @@ TEST(madviseAcceptsAdviceOnSwap) {
     CHECK_EQUAL(*fakeSpaceByte(space, page(0)), 5);
     checkPages(space, 0, 1, RW);
     finish(space);
+}
+
+// Locked pages stay (madvise_dontneed_free_valid_vma, madvise_remove, can_madv_lru_vma), shared ones too; only
+// MADV_DONTNEED_LOCKED drops them.
+TEST(madviseKeepsLockedPages) {
+    static const int REFUSED[] = {MADV_DONTNEED, MADV_FREE, MADV_REMOVE, MADV_COLD, MADV_PAGEOUT};
+    static const enum RegionFlags KINDS[] = {RW | REGION_LOCKED, SHARED | REGION_LOCKED};
+    for (size_t kind = 0; kind < 2; kind++) {
+        struct AddressSpace *space = spaceWith(1, KINDS[kind]);
+        writePage(space, 0, 5);
+        for (size_t index = 0; index < sizeof REFUSED / sizeof REFUSED[0]; index++) {
+            CHECK_EQUAL(advise(space, 0, 1, REFUSED[index]), -EINVAL);
+        }
+        CHECK_EQUAL(advise(space, 0, 1, MADV_WILLNEED), 0);
+        CHECK_EQUAL(*fakeSpaceByte(space, page(0)), 5);
+        CHECK_EQUAL(advise(space, 0, 1, MADV_DONTNEED_LOCKED), 0);
+        CHECK_EQUAL(isMapped(space, 0), kind == 1);
+        finish(space);
+    }
 }
 
 // Each kept as Linux's vm_flags bit, /proc/self/smaps's later.

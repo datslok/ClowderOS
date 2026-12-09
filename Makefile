@@ -574,6 +574,7 @@ boot-entry-debug-pti-test_RUN := $(ENTRY_DEBUG_RUN) --expect "] RIP: 0010:syscal
 # then tests/programs/mprotect_check.c, its rights as Linux's, then SIGSEGV on a page it made read-only;
 # then tests/programs/madvise_check.c, its pages dropped and mapped ahead as Linux's, its line before the kernel's;
 # then tests/programs/mremap_check.c, its blocks moved as Linux's, then SIGSEGV where one was before;
+# then tests/programs/mlock_check.c, its memory locked and faulted in as Linux's, its line before the kernel's;
 # then tests/programs/limits_check.c, its limits as Linux's, then SIGSEGV past the stack limit it set;
 # then tests/programs/rseq_check.c, preempted in its critical sections, then SIGSEGV with its area unmapped;
 # then tests/programs/arch_prctl_check.c, FS and GS set by call and, as AT_HWCAP2 allows, by itself;
@@ -605,7 +606,7 @@ LIBC_RUN := $(DATE_RUN) --expect "call_cost: " --expect "] test-elf: call_cost: 
 FSGSBASE_CPU := qemu64,+rdrand,+rdseed,+x2apic,+fsgsbase
 boot-elf-test_COMMAND_LINE := test-exit test-elf
 boot-elf-test_MODULES := stack_check stack_check_pie hello lazy_memory mmap_check brk_check mprotect_check \
-    madvise_check mremap_check limits_check rseq_check arch_prctl_check clock_check vdso_check call_cost startup_check hello_musl $(HELLO_GLIBC)
+    madvise_check mremap_check mlock_check limits_check rseq_check arch_prctl_check clock_check vdso_check call_cost startup_check hello_musl $(HELLO_GLIBC)
 VDSO_CHECKED := "] test-elf: vdso_check: SIGSEGV on the clock's page$(COMMA) twice; the library never changed"
 boot-elf-test_RUN := --smp 2 --cpu $(FSGSBASE_CPU) $(LIBC_RUN) \
     --expect-before "vdso_check: the core's number from the GDT" $(VDSO_CHECKED) \
@@ -626,6 +627,8 @@ boot-elf-test_RUN := --smp 2 --cpu $(FSGSBASE_CPU) $(LIBC_RUN) \
     "] test-elf: madvise_check: madvise answered as Linux's" \
     --expect-before "mremap_check: blocks grown, shrunk, moved and refused as Linux's" \
     "] test-elf: mremap_check: SIGSEGV where its block was before it moved" \
+    --expect-before "mlock_check: memory locked, faulted in and kept as Linux's" \
+    "] test-elf: mlock_check: mlock answered as Linux's" \
     --expect-before "limits_check: limits read, set and kept to as Linux's, 12 MiB of stack among them" \
     "] test-elf: limits_check: SIGSEGV past the stack limit it set" \
     --expect "VmData " --expect " exceed data ulimit 4194304. Update limits or use boot option ignore_rlimit_data." \
@@ -636,7 +639,7 @@ boot-elf-test_RUN := --smp 2 --cpu $(FSGSBASE_CPU) $(LIBC_RUN) \
 # the HPET, which a program cannot read, so the vDSO makes the system call; and with RDPID.
 boot-elf-norandmaps-test_COMMAND_LINE := test-exit test-elf norandmaps nofsgsbase pti=on clocksource=hpet
 boot-elf-norandmaps-test_MODULES := stack_check stack_check_pie hello lazy_memory mmap_check brk_check mprotect_check \
-    madvise_check mremap_check limits_check rseq_check arch_prctl_check clock_check vdso_check call_cost startup_check hello_musl $(HELLO_GLIBC)
+    madvise_check mremap_check mlock_check limits_check rseq_check arch_prctl_check clock_check vdso_check call_cost startup_check hello_musl $(HELLO_GLIBC)
 boot-elf-norandmaps-test_RUN := --smp 2 --cpu $(FSGSBASE_CPU),+rdpid,+rdtscp $(LIBC_RUN) \
     --expect-before "vdso_check: the core's number by RDPID" $(VDSO_CHECKED) \
     --expect-before "vdso_check: the vDSO as Linux's, the time by its system call" $(VDSO_CHECKED) \
@@ -659,6 +662,8 @@ boot-elf-norandmaps-test_RUN := --smp 2 --cpu $(FSGSBASE_CPU),+rdpid,+rdtscp $(L
     "] test-elf: madvise_check: madvise answered as Linux's" \
     --expect-before "mremap_check: blocks grown, shrunk, moved and refused as Linux's" \
     "] test-elf: mremap_check: SIGSEGV where its block was before it moved" \
+    --expect-before "mlock_check: memory locked, faulted in and kept as Linux's" \
+    "] test-elf: mlock_check: mlock answered as Linux's" \
     --expect-before "limits_check: limits read, set and kept to as Linux's, 12 MiB of stack among them" \
     "] test-elf: limits_check: SIGSEGV past the stack limit it set" \
     --expect "VmData " --expect " exceed data ulimit 4194304. Update limits or use boot option ignore_rlimit_data." \

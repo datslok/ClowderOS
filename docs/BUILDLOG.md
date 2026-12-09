@@ -220,3 +220,12 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 - A core running the space reloads it at the new generation, a full flush; only reachable with `clone`, whose roadmap line flushes ranges there.
 - `smpCallCores` now holds preemption off itself: `mm-users` called it with preemption on, where a moved thread would share its old core's request slot.
 - Planted bugs: 10 of 10 by the unit tests, 1 of 1 by the boot.
+
+### `mlock`: `mlock`, `mlock2`, `munlock`, stage 1 (Dec 9, 2026)
+
+- Read in Linux v6.12's and master's `mlock.c` (Dec 9), with 6.12's `mmap.c`, `mremap.c`, `mprotect.c`, `madvise.c` and master's `gup.c`. With no reclaim yet, a lock marks, counts and populates; Linux's per-page `PG_mlocked` waits for reclaim.
+- `locked_vm` is counted where every region's edges and flags change, beside `total_vm` and `data_vm`, instead of Linux's by-hand updates in each call: unmaps, moves and stack growth keep it with no code of their own.
+- Linux's oddity kept: `mlock` of a `PROT_NONE` region locks it and answers `-ENOMEM` (its populate's `-EFAULT`).
+- `MREMAP_DONTUNMAP` unlocks only the block it leaves, as Linux's master (`needs_pre_split`); 6.12 unlocked the whole old region and left `locked_vm` off. It costs one more region record, had before the move.
+- The populate with its errors told and `mmap`'s that ignores them are one walk; regions locked on fault are skipped by both, as `populate_vma_page_range`.
+- Planted bugs: 22 of 22 by the unit tests (one first missed: populate's rounding, whose test crossed a region's edge, where the walk rounds anyway), 6 of 6 by the boot in the system call layer.

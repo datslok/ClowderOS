@@ -21,6 +21,8 @@ SyscallHandler *const syscallHandlers[SYSCALL_COUNT] = {
     [SYS_getppid] = sysGetppid,
     [SYS_prctl] = sysPrctl,
     [SYS_arch_prctl] = sysArchPrctl,
+    [SYS_mlock] = sysMlock,
+    [SYS_munlock] = sysMunlock,
     [SYS_setrlimit] = sysSetrlimit,
     [SYS_gettid] = sysGettid,
     [SYS_time] = sysTime,
@@ -32,6 +34,7 @@ SyscallHandler *const syscallHandlers[SYSCALL_COUNT] = {
     [SYS_prlimit64] = sysPrlimit64,
     [SYS_getcpu] = sysGetcpu,
     [SYS_getrandom] = sysGetrandom,
+    [SYS_mlock2] = sysMlock2,
     [SYS_rseq] = sysRseq,
 };
 // clang-format on

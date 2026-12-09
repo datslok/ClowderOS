@@ -1,6 +1,6 @@
-# mmap, mprotect, madvise, mremap, munmap and brk
+# mmap, mprotect, madvise, mremap, munmap, mlock and brk
 
-Covers: `src/mm/mmap.c`, `src/mm/mmap.h`, `src/syscall/mmap.c`, `src/mm/mprotect.c`, `src/mm/mprotect.h`, `src/mm/madvise.c`, `src/mm/madvise.h`, `src/mm/mremap.c`, `src/mm/mremap.h`, `src/mm/brk.c`, `src/mm/brk.h`, `src/syscall/brk.c`
+Covers: `src/mm/mmap.c`, `src/mm/mmap.h`, `src/syscall/mmap.c`, `src/mm/mprotect.c`, `src/mm/mprotect.h`, `src/mm/madvise.c`, `src/mm/madvise.h`, `src/mm/mremap.c`, `src/mm/mremap.h`, `src/mm/mlock.c`, `src/mm/mlock.h`, `src/mm/brk.c`, `src/mm/brk.h`, `src/syscall/brk.c`
 
 How a program asks for memory and gives it back: `brk(2)` (12, below) for its heap, and `mmap(2)` (9) and `munmap(2)` (11) for anonymous memory, as Linux v6.12's `ksys_mmap_pgoff`, `do_mmap`, `mmap_region` and `do_vmi_munmap`, with x86-64's address search (`arch_get_unmapped_area_topdown`). The regions underneath are `address-spaces.md`'s. No page is mapped here but `MAP_POPULATE`'s: the fault maps the rest on first touch.
 
@@ -27,7 +27,7 @@ How a program asks for memory and gives it back: `brk(2)` (12, below) for its he
 
 ## Populate and munmap
 
-- **`MAP_POPULATE`** without `MAP_NONBLOCK`, and `MAP_LOCKED`, fault every page in after the mapping: a write fault in a writable region, a read one (the zero page) in another; a `PROT_NONE` region's first fault is refused, which skips it, and running out of memory skips the rest of a region, as Linux ignores populate's errors. O(pages log n). `MAP_LOCKED`'s `VM_LOCKED` and its `RLIMIT_MEMLOCK` come with `mlock`; nothing is ever swapped out meanwhile.
+- **`MAP_POPULATE`** without `MAP_NONBLOCK`, and `MAP_LOCKED`, fault every page in after the mapping: a write fault in a writable region, a read one (the zero page) in another; `PROT_NONE` regions and those locked on fault are skipped, and running out of memory skips the rest of a region, as Linux ignores populate's errors. O(pages log n). `MAP_LOCKED` also locks the region (below).
 - **`munmap`** page-aligns the length and calls `addressSpaceUnmap`, whose `-EINVAL` is Linux's: an address off a page, a range past `TASK_SIZE`, a length of 0 or wrapping.
 
 ## mprotect
@@ -64,6 +64,18 @@ A block of memory given another length or place, its pages kept: `mremap(2)` (25
 - **Shared memory** moves and grows. Its pages at two addresses, for an old length of 0 (a duplicate) or `MREMAP_DONTUNMAP`, come with `fork`; until then both are `-EINVAL`. Its growth reads zeros, where Linux sends `SIGBUS` past the end of the memory's file.
 - **Cost:** O(k log n) for k regions touched of n, an entry a whole table, at most 1022 at the edges; where the alignments differ, every entry of the tables there.
 
+## mlock
+
+Memory kept in RAM: `mlock(2)` (149), `munlock(2)` (150) and `mlock2(2)` (325), Linux v6.12's `do_mlock`, `apply_vma_lock_flags` and `mlock_fixup`. `mm/mlock.c` holds the call without a lock; `syscall/mmap.c` takes `mmapLock` for writing to lock the regions, then for reading to fault their pages in, as Linux's `__mm_populate`.
+
+- **What a lock does now:** nothing is reclaimed or swapped yet, so a lock marks the region (`REGION_LOCKED`, Linux's `VM_LOCKED`), counts its pages and faults them in. Linux's mark on each page (`PG_mlocked`), which keeps reclaim off it, comes with reclaim.
+- **The checks, in Linux's order:** `mlock2`'s flags other than `MLOCK_ONFAULT` are `-EINVAL` (an int: the register's upper half ignored). The start is rounded down to a page, the length up from the byte it was. A range wrapping is `-EINVAL`, an empty one done. No region at the start, a hole or the range passing the last region is `-ENOMEM`, what came before staying locked, as `mprotect`.
+- **A region at a time,** cut and joined as by `mprotect` (`addressSpaceProtect`). Special mappings (the vDSO, Linux's `VM_SPECIAL`) and droppable memory are skipped without an error.
+- **`locked_vm`:** `pageCounts.locked`, the pages of locked regions, kept where every region's edges or flags change (`address-spaces.md`), so unmaps, `mremap` and stack growth keep it. Linux updates it by hand in each of those calls.
+- **The populate:** each page faulted in as `MAP_POPULATE`'s, but the first refusal ends it and is told as Linux's `__mlock_posix_error_return`: a region without access is `-ENOMEM` (it stays locked, as in Linux), no memory `-EAGAIN`. Holes are skipped. `MLOCK_ONFAULT` (`REGION_LOCK_ON_FAULT`) locks without faulting anything in.
+- **Elsewhere:** `MAP_LOCKED` locks its region. `madvise` refuses `MADV_DONTNEED`, `MADV_FREE`, `MADV_REMOVE`, `MADV_COLD` and `MADV_PAGEOUT` on locked memory; `MADV_DONTNEED_LOCKED` drops its pages. `mprotect` making a locked private region writable writes its pages at once, under the write lock, as Linux's `mprotect_fixup`. A locked block grown by `mremap` has its new pages faulted in after the call; `MREMAP_DONTUNMAP` unlocks the block it leaves, and only it, as Linux's master since its `needs_pre_split` (6.12 unlocked the whole old region).
+- **Cost:** O(k log n) for k regions touched of n, plus O(pages log n) for the populate; the count is O(1) a change.
+
 ## brk
 
 The heap: one region from the loader's `startBrk` (`exec.md`) up to the break, as Linux v6.12's `sys_brk`, `check_brk_limits` and `do_brk_flags`. `mm/brk.c`'s `brkChange` holds the call without a lock; `syscall/brk.c` takes `mmapLock` for writing around it.
@@ -84,8 +96,8 @@ The heap: one region from the loader's `startBrk` (`exec.md`) up to the break, a
 - **`mprotect`:** pages made writable, unless they could not be added as they were either (`RLIMIT_AS` already passed).
 - **`brk`:** the pages added; and before anything else, a shrink too, the heap plus the program's own data in bytes against `RLIMIT_DATA` (`check_data_rlimit`).
 
-On `ROADMAP.md`: transparent huge pages (Linux aligns anonymous mappings of 2 MiB multiples to 2 MiB), the huge page pool, `vm.overcommit_memory`'s other modes, `RLIMIT_MEMLOCK`, and files. `brk`'s wait for the lock becomes killable with signals, and a locked heap (`mlockall`'s `VM_LOCKED`) populated with `mlock`.
+On `ROADMAP.md`: `mlockall` and `munlockall`, transparent huge pages (Linux aligns anonymous mappings of 2 MiB multiples to 2 MiB), the huge page pool, `vm.overcommit_memory`'s other modes, `RLIMIT_MEMLOCK` (`mlock`'s `-EPERM` and its limit), the mark on each locked page with reclaim, and files. `fork` will leave the child's regions unlocked, its count at 0. `brk`'s wait for the lock becomes killable with signals, and a locked heap (`mlockall`'s `VM_LOCKED`) populated as it grows.
 
 ## Tests
 
-`tests/mmap_test.c`: every refusal and its code, the hint taken or not, the guard gap, the bottom-up fallback, `MAP_ABOVE4G`, `MAP_32BIT` with and without randomization, `MAP_FIXED` replacing and merging, a `MAP_FIXED` that cannot be done changing nothing, `MAP_FIXED_NOREPLACE`, the types, the rights, the overcommit guess, populate. `tests/brk_test.c`: the floor, growing apart from the bss, a move within a page, shrinking freeing pages, each refusal changing nothing. `tests/mprotect_test.c`: the refusals, regions cut and joined, the limits, pages kept out of reach and freed, the zero page, the charge, the flushes. `tests/madvise_test.c`: the refusals, pages dropped with the tables kept, holes, shared and droppable memory, each flag, populate's answers. `tests/mremap_test.c`: the refusals, growing in place, pages, whole tables and a whole GiB moved, the address picked, ranges replaced, within one region too, the old region kept, the limits and the charge, records and tables running out at each step. In QEMU, `boot-elf-test` and `boot-elf-norandmaps-test` run `tests/programs/mmap_check.c`, `brk_check.c`, `mprotect_check.c`, `madvise_check.c` and `mremap_check.c` (`exec.md`).
+`tests/mmap_test.c`: every refusal and its code, the hint taken or not, the guard gap, the bottom-up fallback, `MAP_ABOVE4G`, `MAP_32BIT` with and without randomization, `MAP_FIXED` replacing and merging, a `MAP_FIXED` that cannot be done changing nothing, `MAP_FIXED_NOREPLACE`, the types, the rights, the overcommit guess, populate. `tests/brk_test.c`: the floor, growing apart from the bss, a move within a page, shrinking freeing pages, each refusal changing nothing. `tests/mprotect_test.c`: the refusals, regions cut and joined, the limits, pages kept out of reach and freed, the zero page, the charge, the flushes. `tests/madvise_test.c`: the refusals, pages dropped with the tables kept, holes, shared and droppable memory, each flag, populate's answers. `tests/mremap_test.c`: the refusals, growing in place, pages, whole tables and a whole GiB moved, the address picked, ranges replaced, within one region too, the old region kept, the limits and the charge, records and tables running out at each step, a locked block's growth to populate and `MREMAP_DONTUNMAP` unlocking. `tests/mlock_test.c`: the refusals, regions cut and joined, the count, the rounding, the regions skipped, the populate and its answers. In QEMU, `boot-elf-test` and `boot-elf-norandmaps-test` run `tests/programs/mmap_check.c`, `brk_check.c`, `mprotect_check.c`, `madvise_check.c`, `mremap_check.c` and `mlock_check.c` (`exec.md`).

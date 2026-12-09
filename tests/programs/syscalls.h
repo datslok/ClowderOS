@@ -19,6 +19,8 @@ static constexpr long SYS_getrusage = 98;
 static constexpr long SYS_times = 100;
 static constexpr long SYS_getppid = 110;
 static constexpr long SYS_arch_prctl = 158;
+static constexpr long SYS_mlock = 149;
+static constexpr long SYS_munlock = 150;
 static constexpr long SYS_setrlimit = 160;
 static constexpr long SYS_gettid = 186;
 static constexpr long SYS_time = 201;
@@ -29,6 +31,7 @@ static constexpr long SYS_set_robust_list = 273;
 static constexpr long SYS_prlimit64 = 302;
 static constexpr long SYS_getcpu = 309;
 static constexpr long SYS_getrandom = 318;
+static constexpr long SYS_mlock2 = 325;
 static constexpr long SYS_rseq = 334;
 
 static inline long linuxCall3(long number, uint64_t first, uint64_t second, uint64_t third) {

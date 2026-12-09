@@ -231,9 +231,11 @@ size_t fakeSpaceCheckRegions(const struct AddressSpace *space) {
         bool data = (region->flags & REGION_WRITE) != 0 && (region->flags & (REGION_SHARED | REGION_GROWS_DOWN)) == 0;
         pages.mapped += size;
         pages.data += data ? size : 0;
+        pages.locked += (region->flags & REGION_LOCKED) != 0 ? size : 0;
     }
     CHECK_EQUAL(space->pageCounts.mapped, pages.mapped);
     CHECK_EQUAL(space->pageCounts.data, pages.data);
+    CHECK_EQUAL(space->pageCounts.locked, pages.locked);
     CHECK_EQUAL(space->regionCount, (uint64_t)count);
     checkSubtree(space->regions.root);
     checkHeldPages(space);

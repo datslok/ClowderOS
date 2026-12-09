@@ -1,9 +1,10 @@
-// mmap(2), mprotect(2), munmap(2), mremap(2) and madvise(2): the calling thread's space under its mmap_lock, as
-// Linux's vm_mmap_pgoff, do_mprotect_pkey, __vm_munmap, sys_mremap and do_madvise take it; what they do is
-// mm/mmap.h's, mm/mprotect.h's, mm/mremap.h's and mm/madvise.h's.
+// mmap(2), mprotect(2), munmap(2), mremap(2), madvise(2), mlock(2), mlock2(2) and munlock(2): the calling thread's
+// space under its mmap_lock, as Linux's vm_mmap_pgoff, do_mprotect_pkey, __vm_munmap, sys_mremap, do_madvise and
+// do_mlock take it; what they do is mm/mmap.h's, mm/mprotect.h's, mm/mremap.h's, mm/madvise.h's and mm/mlock.h's.
 #include "mm/mmap.h"
 
 #include "mm/madvise.h"
+#include "mm/mlock.h"
 #include "mm/mprotect.h"
 #include "mm/mremap.h"
 #include "sched/rwsem.h"
@@ -34,10 +35,50 @@ int64_t sysMmap(struct InterruptFrame *frame) {
     return result;
 }
 
+// A locked region made writable is populated under the write lock, as Linux's mprotect_fixup does.
 int64_t sysMprotect(struct InterruptFrame *frame) {
+    struct Thread *thread = currentThread();
+    struct AddressSpace *space = thread->space;
+    rwsemWriteLock(&space->mmapLock);
+    int result = mprotectChange(space, syscallArgument(frame, 0), syscallArgument(frame, 1), syscallArgument(frame, 2),
+                                &thread->minorFaults);
+    rwsemWriteUnlock(&space->mmapLock);
+    return result;
+}
+
+// do_mlock: the regions locked under the write lock, then their pages faulted in under the read lock.
+static int64_t lockRange(struct InterruptFrame *frame, enum RegionFlags lock) {
+    struct Thread *thread = currentThread();
+    struct AddressSpace *space = thread->space;
+    uint64_t start = syscallArgument(frame, 0);
+    uint64_t length = syscallArgument(frame, 1);
+    rwsemWriteLock(&space->mmapLock);
+    int result = mlockChange(space, start, length, lock);
+    rwsemWriteUnlock(&space->mmapLock);
+    if (result != 0) {
+        return result;
+    }
+    rwsemReadLock(&space->mmapLock);
+    result = mlockPopulate(space, start, length, &thread->minorFaults);
+    rwsemReadUnlock(&space->mmapLock);
+    return result;
+}
+
+int64_t sysMlock(struct InterruptFrame *frame) {
+    return lockRange(frame, REGION_LOCKED);
+}
+
+// The flags are an int in Linux: the register's upper half is ignored.
+int64_t sysMlock2(struct InterruptFrame *frame) {
+    enum RegionFlags lock = 0;
+    int error = mlockFlags((int)syscallArgument(frame, 2), &lock);
+    return error != 0 ? error : lockRange(frame, lock);
+}
+
+int64_t sysMunlock(struct InterruptFrame *frame) {
     struct AddressSpace *space = currentThread()->space;
     rwsemWriteLock(&space->mmapLock);
-    int result = mprotectChange(space, syscallArgument(frame, 0), syscallArgument(frame, 1), syscallArgument(frame, 2));
+    int result = mlockChange(space, syscallArgument(frame, 0), syscallArgument(frame, 1), 0);
     rwsemWriteUnlock(&space->mmapLock);
     return result;
 }
@@ -66,12 +107,18 @@ int64_t sysMremap(struct InterruptFrame *frame) {
         .flags = syscallArgument(frame, 3),
         .newAddress = syscallArgument(frame, 4),
     };
+    struct PopulateRange populate = {};
     rwsemWriteLock(&space->mmapLock);
     bool landing = returnsIntoSpecial(space, request.address, frame->rip);
-    int64_t result = mremapChange(space, &request);
+    int64_t result = mremapChange(space, &request, &populate);
     rwsemWriteUnlock(&space->mmapLock);
     if (landing && result >= 0) {
         frame->rip += (uint64_t)result - request.address;
+    }
+    if (populate.length != 0) {
+        rwsemReadLock(&space->mmapLock);
+        currentThread()->minorFaults += mmapPopulate(space, populate.start, populate.length);
+        rwsemReadUnlock(&space->mmapLock);
     }
     return result;
 }

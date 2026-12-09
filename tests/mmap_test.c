@@ -310,6 +310,20 @@ TEST(mmapAsksToPopulateForPopulateAndLocked) {
     addressSpacePut(space);
 }
 
+// calc_vm_flag_bits: MAP_LOCKED's VM_LOCKED, its pages counted in locked_vm; it joins only a locked neighbour.
+TEST(mmapLockedMarksItsRegion) {
+    struct AddressSpace *space = mmapSpace();
+    uint64_t populate = 0;
+    REQUIRE_EQUAL(mapFull(space, HINT, 2 * PAGE_SIZE, READ_WRITE, PRIVATE | MAP_LOCKED, 0, &populate), (int64_t)HINT);
+    fakeSpaceCheckRegion(space, HINT, HINT, HINT + 2 * PAGE_SIZE, RW | REGION_LOCKED);
+    CHECK_EQUAL(space->pageCounts.locked, 2u);
+    REQUIRE_EQUAL(mapAt(space, HINT + 2 * PAGE_SIZE, PAGE_SIZE, READ_WRITE, PRIVATE), (int64_t)(HINT + 2 * PAGE_SIZE));
+    CHECK_EQUAL(space->regionCount, 2u);
+    CHECK_EQUAL(space->pageCounts.locked, 2u);
+    fakeSpaceCheckRegions(space);
+    addressSpacePut(space);
+}
+
 TEST(mmapPopulateWritesWritableRegionsAndReadsTheRest) {
     struct AddressSpace *space = mmapSpace();
     REQUIRE_EQUAL(mapAt(space, HINT, 3 * PAGE_SIZE, READ_WRITE, PRIVATE), (int64_t)HINT);

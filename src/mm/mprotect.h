@@ -15,5 +15,7 @@
 // - then a region at a time, what came before staying changed: -EACCES for rights a special mapping may never have
 //   (the vDSO's data written or run), -EINVAL for a part of one; -ENOMEM at a hole, for a region made writable that is
 //   larger than RAM (mmapEnoughMemory, unless charged before or MAP_NORESERVE), or as addressSpaceProtect.
-// O(k log n) for k regions touched of n, and the tables' entries in the range, empty tables skipped.
-int mprotectChange(struct AddressSpace *space, uint64_t start, uint64_t length, uint64_t prot);
+// A locked private region made writable has its pages written (populated) at once, *faults raised by the faults that
+// took, as Linux's mprotect_fixup. O(k log n) for k regions touched of n, and the tables' entries in the range, empty
+// tables skipped; populating, O(pages log n).
+int mprotectChange(struct AddressSpace *space, uint64_t start, uint64_t length, uint64_t prot, uint64_t *faults);

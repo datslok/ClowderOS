@@ -122,7 +122,7 @@ static int64_t grow(struct AddressSpace *space, const struct Region *region, str
     return error != 0 ? error : moveBlock(space, region, move);
 }
 
-int64_t mremapChange(struct AddressSpace *space, const struct MremapRequest *request) {
+static int64_t change(struct AddressSpace *space, const struct MremapRequest *request) {
     uint64_t flags = request->flags;
     bool mayMove = (flags & MREMAP_MAYMOVE) != 0;
     bool keepOld = (flags & MREMAP_DONTUNMAP) != 0;
@@ -153,4 +153,20 @@ int64_t mremapChange(struct AddressSpace *space, const struct MremapRequest *req
         return error != 0 ? error : (int64_t)move.from;
     }
     return move.oldSize == move.newSize ? (int64_t)move.from : grow(space, region, &move, flags);
+}
+
+// sys_mremap's last step: a locked block's growth, wherever the block now is, to be faulted in.
+int64_t mremapChange(struct AddressSpace *space, const struct MremapRequest *request, struct PopulateRange *populate) {
+    *populate = (struct PopulateRange){};
+    int64_t result = change(space, request);
+    uint64_t oldSize = pageUp(request->oldLength);
+    uint64_t newSize = pageUp(request->newLength);
+    if (result < 0 || newSize <= oldSize) {
+        return result;
+    }
+    const struct Region *region = addressSpaceFindRegion(space, (uint64_t)result);
+    if ((region->flags & REGION_LOCKED) != 0) {
+        *populate = (struct PopulateRange){.start = (uint64_t)result + oldSize, .length = newSize - oldSize};
+    }
+    return result;
 }
