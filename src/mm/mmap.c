@@ -181,7 +181,7 @@ int64_t mmapMap(struct AddressSpace *space, const struct MmapRequest *request, u
             return -EEXIST;
         }
     }
-    enum RegionFlags region = regionFlags(request->prot, flags);
+    enum RegionFlags region = regionFlags(request->prot, flags) | space->defaultFlags;
     bool charged = false;
     error = checkType(flags, region, &charged);
     if (error != 0) {
@@ -202,7 +202,7 @@ int64_t mmapMap(struct AddressSpace *space, const struct MmapRequest *request, u
     if (error != 0) {
         return error;
     }
-    if ((flags & MAP_LOCKED) != 0 || (flags & (MAP_POPULATE | MAP_NONBLOCK)) == MAP_POPULATE) {
+    if ((region & REGION_LOCKED) != 0 || (flags & (MAP_POPULATE | MAP_NONBLOCK)) == MAP_POPULATE) {
         *populate = length;
     }
     // Below MMAP_TASK_SIZE: positive as a result.

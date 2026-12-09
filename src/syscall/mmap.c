@@ -1,6 +1,7 @@
-// mmap(2), mprotect(2), munmap(2), mremap(2), madvise(2), mlock(2), mlock2(2) and munlock(2): the calling thread's
-// space under its mmap_lock, as Linux's vm_mmap_pgoff, do_mprotect_pkey, __vm_munmap, sys_mremap, do_madvise and
-// do_mlock take it; what they do is mm/mmap.h's, mm/mprotect.h's, mm/mremap.h's, mm/madvise.h's and mm/mlock.h's.
+// mmap(2), mprotect(2), munmap(2), mremap(2), madvise(2), mlock(2), mlock2(2), munlock(2), mlockall(2) and
+// munlockall(2): the calling thread's space under its mmap_lock, as Linux's vm_mmap_pgoff, do_mprotect_pkey,
+// __vm_munmap, sys_mremap, do_madvise, do_mlock and sys_mlockall take it; what they do is mm/mmap.h's, mm/mprotect.h's,
+// mm/mremap.h's, mm/madvise.h's and mm/mlock.h's.
 #include "mm/mmap.h"
 
 #include "mm/madvise.h"
@@ -81,6 +82,35 @@ int64_t sysMunlock(struct InterruptFrame *frame) {
     int result = mlockChange(space, syscallArgument(frame, 0), syscallArgument(frame, 1), 0);
     rwsemWriteUnlock(&space->mmapLock);
     return result;
+}
+
+// sys_mlockall: the regions locked under the write lock, then for MCL_CURRENT the whole space faulted in under the
+// read lock, its errors ignored (mm_populate). The flags are an int in Linux: the register's upper half is ignored.
+int64_t sysMlockall(struct InterruptFrame *frame) {
+    struct Thread *thread = currentThread();
+    struct AddressSpace *space = thread->space;
+    int flags = (int)syscallArgument(frame, 0);
+    int error = mlockAllFlags(flags);
+    if (error != 0) {
+        return error;
+    }
+    rwsemWriteLock(&space->mmapLock);
+    mlockAll(space, flags);
+    rwsemWriteUnlock(&space->mmapLock);
+    if ((flags & MCL_CURRENT) != 0) {
+        rwsemReadLock(&space->mmapLock);
+        thread->minorFaults += mmapPopulate(space, 0, MMAP_TASK_SIZE);
+        rwsemReadUnlock(&space->mmapLock);
+    }
+    return 0;
+}
+
+int64_t sysMunlockall(struct InterruptFrame *) {
+    struct AddressSpace *space = currentThread()->space;
+    rwsemWriteLock(&space->mmapLock);
+    mlockAll(space, 0);
+    rwsemWriteUnlock(&space->mmapLock);
+    return 0;
 }
 
 int64_t sysMunmap(struct InterruptFrame *frame) {

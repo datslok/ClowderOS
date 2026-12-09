@@ -3,6 +3,7 @@
 #pragma once
 
 #include "mm/address_space.h"
+#include "mm/mmap.h"
 
 #include <stdint.h>
 
@@ -15,5 +16,10 @@
 //   stack's guard gap, past RLIMIT_AS or RLIMIT_DATA (addressSpaceMayExpand), for more than RAM (mmap's overcommit
 //   guess, on the pages added), past max_map_count or for no record. The region added joins one below only from
 //   startBrk up (vma_prev_limit), never the program's bss.
+// The region added takes the space's default flags (mlockall's MCL_FUTURE).
 // O(log n), n the space's regions, and the pages freed.
 uint64_t brkChange(struct AddressSpace *space, uint64_t address);
+
+// What sys_brk populates after brkChange moved the break up from oldBrk, its write lock let go: the pages added when
+// the space's default flags lock them (mm->def_flags' VM_LOCKED), else nothing (a length of 0). O(1).
+struct PopulateRange brkPopulateRange(const struct AddressSpace *space, uint64_t oldBrk);
