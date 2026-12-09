@@ -31,6 +31,8 @@ int64_t sysMadvise(struct InterruptFrame *frame);
 int64_t sysMlock(struct InterruptFrame *frame);
 int64_t sysMlock2(struct InterruptFrame *frame);
 int64_t sysMunlock(struct InterruptFrame *frame);
+int64_t sysMlockall(struct InterruptFrame *frame);
+int64_t sysMunlockall(struct InterruptFrame *frame);
 int64_t sysBrk(struct InterruptFrame *frame);
 int64_t sysPrctl(struct InterruptFrame *frame);
 int64_t sysArchPrctl(struct InterruptFrame *frame);

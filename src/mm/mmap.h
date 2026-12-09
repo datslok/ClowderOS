@@ -81,7 +81,8 @@ uint64_t mmapRandomizePage(uint64_t start, uint64_t range, uint64_t word);
 //   droppable, or a shared or droppable one growing down, or droppable and locked;
 // - -ENOMEM for a private writable mapping larger than RAM (Linux's OVERCOMMIT_GUESS), unless MAP_NORESERVE;
 // - the region added (addressSpaceMapRegion): -ENOMEM, nothing changed, when it cannot be.
-// *populate is the length to fault in after (mmapPopulate): MAP_POPULATE without MAP_NONBLOCK, or MAP_LOCKED.
+// The region takes the space's default flags (mlockall's MCL_FUTURE). *populate is the length to fault in after
+// (mmapPopulate): MAP_POPULATE without MAP_NONBLOCK, or a locked region (MAP_LOCKED's or the default's).
 // O(log n), n the space's regions.
 int64_t mmapMap(struct AddressSpace *space, const struct MmapRequest *request, uint64_t *populate);
 

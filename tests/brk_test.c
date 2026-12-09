@@ -148,3 +148,36 @@ TEST(brkIsRefusedPastMaxMapCountOrWithoutARecord) {
     checkRefused(space, START + PAGE_SIZE);
     addressSpacePut(space);
 }
+
+// mlockall's MCL_FUTURE (mm->def_flags): the heap's new pages locked and counted, and given to the populate only when
+// the break grew past its page, as sys_brk's mm_populate(oldbrk, newbrk - oldbrk).
+TEST(brkTakesTheSpacesDefaultLockFlags) {
+    struct AddressSpace *space = brkSpace();
+    space->defaultFlags = REGION_LOCKED;
+    REQUIRE_EQUAL(brkChange(space, START + 1), START + 1);
+    fakeSpaceCheckRegion(space, START, START, START + PAGE_SIZE, RW | REGION_LOCKED);
+    struct PopulateRange range = brkPopulateRange(space, START);
+    CHECK_EQUAL(range.start, START);
+    CHECK_EQUAL(range.length, PAGE_SIZE);
+    REQUIRE_EQUAL(brkChange(space, START + 2), START + 2);
+    CHECK_EQUAL(brkPopulateRange(space, START + 1).length, 0u);
+    REQUIRE_EQUAL(brkChange(space, START + 3 * PAGE_SIZE), START + 3 * PAGE_SIZE);
+    range = brkPopulateRange(space, START + 2);
+    CHECK_EQUAL(range.start, START + PAGE_SIZE);
+    CHECK_EQUAL(range.length, 2 * PAGE_SIZE);
+    CHECK_EQUAL(space->pageCounts.locked, 3u);
+    // Shrinking, or refused: nothing.
+    REQUIRE_EQUAL(brkChange(space, START + PAGE_SIZE), START + PAGE_SIZE);
+    CHECK_EQUAL(brkPopulateRange(space, START + 3 * PAGE_SIZE).length, 0u);
+    CHECK_EQUAL(space->pageCounts.locked, 1u);
+    fakeSpaces.memory.maxMapCount = 0;
+    checkRefused(space, START + 2 * PAGE_SIZE);
+    CHECK_EQUAL(brkPopulateRange(space, START + PAGE_SIZE).length, 0u);
+    fakeSpaces.memory.maxMapCount = FAKE_SPACE_MAX_MAP_COUNT;
+    // Without the default, growth is neither locked nor populated.
+    space->defaultFlags = 0;
+    REQUIRE_EQUAL(brkChange(space, START + 2 * PAGE_SIZE), START + 2 * PAGE_SIZE);
+    CHECK_EQUAL(brkPopulateRange(space, START + PAGE_SIZE).length, 0u);
+    CHECK_EQUAL(space->pageCounts.locked, 1u);
+    addressSpacePut(space);
+}

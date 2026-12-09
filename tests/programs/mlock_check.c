@@ -1,7 +1,8 @@
-// A static Linux program locking its memory by mlock(2), mlock2(2), munlock(2) and mmap's MAP_LOCKED, built by Clang
-// without a libc (the Makefile's programs; tests/programs/start.S). Each answer is checked against Linux's: the
-// refusals, pages faulted in at once (getrusage's minor faults count them, as Linux's), locked pages kept from
-// MADV_DONTNEED, and a locked block faulted in as mprotect makes it writable and mremap grows it. A failed check ends
+// A static Linux program locking its memory by mlock(2), mlock2(2), munlock(2), mmap's MAP_LOCKED, mlockall(2) and
+// munlockall(2), built by Clang without a libc (the Makefile's programs; tests/programs/start.S). Each answer is
+// checked against Linux's: the refusals, pages faulted in at once (getrusage's minor faults count them, as Linux's),
+// locked pages kept from MADV_DONTNEED, a locked block faulted in as mprotect makes it writable and mremap grows it,
+// and mlockall's MCL_FUTURE locking new blocks and the heap's growth. A failed check ends
 // it by exit_group with the check's number; once all passed it says so and ends with 0.
 #include "syscalls.h"
 
@@ -21,6 +22,9 @@ static constexpr uint64_t MREMAP_MAYMOVE = 1;
 static constexpr uint64_t MADV_DONTNEED = 4;
 static constexpr uint64_t MADV_DONTNEED_LOCKED = 24;
 static constexpr uint64_t MLOCK_ONFAULT = 1;
+static constexpr uint64_t MCL_CURRENT = 1;
+static constexpr uint64_t MCL_FUTURE = 2;
+static constexpr uint64_t MCL_ONFAULT = 4;
 static constexpr long ENOMEM = 12;
 static constexpr long EINVAL = 22;
 
@@ -108,6 +112,51 @@ static int checkProtectAndRemap(void) {
     return grown <= 0 || minorFaults() != before + 7 ? 13 : 0;
 }
 
+// mlockall's flags are an int, refused as Linux's; MCL_FUTURE faults new blocks and the heap's growth in at once, not
+// with MCL_ONFAULT; munlockall lets MADV_DONTNEED drop them.
+static int checkLockAllFuture(void) {
+    if (linuxCall3(SYS_mlockall, 0, 0, 0) != -EINVAL || linuxCall3(SYS_mlockall, MCL_ONFAULT, 0, 0) != -EINVAL ||
+        linuxCall3(SYS_mlockall, MCL_FUTURE | 1ull << 32, 0, 0) != 0) {
+        return 15;
+    }
+    int64_t before = minorFaults();
+    long block = map(PAGES * PAGE, PROT_READ | PROT_WRITE, 0);
+    uint64_t heap = (uint64_t)linuxCall3(SYS_brk, 0, 0, 0);
+    uint64_t heapEnd = (heap + PAGE - 1) / PAGE * PAGE + 2 * PAGE;
+    if (block <= 0 || (uint64_t)linuxCall3(SYS_brk, heapEnd, 0, 0) != heapEnd ||
+        minorFaults() != before + (int64_t)PAGES + 2) {
+        return 16;
+    }
+    before = minorFaults();
+    if (linuxCall3(SYS_mlockall, MCL_FUTURE | MCL_ONFAULT, 0, 0) != 0 || map(PAGES * PAGE, PROT_READ, 0) <= 0 ||
+        minorFaults() != before) {
+        return 17;
+    }
+    if (linuxCall3(SYS_madvise, (uint64_t)block, PAGE, MADV_DONTNEED) != -EINVAL ||
+        linuxCall3(SYS_munlockall, 0, 0, 0) != 0 ||
+        linuxCall3(SYS_madvise, (uint64_t)block, PAGE, MADV_DONTNEED) != 0) {
+        return 18;
+    }
+    return map(PAGES * PAGE, PROT_READ | PROT_WRITE, 0) <= 0 || minorFaults() != before ? 19 : 0;
+}
+
+// MCL_CURRENT faults every page in at once, a writable block's written: the program's writes then take none.
+static int checkLockAllCurrent(void) {
+    long block = map(PAGES * PAGE, PROT_READ | PROT_WRITE, 0);
+    int64_t before = minorFaults();
+    if (block <= 0 || linuxCall3(SYS_mlockall, MCL_CURRENT, 0, 0) != 0 || minorFaults() < before + (int64_t)PAGES) {
+        return 20;
+    }
+    before = minorFaults();
+    for (uint64_t page = 0; page < PAGES; page++) {
+        bytesAt((uint64_t)block + page * PAGE)[0] = 7;
+    }
+    if (minorFaults() != before || linuxCall3(SYS_madvise, (uint64_t)block, PAGE, MADV_DONTNEED) != -EINVAL) {
+        return 21;
+    }
+    return linuxCall3(SYS_munlockall, 0, 0, 0) != 0 ? 22 : 0;
+}
+
 int programCheck(uint64_t *stack, uint64_t registers, uint64_t flags) {
     (void)stack;
     (void)registers;
@@ -125,6 +174,12 @@ int programCheck(uint64_t *stack, uint64_t registers, uint64_t flags) {
     }
     if (failed == 0) {
         failed = checkProtectAndRemap();
+    }
+    if (failed == 0) {
+        failed = checkLockAllFuture();
+    }
+    if (failed == 0) {
+        failed = checkLockAllCurrent();
     }
     if (failed == 0) {
         linuxWrite(1, (uint64_t)(uintptr_t)PASSED, sizeof PASSED - 1);

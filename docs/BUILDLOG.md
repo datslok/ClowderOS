@@ -229,3 +229,12 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 - `MREMAP_DONTUNMAP` unlocks only the block it leaves, as Linux's master (`needs_pre_split`); 6.12 unlocked the whole old region and left `locked_vm` off. It costs one more region record, had before the move.
 - The populate with its errors told and `mmap`'s that ignores them are one walk; regions locked on fault are skipped by both, as `populate_vma_page_range`.
 - Planted bugs: 22 of 22 by the unit tests (one first missed: populate's rounding, whose test crossed a region's edge, where the walk rounds anyway), 6 of 6 by the boot in the system call layer.
+
+### `mlockall`: `mlockall`, `munlockall`, stage 2 (Dec 9, 2026)
+
+- Read in Linux v6.12's `mlock.c` (`sys_mlockall`, `apply_mlockall_flags`) and `mmap.c` (`do_mmap`, `mmap_region`, `sys_brk`, `do_brk_flags`, `_install_special_mapping`).
+- The space keeps Linux's `def_flags` as `defaultFlags`; `mmap` and `brk` add it to each new region, so `MCL_FUTURE` is one OR a call.
+- `mmap` now populates any region made locked, not only `MAP_LOCKED`'s: Linux's own test on `vm_flags`.
+- Linux's oddities kept: the default does not stack (`MCL_CURRENT` after `MCL_FUTURE` clears it), and a `MAP_DROPPABLE` mapping made under `MCL_FUTURE` is locked and counted, as 6.12's `mmap_region` clears the lock only for special mappings.
+- `brk`'s populate range comes from a pure `brkPopulateRange` beside `brkChange`, so the unit tests check it without changing `brkChange`'s callers.
+- Planted bugs: 16 of 16 by the unit tests (one first missed, a plant that changed nothing: `<` for `<=` where equal gives an empty range anyway), 6 of 6 by the boot in the system call layer.

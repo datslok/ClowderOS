@@ -113,6 +113,75 @@ TEST(mlockSkipsSpecialAndDroppableRegions) {
     finish(space);
 }
 
+TEST(mlockallTakesLinuxsFlags) {
+    CHECK_EQUAL(mlockAllFlags(MCL_CURRENT), 0);
+    CHECK_EQUAL(mlockAllFlags(MCL_FUTURE), 0);
+    CHECK_EQUAL(mlockAllFlags(MCL_CURRENT | MCL_ONFAULT), 0);
+    CHECK_EQUAL(mlockAllFlags(MCL_FUTURE | MCL_ONFAULT), 0);
+    CHECK_EQUAL(mlockAllFlags(MCL_CURRENT | MCL_FUTURE | MCL_ONFAULT), 0);
+    // Nothing asked, MCL_ONFAULT alone, or any other bit.
+    CHECK_EQUAL(mlockAllFlags(0), -EINVAL);
+    CHECK_EQUAL(mlockAllFlags(MCL_ONFAULT), -EINVAL);
+    CHECK_EQUAL(mlockAllFlags(8), -EINVAL);
+    CHECK_EQUAL(mlockAllFlags(MCL_CURRENT | 0x100), -EINVAL);
+    CHECK_EQUAL(mlockAllFlags(-1), -EINVAL);
+}
+
+// apply_mlockall_flags with MCL_CURRENT: every region locked whole and counted, joining neighbours locked alike,
+// special and droppable ones skipped as by mlock; MCL_ONFAULT locks on fault; munlockall's 0 unlocks them all.
+TEST(mlockallCurrentLocksEveryRegion) {
+    static constexpr enum RegionFlags SPECIAL = REGION_READ | REGION_DONT_EXPAND;
+    struct AddressSpace *space = spaceWith(2, RW);
+    REQUIRE_EQUAL(addressSpaceAddRegion(space, page(3), PAGE_SIZE, REGION_READ), 0);
+    REQUIRE_EQUAL(addressSpaceAddRegion(space, page(5), PAGE_SIZE, SPECIAL), 0);
+    REQUIRE_EQUAL(addressSpaceAddRegion(space, page(6), PAGE_SIZE, DROPPABLE), 0);
+    REQUIRE_EQUAL(lock(space, 1, 1, REGION_LOCKED), 0);
+    REQUIRE_EQUAL(space->regionCount, 5u);
+    mlockAll(space, MCL_CURRENT);
+    checkPages(space, 0, 2, LOCKED);
+    checkPages(space, 3, 4, REGION_READ | REGION_LOCKED);
+    checkPages(space, 5, 6, SPECIAL);
+    checkPages(space, 6, 7, DROPPABLE);
+    CHECK_EQUAL(space->regionCount, 4u);
+    CHECK_EQUAL(lockedPages(space), 3u);
+    CHECK_EQUAL((uint64_t)space->defaultFlags, 0u);
+    mlockAll(space, MCL_CURRENT | MCL_ONFAULT);
+    checkPages(space, 0, 2, RW | ON_FAULT);
+    checkPages(space, 3, 4, REGION_READ | ON_FAULT);
+    CHECK_EQUAL(lockedPages(space), 3u);
+    mlockAll(space, 0);
+    checkPages(space, 0, 2, RW);
+    checkPages(space, 3, 4, REGION_READ);
+    CHECK_EQUAL(lockedPages(space), 0u);
+    finish(space);
+}
+
+// MCL_FUTURE sets mm->def_flags, for mmap and brk to give new regions; alone it leaves the regions as they are. The
+// flags do not stack: each call clears the default unless it asks again, MCL_CURRENT alone included.
+TEST(mlockallFutureSetsTheSpacesDefault) {
+    struct AddressSpace *space = spaceWith(2, RW);
+    mlockAll(space, MCL_FUTURE);
+    CHECK_EQUAL((uint64_t)space->defaultFlags, (uint64_t)REGION_LOCKED);
+    checkPages(space, 0, 2, RW);
+    CHECK_EQUAL(lockedPages(space), 0u);
+    mlockAll(space, MCL_FUTURE | MCL_ONFAULT);
+    CHECK_EQUAL((uint64_t)space->defaultFlags, (uint64_t)ON_FAULT);
+    checkPages(space, 0, 2, RW);
+    mlockAll(space, MCL_CURRENT | MCL_FUTURE);
+    CHECK_EQUAL((uint64_t)space->defaultFlags, (uint64_t)REGION_LOCKED);
+    checkPages(space, 0, 2, LOCKED);
+    mlockAll(space, MCL_CURRENT);
+    CHECK_EQUAL((uint64_t)space->defaultFlags, 0u);
+    mlockAll(space, MCL_FUTURE);
+    checkPages(space, 0, 2, LOCKED);
+    CHECK_EQUAL(lockedPages(space), 2u);
+    mlockAll(space, 0);
+    CHECK_EQUAL((uint64_t)space->defaultFlags, 0u);
+    checkPages(space, 0, 2, RW);
+    CHECK_EQUAL(lockedPages(space), 0u);
+    finish(space);
+}
+
 // __mm_populate: each page written in a private writable region, read (the zero page) in another, the range rounded
 // as the lock's; faults counted only where a page was missing.
 TEST(mlockPopulateFaultsEveryPageIn) {

@@ -324,6 +324,32 @@ TEST(mmapLockedMarksItsRegion) {
     addressSpacePut(space);
 }
 
+// do_mmap adds mm->def_flags (mlockall's MCL_FUTURE): a new region locked, counted and given to the populate whole, as
+// a MAP_LOCKED one; with MCL_ONFAULT locked on fault, still given to the populate, which skips it. Droppable memory
+// too: v6.12's mmap_region clears the lock only for special mappings.
+TEST(mmapTakesTheSpacesDefaultLockFlags) {
+    static constexpr enum RegionFlags ON_FAULT = REGION_LOCKED | REGION_LOCK_ON_FAULT;
+    struct AddressSpace *space = mmapSpace();
+    space->defaultFlags = REGION_LOCKED;
+    uint64_t populate = 0;
+    REQUIRE_EQUAL(mapFull(space, HINT, 2 * PAGE_SIZE, READ_WRITE, PRIVATE, 0, &populate), (int64_t)HINT);
+    fakeSpaceCheckRegion(space, HINT, HINT, HINT + 2 * PAGE_SIZE, RW | REGION_LOCKED);
+    CHECK_EQUAL(populate, 2 * PAGE_SIZE);
+    CHECK_EQUAL(space->pageCounts.locked, 2u);
+    space->defaultFlags = ON_FAULT;
+    REQUIRE_EQUAL(mapFull(space, 2 * HINT, PAGE_SIZE, READ_WRITE, PRIVATE, 0, &populate), (int64_t)(2 * HINT));
+    fakeSpaceCheckRegion(space, 2 * HINT, 2 * HINT, 2 * HINT + PAGE_SIZE, RW | ON_FAULT);
+    CHECK_EQUAL(populate, PAGE_SIZE);
+    REQUIRE_EQUAL(mapFull(space, 3 * HINT, PAGE_SIZE, READ_WRITE, MAP_ANONYMOUS | MAP_DROPPABLE, 0, &populate),
+                  (int64_t)(3 * HINT));
+    fakeSpaceCheckRegion(space, 3 * HINT, 3 * HINT, 3 * HINT + PAGE_SIZE,
+                         REGION_READ | REGION_WRITE | REGION_DROPPABLE | REGION_NO_RESERVE | REGION_WIPE_ON_FORK |
+                             REGION_DONT_DUMP | ON_FAULT);
+    CHECK_EQUAL(space->pageCounts.locked, 4u);
+    fakeSpaceCheckRegions(space);
+    addressSpacePut(space);
+}
+
 TEST(mmapPopulateWritesWritableRegionsAndReadsTheRest) {
     struct AddressSpace *space = mmapSpace();
     REQUIRE_EQUAL(mapAt(space, HINT, 3 * PAGE_SIZE, READ_WRITE, PRIVATE), (int64_t)HINT);

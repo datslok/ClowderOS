@@ -30,12 +30,13 @@ static bool grow(struct AddressSpace *space, uint64_t oldEnd, uint64_t newEnd) {
     if (mmapCheckAddress(space, oldEnd, length) != 0) {
         return false;
     }
+    enum RegionFlags flags = HEAP_FLAGS | space->defaultFlags;
     if (!addressSpaceRangeIsFree(space, oldEnd, length + PAGE_SIZE) ||
-        !addressSpaceMayExpand(space, space->pageCounts, HEAP_FLAGS, length / PAGE_SIZE) ||
+        !addressSpaceMayExpand(space, space->pageCounts, flags, length / PAGE_SIZE) ||
         !mmapEnoughMemory(space, length)) {
         return false;
     }
-    return addressSpaceAddRegionAbove(space, oldEnd, length, HEAP_FLAGS, space->startBrk) == 0;
+    return addressSpaceAddRegionAbove(space, oldEnd, length, flags, space->startBrk) == 0;
 }
 
 // Without CONFIG_COMPAT_BRK the floor is startBrk, not the end of data: Linux's own default is on, but its help
@@ -53,4 +54,13 @@ uint64_t brkChange(struct AddressSpace *space, uint64_t address) {
         space->brk = address;
     }
     return space->brk;
+}
+
+struct PopulateRange brkPopulateRange(const struct AddressSpace *space, uint64_t oldBrk) {
+    uint64_t oldEnd = pageUp(oldBrk);
+    uint64_t newEnd = pageUp(space->brk);
+    if ((space->defaultFlags & REGION_LOCKED) == 0 || newEnd <= oldEnd) {
+        return (struct PopulateRange){};
+    }
+    return (struct PopulateRange){.start = oldEnd, .length = newEnd - oldEnd};
 }

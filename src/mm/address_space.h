@@ -177,6 +177,9 @@ struct AddressSpace {
     uint64_t endData;
     // Linux's PF_RANDOMIZE, set by the loader: addresses chosen later (MAP_32BIT's) are randomized too.
     bool randomize;
+    // Linux's def_flags: flags mmap and brk give each new region, the lock ones of mlockall's MCL_FUTURE (mm/mlock.h).
+    // 0 in a new space: neither exec nor fork keeps them (VM_INIT_DEF_MASK holds only VM_NOHUGEPAGE).
+    enum RegionFlags defaultFlags;
     // Linux's tlb_gen: raised each time present entries change, so a core that kept the space loaded while running
     // kernel threads, or its TLB entries while running others, flushes them before running it again (arch/pcid.h).
     uint64_t tlbGeneration;
