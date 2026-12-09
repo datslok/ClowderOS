@@ -146,6 +146,7 @@ static struct SpeculationTests testSpeculation;
 // test-safe-return: init/safe_return_test.h.
 static bool testSafeReturn;
 static bool testElf;
+static uint64_t testElfSkipped;
 static bool testWake;
 static bool testBalance;
 static bool testWakeStress;
@@ -194,6 +195,7 @@ static const struct Setting TEST_SETTINGS[] = {
     {.name = "test-safe-return", .type = SETTING_BOOL, .variable = &testSafeReturn},
     {.name = "test-entry-debug", .type = SETTING_BOOL, .variable = &testEntryDebug},
     {.name = "test-elf", .type = SETTING_BOOL, .variable = &testElf},
+    {.name = "test-elf-skip", .type = SETTING_HANDLER, .variable = &testElfSkipped, .handler = userTestElfSkip},
     {.name = "test-wake", .type = SETTING_BOOL, .variable = &testWake},
     {.name = "test-balance", .type = SETTING_BOOL, .variable = &testBalance},
     {.name = "test-wake-stress", .type = SETTING_BOOL, .variable = &testWakeStress},
@@ -1017,7 +1019,7 @@ static void runThreadTests(void) {
         userTestEntryDebug(&kernelMemory.spaces);
     }
     if (testElf) {
-        userTestElf(&bootInfo);
+        userTestElf(&bootInfo, testElfSkipped);
     }
     if (testWake) {
         threadTestWake();

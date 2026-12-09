@@ -20,3 +20,9 @@ int valueParseSize(const char *text, size_t length, uint64_t *value);
 
 // The text is exactly word (a handler's word, as Linux's strcmp on one of mce='s or hpet='s comma-separated words).
 bool valueIs(const char *text, size_t length, const char *word);
+
+typedef int (*ValueWordTaker)(void *context, const char *word, size_t length);
+
+// Each comma-separated word of the value through take, empty ones too, as Linux's strsep(&str, ",") loops; the first
+// refusal ends it and is returned. No value (nullptr, a bare name) is -EINVAL.
+int valueEachWord(const char *value, size_t length, ValueWordTaker take, void *context);

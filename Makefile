@@ -636,11 +636,17 @@ boot-elf-test_RUN := --smp 2 --cpu $(FSGSBASE_CPU) $(LIBC_RUN) \
     "] test-elf: arch_prctl_check: thread-local data reached through FS and GS"
 # The same with Linux's norandmaps: the stack at user space's top, mmap's base 128 MiB below it, the static-pie under
 # that, at the same places each time; the heap right above the bss. And with Linux's nofsgsbase on a CPU with it, and on
-# the HPET, which a program cannot read, so the vDSO makes the system call; and with RDPID.
-boot-elf-norandmaps-test_COMMAND_LINE := test-exit test-elf norandmaps nofsgsbase pti=on clocksource=hpet
+# the HPET, which a program cannot read, so the vDSO makes the system call; and with RDPID. Two programs the first boot
+# runs are left out by test-elf-skip= and their modules, so a real machine's skip is tested: its words add up, and one
+# naming an unknown program is refused whole, call_cost in it still run.
+boot-elf-norandmaps-test_COMMAND_LINE := test-exit test-elf norandmaps nofsgsbase pti=on clocksource=hpet \
+    test-elf-skip=madvise_check test-elf-skip=mlock_check test-elf-skip=call_cost,nonesuch
 boot-elf-norandmaps-test_MODULES := stack_check stack_check_pie hello lazy_memory mmap_check brk_check mprotect_check \
-    madvise_check mremap_check mlock_check limits_check rseq_check arch_prctl_check clock_check vdso_check call_cost startup_check hello_musl $(HELLO_GLIBC)
+    mremap_check limits_check rseq_check arch_prctl_check clock_check vdso_check call_cost startup_check hello_musl $(HELLO_GLIBC)
 boot-elf-norandmaps-test_RUN := --smp 2 --cpu $(FSGSBASE_CPU),+rdpid,+rdtscp $(LIBC_RUN) \
+    --expect-in-order "] test-elf: madvise_check skipped: test-elf-skip" \
+    --expect-in-order "] test-elf: mlock_check skipped: test-elf-skip" \
+    --expect "Booting kernel: \`call_cost,nonesuch' invalid for parameter \`test-elf-skip'" \
     --expect-before "vdso_check: the core's number by RDPID" $(VDSO_CHECKED) \
     --expect-before "vdso_check: the vDSO as Linux's, the time by its system call" $(VDSO_CHECKED) \
     --expect "] Kernel/User page tables isolation: force enabled on command line." \
@@ -658,12 +664,9 @@ boot-elf-norandmaps-test_RUN := --smp 2 --cpu $(FSGSBASE_CPU),+rdpid,+rdtscp $(L
     "] test-elf: brk_check: SIGSEGV on a heap page it gave back" \
     --expect-before "mprotect_check: rights changed, refused and given back as Linux's" \
     "] test-elf: mprotect_check: SIGSEGV on a page it made read-only" \
-    --expect-before "madvise_check: pages dropped, kept and mapped ahead as Linux's" \
-    "] test-elf: madvise_check: madvise answered as Linux's" \
+    --reject "madvise_check: pages dropped" --reject "mlock_check: memory locked" \
     --expect-before "mremap_check: blocks grown, shrunk, moved and refused as Linux's" \
     "] test-elf: mremap_check: SIGSEGV where its block was before it moved" \
-    --expect-before "mlock_check: memory locked, faulted in and kept as Linux's" \
-    "] test-elf: mlock_check: mlock answered as Linux's" \
     --expect-before "limits_check: limits read, set and kept to as Linux's, 12 MiB of stack among them" \
     "] test-elf: limits_check: SIGSEGV past the stack limit it set" \
     --expect "VmData " --expect " exceed data ulimit 4194304. Update limits or use boot option ignore_rlimit_data." \

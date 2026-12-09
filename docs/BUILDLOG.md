@@ -238,3 +238,12 @@ When a roadmap item is ticked off, add its story here in the same branch (at mos
 - Linux's oddities kept: the default does not stack (`MCL_CURRENT` after `MCL_FUTURE` clears it), and a `MAP_DROPPABLE` mapping made under `MCL_FUTURE` is locked and counted, as 6.12's `mmap_region` clears the lock only for special mappings.
 - `brk`'s populate range comes from a pure `brkPopulateRange` beside `brkChange`, so the unit tests check it without changing `brkChange`'s callers.
 - Planted bugs: 16 of 16 by the unit tests (one first missed, a plant that changed nothing: `<` for `<=` where equal gives an empty range anyway), 6 of 6 by the boot in the system call layer.
+
+### `test-elf-skip`: programs left out of `test-elf` on purpose (Dec 9, 2026)
+
+- Why: the laptop run for PCID panicked in QEMU first, as `clock_check` wants the boot test's fixed date, and `test-elf` refuses a missing program, so a lost module cannot pass unseen.
+- `test-elf-skip=` names the programs; an unknown name refuses the whole word, so a typo shows as a settings error rather than a silent run.
+- `test-elf` became a table of its 19 programs, one loop running them; `stack_check_pie` and `vdso_check`, with checks of their own, keep a function each. The log lines are unchanged.
+- Two copies of a comma-splitting loop (`hpet=`'s; `mitigations=` and `retbleed=`'s) became one, `valueEachWord`, which `test-elf-skip=` uses too; `panic_sys_info=`'s stops at an empty word, as Linux's, and keeps its own.
+- `boot-elf-norandmaps-test` leaves two programs out (their modules too), by two words, and a third word with `call_cost` and an unknown name, refused whole, so `call_cost` still runs.
+- Planted bugs: 5 of 5 by the unit tests, 6 of 6 by the boot (one first only broke the build, redone).

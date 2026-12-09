@@ -294,6 +294,8 @@ Each step is one short line: what it builds, its branch names (for `git log`) an
 - [x] `mlock`, `munlock`: `VM_LOCKED` regions and `locked_vm`, `MAP_LOCKED` marking its region ([mmap](docs/architecture/mmap.md))
   - [x] 1. `mlock`, `mlock2`, `munlock`; `locked_vm` counted with the regions; madvise, mprotect, mremap as Linux (`mlock`)
   - [x] 2. `mlockall`, `munlockall`: `MCL_FUTURE`'s default flags for `mmap` and `brk` (`mlockall`)
+- [x] `test-elf-skip=`: programs left out on purpose, so `test-elf` runs on a real machine (`test-elf-skip`)
+- [ ] `clock_check`'s memory counts (checks 21, 23) fail about 1 boot in 3 with glibc's program: find the cause, fix it
 - [ ] Transparent huge pages: anonymous mappings of 2 MiB multiples aligned to 2 MiB and given 2 MiB pages, as Linux 6.12
 - [ ] The huge page pool (`vm.nr_hugepages`) for `MAP_HUGETLB`; 1 GiB pages where the CPU has them
 - [ ] `vm.overcommit_memory`'s modes 1 and 2, the committed pages counted (Linux's `vm_committed_as`, `Committed_AS`)

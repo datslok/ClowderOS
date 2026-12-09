@@ -17,7 +17,8 @@ static struct HpetConfig hpetConfig;
 
 // One of hpet='s words: disable, force. Linux's verbose (a dump of the registers) is not offered, and a word Linux
 // would skip is refused, as any setting's bad value is.
-static int setWord(struct HpetConfig *config, const char *word, size_t length) {
+static int setWord(void *context, const char *word, size_t length) {
+    struct HpetConfig *config = context;
     if (valueIs(word, length, "disable")) {
         config->disabled = true;
     } else if (valueIs(word, length, "force")) {
@@ -31,19 +32,10 @@ static int setWord(struct HpetConfig *config, const char *word, size_t length) {
 // Linux's hpet_setup: the words split at commas. All are checked before any is set, so a refused value changes
 // nothing, as any setting's.
 static int setOption(void *variable, const char *value, size_t length) {
-    if (value == nullptr) {
-        return -EINVAL;
-    }
     struct HpetConfig config = *(struct HpetConfig *)variable;
-    size_t start = 0;
-    for (size_t end = 0; end <= length; end++) {
-        if (end == length || value[end] == ',') {
-            int error = setWord(&config, value + start, end - start);
-            if (error != 0) {
-                return error;
-            }
-            start = end + 1;
-        }
+    int error = valueEachWord(value, length, setWord, &config);
+    if (error != 0) {
+        return error;
     }
     *(struct HpetConfig *)variable = config;
     return 0;

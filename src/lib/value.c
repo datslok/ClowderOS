@@ -181,3 +181,21 @@ bool valueIs(const char *text, size_t length, const char *word) {
     }
     return index == length && word[index] == '\0';
 }
+
+int valueEachWord(const char *value, size_t length, ValueWordTaker take, void *context) {
+    if (value == nullptr) {
+        return -EINVAL;
+    }
+    size_t start = 0;
+    for (size_t end = 0; end <= length; end++) {
+        if (end < length && value[end] != ',') {
+            continue;
+        }
+        int error = take(context, value + start, end - start);
+        if (error != 0) {
+            return error;
+        }
+        start = end + 1;
+    }
+    return 0;
+}

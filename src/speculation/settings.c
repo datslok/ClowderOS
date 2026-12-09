@@ -13,29 +13,9 @@ struct SpeculationSettings speculationAsked;
     .type = SETTING_CHOICE, .choices = (const char *const[]){__VA_ARGS__},                                             \
     .choiceCount = sizeof((const char *const[]){__VA_ARGS__}) / sizeof(const char *)
 
-typedef int (*WordHandler)(struct SpeculationSettings *settings, const char *word, size_t length);
-
-// Each comma-separated word of value through take, the first refusal ending it.
-static int eachWord(struct SpeculationSettings *settings, const char *value, size_t length, WordHandler take) {
-    if (value == nullptr) {
-        return -EINVAL;
-    }
-    size_t start = 0;
-    for (size_t index = 0; index <= length; index++) {
-        if (index < length && value[index] != ',') {
-            continue;
-        }
-        int error = take(settings, value + start, index - start);
-        if (error != 0) {
-            return error;
-        }
-        start = index + 1;
-    }
-    return 0;
-}
-
 // An empty word is the default, as in Linux's "mitigations=,no_cross_thread".
-static int takeMitigation(struct SpeculationSettings *settings, const char *word, size_t length) {
+static int takeMitigation(void *context, const char *word, size_t length) {
+    struct SpeculationSettings *settings = context;
     if (valueIs(word, length, "off")) {
         settings->noUserKernel = true;
         settings->noUserUser = true;
@@ -55,7 +35,8 @@ static int takeMitigation(struct SpeculationSettings *settings, const char *word
     return 0;
 }
 
-static int takeRetbleed(struct SpeculationSettings *settings, const char *word, size_t length) {
+static int takeRetbleed(void *context, const char *word, size_t length) {
+    struct SpeculationSettings *settings = context;
     if (valueIs(word, length, "nosmt")) {
         settings->retbleedNoSmt = true;
         return 0;
@@ -80,9 +61,9 @@ static int takeRetbleed(struct SpeculationSettings *settings, const char *word, 
 }
 
 // A refused word leaves every setting as it was, so half a line never turns a defence off.
-static int setWords(struct SpeculationSettings *settings, const char *value, size_t length, WordHandler take) {
+static int setWords(struct SpeculationSettings *settings, const char *value, size_t length, ValueWordTaker take) {
     struct SpeculationSettings changed = *settings;
-    int error = eachWord(&changed, value, length, take);
+    int error = valueEachWord(value, length, take, &changed);
     if (error == 0) {
         *settings = changed;
     }

@@ -157,3 +157,54 @@ TEST(valueIsTheWholeWordOnly) {
     CHECK(!valueIs("", 0, "force"));
     CHECK(valueIs("", 0, ""));
 }
+
+struct Words {
+    char seen[8][16];
+    size_t count;
+    size_t refuseAt;
+};
+
+// Records each word, refusing the one at refuseAt with -EINVAL.
+static int takeWord(void *context, const char *word, size_t length) {
+    struct Words *words = context;
+    if (words->count == words->refuseAt) {
+        return -EINVAL;
+    }
+    memcpy(words->seen[words->count], word, length);
+    words->seen[words->count][length] = '\0';
+    words->count++;
+    return 0;
+}
+
+// As Linux's strsep(&str, ",") loops (hpet_setup, mitigations=): every word, the empty ones too, within the length.
+TEST(eachWordSplitsAtCommas) {
+    struct Words words = {.refuseAt = 99};
+    CHECK_EQUAL(valueEachWord(",a,bc,,d,ignored", 9, takeWord, &words), 0);
+    REQUIRE_EQUAL(words.count, 6u);
+    CHECK_EQUAL(words.seen[0], "");
+    CHECK_EQUAL(words.seen[1], "a");
+    CHECK_EQUAL(words.seen[2], "bc");
+    CHECK_EQUAL(words.seen[3], "");
+    CHECK_EQUAL(words.seen[4], "d");
+    CHECK_EQUAL(words.seen[5], "");
+}
+
+TEST(eachWordGivesAnEmptyValueOneWord) {
+    struct Words words = {.refuseAt = 99};
+    CHECK_EQUAL(valueEachWord("", 0, takeWord, &words), 0);
+    REQUIRE_EQUAL(words.count, 1u);
+    CHECK_EQUAL(words.seen[0], "");
+}
+
+TEST(eachWordStopsAtTheFirstRefusal) {
+    struct Words words = {.refuseAt = 1};
+    CHECK_EQUAL(valueEachWord("a,b,c", 5, takeWord, &words), -EINVAL);
+    CHECK_EQUAL(words.count, 1u);
+}
+
+// A bare name has no value to split, as hpet's and mitigations' handlers refuse it.
+TEST(eachWordRefusesNoValue) {
+    struct Words words = {.refuseAt = 99};
+    CHECK_EQUAL(valueEachWord(nullptr, 0, takeWord, &words), -EINVAL);
+    CHECK_EQUAL(words.count, 0u);
+}

@@ -29,5 +29,10 @@ void userTestEntryDebug(const struct AddressSpaceMemory *memory);
 // test-elf, on 2 CPUs, with Limine's modules stack_check and stack_check_pie (tests/programs/stack_check.c): each
 // loaded by proc/exec.h with three arguments and two environment strings, run on CPU 1, checking its registers, stack
 // and memory, and exiting with 0; the static-pie loaded twice, at different random places below its stack. A panic
-// on anything else.
-void userTestElf(const struct BootInfo *info);
+// on anything else. Then the other programs of tests/programs/, each by its module's name, but those whose bits are
+// set in skipped, each logged as skipped.
+void userTestElf(const struct BootInfo *info, uint64_t skipped);
+
+// test-elf-skip=, a handler (settings/settings.h): the comma-separated programs test-elf leaves out, so it runs on a
+// real machine (clock_check wants the boot test's fixed date). Words add up; an unknown name refuses the whole word.
+int userTestElfSkip(void *variable, const char *value, size_t length);

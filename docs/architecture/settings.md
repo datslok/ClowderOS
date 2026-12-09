@@ -25,6 +25,7 @@ How the kernel reads the command line Limine hands over: as Linux reads its own,
 | `valueParseSize` | `memparse` | An unsigned number, then perhaps `K M G T P E` (any case), each 1024 times the one before: `64M` |
 
 - **Sizes are stricter than `memparse`,** which leaves what follows to its caller, saturates a shift past 64 bits and wraps long digits: a size here is the whole value (`1MB` is refused), and one past 64 bits is `-ERANGE`.
+- **Comma lists:** `valueEachWord` hands a handler's value to a function word by word, empty words too, as Linux's `strsep(&str, ",")` loops; the first refusal ends it. `hpet=`, `mitigations=`, `retbleed=` and `test-elf-skip=` use it.
 - **`0x` without a hex digit** is octal 0 and an `x` to Linux, refused either way, so the digit is not looked at.
 
 ## The settings
@@ -86,10 +87,11 @@ settingsApply(line, tables, tableCount, &report, &unknown);
 | `mceSettings` (`src/mce/mce.c`) | `mce=`, `nomce`, `mce.check_interval=` | Linux's machine-check words, each `mce=` adding one; the poll's interval in seconds (`docs/architecture/mce.md`) |
 | `schedSettings` (`src/sched/kernel_sched.c`) | `sched_base_slice_ns=` | EEVDF's base slice on every core as given, 100 us to 100 ms, as Linux's debugfs `base_slice_ns` (Linux has no boot word); else scaled by the cores (`docs/architecture/sched.md`) |
 | `TEST_SETTINGS` (`src/init/main.c`) | `test-exit`, `test-panic`, `test-panic-in-panic`, `test-double-free`, `test-double-kfree`, `test-screen`, `test-idle`, ... | The boot tests' switches (`docs/architecture/boot-tests.md`) |
+| | `test-elf-skip=` | Programs `test-elf` leaves out, comma-separated, the words adding up; for a real machine, which lacks the boot test's fixed date (`clock_check`) |
 
 ## Tests
 
 - `tests/command_line_test.c`: white space, `=` (first, empty, none, a leading one), quotes (around a value, a word, inside a word, never closed, a lone one), `--` (bare, with a value, at the end), names (dashes, case, prefixes).
 - `tests/settings_test.c`: each type's value, a bare boolean, the last value winning, a preset ignoring its value, a handler seeing each word, dashes, strings with quotes and at their room; each refused value and its message, ranges, a string too large; unknown words to init's arguments and environment, a repeated environment name, modules' and boot loaders' words dropped, `--`, init's two limits; names declared twice.
 - `tests/kernel_settings_test.c`: the log's levels by `loglevel=`, `quiet` and `debug`, any number, a refused one; `ignore_loglevel` printing a debug line at level 0; `console.font=` against the screen's rule and back to `auto`; `init_on_alloc` on, off and on; `pcp_batch` and `pcp_high` 0 by default, set, a batch past a block refused, 0 again; `stack_guard_gap=` in pages, `sysctl.vm.mmap_min_addr=` and `sysctl.vm.max_map_count=` by their dotted names, their defaults and back; `hpet=`'s words, comma-separated, and those refused; the kernel's tables naming each setting once.
-- `tests/value_test.c`: every boolean Linux takes and some it refuses, the length respected; each base, signs, the newline, malformed numbers, the exact 64-bit edges; each size suffix, malformed sizes, sizes past 64 bits; a word matched whole.
+- `tests/value_test.c`: every boolean Linux takes and some it refuses, the length respected; each base, signs, the newline, malformed numbers, the exact 64-bit edges; each size suffix, malformed sizes, sizes past 64 bits; a word matched whole; comma lists split with their empty words, a refusal ending one, no value refused.

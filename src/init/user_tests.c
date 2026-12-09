@@ -13,6 +13,7 @@
 #include "irq/user_fault.h"
 #include "lib/errno.h"
 #include "lib/memory.h"
+#include "lib/value.h"
 #include "log/log.h"
 #include "log/panic.h"
 #include "mm/layout.h"
@@ -628,10 +629,8 @@ static void checkOrder(const struct ExecImage *image) {
     }
 }
 
-void userTestElf(const struct BootInfo *info) {
-    struct ExecImage image = loadModule(info, "stack_check");
-    runImage(&image, "stack_check");
-    logInfo("test-elf: stack_check, a static program, found its registers, stack and memory as Linux starts them");
+// stack_check_pie loaded twice, both below their stacks, apart unless norandmaps.
+static void runStaticPie(const struct BootInfo *info) {
     struct ExecImage first = loadModule(info, "stack_check_pie");
     struct ExecLayout firstLayout = first.layout;
     uint64_t firstMmapBase = first.space->mmapBase;
@@ -655,81 +654,106 @@ void userTestElf(const struct BootInfo *info) {
         logInfo("test-elf: norandmaps: two loads of stack_check_pie at the same places, the stack's top at %#llx",
                 (unsigned long long)second.layout.stackTop);
     }
-    // tests/programs/hello.c: its greeting goes to the serial log before this line, which the boot test checks.
-    struct ExecImage hello = loadModule(info, "hello");
-    runImage(&hello, "hello");
-    logInfo("test-elf: hello: write's refusals as Linux's, its greeting, exit_group(0)");
-    // tests/programs/startup_check.c: what a libc calls as it starts; its line, through writev, before this one.
-    struct ExecImage startup = loadModule(info, "startup_check");
-    runImage(&startup, "startup_check");
-    logInfo("test-elf: startup_check: writev, getrandom, set_robust_list and IDs answered as Linux's");
-    // tests/programs/hello_libc.c linked with others' libcs, unchanged: musl's in external/, glibc's only on a PC that
-    // keeps it (docs/architecture/external.md). Each one's printf before its line.
-    struct ExecImage musl = loadModule(info, "hello_musl");
-    runImage(&musl, "hello_musl");
-    logInfo("test-elf: hello_musl: musl's printf, unchanged");
-    if (bootModuleFind(info, "hello_glibc") == nullptr) {
-        logInfo("test-elf: hello_glibc skipped: not on this PC");
-    } else {
-        struct ExecImage glibc = loadModule(info, "hello_glibc");
-        runImage(&glibc, "hello_glibc");
-        logInfo("test-elf: hello_glibc: glibc's printf, unchanged");
-    }
-    // tests/programs/lazy_memory.c: its line before this one; past the stack's limit, SIGSEGV.
-    struct ExecImage lazy = loadModule(info, "lazy_memory");
-    runImageTo(&lazy, "lazy_memory", SIGNAL_SEGV);
-    logInfo("test-elf: lazy_memory: SIGSEGV past its 8 MiB stack limit");
-    // tests/programs/mmap_check.c: its line before this one; then a read of a page it unmapped, SIGSEGV.
-    struct ExecImage mapping = loadModule(info, "mmap_check");
-    runImageTo(&mapping, "mmap_check", SIGNAL_SEGV);
-    logInfo("test-elf: mmap_check: SIGSEGV on a page it unmapped");
-    // tests/programs/brk_check.c: its line before this one; then a read of its heap's first page, given back, SIGSEGV.
-    struct ExecImage heap = loadModule(info, "brk_check");
-    runImageTo(&heap, "brk_check", SIGNAL_SEGV);
-    logInfo("test-elf: brk_check: SIGSEGV on a heap page it gave back");
-    // tests/programs/mprotect_check.c: its line before this one; then a write to a page it made read-only, SIGSEGV.
-    struct ExecImage rights = loadModule(info, "mprotect_check");
-    runImageTo(&rights, "mprotect_check", SIGNAL_SEGV);
-    logInfo("test-elf: mprotect_check: SIGSEGV on a page it made read-only");
-    // tests/programs/madvise_check.c: its line before this one.
-    struct ExecImage advice = loadModule(info, "madvise_check");
-    runImage(&advice, "madvise_check");
-    logInfo("test-elf: madvise_check: madvise answered as Linux's");
-    // tests/programs/mremap_check.c: its line before this one; then a read where its block was before a move, SIGSEGV.
-    struct ExecImage moves = loadModule(info, "mremap_check");
-    runImageTo(&moves, "mremap_check", SIGNAL_SEGV);
-    logInfo("test-elf: mremap_check: SIGSEGV where its block was before it moved");
-    // tests/programs/mlock_check.c: its line before this one.
-    struct ExecImage locks = loadModule(info, "mlock_check");
-    runImage(&locks, "mlock_check");
-    logInfo("test-elf: mlock_check: mlock answered as Linux's");
-    // tests/programs/limits_check.c: its line before this one; then more stack than the limit it lowered, SIGSEGV.
-    struct ExecImage limits = loadModule(info, "limits_check");
-    runImageTo(&limits, "limits_check", SIGNAL_SEGV);
-    logInfo("test-elf: limits_check: SIGSEGV past the stack limit it set");
-    // tests/programs/rseq_check.c: its line before this one; then preempted with its rseq area unmapped, SIGSEGV.
-    struct ExecImage restartable = loadModule(info, "rseq_check");
-    runImagePreempted(&restartable, "rseq_check", SIGNAL_SEGV);
-    logInfo("test-elf: rseq_check: SIGSEGV once preempted without its area");
-    // tests/programs/arch_prctl_check.c: its line, with what AT_HWCAP2 told it, before this one.
-    struct ExecImage segments = loadModule(info, "arch_prctl_check");
-    runImage(&segments, "arch_prctl_check");
-    logInfo("test-elf: arch_prctl_check: thread-local data reached through FS and GS");
-    // tests/programs/clock_check.c: its line before this one.
-    struct ExecImage clocks = loadModule(info, "clock_check");
-    runImage(&clocks, "clock_check");
-    logInfo("test-elf: clock_check: the date and every clock told as Linux's");
-    // tests/programs/vdso_check.c: its line before this one, then a write to the clock's page, SIGSEGV. Twice, as the
-    // first leaves its copy of the library changed.
+}
+
+// vdso_check twice, as the first leaves its copy of the library changed; each ends by a write to the clock's page.
+static void runVdsoTwice(const struct BootInfo *info) {
     for (unsigned run = 0; run < 2; run++) {
         struct ExecImage vdso = loadModule(info, "vdso_check");
         runImageTo(&vdso, "vdso_check", SIGNAL_SEGV);
     }
     logInfo("test-elf: vdso_check: SIGSEGV on the clock's page, twice; the library never changed");
-    // tests/programs/call_cost.c: its line, a system call's cycles, before this one.
-    struct ExecImage cost = loadModule(info, "call_cost");
-    runImage(&cost, "call_cost");
-    logInfo("test-elf: call_cost: a system call timed");
+}
+
+// A program of tests/programs/, by its module's name, run in this order. Each prints its own line before the one
+// logged here, which the boot test checks. run, where given, does the whole step instead.
+struct ElfCheck {
+    const char *name;
+    int expected; // the exit status: 0, or the signal that ends it
+    bool preempted;
+    bool optional; // left out where the PC lacks it, as glibc (docs/architecture/external.md)
+    const char *line;
+    void (*run)(const struct BootInfo *info);
+};
+
+static const struct ElfCheck ELF_PROGRAMS[] = {
+    {.name = "stack_check",
+     .line = "stack_check, a static program, found its registers, stack and memory as Linux starts them"},
+    {.name = "stack_check_pie", .run = runStaticPie},
+    {.name = "hello", .line = "hello: write's refusals as Linux's, its greeting, exit_group(0)"},
+    {.name = "startup_check", .line = "startup_check: writev, getrandom, set_robust_list and IDs answered as Linux's"},
+    // tests/programs/hello_libc.c linked with others' libcs, unchanged: musl's in external/, glibc's where kept.
+    {.name = "hello_musl", .line = "hello_musl: musl's printf, unchanged"},
+    {.name = "hello_glibc", .optional = true, .line = "hello_glibc: glibc's printf, unchanged"},
+    {.name = "lazy_memory", .expected = SIGNAL_SEGV, .line = "lazy_memory: SIGSEGV past its 8 MiB stack limit"},
+    {.name = "mmap_check", .expected = SIGNAL_SEGV, .line = "mmap_check: SIGSEGV on a page it unmapped"},
+    {.name = "brk_check", .expected = SIGNAL_SEGV, .line = "brk_check: SIGSEGV on a heap page it gave back"},
+    {.name = "mprotect_check", .expected = SIGNAL_SEGV, .line = "mprotect_check: SIGSEGV on a page it made read-only"},
+    {.name = "madvise_check", .line = "madvise_check: madvise answered as Linux's"},
+    {.name = "mremap_check",
+     .expected = SIGNAL_SEGV,
+     .line = "mremap_check: SIGSEGV where its block was before it moved"},
+    {.name = "mlock_check", .line = "mlock_check: mlock answered as Linux's"},
+    {.name = "limits_check", .expected = SIGNAL_SEGV, .line = "limits_check: SIGSEGV past the stack limit it set"},
+    // Preempted with its rseq area unmapped.
+    {.name = "rseq_check",
+     .expected = SIGNAL_SEGV,
+     .preempted = true,
+     .line = "rseq_check: SIGSEGV once preempted without its area"},
+    {.name = "arch_prctl_check", .line = "arch_prctl_check: thread-local data reached through FS and GS"},
+    // Wants the boot test's fixed date: a real machine leaves it out by test-elf-skip=.
+    {.name = "clock_check", .line = "clock_check: the date and every clock told as Linux's"},
+    {.name = "vdso_check", .run = runVdsoTwice},
+    {.name = "call_cost", .line = "call_cost: a system call timed"},
+};
+static constexpr size_t ELF_PROGRAM_COUNT = sizeof ELF_PROGRAMS / sizeof ELF_PROGRAMS[0];
+static_assert(ELF_PROGRAM_COUNT <= 64, "test-elf-skip's bits are one uint64_t");
+
+static void runCheck(const struct BootInfo *info, const struct ElfCheck *program) {
+    if (program->run != nullptr) {
+        program->run(info);
+        return;
+    }
+    if (program->optional && bootModuleFind(info, program->name) == nullptr) {
+        logInfo("test-elf: %s skipped: not on this PC", program->name);
+        return;
+    }
+    struct ExecImage image = loadModule(info, program->name);
+    if (program->preempted) {
+        runImagePreempted(&image, program->name, program->expected);
+    } else {
+        runImageTo(&image, program->name, program->expected);
+    }
+    logInfo("test-elf: %s", program->line);
+}
+
+void userTestElf(const struct BootInfo *info, uint64_t skipped) {
+    for (size_t index = 0; index < ELF_PROGRAM_COUNT; index++) {
+        if (skipped & 1ull << index) {
+            logInfo("test-elf: %s skipped: test-elf-skip", ELF_PROGRAMS[index].name);
+        } else {
+            runCheck(info, &ELF_PROGRAMS[index]);
+        }
+    }
+}
+
+static int skipProgram(void *context, const char *word, size_t length) {
+    for (size_t index = 0; index < ELF_PROGRAM_COUNT; index++) {
+        if (valueIs(word, length, ELF_PROGRAMS[index].name)) {
+            *(uint64_t *)context |= 1ull << index;
+            return 0;
+        }
+    }
+    return -EINVAL;
+}
+
+int userTestElfSkip(void *variable, const char *value, size_t length) {
+    uint64_t skipped = *(uint64_t *)variable;
+    int error = valueEachWord(value, length, skipProgram, &skipped);
+    if (error == 0) {
+        *(uint64_t *)variable = skipped;
+    }
+    return error;
 }
 
 // The two programs' flags, the same one twice for two threads of one.
