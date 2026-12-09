@@ -27,6 +27,7 @@
 #include "mm/tlb.h"
 #include "proc/process.h"
 #include "random/kernel_random.h"
+#include "sched/kernel_sched.h"
 #include "smp/cores.h"
 #include "smp/kernel_call.h"
 #include "smp/kernel_stop.h"
@@ -800,10 +801,20 @@ static void freeUserPage(void *context, uint64_t physical) {
 
 static unsigned spacesAlive;
 
+// The cores' bits right after the struct, one allocation, as Linux's mm_struct ends in its cpumask.
 static struct AddressSpace *allocateSpace(void *) {
-    struct AddressSpace *space = kzalloc(sizeof(*space), GFP_KERNEL);
-    __atomic_add_fetch(&spacesAlive, space != nullptr, __ATOMIC_RELAXED);
+    size_t coreWords = bitmapWords(smpCores.possible);
+    struct AddressSpace *space = kzalloc(sizeof(*space) + coreWords * sizeof(uint64_t), GFP_KERNEL);
+    if (space == nullptr) {
+        return nullptr;
+    }
+    space->cores = (uint64_t *)(space + 1);
+    __atomic_add_fetch(&spacesAlive, 1, __ATOMIC_RELAXED);
     return space;
+}
+
+static void leaveCores(void *, struct AddressSpace *space) {
+    schedLeaveSpace(space);
 }
 
 static void freeSpace(void *, struct AddressSpace *space) {
@@ -1165,6 +1176,7 @@ void memoryStartPages(const struct BootInfo *info, struct KernelMemory *memory) 
         .kernelImage = {.base = imagePhysical(info, (uintptr_t)kernelCodeStart),
                         .size = (uint64_t)(kernelDataEnd - kernelCodeStart)},
         .flush = flushSpace,
+        .leaveCores = leaveCores,
         .stackGuardGap = addressSpaceStackGuardGap(),
         .mmapMinAddress = addressSpaceMmapMinAddress(),
         .maxMapCount = addressSpaceMaxMapCount(),

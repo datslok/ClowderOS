@@ -67,6 +67,7 @@ int addressSpaceCreate(const struct AddressSpaceMemory *memory, struct AddressSp
     made->memory = memory;
     made->regions = (struct RbTree){};
     rwsemInit(&made->mmapLock);
+    refcountInit(&made->users, 1);
     refcountInit(&made->references, 1);
     *space = made;
     return 0;
@@ -1128,11 +1129,28 @@ static void report(struct AddressSpace *space, enum RefcountResult result) {
     memory->referenceBroken(memory->context, space, refcountProblem(result));
 }
 
-void addressSpaceGet(struct AddressSpace *space) {
-    enum RefcountResult result = refcountGet(&space->references);
+static void get(struct AddressSpace *space, struct Refcount *count) {
+    enum RefcountResult result = refcountGet(count);
     if (result != REFCOUNT_HELD) {
         report(space, result);
     }
+}
+
+// True for the last put; a misuse reported.
+static bool putLast(struct AddressSpace *space, struct Refcount *count) {
+    enum RefcountResult result = refcountPut(count);
+    if (result != REFCOUNT_LAST && result != REFCOUNT_HELD) {
+        report(space, result);
+    }
+    return result == REFCOUNT_LAST;
+}
+
+void addressSpaceGet(struct AddressSpace *space) {
+    get(space, &space->users);
+}
+
+void addressSpaceGrab(struct AddressSpace *space) {
+    get(space, &space->references);
 }
 
 // Only 4 KiB pages are mapped (addressSpaceMapZeroed, addressSpaceFault), each one page from pages but the kernel's,
@@ -1145,17 +1163,24 @@ static void freeUserPage(void *context, uint64_t physical, uint64_t size) {
     }
 }
 
+// No lock: with no user left nothing else reaches the regions (Linux's exit_mmap takes it for its OOM reaper and
+// lockless walkers, which hold only mm_count). The cores leave first, so none points at a table freed after.
 void addressSpacePut(struct AddressSpace *space) {
-    enum RefcountResult result = refcountPut(&space->references);
-    if (result != REFCOUNT_LAST) {
-        if (result != REFCOUNT_HELD) {
-            report(space, result);
-        }
+    if (!putLast(space, &space->users)) {
         return;
     }
     const struct AddressSpaceMemory *memory = space->memory;
+    memory->leaveCores(memory->context, space);
     freeRegions(space);
     pageTableFreeUserHalf(memory->tables, space->root, freeUserPage, (void *)memory);
+    addressSpaceDrop(space);
+}
+
+void addressSpaceDrop(struct AddressSpace *space) {
+    if (!putLast(space, &space->references)) {
+        return;
+    }
+    const struct AddressSpaceMemory *memory = space->memory;
     pageTableDestroy(memory->tables, space->root);
     memory->free(memory->context, space);
 }

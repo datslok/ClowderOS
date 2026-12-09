@@ -76,6 +76,12 @@ static void loadSpace(void *context, struct AddressSpace *space, uint64_t) {
     core->spaceLoads++;
 }
 
+static void loadKernelTables(void *context, uint64_t root) {
+    struct FakeCore *core = context;
+    core->kernelRootLoaded = root;
+    core->kernelLoads++;
+}
+
 static void saveFpu(void *context, struct Thread *thread) {
     struct FakeCore *core = context;
     core->fpuSavedLast = thread;
@@ -172,6 +178,7 @@ void fakeCoreStart(struct FakeCore *core, uint64_t baseSlice, uint64_t nowNs) {
                      .schedulingWhileAtomic = schedulingWhileAtomic,
                      .running = running,
                      .loadSpace = loadSpace,
+                     .loadKernelTables = loadKernelTables,
                      .saveFpu = saveFpu,
                      .saveSegments = saveSegments,
                      .loadSegments = loadSegments,

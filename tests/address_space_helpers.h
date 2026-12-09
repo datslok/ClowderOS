@@ -29,6 +29,7 @@ struct FakeSpaces {
     struct AddressSpaceMemory memory;
     // The structs handed out and freed; failing makes the next allocation fail; the last misuse reported.
     struct AddressSpace spaces[2];
+    uint64_t cores[2][1];
     size_t made;
     size_t freed;
     bool failing;
@@ -53,6 +54,11 @@ struct FakeSpaces {
     // The word random draws give, and how many were drawn.
     uint64_t randomWord;
     size_t randomDraws;
+    // The cores sent off a space: how often, the last space, and the pages and regions freed by then.
+    size_t leaveCalls;
+    const struct AddressSpace *left;
+    size_t freedAtLeave;
+    size_t regionsFreedAtLeave;
 };
 
 extern struct FakeSpaces fakeSpaces;

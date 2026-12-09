@@ -1,8 +1,10 @@
 // The switch between address spaces (sched/thread.h), Linux's context_switch and switch_mm: a thread with a space
 // has it loaded when it runs, unless the core has it loaded already; a kernel thread borrows whatever is loaded
-// (enter_lazy_tlb). A core holds a reference to the space it has loaded, let go once it loads another.
+// (enter_lazy_tlb). A core holds a reference to the space it has loaded, let go once it loads another, or once the
+// space's last user is gone and the core is sent off it (Linux's freed_tables flush, to init_mm).
 #include "arch/preempt.h"
 #include "fake_core.h"
+#include "lib/bitmap.h"
 #include "mm/address_space.h"
 #include "page_table_helpers.h"
 #include "sched/thread.h"
@@ -17,6 +19,7 @@ static const uint64_t START_NS = 1'000'000'000;
 static struct FakePhysical fake;
 static struct PageTableMemory tables;
 static struct AddressSpace spaces[2];
+static uint64_t spaceCores[2][1];
 static size_t spacesMade;
 static size_t spacesFreed;
 static struct AddressSpaceMemory memory;
@@ -25,7 +28,15 @@ static struct AddressSpace *allocateSpace(void *context) {
     (void)context;
     REQUIRE(spacesMade < sizeof(spaces) / sizeof(spaces[0]));
     memset(&spaces[spacesMade], 0, sizeof(spaces[0]));
+    memset(spaceCores[spacesMade], 0, sizeof(spaceCores[0]));
+    spaces[spacesMade].cores = spaceCores[spacesMade];
     return &spaces[spacesMade++];
+}
+
+// The kernel's, on its one core: interrupts off there, as the call-function interrupt runs it.
+static void leaveCores(void *context, struct AddressSpace *space) {
+    (void)context;
+    runQueueLeaveSpace(&core.queue, space);
 }
 
 static void freeSpace(void *context, struct AddressSpace *space) {
@@ -56,6 +67,7 @@ static void setUp(void) {
         .allocate = allocateSpace,
         .free = freeSpace,
         .referenceBroken = referenceBroken,
+        .leaveCores = leaveCores,
     };
 }
 
@@ -70,18 +82,28 @@ static int referencesOf(const struct AddressSpace *space) {
     return __atomic_load_n(&space->references.refs, __ATOMIC_RELAXED);
 }
 
-// What a thread saw while it ran: the loads so far and the space loaded.
+static int usersOf(const struct AddressSpace *space) {
+    return __atomic_load_n(&space->users.refs, __ATOMIC_RELAXED);
+}
+
+// What a thread saw while it ran: the loads so far, the space loaded, its counts and whether it had this core marked.
 struct Seen {
     unsigned loads;
     struct AddressSpace *loaded;
+    int users;
     int references;
+    bool marked;
 };
 
 static void look(void *argument) {
     struct Seen *seen = argument;
     seen->loads = core.spaceLoads;
     seen->loaded = core.queue.loadedSpace;
-    seen->references = seen->loaded != nullptr ? referencesOf(seen->loaded) : 0;
+    if (seen->loaded != nullptr) {
+        seen->users = usersOf(seen->loaded);
+        seen->references = referencesOf(seen->loaded);
+        seen->marked = bitmapTest(seen->loaded->cores, core.queue.number);
+    }
 }
 
 // Yields once between two looks.
@@ -117,8 +139,10 @@ static void addHeld(struct Thread **threads, size_t count) {
     preemptEnableNoResched();
 }
 
-// Loaded once it runs, held by the thread and the core (2); after it exits, the core still holds it, loaded (1).
-TEST(aThreadsSpaceIsLoadedWhenItRunsAndKeptByTheCore) {
+// Loaded once it runs, its one user the thread, its struct held by the users together and by the core (2), the core
+// marked in it (mm_cpumask). The thread's exit is its last user's: the core is sent off it to the kernel's tables, its
+// mark cleared, and the space freed at once.
+TEST(aThreadsSpaceIsLoadedWhenItRunsAndFreedAtItsExit) {
     setUp();
     struct AddressSpace *space = createSpace();
     struct Seen seen = {};
@@ -128,15 +152,37 @@ TEST(aThreadsSpaceIsLoadedWhenItRunsAndKeptByTheCore) {
     runUntilAllExit();
     CHECK_EQUAL(seen.loads, 1u);
     CHECK_EQUAL(seen.loaded, space);
+    CHECK_EQUAL(seen.users, 1);
     CHECK_EQUAL(seen.references, 2);
+    CHECK(seen.marked);
     CHECK_EQUAL(core.spaceLoadedLast, space);
+    CHECK_EQUAL(core.queue.loadedSpace, (struct AddressSpace *)nullptr);
+    CHECK_EQUAL(core.kernelLoads, 1u);
+    CHECK_EQUAL(core.kernelRootLoaded, memory.kernelRoot);
+    CHECK(!bitmapTest(space->cores, core.queue.number));
+    CHECK_EQUAL(spacesFreed, 1u);
+}
+
+// A space with a user left stays loaded after its thread exits, for a kernel thread to borrow (lazy); the last user's
+// put sends the core off it then.
+TEST(aCoreKeepingASpaceLeavesItAtItsLastUsersPut) {
+    setUp();
+    struct AddressSpace *space = createSpace();
+    struct Seen seen = {};
+    struct Thread *thread = make(look, &seen, space);
+    addHeld(&thread, 1);
+    runUntilAllExit();
     CHECK_EQUAL(core.queue.loadedSpace, space);
-    CHECK_EQUAL(referencesOf(space), 1);
-    CHECK_EQUAL(spacesFreed, 0u);
+    CHECK_EQUAL(core.kernelLoads, 0u);
+    CHECK_EQUAL(referencesOf(space), 2);
+    addressSpacePut(space);
+    CHECK_EQUAL(core.queue.loadedSpace, (struct AddressSpace *)nullptr);
+    CHECK_EQUAL(core.kernelLoads, 1u);
+    CHECK_EQUAL(spacesFreed, 1u);
 }
 
 // Two threads of one space switching between each other: one load, Linux's same-mm switch skipping CR3. Each first
-// look comes before either thread exits: both threads and the core hold it (3).
+// look comes before either thread exits: both threads are its users, the struct held by them as one and the core.
 TEST(threadsOfOneSpaceLoadItOnce) {
     setUp();
     struct AddressSpace *space = createSpace();
@@ -149,8 +195,10 @@ TEST(threadsOfOneSpaceLoadItOnce) {
     CHECK_EQUAL(first[1].loads, 1u);
     CHECK_EQUAL(second[1].loads, 1u);
     CHECK_EQUAL(core.spaceLoads, 1u);
-    CHECK_EQUAL(first[0].references, 3);
-    CHECK_EQUAL(second[0].references, 3);
+    CHECK_EQUAL(first[0].users, 2);
+    CHECK_EQUAL(second[0].users, 2);
+    CHECK_EQUAL(first[0].references, 2);
+    CHECK_EQUAL(second[0].references, 2);
 }
 
 // The kernel thread the user thread added, and whether it ran.
@@ -228,18 +276,18 @@ TEST(aKeptSpaceWhoseEntriesChangedIsLoadedAgain) {
     CHECK_EQUAL(core.queue.loadedGeneration, 1u);
 }
 
-// Another space loaded: the first, its thread gone, is let go by the core and freed, after the switch.
-TEST(loadingAnotherSpaceLetsTheOldOneGo) {
+// Another space loaded: the core lets the first go after the switch, though a user keeps it, but stays marked in it, as
+// Linux's x86 (no write to a shared line at each switch). Sent off it at its last user's put, the core only clears its
+// mark: nothing to load.
+TEST(loadingAnotherSpaceLetsTheOldOneGoItsMarkKept) {
     setUp();
     struct AddressSpace *first = createSpace();
     struct AddressSpace *second = createSpace();
     struct Seen seenFirst = {};
     struct Seen seenSecond = {};
     struct Thread *thread = make(look, &seenFirst, first);
-    addressSpacePut(first);
     addHeld(&thread, 1);
     runUntilAllExit();
-    CHECK_EQUAL(spacesFreed, 0u);
     thread = make(look, &seenSecond, second);
     addressSpacePut(second);
     addHeld(&thread, 1);
@@ -247,12 +295,16 @@ TEST(loadingAnotherSpaceLetsTheOldOneGo) {
     CHECK_EQUAL(seenSecond.loaded, second);
     CHECK_EQUAL(core.spaceLoads, 2u);
     CHECK_EQUAL(core.spaceLoadedLast, second);
-    CHECK_EQUAL(spacesFreed, 1u);
-    CHECK_EQUAL(referencesOf(second), 1);
+    CHECK_EQUAL(referencesOf(first), 1);
+    CHECK(bitmapTest(first->cores, core.queue.number));
+    unsigned kernelLoads = core.kernelLoads;
+    addressSpacePut(first);
+    CHECK_EQUAL(core.kernelLoads, kernelLoads);
+    CHECK(!bitmapTest(first->cores, core.queue.number));
+    CHECK_EQUAL(spacesFreed, 2u);
 }
 
-// Linux's exit_mm: a thread lets go of its space when it exits, even while another holds its struct; only the core's
-// reference is left.
+// Linux's exit_mm: a thread lets go of its space when it exits, even while another holds the thread's struct.
 TEST(aThreadLetsGoOfItsSpaceAtExitNotAtItsLastPut) {
     setUp();
     struct AddressSpace *space = createSpace();
@@ -262,9 +314,8 @@ TEST(aThreadLetsGoOfItsSpaceAtExitNotAtItsLastPut) {
     threadGet(thread);
     addHeld(&thread, 1);
     runUntilAllExit();
-    CHECK_EQUAL(seen.references, 2);
-    CHECK_EQUAL(referencesOf(space), 1);
+    CHECK_EQUAL(seen.users, 1);
+    CHECK_EQUAL(spacesFreed, 1u);
     threadPut(thread);
-    CHECK_EQUAL(referencesOf(space), 1);
-    CHECK_EQUAL(spacesFreed, 0u);
+    CHECK_EQUAL(spacesFreed, 1u);
 }

@@ -3,6 +3,7 @@
 
 #include "arch/cpu.h"
 #include "arch/fpu.h"
+#include "arch/interrupt_flag.h"
 #include "arch/pcid.h"
 #include "arch/per_core.h"
 #include "arch/preempt.h"
@@ -21,6 +22,7 @@
 #include "sched/place.h"
 #include "sched/thread_id.h"
 #include "smp/cores.h"
+#include "smp/kernel_call.h"
 #include "smp/kernel_stop.h"
 #include "smp/wake.h"
 #include "time/kernel_clock.h"
@@ -101,6 +103,27 @@ static void applyWishes(void *, const struct SpeculationWishes *wishes) {
 
 static void loadSpace(void *, struct AddressSpace *space, uint64_t generation) {
     pcidLoad(&pcidCpu, THIS_CORE_POINTER(pcidCore), space->root, space->id, generation);
+}
+
+static void loadKernelTables(void *, uint64_t root) {
+    pcidLoad(&pcidCpu, THIS_CORE_POINTER(pcidCore), root, PCID_KERNEL_TABLES, 0);
+}
+
+static void leaveSpaceHere(void *space) {
+    runQueueLeaveSpace(runQueueThisCore(), space);
+}
+
+void schedLeaveSpace(struct AddressSpace *space) {
+    uint64_t flags = cpuInterruptsSave();
+    leaveSpaceHere(space);
+    cpuInterruptsRestore(flags);
+    // A space no other core loaded, as most are on a quiet machine, asks none.
+    if (bitmapEmpty(space->cores, smpCores.possible)) {
+        return;
+    }
+    if (!smpCallCores(space->cores, leaveSpaceHere, space)) {
+        panic("address space %llu freed with interrupts off", (unsigned long long)space->id);
+    }
 }
 
 // Linux's release_task, at once, as no parent waits for a thread yet.
@@ -207,6 +230,7 @@ void schedStartCore(void) {
                      .schedulingWhileAtomic = schedulingWhileAtomic,
                      .running = running,
                      .loadSpace = loadSpace,
+                     .loadKernelTables = loadKernelTables,
                      .saveFpu = saveFpu,
                      .saveSegments = saveSegments,
                      .loadSegments = loadSegments,
